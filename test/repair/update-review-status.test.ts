@@ -73,8 +73,11 @@ test("review progress replaces one marker-backed section in place", () => {
   });
   assert.equal((reviewing.match(/clawsweeper-review-progress:start/g) ?? []).length, 1);
   assert.equal((reviewing.match(/clawsweeper-review-progress:end/g) ?? []).length, 1);
-  assert.match(reviewing, /review in progress/i);
-  assert.doesNotMatch(reviewing, /review blocked|remove and rotate/i);
+  assert.match(reviewing, /review started/i);
+  assert.doesNotMatch(
+    reviewing,
+    /review in progress|is reviewing|review blocked|remove and rotate/i,
+  );
   assert.match(reviewing, /clawsweeper-pr-ack:opened item=42/);
   const complete = mergeReviewProgressSection(reviewing, {
     state: "complete",
@@ -91,7 +94,7 @@ test("review progress replaces one marker-backed section in place", () => {
   });
   assert.match(closed, /review ended/i);
   assert.match(closed, /pull request closed/i);
-  assert.doesNotMatch(closed, /review in progress|review blocked/i);
+  assert.doesNotMatch(closed, /review started|review blocked/i);
 });
 
 test("review status mutation receipt requires the exact server-returned body", () => {

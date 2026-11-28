@@ -63,10 +63,10 @@ export function renderReviewProgressSection(
   if (options.state === "reviewing") {
     return [
       REVIEW_PROGRESS_START,
-      "### ClawSweeper review in progress",
+      "### ClawSweeper review started",
       "",
-      "ClawSweeper is reviewing this revision. This supersedes any previous blocked status.",
-      ...(options.runUrl ? ["", `[View the workflow run](${options.runUrl}).`] : []),
+      "This attempt replaced any previous blocked status for this revision.",
+      ...(options.runUrl ? ["", `[View this run’s status](${options.runUrl}).`] : []),
       REVIEW_PROGRESS_END,
     ].join("\n");
   }

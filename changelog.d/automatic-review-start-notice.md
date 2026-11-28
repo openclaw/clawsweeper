@@ -1,0 +1,1 @@
+- Link automatic review starts to the workflow run so a superseded attempt cannot leave a claim that review is still in progress.

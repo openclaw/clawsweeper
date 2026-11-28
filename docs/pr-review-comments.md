@@ -194,8 +194,9 @@ reason-specific guidance. It never reproduces scanner findings, detected values,
 paths, or source excerpts. The failure ledger records whether the edit was
 observed, failed, or unavailable; failed delivery raises operator health without
 restarting the unchanged review. A later queue claim replaces the blocked
-section with review-in-progress text, and a successful review replaces that
-with a completed state. If the pull request closes during review, the same
+section with a start notice linked to the run. The notice records an event so it
+stays accurate if that run loses its lease and can no longer edit the receipt.
+A successful review replaces the notice with a completed state. If the pull request closes during review, the same
 receipt records that the review ended. Failure to persist either terminal state
 leaves the workflow durably failed while queue completion still prevents a
 review loop. Scheduled PR claims recover the same trusted receipt and bind its
