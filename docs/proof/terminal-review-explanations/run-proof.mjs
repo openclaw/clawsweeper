@@ -78,7 +78,7 @@ for (const [index, reason] of ["findings", "incomplete_source", "source_incompat
   const started = update("reviewing");
   assert.equal(started.status, 0, started.stderr);
   assert.equal((await heartbeat("review")).status, 200);
-  assert.match(readJson(commentPath).body, /review in progress/);
+  assert.match(readJson(commentPath).body, /review started/);
   assert.equal((await heartbeat("status")).status, 200);
   const mode = reason === "delivery_failure" ? "fail" : reason === "receipt_mismatch" ? "mismatch" : "ok";
   const failureReason = mode === "ok" ? reason : "findings";
@@ -93,7 +93,7 @@ for (const [index, reason] of ["findings", "incomplete_source", "source_incompat
     assert.match(body, /no review verdict was produced/);
     assert.match(body, /will not retry this unchanged revision/);
     assert.equal(body.split("clawsweeper-review-progress:start").length - 1, 1);
-    assert.doesNotMatch(body, /review in progress/);
+    assert.doesNotMatch(body, /review started/);
     if (reason === "findings") assert.match(body, /remove and rotate.*intentional test fixture/s);
     if (reason === "incomplete_source") assert.match(body, /No contributor action/);
     if (reason === "source_incompatible") assert.match(body, /Update or rebase/);
