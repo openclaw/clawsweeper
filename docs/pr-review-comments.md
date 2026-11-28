@@ -184,7 +184,8 @@ editing its acknowledgement, then converges on one status comment containing
 both `clawsweeper-command-ack:<source-comment-id>` and a version-specific
 `clawsweeper-command-status` marker. Retries may repeat GitHub reads and writes,
 but they must reuse the command receipt and must not enqueue the same comment
-version twice.
+version twice. The first progress update replaces the queued notice, so the
+receipt shows the current command state.
 
 Automatically received pull requests keep their lightweight
 `clawsweeper-pr-ack` receipt separate from command status. When a deterministic

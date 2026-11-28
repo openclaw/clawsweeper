@@ -1,0 +1,1 @@
+- Replace the queued notice on a re-review receipt when its next progress or terminal state is written.
