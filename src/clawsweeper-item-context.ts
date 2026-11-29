@@ -2,7 +2,11 @@ import { reviewBodyWithoutPreflight } from "./review-preflight-body.js";
 import { hiddenPayloadSecurityReview } from "./repair/security-signals.js";
 import { sha256 } from "./content-hash.js";
 import type { ContextHydration, Item, ItemContext } from "./clawsweeper-types.js";
-import { completeActivityContextSymbol } from "./clawsweeper-types.js";
+import {
+  completeActivityContextSymbol,
+  labelOnlyActivityContextSymbol,
+} from "./clawsweeper-types.js";
+import { createReviewedPrActivityCursorV2 } from "./review-activity-cursor.js";
 import { stableJson } from "./stable-json.js";
 import { compactPrimaryBody } from "./clawsweeper-primary-body.js";
 import {
@@ -42,6 +46,12 @@ import {
   reviewTimelineDigestParts,
 } from "./clawsweeper-source-revision.js";
 import { targetRepo } from "./repository-profiles.js";
+
+const emptyGraphqlReviewActivity = createReviewedPrActivityCursorV2({
+  reviews: [],
+  inlineComments: [],
+  reviewThreads: [],
+});
 
 export interface ItemContextRelations {
   relatedItemsContext: (options: {
@@ -201,7 +211,10 @@ export function createItemContext(relatedContext: ItemContextRelations) {
     let filteredPullReviewComments: { included: unknown[]; filtered: number } | null = null;
     let digestPullReviewComments: { included: unknown[]; filtered: number } | null = null;
     let completePullReviewComments: { included: unknown[]; filtered: number } | null = null;
-    let completePullReviewCommentsHydrated = item.kind !== "pull_request";
+    let activityScope:
+      | typeof completeActivityContextSymbol
+      | typeof labelOnlyActivityContextSymbol
+      | undefined = completeActivityContextSymbol;
     if (item.kind === "issue") {
       const closingPullRequests = closingPullRequestsForIssue(item.number);
       if (closingPullRequests.length > 0) {
@@ -280,8 +293,6 @@ export function createItemContext(relatedContext: ItemContextRelations) {
         fullPullReviewComments === pullReviewComments
           ? filteredPullReviewComments
           : filterReviewContextComments(fullPullReviewComments, item.number);
-      completePullReviewCommentsHydrated =
-        fullPullReviewComments.length >= pullReviewCommentsWindow.total;
       // Preflight needs raw patches, but they must never enter persisted reports or prompts.
       if (Buffer.byteLength(JSON.stringify(pullFiles), "utf8") <= 1024 * 1024) {
         context.pullFilesRaw = pullFiles;
@@ -346,6 +357,15 @@ export function createItemContext(relatedContext: ItemContextRelations) {
               statuses: [],
               statusesTruncated: true,
             };
+      }
+      if (fullPullReviewComments.length < pullReviewCommentsWindow.total) {
+        // GitHub can advertise inline comments on an empty PR review history.
+        // The independent GraphQL cursor corroborates the list for labels only.
+        activityScope =
+          fullPullReviewComments.length === 0 &&
+          context.pullReviewActivityCursor === emptyGraphqlReviewActivity
+            ? labelOnlyActivityContextSymbol
+            : undefined;
       }
       context.counts = {
         ...context.counts,
@@ -422,12 +442,13 @@ export function createItemContext(relatedContext: ItemContextRelations) {
         counts.closingPullRequests = context.counts.closingPullRequests;
       context.counts = counts;
     }
-    const completeActivityHydrated =
+    if (
+      options.fullTimelineForRelations &&
+      activityScope &&
       sourceRevisionComments.length >= commentsWindow.total &&
-      (fullTimeline ?? timeline).length >= timelineWindow.total &&
-      completePullReviewCommentsHydrated;
-    if (options.fullTimelineForRelations && completeActivityHydrated) {
-      context[completeActivityContextSymbol] = {
+      (fullTimeline ?? timeline).length >= timelineWindow.total
+    ) {
+      context[activityScope] = {
         comments: filterReviewContextComments(sourceRevisionComments, item.number).included.map(
           compactComment,
         ),

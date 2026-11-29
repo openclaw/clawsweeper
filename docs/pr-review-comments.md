@@ -886,6 +886,9 @@ review-activity receipts reconcile managed labels only while those receipts matc
 Captured activity before review completion can be reconciled; human activity in or after
 the completion timestamp's whole second blocks label updates. This preserves
 GitHub's timestamp precision even when `reviewed_at` includes milliseconds.
+If the PR advertises inline comments but the paginated list is empty, label
+reconciliation can use a matching GraphQL activity cursor that confirms zero
+reviews and zero threads. Close decisions still require the advertised counts.
 OpenClaw Bay is unaffected: no observer data contract or controls change.
 
 PR reports include `pull_head_sha` in front matter when GitHub provides it.

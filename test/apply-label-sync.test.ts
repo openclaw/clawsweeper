@@ -2515,6 +2515,7 @@ if (args[0] === "api" && /\\/issues\\/74483$/.test(path)) {
 
 for (const scenario of [
   "captured discussion and command",
+  "unconfirmed inline comment shortfall",
   "same-second human activity",
   "changed receipt",
   "changed timeline receipt",
@@ -2539,6 +2540,10 @@ for (const scenario of [
         scenario === "same-second human activity"
           ? "I relabeled this myself; keep my labels."
           : "@clawsweeper re-review";
+      const confirmEmptyThreads =
+        scenario === "captured discussion and command" || scenario === "same-second human activity";
+      const inlineCount =
+        confirmEmptyThreads || scenario === "unconfirmed inline comment shortfall" ? 1 : 0;
       const emptyActivityDigest = createHash("sha256").update("[]").digest("hex");
       const sourceRevision = itemSourceRevisionSha256(
         {
@@ -2582,7 +2587,7 @@ for (const scenario of [
           item_source_revision: scenario === "changed receipt" ? "stale-source" : sourceRevision,
           review_timeline_revision:
             scenario === "changed timeline receipt" ? "0".repeat(64) : emptyActivityDigest,
-          review_activity_cursor: `v1:0:${emptyActivityDigest}`,
+          review_activity_cursor: `${confirmEmptyThreads ? "v2" : "v1"}:0:${emptyActivityDigest}`,
           pull_head_sha: scenario === "changed head" ? "a".repeat(40) : headSha,
           review_lease_owner: leaseOwner,
           review_lease_comment_id: String(leaseCommentId),
@@ -2711,11 +2716,14 @@ if (args[0] === "api" && /\\/issues\\/74482$/.test(path)) {
     merged_at: merged ? "2026-07-03T21:47:00Z" : null,
     changed_files: 1,
     commits: 2,
-    review_comments: 0,
+    review_comments: ${inlineCount},
     head: { sha: ${JSON.stringify(headSha)}, ref: "branch", repo: { full_name: "fork/openclaw" } },
     base: { sha: "base-sha", ref: "main", repo: { full_name: "openclaw/openclaw" } },
     user: { login: "contributor" }
   }));
+} else if (args[0] === "api" && path === "graphql" && ${confirmEmptyThreads}) {
+  const empty = { totalCount: 0, pageInfo: { hasNextPage: false }, nodes: [] };
+  console.log(JSON.stringify({ data: { repository: { pr_74482: { reviews: empty, reviewThreads: empty } } } }));
 } else if (args[0] === "api" && /\\/pulls\\/74482\\/(files|commits|comments|reviews)(?:\\?|$)/.test(path)) {
   console.log(JSON.stringify([[]]));
 } else if (args[0] === "api" && path.includes("/commits/${headSha}/check-runs")) {
