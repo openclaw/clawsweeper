@@ -12,6 +12,7 @@ import { isAllowedMutationActor } from "./comment-router/admission.js";
 import { commaSet, issueNumberFromUrl, writePayload } from "./comment-router-utils.js";
 import {
   automaticReviewStartSection,
+  refreshLegacyReceiptIntro,
   REVIEW_PROGRESS_START,
   REVIEW_PROGRESS_END,
 } from "../automatic-review-receipt.js";
@@ -106,9 +107,10 @@ export function renderReviewProgressSection(
 }
 
 export function mergeReviewProgressSection(
-  body: string,
+  existingBody: string,
   options: Pick<Options, "state" | "failureReason" | "runUrl">,
 ) {
+  const body = refreshLegacyReceiptIntro(existingBody);
   const section = renderReviewProgressSection(options);
   const start = body.indexOf(REVIEW_PROGRESS_START);
   const end = body.indexOf(REVIEW_PROGRESS_END);

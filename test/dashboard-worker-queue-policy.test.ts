@@ -2798,6 +2798,11 @@ test("superseding an automatic review updates only its existing start notice", a
     user: { login: "clawsweeper[bot]" },
     body: [
       "<!-- clawsweeper-pr-ack:opened item=753 -->",
+      "🦞👀",
+      "ClawSweeper picked this up.",
+      "",
+      "Pull request received. I will update this pull request when review starts.",
+      "",
       "<!-- clawsweeper-review-progress:start -->",
       "### ClawSweeper review started",
       "",
@@ -2840,6 +2845,7 @@ test("superseding an automatic review updates only its existing start notice", a
     );
     await harness.queue.alarm();
     assert.match(receipt.body, /### ClawSweeper review superseded/);
+    assert.doesNotMatch(receipt.body, /when review starts/);
     assert.ok(receipt.body.includes(runUrl));
   });
 });

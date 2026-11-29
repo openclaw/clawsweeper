@@ -60,12 +60,15 @@ test("review progress replaces one marker-backed section in place", () => {
     "<!-- clawsweeper-pr-ack:opened item=42 -->",
     "🦞👀",
     "ClawSweeper picked this up.",
+    "",
+    "Pull request received. I will update this pull request when review starts.",
   ].join("\n");
   const blocked = mergeReviewProgressSection(acknowledgement, {
     state: "blocked",
     failureReason: "findings",
     runUrl,
   });
+  assert.doesNotMatch(blocked, /when review starts/);
   const reviewing = mergeReviewProgressSection(blocked, {
     state: "reviewing",
     failureReason: null,
