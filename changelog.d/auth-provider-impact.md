@@ -1,0 +1,1 @@
+- Reserve the auth/provider impact label for changes that affect authentication, provider routing, model choice, or SecretRef resolution.
