@@ -1,0 +1,1 @@
+- Explain why overall PR readiness can score lower than both proof and patch quality.

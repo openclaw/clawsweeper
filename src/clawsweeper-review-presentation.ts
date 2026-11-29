@@ -354,12 +354,15 @@ function publicProofMeaning(
   }
 }
 
+const overallReadinessExplanation =
+  "Overall readiness starts with the lower of the proof and patch scores. It is capped at 3/6 if the fix is partial, the change offers little benefit, a product decision is still open, or the PR reverses an earlier decision without saying why.";
+
 export function publicRankScaleLine(): string {
   const tiers: readonly PrRatingTier[] = ["S", "A", "B", "C", "D", "F"];
   const scale = tiers
     .map((tier) => `${publicRatingScore(tier)}/6 ${themedRatingName(tier)}`)
     .join(" · ");
-  return `${scale}. Overall follows the weaker of proof and patch quality; ✨ marks media proof (a screenshot, video, or linked artifact) that directly shows the changed behavior.`;
+  return `${scale}. ${overallReadinessExplanation} ✨ marks media proof (a screenshot, video, or linked artifact) that directly shows the changed behavior.`;
 }
 
 function publicRatingScore(tier: PrRatingTier): number | null {
@@ -396,8 +399,7 @@ export function publicReviewScoresBlock(
   policy: RealBehaviorProofPolicy,
 ): string {
   const shiny = hasShinyProof(proof) ? " ✨ media proof bonus" : "";
-  let overallMeaning =
-    sentence(rating.summary) || "Overall readiness follows the weaker of proof and patch quality.";
+  let overallMeaning = sentence(rating.summary) || overallReadinessExplanation;
   const proofMeaning = publicProofMeaning(rating, proof, policy.proofBlocksMerge);
   if (policy.proofBlocksMerge && policy.assessment.status === "not_applicable") {
     overallMeaning = `Recorded reviewer rating: ${overallMeaning} Real behavior proof remains required by host policy.`;
