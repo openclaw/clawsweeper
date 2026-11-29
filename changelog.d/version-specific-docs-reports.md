@@ -1,0 +1,1 @@
+- Keep version-specific documentation reports open when the instructions still mislead readers of the affected release, even if the runtime fix is on `main`.
