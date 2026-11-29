@@ -8,6 +8,7 @@ import { exactReviewBaseDecisionFrom } from "./exact-review-decision.ts";
 const COMMAND_INTAKE_TABLE = "exact_review_command_intakes";
 const COMMAND_WATERMARK_TABLE = "exact_review_command_watermarks";
 const COMMAND_RECEIPT_TABLE = "exact_review_command_receipts";
+const ENQUEUED_COMMAND_TABLE = "exact_review_enqueued_commands";
 const ITEM_REVISION_TABLE = "exact_review_item_revisions";
 const COMMAND_INTAKE_LIMIT = 16;
 const COMMAND_RETRY_BASE_MS = 15_000;
@@ -86,6 +87,16 @@ export class ExactReviewCommandIntakeStore {
          ON ${COMMAND_RECEIPT_TABLE} (outcome, observed_at, command_version_id)`,
     );
     this.storage.sql.exec(
+      `CREATE TABLE IF NOT EXISTS ${ENQUEUED_COMMAND_TABLE} (
+         source_comment_key TEXT PRIMARY KEY,
+         command_version_id TEXT NOT NULL UNIQUE REFERENCES ${COMMAND_RECEIPT_TABLE}(command_version_id) ON DELETE CASCADE,
+         raw_body_digest TEXT NOT NULL,
+         trimmed_body_digest TEXT NOT NULL,
+         status_marker TEXT NOT NULL,
+         status_comment_id INTEGER
+       ) STRICT`,
+    );
+    this.storage.sql.exec(
       `CREATE TABLE IF NOT EXISTS ${ITEM_REVISION_TABLE} (
          item_key TEXT PRIMARY KEY,
          last_revision INTEGER NOT NULL CHECK (last_revision >= 0)
@@ -97,7 +108,7 @@ export class ExactReviewCommandIntakeStore {
     const intake = validateDirectReReviewIntake(value);
     if (!intake || !exactReviewBaseDecisionFrom(intake.decision)) return null;
     const sourceUpdatedAt = Date.parse(intake.sourceCommentUpdatedAt);
-    const sourceCommentKey = commandSourceCommentKey(intake);
+    const sourceCommentKey = commandSourceCommentKey(intake.decision);
     return this.storage.transactionSync(() => {
       const receipt = firstRow(
         this.storage.sql.exec(
@@ -232,7 +243,7 @@ export class ExactReviewCommandIntakeStore {
       this.storage.sql.exec(
         `SELECT source_updated_at, command_version_id FROM ${COMMAND_WATERMARK_TABLE}
           WHERE source_comment_key = ?`,
-        commandSourceCommentKey(record.intake),
+        commandSourceCommentKey(record.intake.decision),
       ),
     );
     const timestampMatches =
@@ -245,7 +256,7 @@ export class ExactReviewCommandIntakeStore {
   }
 
   markVerified(record: ExactReviewCommandIntakeRecord, now: number) {
-    const sourceCommentKey = commandSourceCommentKey(record.intake);
+    const sourceCommentKey = commandSourceCommentKey(record.intake.decision);
     const sourceUpdatedAt = Date.parse(record.intake.sourceCommentUpdatedAt);
     return this.storage.transactionSync(() => {
       const watermark = firstRow(
@@ -283,13 +294,59 @@ export class ExactReviewCommandIntakeStore {
     });
   }
 
+  resumeWhitespaceEdit(trimmedBodyDigest: string, decision: DirectReReviewDecision, now: number) {
+    const previous = firstRow(
+      this.storage.sql.exec(
+        `SELECT e.status_marker, e.status_comment_id, r.outcome
+         FROM ${ENQUEUED_COMMAND_TABLE} e JOIN ${COMMAND_RECEIPT_TABLE} r USING (command_version_id)
+        WHERE e.source_comment_key = ? AND e.trimmed_body_digest = ? AND e.raw_body_digest != ?`,
+        commandSourceCommentKey(decision),
+        trimmedBodyDigest,
+        decision.commandBodyDigest,
+      ),
+    );
+    if (!previous) return false;
+    // A superseded intake may still owe the acknowledgement for an accepted enqueue.
+    const { statusCommentId: _incomingId, ...verified } = decision;
+    this.advance(
+      decision.sourceDeliveryId,
+      "effects_pending",
+      now,
+      {
+        ...verified,
+        commandStatusMarker: String(previous.status_marker),
+        ...(typeof previous.status_comment_id === "number"
+          ? { statusCommentId: previous.status_comment_id }
+          : {}),
+      },
+      trimmedBodyDigest,
+    );
+    if (previous.outcome === "completed")
+      this.finish(decision.sourceDeliveryId, "completed", now, null);
+    return true;
+  }
+
   advance(
     commandVersionId: string,
     stage: Exclude<CommandIntakeStage, "verify_pending">,
     now: number,
     verifiedDecision: DirectReReviewDecision,
+    enqueuedBodyDigest?: string,
   ) {
     this.storage.transactionSync(() => {
+      if (enqueuedBodyDigest) {
+        this.storage.sql.exec(
+          `INSERT OR REPLACE INTO ${ENQUEUED_COMMAND_TABLE}
+             (source_comment_key, command_version_id, raw_body_digest, trimmed_body_digest, status_marker, status_comment_id)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+          commandSourceCommentKey(verifiedDecision),
+          commandVersionId,
+          verifiedDecision.commandBodyDigest,
+          enqueuedBodyDigest,
+          verifiedDecision.commandStatusMarker,
+          verifiedDecision.statusCommentId ?? null,
+        );
+      }
       const current = this.read(commandVersionId);
       if (!current) return;
       const next: ExactReviewCommandIntakeRecord = {
@@ -473,8 +530,10 @@ function parseRecord(value: unknown): ExactReviewCommandIntakeRecord | null {
   }
 }
 
-function commandSourceCommentKey(intake: DirectReReviewIntake) {
-  return `${intake.decision.targetRepo.toLowerCase()}:${intake.sourceCommentId}`;
+function commandSourceCommentKey(
+  decision: Pick<DirectReReviewDecision, "targetRepo" | "sourceCommentId">,
+) {
+  return `${decision.targetRepo.toLowerCase()}:${decision.sourceCommentId}`;
 }
 
 function firstRow(rows: Iterable<SqlRow>): SqlRow | undefined {
