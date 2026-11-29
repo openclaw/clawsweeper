@@ -1975,9 +1975,8 @@ test("regression assessments retain confidence and evidence without attributing 
   }
 });
 
-test("source-only close comments show what was checked without claiming a reproduction attempt", () => {
+test("a source-only close comment tells the reporter what I checked in plain language", () => {
   const reason = "cannot_reproduce";
-  const reproductionAssessment = "I inspected the regression test source without running it.";
   const report = withReviewRecord(
     reportFrontMatter({
       number: 123,
@@ -1989,14 +1988,16 @@ test("source-only close comments show what was checked without claiming a reprod
       decision: "close",
       closeReason: reason,
       reproductionStatus: "not_reproduced",
-      reproductionAssessment,
-      summary: "The regression test expects the reported result.",
+      reproductionAssessment: "I didn't try to reproduce it. I read the test on `main`.",
+      summary: "The test expects the run to finish.",
     },
   );
   const comment = renderReviewCommentFromReport(report, reason);
   const [visible] = comment.split("<details>");
-  assert.ok(visible.includes(reproductionAssessment), visible);
-  assert.doesNotMatch(visible, /fresh shell check|I could not reproduce/i);
+  assert.equal(
+    visible.trim(),
+    "Thanks for the report.\n\nI didn't try to reproduce it. I read the test on `main`.\n\nThe test expects the run to finish.",
+  );
 });
 
 test("pull request close comments emit close-required automation markers", () => {

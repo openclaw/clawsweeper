@@ -1,1 +1,1 @@
-- Issue closeouts show what ClawSweeper checked when it could not confirm a reported bug, including when it only inspected source.
+- When ClawSweeper can't confirm a reported bug, its close comment says whether it tried the steps or only read the code.
