@@ -1,0 +1,1 @@
+- Show “review superseded” on the automatic PR receipt when a newer revision replaces a review attempt.

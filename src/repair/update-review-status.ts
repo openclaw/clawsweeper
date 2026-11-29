@@ -10,9 +10,11 @@ import { repoRoot } from "./paths.js";
 import { CLAWSWEEPER_BOT_LOGINS } from "../clawsweeper-bot-identity.js";
 import { isAllowedMutationActor } from "./comment-router/admission.js";
 import { commaSet, issueNumberFromUrl, writePayload } from "./comment-router-utils.js";
-
-const REVIEW_PROGRESS_START = "<!-- clawsweeper-review-progress:start -->";
-const REVIEW_PROGRESS_END = "<!-- clawsweeper-review-progress:end -->";
+import {
+  automaticReviewStartSection,
+  REVIEW_PROGRESS_START,
+  REVIEW_PROGRESS_END,
+} from "../automatic-review-receipt.js";
 
 export type { TerminalReviewFailureReason } from "../exact-review-failure-reason.js";
 
@@ -61,14 +63,7 @@ export function renderReviewProgressSection(
   options: Pick<Options, "state" | "failureReason" | "runUrl">,
 ) {
   if (options.state === "reviewing") {
-    return [
-      REVIEW_PROGRESS_START,
-      "### ClawSweeper review started",
-      "",
-      "This attempt replaced any previous blocked status for this revision.",
-      ...(options.runUrl ? ["", `[View this run’s status](${options.runUrl}).`] : []),
-      REVIEW_PROGRESS_END,
-    ].join("\n");
+    return automaticReviewStartSection(options.runUrl);
   }
   if (options.state === "complete") {
     return [
