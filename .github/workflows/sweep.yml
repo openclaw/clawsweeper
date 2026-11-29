@@ -1557,28 +1557,12 @@ jobs:
             exit 1
           fi
           if jq -s -e 'length == 1 and .[0].superseded == true' "$response_file" >/dev/null 2>&1; then
+            echo "superseded=true" >> "$GITHUB_OUTPUT"
             echo "::notice::Exact-review publication revision $(jq -r '.publication_revision // "unknown"' "$response_file") was superseded by revision $(jq -r '.superseded_by_revision // "unknown"' "$response_file"); the newer publisher owns final delivery."
             exit 0
           fi
           jq -s -e 'length == 1 and .[0].ok == true and (.[0].queued == true or .[0].deduped == true)' "$response_file" >/dev/null
-
-      - name: Expire queued exact review lease
-        if: ${{ always() && !cancelled() && steps.claim-exact-review-queue.outputs.claimed == 'true' && steps.queue-exact-review-publication.outcome == 'success' && steps.direct-exact-review-publication.outputs.accepted != 'true' && steps.reserve-exact-review-lease.outputs.status == 'posted' && steps.reserve-exact-review-lease.outputs.queue_only != 'true' }}
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ steps.target-write-token.outputs.token }}
-          TARGET_REPO: ${{ steps.target.outputs.target_repo }}
-          ITEM_NUMBER: ${{ steps.target.outputs.item_number }}
-          COMMENT_ID: ${{ steps.reserve-exact-review-lease.outputs.comment_id }}
-          TERMINAL_DURING_REVIEW: ${{ steps.review-exact-event-item.outputs.terminal_during_review }}
-          LEASE_OWNER: github-run-${{ github.run_id }}-${{ github.run_attempt }}
-        run: |
-          set -euo pipefail
-          args=(--repo "$TARGET_REPO" --item-number "$ITEM_NUMBER" --comment-id "$COMMENT_ID")
-          if [ "$TERMINAL_DURING_REVIEW" = "true" ]; then
-            args+=(--release-owner "$LEASE_OWNER")
-          fi
-          node dist/clawsweeper.js expire-review-lease "${args[@]}"
+          echo "superseded=false" >> "$GITHUB_OUTPUT"
 
       - name: Release unsuccessful workflow-owned review lease
         if: ${{ always() && steps.claim-exact-review-queue.outputs.claimed == 'true' && steps.live-item.outputs.proceed == 'true' && steps.mark-re-review-command-in-progress.outputs.terminal_state != 'true' && steps.reserve-exact-review-lease.outputs.status != 'held' && steps.reserve-exact-review-lease.outputs.queue_only != 'true' && steps.prepare-direct-exact-review-publication.outputs.failure_kind != 'github_rate_limit' && steps.prepare-direct-exact-review-publication.outputs.failure_kind != 'github_transient' && steps.direct-exact-review-publication.outputs.accepted != 'true' && steps.queue-exact-review-publication.outcome != 'success' }}
@@ -1902,6 +1886,7 @@ jobs:
               "$queue_url/internal/exact-review/complete")"; then
               response="$(<"$response_file")"
               if [[ "$status" == 2* ]]; then
+                echo "superseded=false" >> "$GITHUB_OUTPUT"
                 exit 0
               fi
               if [ "$status" = "400" ] &&
@@ -1922,6 +1907,7 @@ jobs:
                   echo "Unexpected exact-review completion conflict: $response" >&2
                   exit 1
                 }
+                echo "superseded=true" >> "$GITHUB_OUTPUT"
                 echo "::notice::Exact-review completion skipped because its lease was superseded: $conflict_reason"
                 exit 0
               fi
@@ -1932,6 +1918,26 @@ jobs:
             fi
             exit 1
           done
+
+      - name: Settle publication review lease
+        if: ${{ always() && !cancelled() && steps.claim-exact-review-queue.outputs.claimed == 'true' && ((steps.queue-exact-review-publication.outcome == 'success' && steps.direct-exact-review-publication.outputs.accepted != 'true') || steps.direct-exact-review-publication.outputs.superseded == 'true') && steps.reserve-exact-review-lease.outputs.status == 'posted' && steps.reserve-exact-review-lease.outputs.queue_only != 'true' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ steps.target-write-token.outputs.token }}
+          TARGET_REPO: ${{ steps.target.outputs.target_repo }}
+          ITEM_NUMBER: ${{ steps.target.outputs.item_number }}
+          COMMENT_ID: ${{ steps.reserve-exact-review-lease.outputs.comment_id }}
+          RELEASE_BANNER: ${{ steps.review-exact-event-item.outputs.terminal_during_review == 'true' || steps.queue-exact-review-publication.outputs.superseded == 'true' || steps.direct-exact-review-publication.outputs.superseded == 'true' || steps.complete-exact-review-queue.outputs.superseded == 'true' }}
+          LEASE_OWNER: github-run-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          args=(--repo "$TARGET_REPO" --item-number "$ITEM_NUMBER" --comment-id "$COMMENT_ID")
+          if [ "$RELEASE_BANNER" = "true" ]; then
+            args+=(--release-owner "$LEASE_OWNER")
+          else
+            args+=(--review-lease-owner "$LEASE_OWNER")
+          fi
+          node dist/clawsweeper.js expire-review-lease "${args[@]}"
 
       - name: Submit direct GitHub egress telemetry
         if: ${{ always() && steps.claim-exact-review-queue.outputs.claimed == 'true' && steps.direct-github-egress-observer.outcome == 'success' }}

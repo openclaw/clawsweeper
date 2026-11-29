@@ -1,3 +1,5 @@
+import { supersededAcknowledgementBody } from "../dashboard/pull-request-acknowledgement.ts";
+import { renderReviewProgressSection } from "../dist/repair/update-review-status.js";
 import {
   assert,
   createExactReviewAdmissionHarness,
@@ -2848,6 +2850,31 @@ test("superseding an automatic review updates only its existing start notice", a
     assert.doesNotMatch(receipt.body, /when review starts/);
     assert.ok(receipt.body.includes(runUrl));
   });
+});
+
+test("only the superseded run's generation-complete receipt can be replaced", () => {
+  const url = "https://github.com/openclaw/clawsweeper/actions/runs/7530";
+  const repo = "openclaw/openclaw";
+  const receipt = {
+    id: 42,
+    issue_url: `https://api.github.com/repos/${repo}/issues/753`,
+    user: { login: "clawsweeper[bot]" },
+    body: [
+      "<!-- clawsweeper-pr-ack:opened item=753 -->",
+      "🦞👀",
+      "ClawSweeper picked this up.",
+      "",
+      "Pull request received. I will update this pull request when review starts.",
+      "",
+      renderReviewProgressSection({ state: "complete", failureReason: null, runUrl: url }),
+    ].join("\n"),
+  };
+  const settled = supersededAcknowledgementBody(receipt, repo, 753, 42, url);
+  assert.match(
+    settled ?? "",
+    /🦞👀\nPull request received\.\n\n<!-- clawsweeper-review-progress:start -->\n### ClawSweeper review superseded/,
+  );
+  assert.equal(supersededAcknowledgementBody(receipt, repo, 753, 42, url + "1"), null);
 });
 
 test("source timestamp and sequence ordering protect a newer-head lease", async () => {

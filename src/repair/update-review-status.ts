@@ -11,6 +11,7 @@ import { CLAWSWEEPER_BOT_LOGINS } from "../clawsweeper-bot-identity.js";
 import { isAllowedMutationActor } from "./comment-router/admission.js";
 import { commaSet, issueNumberFromUrl, writePayload } from "./comment-router-utils.js";
 import {
+  automaticReviewCompleteSection,
   automaticReviewStartSection,
   refreshLegacyReceiptIntro,
   REVIEW_PROGRESS_START,
@@ -67,14 +68,7 @@ export function renderReviewProgressSection(
     return automaticReviewStartSection(options.runUrl);
   }
   if (options.state === "complete") {
-    return [
-      REVIEW_PROGRESS_START,
-      "### ClawSweeper review complete",
-      "",
-      "ClawSweeper finished reviewing this revision.",
-      ...(options.runUrl ? ["", `[View the workflow run](${options.runUrl}).`] : []),
-      REVIEW_PROGRESS_END,
-    ].join("\n");
+    return automaticReviewCompleteSection(options.runUrl);
   }
   if (options.state === "closed") {
     return [

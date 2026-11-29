@@ -80,6 +80,7 @@ process.stdout.write(JSON.stringify(JSON.parse(fs.readFileSync(${JSON.stringify(
     body,
     "Published review without a lease.\n",
     body.replace(/item=357/g, "item=358"),
+    body.replace("owner=worker-1", "owner=successor"),
   ]) {
     writeFileSync(
       commentPath,
@@ -89,7 +90,18 @@ process.stdout.write(JSON.stringify(JSON.parse(fs.readFileSync(${JSON.stringify(
     const before = Date.now();
     execFileSync(
       process.execPath,
-      [CLI, "expire-review-lease", "--repo", repo, "--item-number", "357", "--comment-id", "9991"],
+      [
+        CLI,
+        "expire-review-lease",
+        "--repo",
+        repo,
+        "--item-number",
+        "357",
+        "--comment-id",
+        "9991",
+        "--review-lease-owner",
+        "worker-1",
+      ],
       {
         encoding: "utf8",
         env: leaseEnv,

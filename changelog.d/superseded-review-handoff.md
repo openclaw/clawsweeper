@@ -1,0 +1,1 @@
+- End the temporary review banner and mark the opening receipt as superseded when a newer PR revision replaces a review during publication.

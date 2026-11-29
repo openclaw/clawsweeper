@@ -19,3 +19,14 @@ export function automaticReviewStartSection(runUrl: string) {
     REVIEW_PROGRESS_END,
   ].join("\n");
 }
+
+export function automaticReviewCompleteSection(runUrl: string) {
+  return [
+    REVIEW_PROGRESS_START,
+    "### ClawSweeper review complete",
+    "",
+    "ClawSweeper finished reviewing this revision.",
+    ...(runUrl ? ["", `[View the workflow run](${runUrl}).`] : []),
+    REVIEW_PROGRESS_END,
+  ].join("\n");
+}

@@ -1,5 +1,6 @@
 import {
   AUTOMATIC_PR_RECEIPT,
+  automaticReviewCompleteSection,
   automaticReviewStartSection,
   refreshLegacyReceiptIntro,
   REVIEW_PROGRESS_START,
@@ -68,7 +69,6 @@ export function supersededAcknowledgementBody(
   runUrl: string,
 ): string | null {
   const body = comment.body;
-  const start = automaticReviewStartSection(runUrl);
   if (
     comment.id !== commentId ||
     String(comment.issue_url).toLowerCase() !==
@@ -79,18 +79,23 @@ export function supersededAcknowledgementBody(
       `^<!-- clawsweeper-pr-ack:(?:opened|ready_for_review) item=${itemNumber} -->$`,
       "m",
     ).test(body) ||
-    !body.includes(start) ||
     body.indexOf(REVIEW_PROGRESS_START) !== body.lastIndexOf(REVIEW_PROGRESS_START) ||
     body.indexOf(REVIEW_PROGRESS_END) !== body.lastIndexOf(REVIEW_PROGRESS_END)
   )
     return null;
+  const start = automaticReviewStartSection(runUrl);
+  const complete = automaticReviewCompleteSection(runUrl);
+  const generationFinished = body.includes(complete);
+  if (!generationFinished && !body.includes(start)) return null;
   return refreshLegacyReceiptIntro(body).replace(
-    start,
+    generationFinished ? complete : start,
     [
       REVIEW_PROGRESS_START,
       "### ClawSweeper review superseded",
       "",
-      "A newer revision replaced this review attempt before it published a verdict.",
+      generationFinished
+        ? "ClawSweeper finished reviewing an earlier revision. A newer revision superseded that attempt."
+        : "A newer revision replaced this review attempt before it published a verdict.",
       "",
       `[View the superseded run](${runUrl}).`,
       REVIEW_PROGRESS_END,
