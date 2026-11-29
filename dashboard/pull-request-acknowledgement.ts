@@ -1,4 +1,12 @@
-import { CLAWSWEEPER_BOT_LOGINS } from "../src/clawsweeper-bot-identity.ts";
+import {
+  automaticReviewStartSection,
+  REVIEW_PROGRESS_START,
+  REVIEW_PROGRESS_END,
+} from "../src/automatic-review-receipt.ts";
+import {
+  CLAWSWEEPER_APP_BOT_LOGINS,
+  CLAWSWEEPER_BOT_LOGINS,
+} from "../src/clawsweeper-bot-identity.ts";
 import { MAINTAINER_REVIEW_REMINDER } from "../src/maintainer-review-policy.ts";
 
 type GitHubJsonRequest = (options: {
@@ -48,6 +56,44 @@ export async function resolvePullRequestAcknowledgement(
     // admission is intentionally allowed to continue.
     return { outcome: "lookup_limit", commentId: null };
   }
+}
+
+export function supersededAcknowledgementBody(
+  comment: Record<string, unknown>,
+  targetRepo: string,
+  itemNumber: number,
+  commentId: number,
+  runUrl: string,
+): string | null {
+  const body = comment.body;
+  const start = automaticReviewStartSection(runUrl);
+  if (
+    comment.id !== commentId ||
+    String(comment.issue_url).toLowerCase() !==
+      `https://api.github.com/repos/${targetRepo.toLowerCase()}/issues/${itemNumber}` ||
+    !CLAWSWEEPER_APP_BOT_LOGINS.has(String(objectValue(comment.user).login).toLowerCase()) ||
+    typeof body !== "string" ||
+    !new RegExp(
+      `^<!-- clawsweeper-pr-ack:(?:opened|ready_for_review) item=${itemNumber} -->$`,
+      "m",
+    ).test(body) ||
+    !body.includes(start) ||
+    body.indexOf(REVIEW_PROGRESS_START) !== body.lastIndexOf(REVIEW_PROGRESS_START) ||
+    body.indexOf(REVIEW_PROGRESS_END) !== body.lastIndexOf(REVIEW_PROGRESS_END)
+  )
+    return null;
+  return body.replace(
+    start,
+    [
+      REVIEW_PROGRESS_START,
+      "### ClawSweeper review superseded",
+      "",
+      "A newer revision replaced this review attempt before it published a verdict.",
+      "",
+      `[View the superseded run](${runUrl}).`,
+      REVIEW_PROGRESS_END,
+    ].join("\n"),
+  );
 }
 
 export async function settlePullRequestAcknowledgement(options: PullRequestAcknowledgementOptions) {

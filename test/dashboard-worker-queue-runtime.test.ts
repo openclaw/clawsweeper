@@ -618,6 +618,7 @@ test("alarm scheduling keeps a closed reason set and stable tie priority", async
       "payload_maintenance",
       "backfill_shadow_cleanup",
       "hydration_cache_cleanup",
+      "superseded_receipt",
     ],
   );
 

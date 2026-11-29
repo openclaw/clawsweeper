@@ -201,6 +201,11 @@ observed, failed, or unavailable; failed delivery raises operator health without
 restarting the unchanged review. A later queue claim replaces the blocked
 section with a start notice linked to the run. The notice records an event so it
 stays accurate if that run loses its lease and can no longer edit the receipt.
+When a newer revision supersedes an automatic attempt, the queue records the
+receipt ID with the supersession. Its alarm replaces that run’s start notice
+with “review superseded” before dispatching a successor. Delivery can retry
+while the supersession audit is retained. A newer owner that takes the receipt’s
+status fence takes precedence. A late callback from the old run cannot edit it.
 A successful review replaces the notice with a completed state. If the pull request closes during review, the same
 receipt records that the review ended. Failure to persist either terminal state
 leaves the workflow durably failed while queue completion still prevents a

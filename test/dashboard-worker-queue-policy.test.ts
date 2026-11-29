@@ -1,5 +1,7 @@
 import {
   assert,
+  createExactReviewAdmissionHarness,
+  withExactReviewAdmissionHarness,
   createHmac,
   generateKeyPairSync,
   fs,
@@ -2773,6 +2775,73 @@ test("superseding source revisions revoke the old lease without Actions cancella
   } finally {
     Date.now = originalNow;
   }
+});
+
+test("superseding an automatic review updates only its existing start notice", async () => {
+  const repo = "openclaw/openclaw";
+  const run = "7530";
+  const item = leasedExactReviewQueueItem(753, run);
+  const decision = {
+    ...item.decision,
+    itemKind: "pull_request",
+    sourceEvent: "pull_request",
+    sourceHeadSha: "a".repeat(40),
+    sourceHeadVerified: true,
+    sourceAuthoritySeq: 1,
+    sourceUpdatedAt: "2026-11-29T07:00:00Z",
+    reviewAcknowledgementCommentId: 42,
+  };
+  const runUrl = `https://github.com/openclaw/clawsweeper/actions/runs/${run}`;
+  const receipt = {
+    id: 42,
+    issue_url: `https://api.github.com/repos/${repo}/issues/753`,
+    user: { login: "clawsweeper[bot]" },
+    body: [
+      "<!-- clawsweeper-pr-ack:opened item=753 -->",
+      "<!-- clawsweeper-review-progress:start -->",
+      "### ClawSweeper review started",
+      "",
+      "This attempt replaced any previous blocked status for this revision.",
+      "",
+      `[View this run’s status](${runUrl}).`,
+      "<!-- clawsweeper-review-progress:end -->",
+    ].join("\n"),
+  };
+  const harness = createExactReviewAdmissionHarness(() => jsonResponse({ state: "open" }));
+  await withExactReviewAdmissionHarness(harness, async () => {
+    const github = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      if (new URL(String(input)).pathname === `/repos/${repo}/issues/comments/42`) {
+        if (init?.method === "PATCH") receipt.body = JSON.parse(String(init.body)).body;
+        return jsonResponse(receipt);
+      }
+      return github(input, init);
+    };
+    await harness.storage.put("exact-review-queue", {
+      deliveries: {},
+      items: {
+        [item.key]: { ...item, decision, leaseDecision: decision },
+      },
+    });
+    await harness.queue.fetch(
+      buildExactReviewQueueRequest(
+        "supersede-automatic-753",
+        753,
+        "synchronize",
+        "pull_request",
+        repo,
+        {
+          sourceHeadSha: "b".repeat(40),
+          sourceHeadVerified: true,
+          sourceAuthoritySeq: 2,
+          sourceUpdatedAt: "2026-11-29T07:01:00Z",
+        },
+      ),
+    );
+    await harness.queue.alarm();
+    assert.match(receipt.body, /### ClawSweeper review superseded/);
+    assert.ok(receipt.body.includes(runUrl));
+  });
 });
 
 test("source timestamp and sequence ordering protect a newer-head lease", async () => {
