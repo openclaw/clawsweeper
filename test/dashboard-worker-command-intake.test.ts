@@ -1,12 +1,16 @@
 import { createHash, createHmac, generateKeyPairSync, sign } from "node:crypto";
 import http from "node:http";
+import type { TestContext } from "node:test";
 import { keylessCommentRouter } from "./helpers/keyless-comment-router.ts";
 
 import {
   EXACT_REVIEW_COMMAND_RECEIPT_RETENTION_MS,
   ExactReviewCommandIntakeStore,
 } from "../dashboard/exact-review-command-intake.ts";
-import { convergeCommandAcknowledgement } from "../dashboard/exact-review-queue.ts";
+import {
+  convergeCommandAcknowledgement,
+  type ExactReviewQueueState,
+} from "../dashboard/exact-review-queue.ts";
 import {
   directReReviewIntake,
   validateDirectReReviewIntake,
@@ -20,6 +24,7 @@ import {
   MemoryKv,
   MemoryDurableNamespace,
   MemoryDurableStorage,
+  stateAppendQueueRequest,
   test,
   worker,
 } from "./dashboard-worker-harness.ts";
@@ -523,74 +528,11 @@ test("durable command intake survives target throttling before queue admission",
   assert.equal(fixture.acknowledgements.length, 1);
 });
 
-test("removing a trailing newline keeps the original re-review and its receipt", async (t) => {
-  const github = await startGithubLoopback();
-  t.after(() => github.close());
-  const storage = new MemoryDurableStorage();
-  const { privateKey } = generateKeyPairSync("rsa", {
-    modulusLength: 2048,
-    privateKeyEncoding: { type: "pkcs8", format: "pem" },
-    publicKeyEncoding: { type: "spki", format: "pem" },
-  });
-  const queue = new ExactReviewQueue(
-    { storage },
-    {
-      GITHUB_API_URL: github.origin,
-      CLAWSWEEPER_APP_CLIENT_ID: "Iv23command-intake-test",
-      CLAWSWEEPER_APP_PRIVATE_KEY: privateKey,
-    },
-  );
-  const submit = async (body: string, updatedAt: string) => {
-    github.sourceCommentBody = body;
-    github.sourceCommentUpdatedAt = updatedAt;
-    const intake = intakeFixture({ body, updatedAt });
-    const response = await queue.fetch(
-      new Request("https://queue/command-intake", {
-        method: "POST",
-        body: JSON.stringify(intake),
-      }),
-    );
-    assert.equal(response.status, 202);
-    await queue.alarm();
-    return intake;
-  };
-  const command = "@clawsweeper re-review";
-  const original = await submit(command + "\n", COMMAND_UPDATED_AT);
-  const [receipt] = github.acknowledgements;
-  assert.ok(receipt?.body.includes(original.decision.commandStatusMarker));
-
-  await submit(command, "2026-08-12T16:25:45Z");
-  assert.deepEqual(github.acknowledgements, [receipt]);
-  const state = (await storage.get("exact-review-queue")) as {
-    items: Record<string, { decision: { sourceDeliveryId: string } }>;
-  };
-  assert.equal(
-    state.items["openclaw/openclaw#42"].decision.sourceDeliveryId,
-    original.commandVersionId,
-  );
-
-  github.failAcknowledgement = true;
-  const focus = command + " check retries";
-  const changed = await submit(focus, "2026-08-12T16:26:00Z");
-  github.failAcknowledgement = false;
-  await submit(focus + "\n", "2026-08-12T16:26:10Z");
-  await queue.alarm();
-  assert.deepEqual(
-    github.acknowledgements.map((ack) => ack.body.split("\n")[1]),
-    [original.decision.commandStatusMarker, changed.decision.commandStatusMarker],
-  );
-  const restored = await submit(command, "2026-08-12T16:26:15Z");
-  assert.ok(
-    github.acknowledgements.some((ack) => ack.body.includes(restored.decision.commandStatusMarker)),
-  );
-});
-
-test("hosted durable command intake deduplicates redelivery and records canonical acknowledgement", async (t) => {
+async function startCommandIntakeFixture(t: TestContext) {
   const fixture = await startGithubLoopback();
   t.after(() => fixture.close());
   const storage = new MemoryDurableStorage();
   const statusStore = new MemoryKv();
-  const lifecycle = new ExactReviewLifecycleProjectionStore(storage);
   const { privateKey } = generateKeyPairSync("rsa", {
     modulusLength: 2048,
     privateKeyEncoding: { type: "pkcs8", format: "pem" },
@@ -605,6 +547,48 @@ test("hosted durable command intake deduplicates redelivery and records canonica
     STATUS_STORE: statusStore,
   };
   const queue = new ExactReviewQueue({ storage }, env);
+  return { fixture, storage, env, queue };
+}
+
+test("removing a trailing newline keeps the original re-review and its receipt", async (t) => {
+  const { fixture: github, storage, queue } = await startCommandIntakeFixture(t);
+  const submit = async (body: string, updatedAt: string) => {
+    github.sourceCommentBody = body;
+    github.sourceCommentUpdatedAt = updatedAt;
+    const intake = intakeFixture({ body, updatedAt });
+    const response = await queue.fetch(stateAppendQueueRequest("/command-intake", intake));
+    assert.equal(response.status, 202);
+    await queue.alarm();
+    return intake.decision;
+  };
+  const command = "@clawsweeper re-review";
+  const original = await submit(command + "\n", COMMAND_UPDATED_AT);
+  const [receipt] = github.acknowledgements;
+
+  await submit(command, "2026-08-12T16:25:45Z");
+  assert.deepEqual(github.acknowledgements, [receipt]);
+  const state = (await storage.get("exact-review-queue")) as ExactReviewQueueState;
+  const queued = state.items["openclaw/openclaw#42"];
+  assert.equal(queued.decision.sourceDeliveryId, original.sourceDeliveryId);
+
+  github.failAcknowledgement = true;
+  const focus = command + " check retries";
+  const changed = await submit(focus, "2026-08-12T16:26:00Z");
+  assert.deepEqual(github.acknowledgements, [receipt]);
+  github.failAcknowledgement = false;
+  await submit(focus + "\n", "2026-08-12T16:26:10Z");
+  await queue.alarm();
+  assert.deepEqual(
+    github.acknowledgements.map((ack) => ack.body.split("\n")[1]),
+    [original.commandStatusMarker, changed.commandStatusMarker],
+  );
+  const restored = await submit(command, "2026-08-12T16:26:15Z");
+  assert.ok(github.acknowledgements.some((ack) => ack.body.includes(restored.commandStatusMarker)));
+});
+
+test("hosted durable command intake deduplicates redelivery and records canonical acknowledgement", async (t) => {
+  const { fixture, storage, env, queue } = await startCommandIntakeFixture(t);
+  const lifecycle = new ExactReviewLifecycleProjectionStore(storage);
   const namespace = new MemoryDurableNamespace(queue);
   const payload = commandWebhookPayload();
   const commandAt = new Date(Date.now() - 120_000).toISOString();
