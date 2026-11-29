@@ -1,0 +1,1 @@
+- Show `Waiting` on a re-review receipt while the queue decides whether to retry an unsuccessful attempt.
