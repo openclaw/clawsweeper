@@ -15,6 +15,7 @@ import type { SchedulerDueCandidate } from "./scheduler-policy.js";
 
 /** Shared ClawSweeper domain, review, scheduling, and dashboard shapes. */
 export const completeActivityContextSymbol = Symbol("completeActivityContext");
+export const labelOnlyActivityContextSymbol = Symbol("labelOnlyActivityContext");
 
 export type ItemKind = "issue" | "pull_request";
 export type ApplyKind = ItemKind | "all";
@@ -683,6 +684,7 @@ export interface CompleteActivityContext {
 export interface ItemContext {
   securityReview?: SecurityReview;
   [completeActivityContextSymbol]?: CompleteActivityContext;
+  [labelOnlyActivityContextSymbol]?: CompleteActivityContext;
   issue: unknown;
   comments: unknown[];
   timeline: unknown[];

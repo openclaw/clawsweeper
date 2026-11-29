@@ -1,0 +1,1 @@
+- Reconcile proof, rating, and status labels when GitHub reports inline comments on a PR whose review history is confirmed empty.
