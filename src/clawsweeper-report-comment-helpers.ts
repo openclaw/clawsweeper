@@ -396,7 +396,7 @@ function closeIntro(reason: CloseReason, profile: RepositoryProfile): string {
     case "mostly_implemented_on_main":
       return "Thanks for the context here. I did a careful shell check against current `main`, and the useful part of this older PR is already implemented there.";
     case "cannot_reproduce":
-      return "Thanks for the report. I gave this a fresh shell check against current `main`, and I could not reproduce it anymore.";
+      return "Thanks for the report.";
     case "clawhub":
       return `Thanks for the idea. I checked the current extension path, and this is a better fit for ${markdownLink("ClawHub.com", profile.communityUrl ?? "https://clawhub.ai/")} than OpenClaw core.`;
     case "duplicate_or_superseded":
@@ -609,7 +609,12 @@ function renderCloseComment(
   const evidence = options.evidence.slice(0, 6).map((entry) => closeEvidenceLine(entry, profile));
   const likelyOwners = likelyOwnerLines(options.likelyOwners ?? [], profile);
   const summaryLine = sentence(options.summary);
-  const lines = [closeIntro(options.reason, profile), "", summaryLine];
+  const lines = [closeIntro(options.reason, profile)];
+  const leadWithReproduction = options.reason === "cannot_reproduce";
+  if (leadWithReproduction && options.reproductionAssessment) {
+    lines.push("", sentence(options.reproductionAssessment));
+  }
+  lines.push("", summaryLine);
   if (options.fixedPullRequest?.confidence === "high") {
     lines.push(
       "",
@@ -653,7 +658,11 @@ function renderCloseComment(
   if (bestSolutionLine && publicReviewTextDiffers(bestSolutionLine, summaryLine)) {
     details.push("Best possible solution:", "", bestSolutionLine);
   }
-  appendReviewQuestionDetails(details, options.reproductionAssessment, options.solutionAssessment);
+  appendReviewQuestionDetails(
+    details,
+    leadWithReproduction ? undefined : options.reproductionAssessment,
+    options.solutionAssessment,
+  );
   if (options.securityReview) {
     details.push("", "Security review:", "", securityReviewLine(options.securityReview));
     if (options.securityReview.concerns.length) {

@@ -1975,6 +1975,31 @@ test("regression assessments retain confidence and evidence without attributing 
   }
 });
 
+test("a source-only close comment tells the reporter what I checked in plain language", () => {
+  const reason = "cannot_reproduce";
+  const report = withReviewRecord(
+    reportFrontMatter({
+      number: 123,
+      decision: "close",
+      close_reason: reason,
+      action_taken: "proposed_close",
+    }),
+    {
+      decision: "close",
+      closeReason: reason,
+      reproductionStatus: "not_reproduced",
+      reproductionAssessment: "I didn't try to reproduce it. I read the test on `main`.",
+      summary: "The test expects the run to finish.",
+    },
+  );
+  const comment = renderReviewCommentFromReport(report, reason);
+  const [visible] = comment.split("<details>");
+  assert.equal(
+    visible.trim(),
+    "Thanks for the report.\n\nI didn't try to reproduce it. I read the test on `main`.\n\nThe test expects the run to finish.",
+  );
+});
+
 test("pull request close comments emit close-required automation markers", () => {
   const comment = renderReviewCommentFromReport(
     implementedCloseReport({
