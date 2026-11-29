@@ -1,5 +1,7 @@
 import {
+  AUTOMATIC_PR_RECEIPT,
   automaticReviewStartSection,
+  refreshLegacyReceiptIntro,
   REVIEW_PROGRESS_START,
   REVIEW_PROGRESS_END,
 } from "../src/automatic-review-receipt.ts";
@@ -82,7 +84,7 @@ export function supersededAcknowledgementBody(
     body.indexOf(REVIEW_PROGRESS_END) !== body.lastIndexOf(REVIEW_PROGRESS_END)
   )
     return null;
-  return body.replace(
+  return refreshLegacyReceiptIntro(body).replace(
     start,
     [
       REVIEW_PROGRESS_START,
@@ -125,7 +127,7 @@ async function createPullRequestAcknowledgement(options: PullRequestAcknowledgem
       body: {
         body: options.maintainerOptIn
           ? `${marker}\n${MAINTAINER_REVIEW_REMINDER}`
-          : renderPullRequestAcknowledgement(marker),
+          : `${marker}\n${AUTOMATIC_PR_RECEIPT}`,
       },
       errorLabel: "ClawSweeper ack comment",
     }),
@@ -228,16 +230,6 @@ function isStatusBearingAcknowledgement(comment: Record<string, unknown>) {
 
 function acknowledgementPrefix(options: PullRequestAcknowledgementOptions) {
   return options.maintainerOptIn ? "clawsweeper-maintainer-opt-in:" : "clawsweeper-pr-ack:";
-}
-
-function renderPullRequestAcknowledgement(marker: string) {
-  return [
-    marker,
-    "🦞👀",
-    "ClawSweeper picked this up.",
-    "",
-    "Pull request received. I will update this pull request when review starts.",
-  ].join("\n");
 }
 
 function objectValue(value: unknown): Record<string, unknown> {

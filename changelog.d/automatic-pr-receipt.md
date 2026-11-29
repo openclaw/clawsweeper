@@ -1,0 +1,1 @@
+- Automatic pull request receipts say “Pull request received.” A later status update also removes the old promise to announce the review start.

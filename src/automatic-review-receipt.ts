@@ -1,5 +1,13 @@
 export const REVIEW_PROGRESS_START = "<!-- clawsweeper-review-progress:start -->";
 export const REVIEW_PROGRESS_END = "<!-- clawsweeper-review-progress:end -->";
+export const AUTOMATIC_PR_RECEIPT = "🦞👀\nPull request received.";
+
+export function refreshLegacyReceiptIntro(body: string) {
+  return body.replace(
+    /^(<!-- clawsweeper-pr-ack:(?:opened|ready_for_review) item=\d+ -->\n)🦞👀\nClawSweeper picked this up\.\n\nPull request (?:received|review queued)\. I will update this pull request when review starts\.(?=\n|$)/,
+    `$1${AUTOMATIC_PR_RECEIPT}`,
+  );
+}
 
 export function automaticReviewStartSection(runUrl: string) {
   return [

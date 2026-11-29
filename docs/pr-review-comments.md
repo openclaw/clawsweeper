@@ -194,11 +194,14 @@ requested focus creates a new version with its own receipt. The first progress u
 receipt shows the current command state.
 
 Automatically received pull requests keep their lightweight
-`clawsweeper-pr-ack` receipt separate from command status. When a deterministic
-input refusal (any non-retryable agent-input scan reason, or `source_incompatible`) stops
-review, ClawSweeper edits that exact trusted-bot receipt with bounded,
-reason-specific guidance. It never reproduces scanner findings, detected values,
-paths, or source excerpts. The failure ledger records whether the edit was
+`clawsweeper-pr-ack` receipt separate from command status. The opening text only
+confirms receipt, so it stays accurate when a requested review posts its own
+verdict. A status edit also replaces the old opening promise on existing receipts.
+
+When a deterministic input refusal (any non-retryable agent-input scan reason,
+or `source_incompatible`) stops review, ClawSweeper edits that exact trusted-bot
+receipt with bounded, reason-specific guidance. It never reproduces scanner
+findings, detected values, paths, or source excerpts. The failure ledger records whether the edit was
 observed, failed, or unavailable; failed delivery raises operator health without
 restarting the unchanged review. A later queue claim replaces the blocked
 section with a start notice linked to the run. The notice records an event so it
