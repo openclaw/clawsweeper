@@ -384,9 +384,24 @@ Full review comments:
   assert.doesNotMatch(comment, /\*\*Real behavior proof\*\*/);
   assert.match(comment, /<summary><strong>Agent review details<\/strong><\/summary>/);
   assert.match(comment, /### Rating scale\n\n6\/6 🦀 challenger crab · 5\/6 🦞 diamond lobster ·/);
-  assert.match(comment, /· 1\/6 🧂 unranked krab\. Overall follows the weaker of proof/);
   assert.match(markers, /clawsweeper-verdict:pass/);
   assert.doesNotMatch(markers, /clawsweeper-verdict:needs-human/);
+});
+
+test("a capped PR rating explains the lower overall score even without a reviewer summary", () => {
+  const report = reportFrontMatter(
+    { type: "pull_request", review_status: "complete" },
+    { prRating: { ...normalRating, overallTier: "C", summary: "" } },
+  );
+  const comment = renderReviewCommentFromReport(report, "none");
+  assert.match(
+    comment,
+    /### Rating scale\n\n.*1\/6 🧂 unranked krab\..*lower of the proof and patch scores\..*capped at 3\/6.*fix is partial.*product decision is still open/,
+  );
+  assert.match(
+    comment,
+    /\| \*\*Overall readiness\*\* \| [^|]*\(3\/6\)[^|]* \| [^|]*capped at 3\/6/,
+  );
 });
 
 test("proof-blocked PR comments show the model rating while preserving patch quality", () => {
@@ -797,7 +812,7 @@ ${prRatingReportSection({
     /This is a ClawSweeper\/Codex infrastructure failure, not a PR readiness or patch-quality verdict\./,
   );
   assert.doesNotMatch(comment, /Codex review: needs real behavior proof before merge\./);
-  assert.doesNotMatch(comment, /Overall follows the weaker of proof and patch quality/);
+  assert.doesNotMatch(comment, /\| \*\*Overall readiness\*\* \|/);
   assert.doesNotMatch(comment, /### Rating scale/);
   assert.match(
     labelDetails,
