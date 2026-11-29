@@ -14698,10 +14698,11 @@ export class ExactReviewQueue {
       const token = () => (tokenPromise ??= exactReviewCommandTargetToken(this.env, record.intake));
       try {
         let current = record;
-        let verifiedThisAttempt = false;
+        let verified: { decision: DirectReReviewDecision; trimmedBodyDigest: string } | null = null;
         if (current.stage === "verify_pending") {
-          const decision = await this.verifyCommandIntake(current, token());
-          if (!decision) continue;
+          verified = await this.verifyCommandIntake(current, token());
+          if (!verified) continue;
+          const { decision } = verified;
           if (!this.commandIntakeStore.markVerified(current, Date.now())) {
             this.commandIntakeStore.finish(
               current.intake.commandVersionId,
@@ -14718,9 +14719,12 @@ export class ExactReviewQueue {
             decision,
           );
           current = { ...current, stage: "enqueue_pending", verifiedDecision: decision };
-          verifiedThisAttempt = true;
         }
         if (current.stage === "enqueue_pending") {
+          // A persisted verification is not authority for a later enqueue attempt.
+          // Re-read the command, item author and permission after any deferral.
+          verified ??= await this.verifyCommandIntake(current, token());
+          if (!verified) continue;
           if (!this.commandIntakeStore.isCurrent(current)) {
             this.commandIntakeStore.finish(
               current.intake.commandVersionId,
@@ -14730,12 +14734,9 @@ export class ExactReviewQueue {
             );
             continue;
           }
-          // A persisted verification is not authority for a later enqueue attempt.
-          // Re-read the command, item author and permission after any deferral.
-          const decision = verifiedThisAttempt
-            ? current.verifiedDecision
-            : await this.verifyCommandIntake(current, token());
-          if (!decision) continue;
+          const { decision, trimmedBodyDigest } = verified;
+          if (this.commandIntakeStore.resumeWhitespaceEdit(trimmedBodyDigest, decision, Date.now()))
+            continue;
           current = { ...current, verifiedDecision: decision };
           const response = await this.fetch(
             new Request("https://clawsweeper-exact-review-queue/enqueue", {
@@ -14774,6 +14775,7 @@ export class ExactReviewQueue {
             "effects_pending",
             Date.now(),
             decision,
+            trimmedBodyDigest,
           );
           current = { ...current, stage: "effects_pending" };
         }
@@ -14839,7 +14841,7 @@ export class ExactReviewQueue {
   private async verifyCommandIntake(
     record: ExactReviewCommandIntakeRecord,
     token: Promise<string>,
-  ): Promise<DirectReReviewDecision | null> {
+  ) {
     const intake = record.intake;
     let sourceComment: Record<string, unknown>;
     try {
@@ -14881,9 +14883,8 @@ export class ExactReviewQueue {
     }
     const liveCommentUpdatedAt = Date.parse(String(sourceComment.updated_at || ""));
     const admittedCommentUpdatedAt = Date.parse(intake.sourceCommentUpdatedAt);
-    const liveCommentDigest = await sha256Hex(
-      new TextEncoder().encode(String(sourceComment.body || "")),
-    );
+    const liveBody = String(sourceComment.body || "");
+    const liveCommentDigest = await sha256Hex(new TextEncoder().encode(liveBody));
     if (!Number.isFinite(liveCommentUpdatedAt) || liveCommentUpdatedAt < admittedCommentUpdatedAt) {
       throw new Error("live source comment version is not yet authoritative");
     }
@@ -15033,7 +15034,14 @@ export class ExactReviewQueue {
         ...(Number.isFinite(Date.parse(sourceUpdatedAt)) ? { sourceUpdatedAt } : {}),
       };
     }
-    return decision;
+    const trimmed = liveBody.trimEnd();
+    return {
+      decision,
+      trimmedBodyDigest:
+        trimmed === liveBody
+          ? liveCommentDigest
+          : await sha256Hex(new TextEncoder().encode(trimmed)),
+    };
   }
 
   private async processSourceAuthorityReservations(

@@ -523,6 +523,68 @@ test("durable command intake survives target throttling before queue admission",
   assert.equal(fixture.acknowledgements.length, 1);
 });
 
+test("removing a trailing newline keeps the original re-review and its receipt", async (t) => {
+  const github = await startGithubLoopback();
+  t.after(() => github.close());
+  const storage = new MemoryDurableStorage();
+  const { privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    publicKeyEncoding: { type: "spki", format: "pem" },
+  });
+  const queue = new ExactReviewQueue(
+    { storage },
+    {
+      GITHUB_API_URL: github.origin,
+      CLAWSWEEPER_APP_CLIENT_ID: "Iv23command-intake-test",
+      CLAWSWEEPER_APP_PRIVATE_KEY: privateKey,
+    },
+  );
+  const submit = async (body: string, updatedAt: string) => {
+    github.sourceCommentBody = body;
+    github.sourceCommentUpdatedAt = updatedAt;
+    const intake = intakeFixture({ body, updatedAt });
+    const response = await queue.fetch(
+      new Request("https://queue/command-intake", {
+        method: "POST",
+        body: JSON.stringify(intake),
+      }),
+    );
+    assert.equal(response.status, 202);
+    await queue.alarm();
+    return intake;
+  };
+  const command = "@clawsweeper re-review";
+  const original = await submit(command + "\n", COMMAND_UPDATED_AT);
+  const [receipt] = github.acknowledgements;
+  assert.ok(receipt?.body.includes(original.decision.commandStatusMarker));
+
+  await submit(command, "2026-08-12T16:25:45Z");
+  assert.deepEqual(github.acknowledgements, [receipt]);
+  const state = (await storage.get("exact-review-queue")) as {
+    items: Record<string, { decision: { sourceDeliveryId: string } }>;
+  };
+  assert.equal(
+    state.items["openclaw/openclaw#42"].decision.sourceDeliveryId,
+    original.commandVersionId,
+  );
+
+  github.failAcknowledgement = true;
+  const focus = command + " check retries";
+  const changed = await submit(focus, "2026-08-12T16:26:00Z");
+  github.failAcknowledgement = false;
+  await submit(focus + "\n", "2026-08-12T16:26:10Z");
+  await queue.alarm();
+  assert.deepEqual(
+    github.acknowledgements.map((ack) => ack.body.split("\n")[1]),
+    [original.decision.commandStatusMarker, changed.decision.commandStatusMarker],
+  );
+  const restored = await submit(command, "2026-08-12T16:26:15Z");
+  assert.ok(
+    github.acknowledgements.some((ack) => ack.body.includes(restored.decision.commandStatusMarker)),
+  );
+});
+
 test("hosted durable command intake deduplicates redelivery and records canonical acknowledgement", async (t) => {
   const fixture = await startGithubLoopback();
   t.after(() => fixture.close());
