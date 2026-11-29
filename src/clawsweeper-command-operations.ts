@@ -261,7 +261,8 @@ export function createCommandOperations(dependencies: CreateCommandOperationsDep
     const releaseOwner = stringArg(args.release_owner, "");
     const markers = trailingHtmlComments(body);
     const startedMarker = markers.at(-2) ?? "";
-    if (releaseOwner && startedMarker.match(/\bowner=([^\s>]+)/)?.[1] !== releaseOwner) return;
+    const expectedOwner = releaseOwner || stringArg(args.review_lease_owner, "");
+    if (expectedOwner && startedMarker.match(/\bowner=([^\s>]+)/)?.[1] !== expectedOwner) return;
     if (releaseOwner && markers.at(-1) === reviewStartLeaseCommentMarker(itemNumber)) {
       if (/\sitem=(\d+)(?=\s|-->)/.exec(startedMarker)?.[1] === String(itemNumber)) {
         deleteOwnedReviewStartPlaceholder(itemNumber, { owner: releaseOwner, commentId }, comment);

@@ -208,13 +208,17 @@ section with a start notice linked to the run. The notice records an event so it
 stays accurate if that run loses its lease and can no longer edit the receipt.
 When a newer revision supersedes an automatic attempt, the queue records the
 receipt ID with the supersession. Its alarm replaces that run’s start notice
-with “review superseded” before dispatching a successor. Delivery can retry
-while the supersession audit is retained. A newer owner that takes the receipt’s
-status fence takes precedence. A late callback from the old run cannot edit it.
-A successful review replaces the notice with a completed state. If the pull request closes during review, the same
-receipt records that the review ended. Failure to persist either terminal state
-leaves the workflow durably failed while queue completion still prevents a
-review loop. Scheduled PR claims recover the same trusted receipt and bind its
+or its generation-complete notice with “review superseded” before dispatching a
+successor. Delivery can retry while the supersession audit is retained. A newer
+owner that takes the receipt’s status fence takes precedence. A late callback
+from the old run cannot edit it.
+A superseded publication handoff releases the producer’s temporary banner or
+removes its status from an existing verdict. An ordinary queued handoff expires
+the matching lease and retains its marker for publication. A successful review
+replaces the notice with a completed state. If the pull request closes during
+review, the same receipt records that the review ended. Failure to persist
+either terminal state leaves the workflow durably failed while queue completion
+still prevents a review loop. Scheduled PR claims recover the same trusted receipt and bind its
 ID to the active queue lease before editing it. Source-authority fallback waits for the acknowledgement
 lookup to resolve, with a bounded crash-recovery deadline, so it cannot normally
 enqueue a routed review before the receipt identity is durable. Webhook
