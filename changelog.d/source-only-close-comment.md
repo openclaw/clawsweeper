@@ -1,0 +1,1 @@
+- Issue closeouts show what ClawSweeper checked when it could not confirm a reported bug, including when it only inspected source.
