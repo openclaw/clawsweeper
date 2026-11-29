@@ -63,7 +63,7 @@ test("review completion forwards admission holds and preserves locked and oversi
   }
 });
 
-test("a maintainer admission skip that carries a command answers its status", () => {
+test("re-review acknowledgements distinguish admission holds, pending retries and terminal failures", () => {
   const workflow = YAML.parse(readText(".github/workflows/sweep.yml"));
   const steps = workflow.jobs["event-review-apply"].steps;
   const token = steps.find((entry: any) => entry.id === "target-write-token");
@@ -103,7 +103,7 @@ test("a maintainer admission skip that carries a command answers its status", ()
     writeFileSync(join(bin, "pnpm"), '#!/bin/sh\nprintf \'%s\\n\' "$@" > "$STATUS_LOG"\n');
     chmodSync(join(bin, "node"), 0o700);
     chmodSync(join(bin, "pnpm"), 0o700);
-    const statusFor = (reviewHold: string) => {
+    const statusFor = (reviewHold: string, failureReason = "") => {
       const log = join(root, `status-${reviewHold || "none"}`);
       execFileSync("bash", ["-c", mark.run], {
         cwd: root,
@@ -117,11 +117,11 @@ test("a maintainer admission skip that carries a command answers its status", ()
           COMMAND_STATUS_MARKER: "<!-- clawsweeper-command-status:1969:re_review:fixture -->",
           STATUS_COMMENT_ID: "",
           RUN_URL: "https://github.com/openclaw/clawsweeper/actions/runs/4242",
-          REVIEW_OUTCOME: "skipped",
+          REVIEW_OUTCOME: reviewHold ? "skipped" : "failure",
           REVIEW_SUPERSEDED: "false",
-          RESERVATION_STATUS: "",
+          RESERVATION_STATUS: reviewHold ? "" : "posted",
           RETRY_AT: "",
-          REVIEW_FAILURE_REASON: "",
+          REVIEW_FAILURE_REASON: failureReason,
           ADMISSION_REVIEW_HOLD: reviewHold,
         },
       });
@@ -138,7 +138,8 @@ test("a maintainer admission skip that carries a command answers its status", ()
     assert.match(skipped.detail, /@clawsweeper re-review/);
     assert.ok(skipped.args.includes("--refuse-terminal-state"));
     assert.ok(skipped.args.includes("--require-queue-authority-fence"));
-    assert.equal(statusFor("").state, "Failed", "other failures keep their answer");
+    assert.equal(statusFor("").state, "Waiting", "no published result or terminal reason");
+    assert.equal(statusFor("", "source_incompatible").state, "Failed");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -1668,7 +1668,6 @@ jobs:
             exit 1
           fi
           state="Failed"
-          detail="The exact review did not produce a publishable artifact. The durable queue will determine whether this revision can retry or has exhausted its retry budget."
           if [ "$ADMISSION_REVIEW_HOLD" = "maintainer_request_required" ]; then
             # Not terminal, so a later continuation of the same request still runs.
             state="Waiting"
@@ -1690,6 +1689,9 @@ jobs:
           elif [ "$REVIEW_OUTCOME" = "cancelled" ] || [ -n "$RETRY_AT" ]; then
             state="Interrupted"
             detail="The exact review was interrupted. The durable queue will determine the next disposition; another attempt is not guaranteed."
+          else
+            state="Waiting"
+            detail="This attempt did not publish a review. The queue will determine whether to retry."
           fi
           pnpm run repair:update-command-status -- \
             --repo "$TARGET_REPO" \
