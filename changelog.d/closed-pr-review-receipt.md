@@ -1,0 +1,1 @@
+- Explain when a pull request closed before ClawSweeper could publish its review verdict, even when the run generated a report.

@@ -75,7 +75,7 @@ export function renderReviewProgressSection(
       REVIEW_PROGRESS_START,
       "### ClawSweeper review ended",
       "",
-      "ClawSweeper stopped reviewing this revision because the pull request closed.",
+      "The pull request closed before ClawSweeper published a verdict for this run.",
       ...(options.runUrl ? ["", `[View the workflow run](${options.runUrl}).`] : []),
       REVIEW_PROGRESS_END,
     ].join("\n");
@@ -118,7 +118,16 @@ export function mergeReviewProgressSection(
 
 async function runReviewStatusUpdate(options: Options) {
   const comment = fetchReviewAcknowledgement(options);
-  const body = mergeReviewProgressSection(String(comment.body), options);
+  let state = options.state;
+  if (state === "complete") {
+    const pull = ghJsonWithRetry<{ state: string }>([
+      "api",
+      `repos/${options.repo}/pulls/${options.itemNumber}`,
+    ]);
+    if (pull.state === "closed") state = "closed";
+    else if (pull.state !== "open") throw new Error("could not verify pull request state");
+  }
+  const body = mergeReviewProgressSection(String(comment.body), { ...options, state });
   const updated =
     body === comment.body
       ? comment

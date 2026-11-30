@@ -1,6 +1,9 @@
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { githubTest, installGhFixture } from "../github-runtime-fixture.ts";
 import { AGENT_INPUT_SCAN_FAILURE_REASONS } from "../../dist/exact-review-failure-reason.js";
 import {
   mergeReviewProgressSection,
@@ -11,6 +14,44 @@ import {
 } from "../../dist/repair/update-review-status.js";
 
 const runUrl = "https://github.com/openclaw/clawsweeper/actions/runs/12345";
+
+githubTest(
+  "generation finishing after the pull request closes explains the missing verdict",
+  (t) => {
+    const fixture = installGhFixture(
+      t,
+      `
+        if (args[1] === "repos/example/repo/pulls/42") {
+          console.log(JSON.stringify({ state: "closed" }));
+        } else if (args[1] === "repos/example/repo/issues/comments/4200") {
+          if (args.includes("PATCH")) {
+            state.body = JSON.parse(readFileSync(args[args.indexOf("--input") + 1], "utf8")).body;
+          }
+          console.log(JSON.stringify({
+            id: 4200, user: { login: "clawsweeper[bot]" },
+            issue_url: "https://api.github.com/repos/example/repo/issues/42",
+            body: state.body ?? "<!-- clawsweeper-pr-ack:opened item=42 -->",
+            updated_at: "2026-01-01T00:00:00Z",
+          }));
+        } else throw new Error("unexpected request");
+      `,
+    );
+    execFileSync(process.execPath, [
+      fileURLToPath(new URL("../../dist/repair/update-review-status.js", import.meta.url)),
+      "--repo",
+      "example/repo",
+      "--item-number",
+      "42",
+      "--status-comment-id",
+      "4200",
+      "--state",
+      "complete",
+    ]);
+    const { body } = JSON.parse(readFileSync(fixture.statePath, "utf8"));
+    assert.match(body, /pull request closed before ClawSweeper published a verdict/);
+    assert.doesNotMatch(body, /review complete|finished reviewing/i);
+  },
+);
 
 test("all scanner refusals accept and render terminal review status", () => {
   for (const reason of AGENT_INPUT_SCAN_FAILURE_REASONS) {
