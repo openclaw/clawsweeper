@@ -2832,7 +2832,9 @@ if (args[0] === "api" && /\\/issues\\/74482$/.test(path)) {
             "--skip-dashboard",
             "--item-number",
             "74482",
-            ...(scenario === "merged after ready labels" ? ["--event-apply-proof"] : []),
+            ...(scenario === "merged after ready labels" || scenario === "changed timeline receipt"
+              ? ["--event-apply-proof"]
+              : []),
           ],
         });
       });
@@ -2844,6 +2846,12 @@ if (args[0] === "api" && /\\/issues\\/74482$/.test(path)) {
         .filter(Boolean)
         .map((line) => JSON.parse(line) as string[]);
       const edits = calls.filter((args) => args[0] === "issue" && args[1] === "edit");
+      if (scenario === "changed timeline receipt") {
+        const [result] = JSON.parse(readFileSync(reportPath, "utf8"));
+        assert.equal(result.action, "skipped_changed_since_review");
+        assert.equal(result.sourceDriftVerified, true);
+        assert.ok(!calls.some((args) => args[0] === "patched-review-body"));
+      }
       if (scenario === "merged after ready labels") {
         assert.equal(edits.length, 1);
         assert.ok(edits[0]?.some((arg) => arg.includes("ready for maintainer look")));
