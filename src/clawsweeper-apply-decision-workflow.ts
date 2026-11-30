@@ -69,7 +69,10 @@ import {
 import { rawCommentBody } from "./clawsweeper-review-comments.js";
 import { canPatchReviewComment } from "./clawsweeper-review-comment-state.js";
 import { DurableReviewPublicationBlockedError } from "./clawsweeper-review-comment-publication.js";
-import { completeActivityContextSymbol } from "./clawsweeper-types.js";
+import {
+  completeActivityContextSymbol,
+  labelOnlyActivityContextSymbol,
+} from "./clawsweeper-types.js";
 import type {
   AcquiredReviewStartLease,
   ActionTaken,
@@ -1175,6 +1178,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         markdownBeforeApplyDecisionMutations,
         "review_human_activity_revision",
       );
+      const hasHumanActivityReceipt = /^[0-9a-f]{64}$/.test(reviewedHumanActivityRevision ?? "");
       const reviewHasCompleteActivityIdentity = Boolean(
         reviewedSourceRevision &&
           reviewedSourceRevision !== "unknown" &&
@@ -1193,7 +1197,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         }
         // Labels only need the human-visible source unchanged; closes need everything.
         const sourceMatches =
-          scope === "human" && /^[0-9a-f]{64}$/.test(reviewedHumanActivityRevision ?? "")
+          scope === "human" && hasHumanActivityReceipt
             ? context.humanActivityRevision === reviewedHumanActivityRevision
             : context.sourceRevision === reviewedSourceRevision &&
               context.timelineRevision === reviewedTimelineRevision;
@@ -1884,6 +1888,18 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         resetMutationGuardBoundary();
       }
       if (!oversizedMetadataDecision && !restrictedPublication && state === "open" && item.kind === "pull_request") {
+        if (exactEventPublication && !isCloseProposal && decision === "keep_open" &&
+            frontMatterValue(markdown, "review_status") === "complete" &&
+            reviewHasCompleteActivityIdentity && hasHumanActivityReceipt) {
+          const context = currentItemContext();
+          // Finishing the comment would consume the automatic review while its labels are stale.
+          // Only a complete read can prove drift and request a fresh review.
+          if ((context[completeActivityContextSymbol] || context[labelOnlyActivityContextSymbol]) &&
+              context.humanActivityRevision && context.humanActivityRevision !== reviewedHumanActivityRevision) {
+            if (markApplySkipped("skipped_changed_since_review", "reviewed PR source or timeline changed before label publication")) break;
+            continue;
+          }
+        }
         const pullRequestLabels = syncApplyPullRequestLabels(dependencies, {
           currentItemContext,
           dryRun,
