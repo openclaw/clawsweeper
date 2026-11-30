@@ -11,7 +11,7 @@ import type { IntakeUsage } from "./intake-triage-contract.js";
 import { isRecord } from "./value-coerce.js";
 
 export const PR_CLASSIFICATION_MODEL = "gpt-6-luna";
-export const PR_CLASSIFICATION_POLICY = "pr-classification-v6-auth-provider-change";
+export const PR_CLASSIFICATION_POLICY = "pr-classification-v7-auth-provider-operation";
 export const PR_CLASSIFICATION_TIMEOUT_MS = 120_000;
 export type PrClassification = {
   priority: (typeof PRIORITY_LABELS)[number]["name"] | "unclear";
@@ -77,8 +77,8 @@ export function parsePrClassification(value: unknown): PrClassification | null {
 
 const AUTH_PROVIDER_CHANGES = [
   "none",
-  "sign_in_or_credential_use",
-  "which_provider_handles_the_request",
+  "authentication_step_or_credential_operation",
+  "which_provider_route_is_used",
   "which_model_is_selected",
   "how_a_SecretRef_resolves",
 ];
@@ -202,11 +202,13 @@ export async function classifyPullRequest(
           additionalProperties: false,
           properties: {
             // https://github.com/openclaw/openclaw/pull/209307 changes what a selected model accepts.
+            // https://github.com/openclaw/openclaw/pull/209407 selects a Workshop agent.
+            // https://github.com/openclaw/openclaw/pull/209364 changes guidance after a refusal.
             authProviderChange: {
               type: "string",
               enum: AUTH_PROVIDER_CHANGES,
               description:
-                "Compare base and head. Which behavior changes: how a user or provider authenticates, which provider or model is chosen (including fallback), or how a SecretRef resolves? Use none if the patch does not demonstrate one of these changes. Input limits, serialization or output within the same selected model, software release channels, and OS service ownership alone do not qualify.",
+                "For the same user action on base and head, identify a changed authentication step or credential operation (obtaining, validating, refreshing or sending a credential), a different provider route or model selected (including fallback), or a different SecretRef resolution. Use none if these operations stay the same. Choosing a Gateway agent or workspace does not by itself choose a provider or model. Describing a refusal or suggesting sign-in does not by itself change credential handling. Authentication used to run a test is context. Input limits, serialization or output within the same model, software release channels and OS service ownership alone do not qualify.",
             },
             priority: { type: "string", enum: [...PRIORITY_LABELS.map((p) => p.name), "unclear"] },
             impact: {

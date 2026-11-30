@@ -134,8 +134,11 @@ the diff is a hard source limit.
 The model must inspect source through at least one read-only tool before returning
 a classification. It identifies any change to sign-in or credential use, provider
 routing, model selection, or SecretRef resolution separately from other impacts.
-The classifier derives `impact:auth-provider` from that answer. Input limits and
-request formatting for an already selected model do not qualify on their own.
+The classifier derives `impact:auth-provider` from that answer. Selecting an agent
+or workspace qualifies only if the patch also changes provider or model selection
+or another qualifying operation. Recovery text after a credential refusal, input
+limits, and request formatting for an already selected model do not qualify on
+their own.
 `read_file` reads 120 lines and `search_file` finds literal text
 in a changed file, at the pinned head or base revision. A call the source policy
 refuses (an unlisted path, a missing revision, a bad range, or an unsupported

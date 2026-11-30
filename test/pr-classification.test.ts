@@ -135,8 +135,12 @@ test("only a qualifying auth/provider change produces its impact label", async (
     });
   };
   assert.deepEqual(
-    (await classify({ ...classification, authProviderChange: "sign_in_or_credential_use" }))
-      .classification,
+    (
+      await classify({
+        ...classification,
+        authProviderChange: "authentication_step_or_credential_operation",
+      })
+    ).classification,
     { priority: "P1", impact: ["impact:crash-loop", "impact:auth-provider"] },
   );
   assert.equal(
