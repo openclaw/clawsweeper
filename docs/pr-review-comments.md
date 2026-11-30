@@ -220,9 +220,10 @@ from the old run cannot edit it.
 A superseded publication handoff releases the producer’s temporary banner or
 removes its status from an existing verdict. An ordinary queued handoff expires
 the matching lease and retains its marker for publication. A successful review
-replaces the notice with a completed state. If the pull request closes during
-review, the same receipt records that the review ended. Failure to persist
-either terminal state leaves the workflow durably failed while queue completion
+replaces the notice with a completed state. The receipt writer checks the pull
+request's live state even when generation produced a report. If the pull
+request closed during review, the receipt explains that no verdict was published.
+Failure to persist either terminal state leaves the workflow durably failed while queue completion
 still prevents a review loop. Scheduled PR claims recover the same trusted receipt and bind its
 ID to the active queue lease before editing it. Source-authority fallback waits for the acknowledgement
 lookup to resolve, with a bounded crash-recovery deadline, so it cannot normally
