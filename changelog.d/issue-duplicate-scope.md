@@ -1,0 +1,1 @@
+- ClawSweeper keeps an issue open when the proposed duplicate tracker excludes a behavior the reporter requested and that behavior is still untracked.
