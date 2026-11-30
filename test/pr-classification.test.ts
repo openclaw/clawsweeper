@@ -25,10 +25,11 @@ const tool = {
   call_id: "call_1",
   arguments: JSON.stringify({ path: "src/start.ts", revision: "head", start_line: 1 }),
 };
-const answer = {
+const answerFor = (value: unknown) => ({
   type: "message",
-  content: [{ type: "output_text", text: JSON.stringify(classification) }],
-};
+  content: [{ type: "output_text", text: JSON.stringify(value) }],
+});
+const answer = answerFor({ ...classification, authProviderChange: "none" });
 const response = (output: unknown[], usage = { input_tokens: 100, output_tokens: 20 }) =>
   Response.json({ status: "completed", output, usage });
 const defaults = () => ({
@@ -121,6 +122,31 @@ test("cannot classify from metadata or patch without reading source", async (t) 
   useFakeScanner(t);
   assert.equal(
     (await classifyPullRequest({ ...defaults(), fetch: async () => response([answer]) })).outcome,
+    "invalid",
+  );
+});
+test("only a qualifying auth/provider change produces its impact label", async (t) => {
+  useFakeScanner(t);
+  const classify = (value: unknown) => {
+    let calls = 0;
+    return classifyPullRequest({
+      ...defaults(),
+      fetch: async () => response(++calls === 1 ? [tool] : [answerFor(value)]),
+    });
+  };
+  assert.deepEqual(
+    (await classify({ ...classification, authProviderChange: "sign_in_or_credential_use" }))
+      .classification,
+    { priority: "P1", impact: ["impact:crash-loop", "impact:auth-provider"] },
+  );
+  assert.equal(
+    (
+      await classify({
+        priority: "P2",
+        impact: ["impact:auth-provider"],
+        authProviderChange: "none",
+      })
+    ).outcome,
     "invalid",
   );
 });
@@ -227,7 +253,7 @@ for (const [name, body, outcome] of [
     "unknown label",
     {
       status: "completed",
-      output: [{ content: [{ type: "output_text", text: '{"priority":"P9","impact":[]}' }] }],
+      output: [answerFor({ priority: "P9", impact: [], authProviderChange: "none" })],
     },
     "invalid",
   ],

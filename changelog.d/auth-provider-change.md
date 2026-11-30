@@ -1,0 +1,1 @@
+- Reserve the PR auth/provider impact label for changes to authentication, provider routing, model selection, or SecretRef resolution.

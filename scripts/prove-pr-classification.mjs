@@ -149,6 +149,7 @@ const server = createServer((request, response) => {
                       {
                         type: "output_text",
                         text: JSON.stringify({
+                          authProviderChange: "none",
                           priority: "P1",
                           impact: [
                             mode === "contradictory-labels"

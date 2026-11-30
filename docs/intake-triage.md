@@ -132,7 +132,11 @@ assume omitted changes are harmless. Source tools read only the listed files.
 Missing binary patches are explicit. Only a title/body that leaves under 1 KB for
 the diff is a hard source limit.
 The model must inspect source through at least one read-only tool before returning
-a classification. `read_file` reads 120 lines and `search_file` finds literal text
+a classification. It identifies any change to sign-in or credential use, provider
+routing, model selection, or SecretRef resolution separately from other impacts.
+The classifier derives `impact:auth-provider` from that answer. Input limits and
+request formatting for an already selected model do not qualify on their own.
+`read_file` reads 120 lines and `search_file` finds literal text
 in a changed file, at the pinned head or base revision. A call the source policy
 refuses (an unlisted path, a missing revision, a bad range, or an unsupported
 file) returns its fixed error to the model, which can correct the call or
