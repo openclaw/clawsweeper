@@ -2216,6 +2216,13 @@ function commentSyncCandidates(
         reviewed.decision === "close" &&
         reviewed.closeReason === "duplicate_or_superseded" &&
         hasStoredReviewComment;
+      const changedPullRequestReview =
+        actionTaken === "skipped_changed_since_review" &&
+        type === "pull_request" &&
+        reviewed.decision === "keep_open" &&
+        reviewStatus === "complete" &&
+        verifiedLocalCheckout &&
+        hasStoredReviewComment;
       const reviewCommentHash = frontMatterValue(markdown, "review_comment_sha256") ?? "";
       const invalidReviewCommentHash = !/^[a-f\d]{64}$/i.test(reviewCommentHash);
       const requiresDurableCommentRepair =
@@ -2289,7 +2296,8 @@ function commentSyncCandidates(
         actionTaken !== "retry_pr_close_coverage_proof" &&
         actionTaken !== "retry_stale_canonical_comment_sync" &&
         !guardedReview &&
-        !changedDuplicateClose
+        !changedDuplicateClose &&
+        !changedPullRequestReview
       ) {
         return [];
       }
