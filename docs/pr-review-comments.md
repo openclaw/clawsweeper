@@ -922,6 +922,12 @@ PR reports include `pull_head_sha` in front matter when GitHub provides it.
 ClawSweeper copies that SHA into the hidden markers, and review publication
 checks the current source identity before applying the result.
 
+When comment maintenance finds a keep-open verdict for an older PR head, it
+removes the review-derived labels and edits the durable comment to name the
+reviewed and live heads. It checks the live head's review activity throughout
+that cleanup. A native review on the new head can invalidate the old verdict
+without requiring another Codex review.
+
 ## Operational Notes
 
 - ClawSweeper generates actionable text for maintainers and structured

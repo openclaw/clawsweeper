@@ -1,0 +1,1 @@
+- Clear obsolete PR verdicts and readiness labels during comment maintenance even when the new head has received a GitHub review.

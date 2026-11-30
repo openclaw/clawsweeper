@@ -2603,7 +2603,7 @@ test("durable all-item sync publishes guarded reviews without selecting terminal
   const stale = new Date(now - 8 * 24 * 60 * 60 * 1000).toISOString();
   try {
     writeCommentSyncRecord(root, 10, "issue", "kept_open");
-    writeCommentSyncRecord(root, 20, "pull_request", "kept_open", {
+    writeCommentSyncRecord(root, 20, "pull_request", "skipped_changed_since_review", {
       reviewCommentId: "9020",
       reviewCommentUrl: "https://github.com/openclaw/openclaw/pull/20#issuecomment-9020",
       reviewCommentHash: "a".repeat(64),

@@ -2130,7 +2130,7 @@ if (args[0] === "api" && /\\/issues\\/74478$/.test(path)) {
   });
 }
 
-test("apply-decisions clears stale PR review labels when live head changed", () => {
+test("comment sync clears the stale verdict and labels after a push followed by a native review", () => {
   const root = mkdtempSync(tmpPrefix);
   try {
     const { itemsDir, closedDir, plansDir, reportPath } = createApplyDirectories(root);
@@ -2246,7 +2246,9 @@ if (args[0] === "api" && /\\/issues\\/74481$/.test(path)) {
     base: { sha: "base-sha", ref: "main", repo: { full_name: "openclaw/openclaw" } },
     user: { login: "contributor" }
   }));
-} else if (args[0] === "api" && /\\/pulls\\/74481\\/(files|commits|comments|reviews)(?:\\?|$)/.test(path)) {
+} else if (args[0] === "api" && /\\/pulls\\/74481\\/reviews(?:\\?|$)/.test(path)) {
+  console.log(JSON.stringify([[{ id: 17, state: "COMMENTED", commit_id: "new-head" }]]));
+} else if (args[0] === "api" && /\\/pulls\\/74481\\/(files|commits|comments)(?:\\?|$)/.test(path)) {
   console.log(JSON.stringify([[]]));
 } else if (args[0] === "api" && /\\/issues\\/74481\\/comments(?:\\?|$)/.test(path)) {
   console.log(JSON.stringify([[

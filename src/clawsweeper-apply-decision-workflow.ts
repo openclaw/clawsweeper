@@ -67,6 +67,7 @@ import {
   isGitHubVerifiedFixedPullRequestSource,
 } from "./clawsweeper-policy.js";
 import { rawCommentBody } from "./clawsweeper-review-comments.js";
+import { canPatchReviewComment } from "./clawsweeper-review-comment-state.js";
 import { DurableReviewPublicationBlockedError } from "./clawsweeper-review-comment-publication.js";
 import { completeActivityContextSymbol } from "./clawsweeper-types.js";
 import type {
@@ -1206,7 +1207,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
             ) === "equal")
         );
       };
-      const currentReviewActivityBlock = oversizedMetadataDecision ? () => oversizedActivityGuard?.check(liveReadGeneration.id) ?? null : createApplyReviewActivityGuard(dependencies, {
+      let currentReviewActivityBlock = oversizedMetadataDecision ? () => oversizedActivityGuard?.check(liveReadGeneration.id) ?? null : createApplyReviewActivityGuard(dependencies, {
         expectedCursor: expectedReviewActivityCursor,
         itemKind: item.kind,
         number,
@@ -1278,7 +1279,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         deferLeasePost: true,
         canonicalBoundStaleReviewReason: (...args) => canonicalBoundStaleReviewReason(...args),
         closeDelayMs,
-        currentReviewActivityBlock,
+        currentReviewActivityBlock: () => currentReviewActivityBlock(),
         dryRun,
         getActiveApplyMutationLease: () => activeApplyMutationLease,
         expectedPullState: () => expectedPullState,
@@ -1774,6 +1775,26 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         state === "open" && item.kind === "pull_request"
           ? stalePullRequestReviewHead(markdown, currentItemContext())
           : null;
+      if (
+        syncCommentsOnly && !exactEventPublication && !isCloseProposal &&
+        item.kind === "pull_request" && decision === "keep_open"
+      ) {
+        if (action === "skipped_changed_since_review" && !stalePrReviewHead) continue;
+        if (
+          stalePrReviewHead &&
+          frontMatterValue(markdown, "review_status") === "complete" &&
+          isReviewedPrActivityCursor(expectedReviewActivityCursor) &&
+          canPatchReviewComment(existingReviewComment)
+        ) {
+          // Retraction describes the live head. Pin its activity through every write,
+          // even when a review on that head superseded the original activity cursor.
+          currentReviewActivityBlock = createApplyReviewActivityGuard(dependencies, {
+            expectedCursor: currentItemContext().pullReviewActivityCursor,
+            itemKind: item.kind,
+            number,
+          });
+        }
+      }
       const guardedReviewAction = isGuardedApplyReviewAction(action, isLiveRecheckGuardClose);
       const markReviewedSourceDrift = () => {
         console.error(`[apply] source drift #${number} ${JSON.stringify(driftDiagnostics())}`);
