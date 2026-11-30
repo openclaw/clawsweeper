@@ -1,0 +1,1 @@
+- Keep agent selection and credential error wording out of the PR auth/provider queue when authentication, provider routing, model selection, and SecretRef resolution stay the same.
