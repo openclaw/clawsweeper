@@ -11,7 +11,7 @@ import type { IntakeUsage } from "./intake-triage-contract.js";
 import { isRecord } from "./value-coerce.js";
 
 export const PR_CLASSIFICATION_MODEL = "gpt-6-luna";
-export const PR_CLASSIFICATION_POLICY = "pr-classification-v5-auth-provider-impact";
+export const PR_CLASSIFICATION_POLICY = "pr-classification-v6-auth-provider-change";
 export const PR_CLASSIFICATION_TIMEOUT_MS = 120_000;
 export type PrClassification = {
   priority: (typeof PRIORITY_LABELS)[number]["name"] | "unclear";
@@ -74,6 +74,30 @@ export function parsePrClassification(value: unknown): PrClassification | null {
     return null;
   return value as PrClassification;
 }
+
+const AUTH_PROVIDER_CHANGES = [
+  "none",
+  "sign_in_or_credential_use",
+  "which_provider_handles_the_request",
+  "which_model_is_selected",
+  "how_a_SecretRef_resolves",
+];
+const OTHER_IMPACT_LABELS = IMPACT_LABELS.filter((label) => label.name !== "impact:auth-provider");
+
+function parseModelClassification(value: unknown): PrClassification | null {
+  if (!isRecord(value)) return null;
+  const { authProviderChange, ...labels } = value;
+  if (
+    typeof authProviderChange !== "string" ||
+    !AUTH_PROVIDER_CHANGES.includes(authProviderChange) ||
+    !Array.isArray(labels.impact) ||
+    labels.impact.includes("impact:auth-provider")
+  )
+    return null;
+  if (authProviderChange !== "none") labels.impact = [...labels.impact, "impact:auth-provider"];
+  return parsePrClassification(labels);
+}
+
 export type PrClassificationResult = {
   outcome: "classified" | "unavailable" | "invalid" | "refused" | "timeout";
   classification: PrClassification | null;
@@ -166,7 +190,7 @@ export async function classifyPullRequest(
       "\n" +
       CLASSIFICATION_RUBRIC +
       "\n" +
-      IMPACT_LABELS.map((label) => label.name + ": " + label.description).join("\n"),
+      OTHER_IMPACT_LABELS.map((label) => label.name + ": " + label.description).join("\n"),
     input: [{ role: "user", content: request.input }] as unknown[],
     text: {
       format: {
@@ -177,13 +201,20 @@ export async function classifyPullRequest(
           type: "object",
           additionalProperties: false,
           properties: {
+            // https://github.com/openclaw/openclaw/pull/209307 changes what a selected model accepts.
+            authProviderChange: {
+              type: "string",
+              enum: AUTH_PROVIDER_CHANGES,
+              description:
+                "Compare base and head. Which behavior changes: how a user or provider authenticates, which provider or model is chosen (including fallback), or how a SecretRef resolves? Use none if the patch does not demonstrate one of these changes. Input limits, serialization or output within the same selected model, software release channels, and OS service ownership alone do not qualify.",
+            },
             priority: { type: "string", enum: [...PRIORITY_LABELS.map((p) => p.name), "unclear"] },
             impact: {
               type: "array",
-              items: { type: "string", enum: IMPACT_LABELS.map((p) => p.name) },
+              items: { type: "string", enum: OTHER_IMPACT_LABELS.map((p) => p.name) },
             },
           },
-          required: ["priority", "impact"],
+          required: ["authProviderChange", "priority", "impact"],
         },
       },
     },
@@ -305,7 +336,7 @@ export async function classifyPullRequest(
       } catch {
         return abstain("invalid", usage);
       }
-      const classification = parsePrClassification(value);
+      const classification = parseModelClassification(value);
       return classification
         ? { outcome: "classified", classification, usage }
         : abstain("invalid", usage);
