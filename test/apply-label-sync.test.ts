@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { stableJson } from "../dist/stable-json.js";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -2515,6 +2516,7 @@ if (args[0] === "api" && /\\/issues\\/74483$/.test(path)) {
 
 for (const scenario of [
   "captured discussion and command",
+  "third-party bot edits its comment after the snapshot",
   "unconfirmed inline comment shortfall",
   "same-second human activity",
   "changed receipt",
@@ -2540,8 +2542,13 @@ for (const scenario of [
         scenario === "same-second human activity"
           ? "I relabeled this myself; keep my labels."
           : "@clawsweeper re-review";
+      // Production: steipete/CodexBar#5093. The Codex connector edited its own summary
+      // comment while the review ran, and every review label was skipped.
+      const thirdPartyBot = scenario === "third-party bot edits its comment after the snapshot";
       const confirmEmptyThreads =
-        scenario === "captured discussion and command" || scenario === "same-second human activity";
+        scenario === "captured discussion and command" ||
+        scenario === "same-second human activity" ||
+        thirdPartyBot;
       const inlineCount =
         confirmEmptyThreads || scenario === "unconfirmed inline comment shortfall" ? 1 : 0;
       const emptyActivityDigest = createHash("sha256").update("[]").digest("hex");
@@ -2563,8 +2570,45 @@ for (const scenario of [
             user: { login: "contributor" },
             updated_at: commandUpdatedAt,
           },
+          ...(thirdPartyBot
+            ? [
+                {
+                  id: 987490,
+                  body: "Codex review: running",
+                  user: { login: "chatgpt-codex-connector[bot]" },
+                  updated_at: "2026-07-03T21:43:30Z",
+                },
+              ]
+            : []),
         ],
       );
+      const humanActivityRevision = createHash("sha256")
+        .update(
+          stableJson({
+            source: itemSourceRevisionSha256(
+              {
+                title: "Fresh head label restore after re-review",
+                labels: ["status: 📣 needs proof", "rating: 🦪 silver shellfish"],
+              },
+              [
+                {
+                  id: 987483,
+                  body: "Pushed a new head, please take another look.",
+                  user: { login: "contributor" },
+                  updated_at: "2026-07-03T21:43:10Z",
+                },
+                {
+                  id: 987484,
+                  body: commandBody,
+                  user: { login: "contributor" },
+                  updated_at: commandUpdatedAt,
+                },
+              ],
+            ),
+            timeline: [],
+          }),
+        )
+        .digest("hex");
       const sourceReport = `${withReviewRecord(
         reportFrontMatter({
           repository: "openclaw/openclaw",
@@ -2588,6 +2632,10 @@ for (const scenario of [
           review_timeline_revision:
             scenario === "changed timeline receipt" ? "0".repeat(64) : emptyActivityDigest,
           review_activity_cursor: `${confirmEmptyThreads ? "v2" : "v1"}:0:${emptyActivityDigest}`,
+          review_human_activity_revision:
+            scenario === "changed receipt" || scenario === "changed timeline receipt"
+              ? "f".repeat(64)
+              : humanActivityRevision,
           pull_head_sha: scenario === "changed head" ? "a".repeat(40) : headSha,
           review_lease_owner: leaseOwner,
           review_lease_comment_id: String(leaseCommentId),
@@ -2662,6 +2710,15 @@ const comments = [
     created_at: ${JSON.stringify(commandUpdatedAt)},
     updated_at: ${JSON.stringify(commandUpdatedAt)}
   },
+  ...(${thirdPartyBot} ? [{
+    id: 987490,
+    html_url: "https://github.com/openclaw/openclaw/pull/74482#issuecomment-987490",
+    body: "Codex review: completed",
+    user: { login: "chatgpt-codex-connector[bot]", type: "Bot" },
+    author_association: "NONE",
+    created_at: "2026-07-03T21:43:30Z",
+    updated_at: "2026-07-03T21:46:10Z"
+  }] : []),
   {
     id: ${leaseCommentId},
     html_url: "https://github.com/openclaw/openclaw/pull/74482#issuecomment-${leaseCommentId}",
@@ -2815,7 +2872,7 @@ if (args[0] === "api" && /\\/issues\\/74482$/.test(path)) {
         assert.match(results[0]?.reason ?? "", /no longer the elected same-head lease/);
         return;
       }
-      if (scenario !== "captured discussion and command") {
+      if (scenario !== "captured discussion and command" && !thirdPartyBot) {
         assert.equal(edits.length, 0);
         assert.doesNotMatch(updatedReport, /^labels_synced_at: /m);
         return;

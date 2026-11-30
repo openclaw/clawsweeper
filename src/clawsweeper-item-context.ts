@@ -14,7 +14,8 @@ import {
   type LiveReadGeneration,
   type LiveReadOptions,
 } from "./live-read-generation.js";
-import { asRecord, nonBlankStringOrUndefined } from "./value-coerce.js";
+import { asRecord, login, nonBlankStringOrUndefined } from "./value-coerce.js";
+import { isAutomationReportAuthor } from "./clawsweeper-item-policy.js";
 import {
   closingPullRequestsForIssue,
   compactComment,
@@ -201,8 +202,23 @@ export function createItemContext(relatedContext: ItemContextRelations) {
       context.structuralItemStateDigest = structuralItemStateDigest;
     }
     if (options.reviewCacheDigest) {
-      context.timelineRevision = sha256(
-        stableJson(reviewTimelineDigestParts((fullTimeline ?? timeline).map(compactTimelineEvent))),
+      const timelineEvents = (fullTimeline ?? timeline).map(compactTimelineEvent);
+      context.timelineRevision = sha256(stableJson(reviewTimelineDigestParts(timelineEvents)));
+      // Another bot editing its comment mid-review must not block review labels
+      // (steipete/CodexBar#5093); human activity still does.
+      const human = (author: unknown) =>
+        !isAutomationReportAuthor(typeof author === "string" ? author : undefined);
+      context.humanActivityRevision = sha256(
+        stableJson({
+          source: itemSourceRevisionSha256(
+            issue,
+            sourceRevisionComments.filter((comment) => human(login(asRecord(comment).user))),
+            item.kind,
+          ),
+          timeline: reviewTimelineDigestParts(
+            timelineEvents.filter((event) => human(asRecord(event).actor)),
+          ),
+        }),
       );
     }
     if (previousClawSweeperReview) context.previousClawSweeperReview = previousClawSweeperReview;

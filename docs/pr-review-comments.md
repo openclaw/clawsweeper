@@ -315,7 +315,7 @@ merge, and why not yet" in this order:
 9. `## Findings` always renders for completed reviews. Its leading block lists
    up to three review findings and three security concerns as
    `- [P1] title — \`file:line\``, or `None.`; review history and the comment
-router parse only this block. A `### Provenance`subsection lists`overrides_without_reason`and`unknown`provenance entries, and a`### Tests` subsection lists low-value tests (file and reason) and the
+   router parse only this block. A `### Provenance`subsection lists`overrides_without_reason`and`unknown`provenance entries, and a`### Tests` subsection lists low-value tests (file and reason) and the
    missing end-to-end scenario. Neither subsection uses P-severity labels, so
    neither starts repair routing.
 
@@ -901,6 +901,10 @@ owned by the separate guarded apply lane.
 
 Completed current-head PR reviews carrying complete source, timeline, and
 review-activity receipts reconcile managed labels only while those receipts match.
+For labels, the source and timeline receipt is `review_human_activity_revision`,
+which leaves out bot and app comments and events: another bot posting or editing
+its comment while the review runs no longer skips every review label. Closes
+still compare the full source and timeline receipts.
 Captured activity before review completion can be reconciled; human activity in or after
 the completion timestamp's whole second blocks label updates. This preserves
 GitHub's timestamp precision even when `reviewed_at` includes milliseconds.

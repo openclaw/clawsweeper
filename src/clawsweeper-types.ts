@@ -692,6 +692,8 @@ export interface ItemContext {
   goodFirstIssueHumanLabelState?: GoodFirstIssueHumanLabelState;
   sourceRevision?: string;
   timelineRevision?: string;
+  /** Source and timeline revision without bot or app activity; label sync only. */
+  humanActivityRevision?: string;
   previousClawSweeperReview?: unknown;
   closingPullRequests?: unknown[];
   referencingMergedPullRequests?: unknown[];
