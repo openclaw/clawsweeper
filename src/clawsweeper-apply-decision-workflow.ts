@@ -1170,6 +1170,10 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         markdownBeforeApplyDecisionMutations,
         "review_timeline_revision",
       );
+      const reviewedHumanActivityRevision = frontMatterValue(
+        markdownBeforeApplyDecisionMutations,
+        "review_human_activity_revision",
+      );
       const reviewHasCompleteActivityIdentity = Boolean(
         reviewedSourceRevision &&
           reviewedSourceRevision !== "unknown" &&
@@ -1179,16 +1183,20 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
             (frontMatterValue(markdownBeforeApplyDecisionMutations, "pull_head_sha") &&
               isReviewedPrActivityCursor(expectedReviewActivityCursor))),
       );
-      const completeReviewActivityReceiptMatches = (context: ItemContext): boolean => {
+      const completeReviewActivityReceiptMatches = (
+        context: ItemContext,
+        scope: "all" | "human" = "all",
+      ): boolean => {
         if (!reviewHasCompleteActivityIdentity || !context[completeActivityContextSymbol]) {
           return false;
         }
-        if (
-          context.sourceRevision !== reviewedSourceRevision ||
-          context.timelineRevision !== reviewedTimelineRevision
-        ) {
-          return false;
-        }
+        // Labels only need the human-visible source unchanged; closes need everything.
+        const sourceMatches =
+          scope === "human" && /^[0-9a-f]{64}$/.test(reviewedHumanActivityRevision ?? "")
+            ? context.humanActivityRevision === reviewedHumanActivityRevision
+            : context.sourceRevision === reviewedSourceRevision &&
+              context.timelineRevision === reviewedTimelineRevision;
+        if (!sourceMatches) return false;
         return (
           item.kind !== "pull_request" ||
           (freshPullRequestReviewHead(markdownBeforeApplyDecisionMutations, context) &&

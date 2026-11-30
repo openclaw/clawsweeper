@@ -683,6 +683,7 @@ review_structural_pull_state_digest: ${
 review_structural_cache_hit: false
 item_source_revision: ${options.context.sourceRevision ?? "unknown"}
 review_timeline_revision: ${options.context.timelineRevision ?? "unknown"}
+review_human_activity_revision: ${options.context.humanActivityRevision ?? "unknown"}
 review_activity_cursor: ${options.context.pullReviewActivityCursor ?? "unknown"}
 close_comment_sha256: ${options.action.closeComment ? sha256(options.action.closeComment) : "none"}
 review_comment_sha256: none

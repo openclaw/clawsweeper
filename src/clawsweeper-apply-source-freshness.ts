@@ -32,7 +32,7 @@ interface ApplySourceFreshnessOptions {
   action: string | undefined;
   /** Live issue comments read after the apply fetched `item`. */
   comments: readonly Record<string, unknown>[];
-  completeReviewActivityReceiptMatches: (context: ItemContext) => boolean;
+  completeReviewActivityReceiptMatches: (context: ItemContext, scope?: "all" | "human") => boolean;
   currentItemContext: () => ItemContext;
   currentState: () => {
     isCloseProposal: boolean;
@@ -407,7 +407,7 @@ export function createApplySourceFreshness(
       const labelContext = labelActivity
         ? { ...context, [completeActivityContextSymbol]: labelActivity }
         : context;
-      if (!completeReviewActivityReceiptMatches(labelContext)) return false;
+      if (!completeReviewActivityReceiptMatches(labelContext, "human")) return false;
       const reviewedAtMs = parseIsoMs(frontMatterValue(markdown, "reviewed_at"));
       if (reviewedAtMs === null) return false;
       // GitHub activity has second precision; that whole second is ambiguous.
