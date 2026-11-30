@@ -412,7 +412,7 @@ function closeIntro(reason: CloseReason, profile: RepositoryProfile): string {
     case "unsponsored_feature_request":
       return "Thanks for sharing this idea. The proposed product direction still needs maintainer sponsorship.";
     case "author_pr_budget_exceeded":
-      return "Thanks for the contribution. ClawSweeper is trimming this lowest-signal PR because the author is over the repository's open-PR budget.";
+      return "Thanks for the contribution. The author is over the repository's open-PR budget, and this is the lowest-signal PR.";
     case "stale_version_bug":
       return "Thanks for the report. This was filed against an older version, and the relevant code has changed substantially since then.";
     case "obsolete_fix_pr":
@@ -424,7 +424,7 @@ function closeIntro(reason: CloseReason, profile: RepositoryProfile): string {
     case "stale_insufficient_info":
       return "Thanks for the report. I checked current `main`, but this shell is missing enough reproduction detail to verify a current bug.";
     case "none":
-      return "Thanks for the context here. I checked this with Codex and am closing it based on the evidence below.";
+      return "Thanks for the context here. The review recommends closure based on the evidence below.";
   }
 }
 
@@ -435,47 +435,49 @@ function closeOutro(
   proposeDuplicateClose: boolean,
   actionTaken?: string,
 ): string {
+  const outcome =
+    actionTaken === "closed"
+      ? "This item was closed."
+      : "This review recommends closure, subject to final checks.";
   switch (reason) {
     case "implemented_on_main":
-      return "So I’m closing this as already implemented rather than keeping a duplicate issue open.";
     case "mostly_implemented_on_main":
-      return "So I’m closing this older PR as already covered on `main` rather than keeping a mostly-duplicated branch open.";
+    case "not_actionable_in_repo":
+      return outcome;
     case "clawhub":
-      return `So I’m closing this as a scope-fit item for the plugin/community path. Please upload or publish it through ${markdownLink("ClawHub.com", profile.communityUrl ?? "https://clawhub.ai/")} so it can live as an installable ClawHub package instead of a bundled OpenClaw core change.`;
+      return `${outcome} Please upload or publish it through ${markdownLink("ClawHub.com", profile.communityUrl ?? "https://clawhub.ai/")} so it can live as an installable ClawHub package instead of a bundled OpenClaw core change.`;
     case "duplicate_or_superseded":
       if (proposeDuplicateClose) {
         return canonicalLinks.length
-          ? `The same work is tracked in ${formatCanonicalLinks(canonicalLinks)}. ClawSweeper will close this if the final checks pass. Please continue the discussion there.`
-          : "ClawSweeper will close this as duplicate or superseded if the final checks pass.";
+          ? `The same work is tracked in ${formatCanonicalLinks(canonicalLinks)}. ${outcome} Please continue the discussion there.`
+          : outcome;
       }
       return canonicalLinks.length
         ? `So I’m closing this here and keeping the remaining discussion on ${formatCanonicalLinks(canonicalLinks)}.`
         : "So I’m closing this here because the remaining work is already tracked in the canonical issue.";
     case "low_signal_unmergeable_pr":
-      return "So I’m closing this PR rather than keeping an unmergeable branch open. A new narrow PR that carries only the useful part is welcome.";
+      return `${outcome} A new narrow PR that carries only the useful part is welcome.`;
     case "stalled_unproven_pr":
-      return "So I’m closing this for now to keep the review queue honest. Please reopen or open a fresh PR with real-behavior proof (a live run, logs, or a reproducible validation transcript) and it will be reviewed again.";
+      return `${outcome} If this PR is closed, reopen it or open a fresh PR with real-behavior proof (a live run, logs, or a reproducible validation transcript) for another review.`;
     case "abandoned_pr":
-      return "So I’m closing this as inactive for now. If you pick the work back up, push a rebased branch with green checks and reopen (or open a fresh PR) and it will be reviewed again.";
+      return `${outcome} If you pick the work back up, push a rebased branch with green checks. You can reopen a closed PR or open a fresh one for review.`;
     case "unconfirmed_product_direction":
       return "This is a proposal only until the separate default-off apply policy is enabled and all live maintainer-signal checks pass. A maintainer can sponsor the direction, request a narrower version, or apply `clawsweeper:human-review` to keep it open.";
     case "unsponsored_feature_request": {
-      const outcome =
+      const archiveOutcome =
         actionTaken === "closed"
           ? "ClawSweeper archived this idea. A maintainer can reopen this issue to sponsor it."
           : actionTaken === "skipped_protected_label"
             ? "A protected label kept this issue open. A maintainer can sponsor the idea here."
             : "ClawSweeper recommends archiving this request until a maintainer sponsors the idea.";
-      return `${outcome} When the idea fits an extension, ${markdownLink("ClawHub.com", profile.communityUrl ?? "https://clawhub.ai/")} remains the self-serve path.`;
+      return `${archiveOutcome} When the idea fits an extension, ${markdownLink("ClawHub.com", profile.communityUrl ?? "https://clawhub.ai/")} remains the self-serve path.`;
     }
     case "author_pr_budget_exceeded":
-      return "Closing or finishing other open PRs frees review budget. This PR can be reopened once the author is under budget, or sooner when real behavior proof is added.";
+      return `${outcome} Finishing or closing other open PRs frees review budget. If this PR is closed, it can be reopened once the author is under budget or when real behavior proof is added.`;
     case "stale_version_bug":
       return "Please retest on the current release. If the problem still reproduces, add a fresh reproduction with the current version and this issue will be reopened.";
     case "obsolete_fix_pr":
       return "If the original problem still reproduces on current `main`, a fresh PR against the current code is very welcome.";
-    case "not_actionable_in_repo":
-      return "So I’m closing this as outside the OpenClaw source repository rather than keeping it open as core work.";
     default:
       return "";
   }
@@ -618,7 +620,7 @@ function renderCloseComment(
   if (options.fixedPullRequest?.confidence === "high") {
     lines.push(
       "",
-      `I found the merged PR that appears to have closed this: ${markdownLink(
+      `The review identified a likely fix in this merged PR: ${markdownLink(
         `#${options.fixedPullRequest.number}: ${options.fixedPullRequest.title}`,
         options.fixedPullRequest.url,
       )}.`,
@@ -833,7 +835,7 @@ export function publicRootCauseClusterBlock(
     "Members:",
     ...memberLines,
     "",
-    "Proposal only: this assessment does not dispatch repair, suppress jobs, mutate sibling items, close, or merge anything.",
+    "These related items are listed for context. Any action on an item requires its own checks.",
   ].join("\n");
 }
 

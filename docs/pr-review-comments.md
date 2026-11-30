@@ -31,6 +31,11 @@ Each synced comment includes the durable identity marker:
 ClawSweeper edits that comment in place instead of posting repeated comments.
 Report front matter stores the synced comment id, URL, hash, and sync time.
 
+Apply publishes the review comment before the final close checks. A closure
+recommendation in that comment describes the review even if the item later
+closes or a check keeps it open. A merged fixing PR and related items explain
+the recommendation. GitHub records the outcome in the item timeline.
+
 A newly completed exact-head re-review refreshes the existing comment's
 `reviewed_at` and review-version marker even when its verdict and prose are
 unchanged. Reapplying that same completed review remains idempotent; item-update
