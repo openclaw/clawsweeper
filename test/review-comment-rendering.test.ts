@@ -1685,7 +1685,7 @@ Review the linked candidate PR.
   assert.match(comment, /Relationship: `same_root_cause`/);
   assert.match(comment, /Canonical: https:\/\/github\.com\/openclaw\/openclaw\/pull\/75880/);
   assert.match(comment, /- `canonical`: https:\/\/github\.com\/openclaw\/openclaw\/pull\/75880/);
-  assert.match(comment, /Proposal only: this assessment does not dispatch repair/);
+  assert.match(comment, /related items are listed for context/);
 });
 
 test("low-confidence root-cause clusters stay out of public comments", () => {
@@ -1713,7 +1713,7 @@ Keep open for more evidence.
   );
 
   assert.doesNotMatch(comment, /\*\*Root-cause cluster\*\*/);
-  assert.doesNotMatch(comment, /Proposal only: this assessment/);
+  assert.doesNotMatch(comment, /related items are listed for context/);
 });
 
 test("high-confidence root-cause clusters appear in close comments", () => {
@@ -1742,6 +1742,15 @@ test("high-confidence root-cause clusters appear in close comments", () => {
   assert.match(comment, /\*\*Root-cause cluster\*\*/);
   assert.match(comment, /Relationship: `duplicate`/);
   assert.match(comment, /Canonical: https:\/\/github\.com\/openclaw\/clawsweeper\/issues\/400/);
+  assert.match(comment, /This review recommends closure, subject to final checks/);
+});
+
+test("a recorded close is reported as completed", () => {
+  const comment = renderReviewCommentFromReport(
+    implementedCloseReport({ action_taken: "closed" }),
+    "implemented_on_main",
+  );
+  assert.match(comment, /This item was closed\./);
 });
 
 const verifiedPredecessor = {

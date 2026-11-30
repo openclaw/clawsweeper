@@ -452,7 +452,7 @@ test("close comments reference high-confidence merged fixing PRs", () => {
   assert.equal(action.actionTaken, "proposed_close");
   assert.match(
     action.closeComment,
-    /merged PR that appears to have closed this: \[#456: fix: wire the shell check\]\(https:\/\/github\.com\/openclaw\/openclaw\/pull\/456\)/,
+    /likely fix in this merged PR: \[#456: fix: wire the shell check\]\(https:\/\/github\.com\/openclaw\/openclaw\/pull\/456\)/,
   );
   assert.match(
     action.closeComment,
@@ -905,7 +905,7 @@ Yes. Keeping the implementation as-is is the narrowest maintainable outcome.
 
   assert.match(
     comment,
-    /merged PR that appears to have closed this: \[#456: fix: wire the shell check\]\(https:\/\/github\.com\/openclaw\/openclaw\/pull\/456\)/,
+    /likely fix in this merged PR: \[#456: fix: wire the shell check\]\(https:\/\/github\.com\/openclaw\/openclaw\/pull\/456\)/,
   );
   assert.match(comment, /fix evidence: merged PR \[#456\]/);
 });
