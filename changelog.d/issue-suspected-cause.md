@@ -1,0 +1,1 @@
+- ClawSweeper keeps a bug report open when the evidence rules out a suspected cause but leaves the reported failure unexplained.
