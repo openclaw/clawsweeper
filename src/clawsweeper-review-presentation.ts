@@ -399,8 +399,20 @@ export function publicReviewScoresBlock(
   policy: RealBehaviorProofPolicy,
 ): string {
   const shiny = hasShinyProof(proof) ? " ✨ media proof bonus" : "";
-  let overallMeaning = sentence(rating.summary) || overallReadinessExplanation;
-  const proofMeaning = publicProofMeaning(rating, proof, policy.proofBlocksMerge);
+  // Stored proof and rating summaries can both tell the contributor to fulfill a waived request.
+  const waivedProofRequest =
+    !policy.required &&
+    (proof.needsContributorAction ||
+      ["missing", "mock_only", "insufficient"].includes(proof.status));
+  const ratingSummary = waivedProofRequest ? "" : sentence(rating.summary);
+  let overallMeaning = ratingSummary || overallReadinessExplanation;
+  const evidenceType =
+    proof.evidenceKind === "none" || proof.evidenceKind === "not_applicable"
+      ? "evidence"
+      : `${proof.evidenceKind.replaceAll("_", " ")} evidence`;
+  const proofMeaning = waivedProofRequest
+    ? `The reviewer assessed the ${evidenceType} as ${proof.status.replaceAll("_", " ")}.`
+    : publicProofMeaning(rating, proof, policy.proofBlocksMerge);
   if (policy.proofBlocksMerge && policy.assessment.status === "not_applicable") {
     overallMeaning = `Recorded reviewer rating: ${overallMeaning} Real behavior proof remains required by host policy.`;
   }
@@ -410,8 +422,7 @@ export function publicReviewScoresBlock(
       : findings.length > 0
         ? `${findings.length} actionable review ${findings.length === 1 ? "finding" : "findings"} remain.`
         : rating.patchTier === "F" || rating.patchTier === "D"
-          ? sentence(rating.summary) ||
-            "Patch quality blocks readiness; see the Before merge checklist."
+          ? ratingSummary || "Patch quality blocks readiness; see the Before merge checklist."
           : "No actionable review findings were identified.";
   const rows = [
     "| Measure | Result | What it means |",
