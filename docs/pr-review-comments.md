@@ -334,10 +334,17 @@ notes do not create decisions or Before-merge blockers. A recorded design decisi
 cited in a maintainer-authored PR counts as accepted within its current scope.
 Stored-data changes require compatibility evidence, not human acknowledgement.
 Codex records this in `realBehaviorProof.dataModelCompatibility`; only
-`insufficient` adds the `Add data-model compatibility proof` blocker. The host
-does not classify paths or patches for config or stored-data changes. Defects,
-security concerns, missing proof, and undecided product or plugin API direction
-still block. Readiness does not itself grant merge authority.
+`insufficient` adds the `Add data-model compatibility proof` blocker. This
+checklist item also covers a D/F patch rating when the reviewer gives no
+separate repair or repeats the upgrade-proof request. In those cases it keeps
+the author follow-up on the PR. The reviewer puts the upgrade run in the
+compatibility assessment and reserves rating steps for additional repairs.
+For stored reports, the renderer recognizes the checkbox title, detail or both,
+including a trailing “before merge.” It keeps other wording because a rating
+step can include an independent repair. The host does not classify paths or
+patches for config or stored-data changes. Defects, security concerns, missing
+proof, and undecided product or plugin API direction still block. Readiness does
+not itself grant merge authority.
 
 The review prompt keeps evidence-backed implementation choices with the PR owner:
 individually source-verified oracle/snapshot/baseline exceptions for tool-owned

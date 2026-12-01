@@ -1,0 +1,1 @@
+- Count missing upgrade proof once in the merge checklist while keeping separate patch repairs visible.
