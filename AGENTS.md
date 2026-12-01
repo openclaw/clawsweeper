@@ -162,8 +162,8 @@ not split reports into issue/PR subtrees.
   one valid advisory annotation only; human text, proof, and all outside whitespace
   remain review content. Raw event and concurrency guards can still invalidate
   after a metadata edit. Resolve every accepted finding. Apply each
-  applicable `Rank-up moves:` item, or explicitly justify the exception in the
-  PR body; Rank-up moves remain optional and do not by themselves block merge.
+  applicable rating suggestion, or explicitly justify the exception in the
+  PR body. A suggestion in `Rating guidance` does not by itself block merge.
   Do not merge while proof is missing or while the review has an unresolved
   contributor-facing blocker.
 - Land only after the current review and status evidence is ready for

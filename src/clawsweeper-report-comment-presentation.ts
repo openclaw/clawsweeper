@@ -534,9 +534,7 @@ function renderKeepOpenCommentFromReport(
       .filter((step) => step && !isReportNoneList(step) && !/^none[.!]?$/i.test(step));
     if (!reviewFailed && !patchQualityBlocked && rankUpMoves.length) {
       appendDetails(
-        "Rank-up moves",
-        "Optional improvements that raise the rating; they are not merge blockers.",
-        "",
+        "Rating guidance",
         rankUpMoves.map((step) => `- ${publicChecklistText(step)}`).join("\n"),
       );
     }
