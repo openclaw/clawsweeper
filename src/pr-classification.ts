@@ -11,7 +11,7 @@ import type { IntakeUsage } from "./intake-triage-contract.js";
 import { isRecord } from "./value-coerce.js";
 
 export const PR_CLASSIFICATION_MODEL = "gpt-6-luna";
-export const PR_CLASSIFICATION_POLICY = "pr-classification-v4-product-impact";
+export const PR_CLASSIFICATION_POLICY = "pr-classification-v7-auth-provider-operation";
 export const PR_CLASSIFICATION_TIMEOUT_MS = 120_000;
 export type PrClassification = {
   priority: (typeof PRIORITY_LABELS)[number]["name"] | "unclear";
@@ -74,6 +74,30 @@ export function parsePrClassification(value: unknown): PrClassification | null {
     return null;
   return value as PrClassification;
 }
+
+const AUTH_PROVIDER_CHANGES = [
+  "none",
+  "authentication_step_or_credential_operation",
+  "which_provider_route_is_used",
+  "which_model_is_selected",
+  "how_a_SecretRef_resolves",
+];
+const OTHER_IMPACT_LABELS = IMPACT_LABELS.filter((label) => label.name !== "impact:auth-provider");
+
+function parseModelClassification(value: unknown): PrClassification | null {
+  if (!isRecord(value)) return null;
+  const { authProviderChange, ...labels } = value;
+  if (
+    typeof authProviderChange !== "string" ||
+    !AUTH_PROVIDER_CHANGES.includes(authProviderChange) ||
+    !Array.isArray(labels.impact) ||
+    labels.impact.includes("impact:auth-provider")
+  )
+    return null;
+  if (authProviderChange !== "none") labels.impact = [...labels.impact, "impact:auth-provider"];
+  return parsePrClassification(labels);
+}
+
 export type PrClassificationResult = {
   outcome: "classified" | "unavailable" | "invalid" | "refused" | "timeout";
   classification: PrClassification | null;
@@ -166,7 +190,7 @@ export async function classifyPullRequest(
       "\n" +
       CLASSIFICATION_RUBRIC +
       "\n" +
-      IMPACT_LABELS.map((label) => label.name + ": " + label.description).join("\n"),
+      OTHER_IMPACT_LABELS.map((label) => label.name + ": " + label.description).join("\n"),
     input: [{ role: "user", content: request.input }] as unknown[],
     text: {
       format: {
@@ -177,13 +201,22 @@ export async function classifyPullRequest(
           type: "object",
           additionalProperties: false,
           properties: {
+            // https://github.com/openclaw/openclaw/pull/209307 changes what a selected model accepts.
+            // https://github.com/openclaw/openclaw/pull/209407 selects a Workshop agent.
+            // https://github.com/openclaw/openclaw/pull/209364 changes guidance after a refusal.
+            authProviderChange: {
+              type: "string",
+              enum: AUTH_PROVIDER_CHANGES,
+              description:
+                "For the same user action on base and head, identify a changed authentication step or credential operation (obtaining, validating, refreshing or sending a credential), a different provider route or model selected (including fallback), or a different SecretRef resolution. Use none if these operations stay the same. Choosing a Gateway agent or workspace does not by itself choose a provider or model. Describing a refusal or suggesting sign-in does not by itself change credential handling. Authentication used to run a test is context. Input limits, serialization or output within the same model, software release channels and OS service ownership alone do not qualify.",
+            },
             priority: { type: "string", enum: [...PRIORITY_LABELS.map((p) => p.name), "unclear"] },
             impact: {
               type: "array",
-              items: { type: "string", enum: IMPACT_LABELS.map((p) => p.name) },
+              items: { type: "string", enum: OTHER_IMPACT_LABELS.map((p) => p.name) },
             },
           },
-          required: ["priority", "impact"],
+          required: ["authProviderChange", "priority", "impact"],
         },
       },
     },
@@ -305,7 +338,7 @@ export async function classifyPullRequest(
       } catch {
         return abstain("invalid", usage);
       }
-      const classification = parsePrClassification(value);
+      const classification = parseModelClassification(value);
       return classification
         ? { outcome: "classified", classification, usage }
         : abstain("invalid", usage);

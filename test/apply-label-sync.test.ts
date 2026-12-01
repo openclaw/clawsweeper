@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { stableJson } from "../dist/stable-json.js";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -2129,7 +2130,7 @@ if (args[0] === "api" && /\\/issues\\/74478$/.test(path)) {
   });
 }
 
-test("apply-decisions clears stale PR review labels when live head changed", () => {
+test("comment sync clears the stale verdict and labels after a push followed by a native review", () => {
   const root = mkdtempSync(tmpPrefix);
   try {
     const { itemsDir, closedDir, plansDir, reportPath } = createApplyDirectories(root);
@@ -2245,7 +2246,9 @@ if (args[0] === "api" && /\\/issues\\/74481$/.test(path)) {
     base: { sha: "base-sha", ref: "main", repo: { full_name: "openclaw/openclaw" } },
     user: { login: "contributor" }
   }));
-} else if (args[0] === "api" && /\\/pulls\\/74481\\/(files|commits|comments|reviews)(?:\\?|$)/.test(path)) {
+} else if (args[0] === "api" && /\\/pulls\\/74481\\/reviews(?:\\?|$)/.test(path)) {
+  console.log(JSON.stringify([[{ id: 17, state: "COMMENTED", commit_id: "new-head" }]]));
+} else if (args[0] === "api" && /\\/pulls\\/74481\\/(files|commits|comments)(?:\\?|$)/.test(path)) {
   console.log(JSON.stringify([[]]));
 } else if (args[0] === "api" && /\\/issues\\/74481\\/comments(?:\\?|$)/.test(path)) {
   console.log(JSON.stringify([[
@@ -2515,10 +2518,13 @@ if (args[0] === "api" && /\\/issues\\/74483$/.test(path)) {
 
 for (const scenario of [
   "captured discussion and command",
+  "third-party bot edits its comment after the snapshot",
+  "unconfirmed inline comment shortfall",
   "same-second human activity",
   "changed receipt",
   "changed timeline receipt",
   "changed head",
+  "merged after ready labels",
   "lease revoked after unknown label write",
 ] as const) {
   test(`exact publication reconciles labels only for a current review: ${scenario}`, () => {
@@ -2538,6 +2544,15 @@ for (const scenario of [
         scenario === "same-second human activity"
           ? "I relabeled this myself; keep my labels."
           : "@clawsweeper re-review";
+      // Production: steipete/CodexBar#5093. The Codex connector edited its own summary
+      // comment while the review ran, and every review label was skipped.
+      const thirdPartyBot = scenario === "third-party bot edits its comment after the snapshot";
+      const confirmEmptyThreads =
+        scenario === "captured discussion and command" ||
+        scenario === "same-second human activity" ||
+        thirdPartyBot;
+      const inlineCount =
+        confirmEmptyThreads || scenario === "unconfirmed inline comment shortfall" ? 1 : 0;
       const emptyActivityDigest = createHash("sha256").update("[]").digest("hex");
       const sourceRevision = itemSourceRevisionSha256(
         {
@@ -2557,8 +2572,45 @@ for (const scenario of [
             user: { login: "contributor" },
             updated_at: commandUpdatedAt,
           },
+          ...(thirdPartyBot
+            ? [
+                {
+                  id: 987490,
+                  body: "Codex review: running",
+                  user: { login: "chatgpt-codex-connector[bot]" },
+                  updated_at: "2026-07-03T21:43:30Z",
+                },
+              ]
+            : []),
         ],
       );
+      const humanActivityRevision = createHash("sha256")
+        .update(
+          stableJson({
+            source: itemSourceRevisionSha256(
+              {
+                title: "Fresh head label restore after re-review",
+                labels: ["status: 📣 needs proof", "rating: 🦪 silver shellfish"],
+              },
+              [
+                {
+                  id: 987483,
+                  body: "Pushed a new head, please take another look.",
+                  user: { login: "contributor" },
+                  updated_at: "2026-07-03T21:43:10Z",
+                },
+                {
+                  id: 987484,
+                  body: commandBody,
+                  user: { login: "contributor" },
+                  updated_at: commandUpdatedAt,
+                },
+              ],
+            ),
+            timeline: [],
+          }),
+        )
+        .digest("hex");
       const sourceReport = `${withReviewRecord(
         reportFrontMatter({
           repository: "openclaw/openclaw",
@@ -2581,7 +2633,11 @@ for (const scenario of [
           item_source_revision: scenario === "changed receipt" ? "stale-source" : sourceRevision,
           review_timeline_revision:
             scenario === "changed timeline receipt" ? "0".repeat(64) : emptyActivityDigest,
-          review_activity_cursor: `v1:0:${emptyActivityDigest}`,
+          review_activity_cursor: `${confirmEmptyThreads ? "v2" : "v1"}:0:${emptyActivityDigest}`,
+          review_human_activity_revision:
+            scenario === "changed receipt" || scenario === "changed timeline receipt"
+              ? "f".repeat(64)
+              : humanActivityRevision,
           pull_head_sha: scenario === "changed head" ? "a".repeat(40) : headSha,
           review_lease_owner: leaseOwner,
           review_lease_comment_id: String(leaseCommentId),
@@ -2624,6 +2680,9 @@ Full review comments:
 const { appendFileSync, existsSync, readFileSync, writeFileSync } = require("fs");
 const logPath = ${JSON.stringify(logPath)};
 const revokedPath = ${JSON.stringify(revokedPath)};
+const mergeAfterLabels = ${scenario === "merged after ready labels"};
+const mergedPath = ${JSON.stringify(join(root, "merged"))};
+const merged = existsSync(mergedPath);
 const revokeAfterUnknownWrite = ${scenario === "lease revoked after unknown label write"};
 const comment = ${JSON.stringify(synced.comment)};
 const comments = [
@@ -2653,6 +2712,15 @@ const comments = [
     created_at: ${JSON.stringify(commandUpdatedAt)},
     updated_at: ${JSON.stringify(commandUpdatedAt)}
   },
+  ...(${thirdPartyBot} ? [{
+    id: 987490,
+    html_url: "https://github.com/openclaw/openclaw/pull/74482#issuecomment-987490",
+    body: "Codex review: completed",
+    user: { login: "chatgpt-codex-connector[bot]", type: "Bot" },
+    author_association: "NONE",
+    created_at: "2026-07-03T21:43:30Z",
+    updated_at: "2026-07-03T21:46:10Z"
+  }] : []),
   {
     id: ${leaseCommentId},
     html_url: "https://github.com/openclaw/openclaw/pull/74482#issuecomment-${leaseCommentId}",
@@ -2684,8 +2752,8 @@ if (args[0] === "api" && /\\/issues\\/74482$/.test(path)) {
     html_url: "https://github.com/openclaw/openclaw/pull/74482",
     created_at: "2026-07-03T19:00:00Z",
     updated_at: "2026-07-03T21:45:00Z",
-    closed_at: null,
-    state: "open",
+    closed_at: merged ? "2026-07-03T21:47:00Z" : null,
+    state: merged ? "closed" : "open",
     locked: false,
     active_lock_reason: null,
     author_association: "CONTRIBUTOR",
@@ -2702,14 +2770,19 @@ if (args[0] === "api" && /\\/issues\\/74482$/.test(path)) {
   console.log(JSON.stringify({
     number: 74482,
     html_url: "https://github.com/openclaw/openclaw/pull/74482",
-    state: "open",
+    state: merged ? "closed" : "open",
+    merged,
+    merged_at: merged ? "2026-07-03T21:47:00Z" : null,
     changed_files: 1,
     commits: 2,
-    review_comments: 0,
+    review_comments: ${inlineCount},
     head: { sha: ${JSON.stringify(headSha)}, ref: "branch", repo: { full_name: "fork/openclaw" } },
     base: { sha: "base-sha", ref: "main", repo: { full_name: "openclaw/openclaw" } },
     user: { login: "contributor" }
   }));
+} else if (args[0] === "api" && path === "graphql" && ${confirmEmptyThreads}) {
+  const empty = { totalCount: 0, pageInfo: { hasNextPage: false }, nodes: [] };
+  console.log(JSON.stringify({ data: { repository: { pr_74482: { reviews: empty, reviewThreads: empty } } } }));
 } else if (args[0] === "api" && /\\/pulls\\/74482\\/(files|commits|comments|reviews)(?:\\?|$)/.test(path)) {
   console.log(JSON.stringify([[]]));
 } else if (args[0] === "api" && path.includes("/commits/${headSha}/check-runs")) {
@@ -2732,6 +2805,7 @@ if (args[0] === "api" && /\\/issues\\/74482$/.test(path)) {
     body
   }));
 } else if (args[0] === "issue" && args[1] === "edit") {
+  if (mergeAfterLabels) writeFileSync(mergedPath, "merged");
   if (revokeAfterUnknownWrite && !existsSync(revokedPath)) {
     writeFileSync(revokedPath, "revoked");
     console.error("HTTP 503: Service Unavailable");
@@ -2760,6 +2834,9 @@ if (args[0] === "api" && /\\/issues\\/74482$/.test(path)) {
             "--skip-dashboard",
             "--item-number",
             "74482",
+            ...(scenario === "merged after ready labels" || scenario === "changed timeline receipt"
+              ? ["--event-apply-proof"]
+              : []),
           ],
         });
       });
@@ -2771,6 +2848,25 @@ if (args[0] === "api" && /\\/issues\\/74482$/.test(path)) {
         .filter(Boolean)
         .map((line) => JSON.parse(line) as string[]);
       const edits = calls.filter((args) => args[0] === "issue" && args[1] === "edit");
+      if (scenario === "changed timeline receipt") {
+        const [result] = JSON.parse(readFileSync(reportPath, "utf8"));
+        assert.equal(result.action, "skipped_changed_since_review");
+        assert.equal(result.sourceDriftVerified, true);
+        assert.ok(!calls.some((args) => args[0] === "patched-review-body"));
+      }
+      if (scenario === "merged after ready labels") {
+        assert.equal(edits.length, 1);
+        assert.ok(edits[0]?.some((arg) => arg.includes("ready for maintainer look")));
+        assert.equal(
+          calls.some((args) => args[0] === "patched-review-body"),
+          false,
+          "the publisher must withhold the verdict after a same-head merge",
+        );
+        const [result] = JSON.parse(readFileSync(reportPath, "utf8"));
+        assert.equal(result.action, "skipped_already_closed");
+        assert.equal(result.terminalStateVerified, true);
+        return;
+      }
       if (scenario === "lease revoked after unknown label write") {
         assert.equal(existsSync(revokedPath), true, "the first label write must be attempted");
         assert.equal(edits.length, 1, "a retry must not write after its lease is revoked");
@@ -2786,7 +2882,7 @@ if (args[0] === "api" && /\\/issues\\/74482$/.test(path)) {
         assert.match(results[0]?.reason ?? "", /no longer the elected same-head lease/);
         return;
       }
-      if (scenario !== "captured discussion and command") {
+      if (scenario !== "captured discussion and command" && !thirdPartyBot) {
         assert.equal(edits.length, 0);
         assert.doesNotMatch(updatedReport, /^labels_synced_at: /m);
         return;

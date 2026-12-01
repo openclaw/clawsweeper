@@ -484,7 +484,9 @@ export function reviewRankUpMovesForReviewer(body: string) {
   const start = lines.findIndex(
     (line, index) =>
       !fenced[index] &&
-      /^(?:#{1,6}\s+Rank-up moves|\*\*Rank-up moves\*\*|Rank-up moves:)\s*$/i.test(line),
+      /^(?:#{1,6}\s+(?:Rating guidance|Rank-up moves)|\*\*Rank-up moves\*\*|Rank-up moves:)\s*$/i.test(
+        line,
+      ),
   );
   const items: string[] = [];
   let unrecognized = false;

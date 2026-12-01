@@ -26,8 +26,10 @@ and disables response storage.
 
 Labels in the finite `clawsweeper:intake:*` family are preliminary. They never
 set priority, impact, reproduction proof, good-first-issue eligibility, maturity,
-merge risk, or readiness. They must be removed by the normal completed-review
-publication. Intake must not satisfy review requests or populate review caches.
+merge risk, or readiness. Only issues can receive `clawsweeper:intake:needs-repro`.
+Pull request reproduction evidence can be in the patch, discussion, or linked
+results beyond what intake reads. Normal completed-review publication removes
+preliminary labels. Intake must not satisfy review requests or populate review caches.
 
 Adding a cheap call before a full review adds spend. Cost savings require moving
 an existing metadata task to intake, not counting both calls as a saving.
@@ -130,7 +132,14 @@ assume omitted changes are harmless. Source tools read only the listed files.
 Missing binary patches are explicit. Only a title/body that leaves under 1 KB for
 the diff is a hard source limit.
 The model must inspect source through at least one read-only tool before returning
-a classification. `read_file` reads 120 lines and `search_file` finds literal text
+a classification. It identifies any change to sign-in or credential use, provider
+routing, model selection, or SecretRef resolution separately from other impacts.
+The classifier derives `impact:auth-provider` from that answer. Selecting an agent
+or workspace qualifies only if the patch also changes provider or model selection
+or another qualifying operation. Recovery text after a credential refusal, input
+limits, and request formatting for an already selected model do not qualify on
+their own.
+`read_file` reads 120 lines and `search_file` finds literal text
 in a changed file, at the pinned head or base revision. A call the source policy
 refuses (an unlisted path, a missing revision, a bad range, or an unsupported
 file) returns its fixed error to the model, which can correct the call or

@@ -1,0 +1,1 @@
+- ClawSweeper checks whether the same defect or repair explains both bug reports before closing one as a duplicate.

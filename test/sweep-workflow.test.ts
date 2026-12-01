@@ -63,7 +63,7 @@ test("review completion forwards admission holds and preserves locked and oversi
   }
 });
 
-test("a maintainer admission skip that carries a command answers its status", () => {
+test("re-review acknowledgements distinguish admission holds, pending retries and terminal failures", () => {
   const workflow = YAML.parse(readText(".github/workflows/sweep.yml"));
   const steps = workflow.jobs["event-review-apply"].steps;
   const token = steps.find((entry: any) => entry.id === "target-write-token");
@@ -103,7 +103,7 @@ test("a maintainer admission skip that carries a command answers its status", ()
     writeFileSync(join(bin, "pnpm"), '#!/bin/sh\nprintf \'%s\\n\' "$@" > "$STATUS_LOG"\n');
     chmodSync(join(bin, "node"), 0o700);
     chmodSync(join(bin, "pnpm"), 0o700);
-    const statusFor = (reviewHold: string) => {
+    const statusFor = (reviewHold: string, failureReason = "") => {
       const log = join(root, `status-${reviewHold || "none"}`);
       execFileSync("bash", ["-c", mark.run], {
         cwd: root,
@@ -117,11 +117,11 @@ test("a maintainer admission skip that carries a command answers its status", ()
           COMMAND_STATUS_MARKER: "<!-- clawsweeper-command-status:1969:re_review:fixture -->",
           STATUS_COMMENT_ID: "",
           RUN_URL: "https://github.com/openclaw/clawsweeper/actions/runs/4242",
-          REVIEW_OUTCOME: "skipped",
+          REVIEW_OUTCOME: reviewHold ? "skipped" : "failure",
           REVIEW_SUPERSEDED: "false",
-          RESERVATION_STATUS: "",
+          RESERVATION_STATUS: reviewHold ? "" : "posted",
           RETRY_AT: "",
-          REVIEW_FAILURE_REASON: "",
+          REVIEW_FAILURE_REASON: failureReason,
           ADMISSION_REVIEW_HOLD: reviewHold,
         },
       });
@@ -138,7 +138,8 @@ test("a maintainer admission skip that carries a command answers its status", ()
     assert.match(skipped.detail, /@clawsweeper re-review/);
     assert.ok(skipped.args.includes("--refuse-terminal-state"));
     assert.ok(skipped.args.includes("--require-queue-authority-fence"));
-    assert.equal(statusFor("").state, "Failed", "other failures keep their answer");
+    assert.equal(statusFor("").state, "Waiting", "no published result or terminal reason");
+    assert.equal(statusFor("", "source_incompatible").state, "Failed");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -196,6 +197,8 @@ test("queue completion tolerates only terminal-reason deploy skew", async (t) =>
   );
   assert.equal(producers.length, 1, "audit every completion reason producer when lanes change");
   const detail = { stage: "agent_input_scan", reason_code: "deadline", retryable: false };
+  const root = mkdtempSync(tmpPrefix);
+  t.after(() => rmSync(root, { recursive: true, force: true }));
   const cases = [
     { name: "compatible Worker", replies: [200], exit: 0, fallback: false },
     { name: "old Worker", replies: [400, 200], exit: 0, fallback: true },
@@ -226,6 +229,8 @@ test("queue completion tolerates only terminal-reason deploy skew", async (t) =>
   ];
   for (const scenario of cases) {
     await t.test(scenario.name, async () => {
+      const stepOutput = join(root, scenario.name);
+      writeFileSync(stepOutput, "");
       const requests: Record<string, any>[] = [];
       let completed = false;
       const server = createServer(async (req, res) => {
@@ -257,6 +262,7 @@ test("queue completion tolerates only terminal-reason deploy skew", async (t) =>
           env: {
             ...process.env,
             SOURCE_CHECKOUT_OUTCOME: "success",
+            GITHUB_OUTPUT: stepOutput,
             QUEUE_URL: `http://127.0.0.1:${address.port}`,
             QUEUE_LEASE_ID: "synthetic-lease",
             PROTOCOL_VERSION: "2",
@@ -294,6 +300,10 @@ test("queue completion tolerates only terminal-reason deploy skew", async (t) =>
           child.once("close", resolve);
         });
         assert.equal(exit, scenario.exit, output);
+        assert.equal(
+          readFileSync(stepOutput, "utf8").trim(),
+          exit === 0 ? `superseded=${scenario.error409 === "lease_superseded"}` : "",
+        );
         assert.equal(completed, scenario.replies.includes(200));
         assert.equal(requests.length, scenario.replies.length);
         assert.deepEqual(requests[0].review_failure, detail);
@@ -372,48 +382,72 @@ test("item review commands use fixed author profiles without a global override",
   assert.deepEqual(argv, ["--codex-reasoning-effort", "medium"]);
 });
 
-test("queued publication expires only its posted review lease after successful handoff", () => {
+test("publication handoff settles only the posted lease using the terminal result", () => {
   const steps = YAML.parse(readText(".github/workflows/sweep.yml")).jobs["event-review-apply"]
     .steps;
-  const index = steps.findIndex((entry) => entry.id === "queue-exact-review-publication");
-  const expiry = steps[index + 1];
-  assert.equal(expiry.name, "Expire queued exact review lease");
-  assert.equal(expiry["continue-on-error"], true);
-  assert.equal(expiry.env.GH_TOKEN, "${{ steps.target-write-token.outputs.token }}");
-  assert.equal(expiry.env.COMMENT_ID, "${{ steps.reserve-exact-review-lease.outputs.comment_id }}");
-  assert.match(expiry.run, /node dist\/clawsweeper.js expire-review-lease/);
-  assert.match(expiry.run, /--comment-id "\$COMMENT_ID"/);
-  assert.match(expiry.if, /always\(\)/);
-  assert.match(expiry.if, /!cancelled\(\)/);
-  for (const queued of ["success", "failure"]) {
-    for (const accepted of ["true", "false"]) {
-      for (const reservation of ["posted", "held", "superseded"]) {
-        for (const queueOnly of ["true", "false"]) {
-          const expression = expiry.if
-            .replace(/^\$\{\{\s*|\s*\}\}$/g, "")
-            .replace("always()", "true")
-            .replace("cancelled()", "false")
-            .replace("steps.claim-exact-review-queue.outputs.claimed", "'true'")
-            .replace("steps.queue-exact-review-publication.outcome", JSON.stringify(queued))
-            .replace(
-              "steps.direct-exact-review-publication.outputs.accepted",
-              JSON.stringify(accepted),
-            )
-            .replace("steps.reserve-exact-review-lease.outputs.status", JSON.stringify(reservation))
-            .replace(
-              "steps.reserve-exact-review-lease.outputs.queue_only",
-              JSON.stringify(queueOnly),
-            );
-          assert.equal(
-            Function(`return (${expression});`)(),
-            queued === "success" &&
-              accepted !== "true" &&
-              reservation === "posted" &&
-              queueOnly !== "true",
-          );
-        }
-      }
-    }
+  const complete = steps.findIndex((step) => step.id === "complete-exact-review-queue");
+  const settle = steps.findIndex((step) => step.name === "Settle publication review lease");
+  assert.ok(complete >= 0 && settle > complete);
+  const step = steps[settle];
+  const evaluate = (expression, context) =>
+    Function(
+      "steps",
+      `return (${expression
+        .slice(3, -2)
+        .replace("always()", "true")
+        .replace("cancelled()", "false")
+        .replace(/steps\.([\w-]+)/g, (_, id) => `steps[${JSON.stringify(id)}]`)})`,
+    )(context);
+
+  for (const {
+    queued = "success",
+    accepted,
+    directSuperseded,
+    enqueueSuperseded,
+    completionSuperseded,
+    closed,
+    reservation = "posted",
+    queueOnly,
+    expected,
+  } of [
+    { expected: "--review-lease-owner" },
+    { completionSuperseded: "true", expected: "--release-owner" },
+    { enqueueSuperseded: "true", expected: "--release-owner" },
+    { closed: "true", expected: "--release-owner" },
+    { queued: "skipped", accepted: "true", directSuperseded: "true", expected: "--release-owner" },
+    { accepted: "true", expected: null },
+    { queued: "failure", expected: null },
+    { completionSuperseded: "true", reservation: "held", expected: null },
+    { completionSuperseded: "true", queueOnly: "true", expected: null },
+  ]) {
+    const context = {
+      "claim-exact-review-queue": { outputs: { claimed: "true" } },
+      "queue-exact-review-publication": {
+        outcome: queued,
+        outputs: { superseded: enqueueSuperseded },
+      },
+      "direct-exact-review-publication": { outputs: { accepted, superseded: directSuperseded } },
+      "complete-exact-review-queue": { outputs: { superseded: completionSuperseded } },
+      "review-exact-event-item": { outputs: { terminal_during_review: closed } },
+      "reserve-exact-review-lease": { outputs: { status: reservation, queue_only: queueOnly } },
+    };
+    const invocation = evaluate(step.if, context)
+      ? execFileSync("bash", ["-c", `node() { echo "$@"; }\n${step.run}`], {
+          encoding: "utf8",
+          env: {
+            TARGET_REPO: "a/b",
+            ITEM_NUMBER: "7",
+            COMMENT_ID: "8",
+            LEASE_OWNER: "worker",
+            RELEASE_BANNER: String(evaluate(step.env.RELEASE_BANNER, context)),
+          },
+        }).trim()
+      : null;
+    assert.equal(
+      invocation,
+      expected &&
+        `dist/clawsweeper.js expire-review-lease --repo a/b --item-number 7 --comment-id 8 ${expected} worker`,
+    );
   }
 });
 
@@ -1943,11 +1977,7 @@ test("exact event review publishes directly with a queue-bounded canonical fallb
   );
   assert.doesNotMatch(releaseTerminal.if ?? "", /publication-context.*live_terminal_noop/);
   assert.match(releaseTerminal.if ?? "", /publish-event-result.*terminal_noop/);
-  // Lease comments are selected by the owner of the App logins and lease markers.
-  assert.match(
-    releaseTerminal.run ?? "",
-    /workflow-bot-comments\.ts review-lease-comment-ids --item-number "\$ITEM_NUMBER"\)/,
-  );
+  assert.equal(releaseTerminal.run, "node dist/repair/release-terminal-review-leases.js");
   assert.match(
     releaseUnsuccessful.run ?? "",
     /workflow-bot-comments\.ts review-lease-comment-ids\s+\\\s+--item-number "\$ITEM_NUMBER" --owner "\$LEASE_OWNER"/,
@@ -6378,7 +6408,7 @@ test("every action-ledger publication authenticates the expected producer job", 
   assert.ok(commands.some((command) => command.get("--expected-producer-job") === "apply-proof"));
 });
 
-test("exact review publication enqueue passes only on a 2xx status with a queued, deduped or superseded body", () => {
+test("exact review publication enqueue passes only on a 2xx status with a queued, deduped or superseded body", (t) => {
   type WorkflowStep = { name?: string; id?: string; run?: string };
   type WorkflowJob = { steps: WorkflowStep[] };
   const workflow = YAML.parse(readText(".github/workflows/sweep.yml")) as {
@@ -6422,6 +6452,9 @@ test("exact review publication enqueue passes only on a 2xx status with a queued
     '  printf "%s" "$input" | command jq "$@"',
     "}",
   ].join("\n");
+  const root = mkdtempSync(tmpPrefix);
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const output = join(root, "outputs");
   const superseded = {
     ok: true,
     deduped: true,
@@ -6442,6 +6475,7 @@ test("exact review publication enqueue passes only on a 2xx status with a queued
     ["503", "", false, "503 after the retries"],
     ["000", "", false, "no connection"],
   ] as const) {
+    writeFileSync(output, "");
     const result = spawnSync("bash", ["-c", `${fixture}\n${publicationEnqueue.run}`], {
       encoding: "utf8",
       timeout: 30_000,
@@ -6463,12 +6497,18 @@ test("exact review publication enqueue passes only on a 2xx status with a queued
         PROTOCOL_VERSION: "2",
         QUEUE_URL: "https://queue.invalid",
         CLAWSWEEPER_WEBHOOK_SECRET: "fixture-secret",
+        GITHUB_OUTPUT: output,
         MOCK_STATUS: status,
         MOCK_BODY: typeof body === "string" ? body : JSON.stringify(body),
       },
     });
     assert.equal(result.error, undefined, name);
     assert.equal(result.status === 0, passes, `${name}: ${result.stderr}`);
+    assert.equal(
+      readFileSync(output, "utf8").trim(),
+      passes ? `superseded=${name === "superseded"}` : "",
+      name,
+    );
     assert.equal(
       result.stdout.includes(
         "::notice::Exact-review publication revision 1 was superseded by revision 5; the newer publisher owns final delivery.",

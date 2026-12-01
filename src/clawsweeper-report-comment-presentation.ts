@@ -27,7 +27,6 @@ import {
   labelTransitionJustificationsMarkdown,
 } from "./clawsweeper-label-presentation.js";
 import {
-  repairLoopPassModeFromReport,
   reviewAutomationMarkersFromReport,
   reviewVersionMarkerFromReport,
 } from "./clawsweeper-review-comment-automation.js";
@@ -177,6 +176,7 @@ function publicFindingsBlock(
   securityReview: SecurityReview,
   provenance: readonly ProvenanceEntry[],
   testingReview: TestingReview,
+  proofBlocksMerge: boolean,
 ): string {
   const findingLines = [
     ...reviewFindings.slice(0, 3).map(reviewFindingSummaryLine),
@@ -208,7 +208,7 @@ function publicFindingsBlock(
           : `Why this can go untested: ${publicInlineText(survivor.notWorthTesting)}`;
       return `${line}\n  ${evidence}`;
     }),
-    ...(testingReview.missingE2e.trim()
+    ...(proofBlocksMerge && testingReview.missingE2e.trim()
       ? [`- Missing end-to-end proof: ${publicInlineText(testingReview.missingE2e)}`]
       : []),
   ];
@@ -229,7 +229,10 @@ function renderKeepOpenCommentFromReport(
   // when proof blocks merge. An evidence entry that only repeats it adds nothing.
   // Entries that carry a location, commit, command, or link stay, because that is
   // the support for the proof.
-  const proofSummary = isPullRequest ? proofPolicy.assessment.summary : "";
+  const scoreProof = reviewDecision.realBehaviorProof.summary.trim()
+    ? reviewDecision.realBehaviorProof
+    : proofPolicy.assessment;
+  const proofSummary = isPullRequest ? scoreProof.summary : "";
   const evidence = reviewDecision.evidence
     .filter(
       (entry) =>
@@ -279,7 +282,6 @@ function renderKeepOpenCommentFromReport(
   const validation = reviewDecision.workValidation
     .slice(0, 5)
     .map((step) => `- ${stripListMarker(step)}`);
-  const isRepairLoopPass = isPullRequest && Boolean(repairLoopPassModeFromReport(markdown));
   const hasRealBehaviorProofBlocker =
     isPullRequest && !reviewFailed && proofPolicy.proofBlocksMerge;
   const summaryLine = neutralizeOwnedSectionSpoofing(sentence(summary)) || "_No summary provided._";
@@ -319,7 +321,7 @@ function renderKeepOpenCommentFromReport(
         ? "Codex review: needs changes before merge."
         : reviewReadiness?.state === "awaiting-maintainer"
           ? "Codex review: ready, awaiting a maintainer decision."
-          : isRepairLoopPass
+          : reviewReadiness?.state === "ready" && reviewDecision.decision === "keep_open"
             ? "Codex review: passed."
             : isPullRequest
               ? "Codex review: needs maintainer review before merge."
@@ -450,7 +452,7 @@ function renderKeepOpenCommentFromReport(
       appendHeadingSection(
         lines,
         "Review scores",
-        publicReviewScoresBlock(prRating, proofPolicy, reviewFindings, securityReview),
+        publicReviewScoresBlock(reviewDecision, scoreProof, proofPolicy),
       );
     }
     const productBlock = publicProductBlock(reviewDecision.productReview);
@@ -481,7 +483,13 @@ function renderKeepOpenCommentFromReport(
       appendHeadingSection(
         lines,
         "Findings",
-        publicFindingsBlock(reviewFindings, securityReview, provenance, testingReview),
+        publicFindingsBlock(
+          reviewFindings,
+          securityReview,
+          provenance,
+          testingReview,
+          proofPolicy.proofBlocksMerge,
+        ),
       );
     }
 
@@ -526,9 +534,7 @@ function renderKeepOpenCommentFromReport(
       .filter((step) => step && !isReportNoneList(step) && !/^none[.!]?$/i.test(step));
     if (!reviewFailed && !patchQualityBlocked && rankUpMoves.length) {
       appendDetails(
-        "Rank-up moves",
-        "Optional improvements that raise the rating; they are not merge blockers.",
-        "",
+        "Rating guidance",
         rankUpMoves.map((step) => `- ${publicChecklistText(step)}`).join("\n"),
       );
     }
@@ -626,7 +632,9 @@ export function renderReviewCommentFromReport(
     (!requiresMaintainerDecision ||
       reason === "unsponsored_feature_request" ||
       reason === "author_pr_budget_exceeded")
-      ? renderCloseCommentFromReport(markdown, reason, targetProfile())
+      ? renderCloseCommentFromReport(markdown, reason, targetProfile(), {
+          proposeDuplicateClose: true,
+        })
       : renderKeepOpenCommentFromReport(markdown, options, reviewReadiness);
   const markers = options.suppressAutomationMarkers
     ? ""

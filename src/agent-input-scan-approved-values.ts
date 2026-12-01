@@ -13,6 +13,8 @@ export type ApprovedSyntheticValue = readonly [
 
 // oxfmt-ignore
 export const APPROVED_SYNTHETIC_VALUES: readonly ApprovedSyntheticValue[] = [
+  // OpenClaw scripts/perf/trajectory-skills-metadata-measure.ts; blob 121ac30b9bfae120aac724ec972a25f42c0a45c8
+  [17,"URI",["BASE64","HTML","PLAIN"],"5b7b741c19e5a9f014553e453f998b9f11df6a24f98ba7f7a2cb57c8f57ef159","111164439f7bd4c84ec94eda2377699da010a59fb8b9c7b7ec12bf98364458bc"],
   // ClawRouter bootstrap origin-rejection fixture: https://github.com/openclaw/clawrouter/pull/1129
   [17,"URI",["PLAIN"],"d415e2827cf7641e765dc23e49f2a658e44ed851ec8534e4e40e161e3e8d0a80","e363221b5469fd4312529363507f3b057f262ba418dae7c37b3774f81e4ecfe4"],
   // tests/integration/configuration-controller.test.mjs
@@ -43,6 +45,10 @@ export const APPROVED_SYNTHETIC_VALUES: readonly ApprovedSyntheticValue[] = [
   [17,"URI",["HTML","PLAIN"],"1aa166a254353a56288ad1942fdac6d92342f9ca53ca6690247bae6cc0ac3738","99c6ba8a9fbc40225ed3839f4cadf69924aa66ca191aa2bc647d0a18aaabe731"],
   // src/infra/update-failure-report-config.test.ts
   [17,"URI",["HTML","PLAIN"],"1b950d6c665b182a7aa7a553add23364cedb3ea08771873aea9547b3fd3dcb11","a844b0f4456fddf3bf5e3d3e62391e29458c00c54fadd3ea087242f09889fae9"],
+  // src/infra/update-npm-failure.test.ts
+  [17,"URI",["ESCAPED_UNICODE","HTML","PLAIN"],"ef5498b19a4eb652565caf99d0626aa3450f850ba3f8092f6c9455477856d847","020e2b13b76aade0cc689c06894bfcc3f6b94a4bac9d0a5e14c5c16540f2b339"],
+  // src/infra/update-failure-report-prepare.test.ts
+  [17,"URI",["ESCAPED_UNICODE","HTML","PLAIN"],"257516a05724cb7cdd99566a0d44fe8e7a40951ea09f721b10293029314d9c0f","91a9cd986f3dce959c246d1f35fd5d92731ff1028e659025bb0b47b4df0771ad"],
   // extensions/browser/src/browser/routes/basic.existing-session.test.ts
   [17,"URI",["PLAIN"],"1d71159c56ca84a71d1b34c10e8d645f3ced3c75a5ac818104338ff58bb95993","1d71159c56ca84a71d1b34c10e8d645f3ced3c75a5ac818104338ff58bb95993"],
   // ui/src/pages/custodian/custodian-session-store.test.ts
@@ -81,6 +87,8 @@ export const APPROVED_SYNTHETIC_VALUES: readonly ApprovedSyntheticValue[] = [
   [17,"URI",["HTML","PLAIN"],"60267342b1ab046bd8c42e2226fdfce2aa081e7f18e17c35c9c013d7b1de5720","60267342b1ab046bd8c42e2226fdfce2aa081e7f18e17c35c9c013d7b1de5720"],
   // internal/cli/repo_test.go
   [17,"URI",["PLAIN"],"609f5f8c987b35e0d48b35e8463574db63b84c087e79d4189ef6fea5979f7609","8074e19d513f3bdb60156065af46081e407232026590b37476c5b7745db3d776"],
+  // Crabbox TestGitRemoteURLHasCredentials: https://github.com/openclaw/crabbox/blob/8ab3b94bc565ad6b7dea660f7b1cec1d47b83a6f/internal/cli/repo_test.go#L1239
+  [17,"URI",["PLAIN"],"9b6169db3630592f5ea93da074d2ddef32e987543a629d807609cde19ad94a3e","a7f2f10ee878d1f9cd4600710f4c1f9eacb711180cbf100f541a974791614529"],
   // test/helpers/openclaw-test-instance.test.ts
   [17,"URI",["HTML","PLAIN"],"630affa5ad9abd80845b370cfee593f079ea56cf2907e2e0135d154bb7d30fcb","630affa5ad9abd80845b370cfee593f079ea56cf2907e2e0135d154bb7d30fcb"],
   // skills/autoreview/tests/test_autoreview_hardening.py, .agents/skills/autoreview/tests/test_autoreview_hardening.py

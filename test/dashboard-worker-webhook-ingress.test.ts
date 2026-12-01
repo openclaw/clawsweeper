@@ -2807,13 +2807,7 @@ test("hosted pull request receipt fast acks precede verification and stay idempo
     assert.equal(comments.get(597)?.length, 1);
     assert.equal(
       comments.get(597)?.[0]?.body,
-      [
-        "<!-- clawsweeper-pr-ack:opened item=597 -->",
-        "🦞👀",
-        "ClawSweeper picked this up.",
-        "",
-        "Pull request received. I will update this pull request when review starts.",
-      ].join("\n"),
+      "<!-- clawsweeper-pr-ack:opened item=597 -->\n🦞👀\nPull request received.",
     );
     assert.doesNotMatch(comments.get(597)?.[0]?.body || "", /clawsweeper-command-ack:/);
     assert.doesNotMatch(comments.get(597)?.[0]?.body || "", /clawsweeper-review-status:started/);
@@ -3104,13 +3098,7 @@ test("hosted pull request receipts dedupe across opened and ready_for_review", a
     has_issues: true,
   };
   const pullRequestFastAckBody = (itemNumber: number, sourceAction: string) =>
-    [
-      `<!-- clawsweeper-pr-ack:${sourceAction} item=${itemNumber} -->`,
-      "🦞👀",
-      "ClawSweeper picked this up.",
-      "",
-      "Pull request received. I will update this pull request when review starts.",
-    ].join("\n");
+    `<!-- clawsweeper-pr-ack:${sourceAction} item=${itemNumber} -->\n🦞👀\nPull request received.`;
 
   globalThis.fetch = async (input, init) => {
     const url = new URL(String(input));

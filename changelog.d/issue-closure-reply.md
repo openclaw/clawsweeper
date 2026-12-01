@@ -1,0 +1,1 @@
+- Ask reporters to reply with missing evidence so a maintainer can reopen a closed issue.

@@ -69,6 +69,10 @@ import { formatReviewFreshnessTimestamp } from "./clawsweeper-status-presentatio
 import { markdownRepository } from "./clawsweeper-repository-paths.js";
 import { pullHeadShaFromReport } from "./clawsweeper-record-metadata.js";
 
+export function beforeMergeItemNeedsAuthor(item: Pick<PublicBeforeMergeItem, "state" | "owner">) {
+  return item.state === "needs-changes" || item.owner === "author";
+}
+
 function publicBeforeMergeItems(options: {
   reviewFailed: boolean;
   proofPolicy: RealBehaviorProofPolicy;
@@ -78,7 +82,7 @@ function publicBeforeMergeItems(options: {
   nextStepAssessment: NextStepAssessment | undefined;
   patchQualityBlocked: boolean;
   requiredRatingSteps: readonly string[];
-}): PublicBeforeMergeItem[] {
+}) {
   const items: PublicBeforeMergeItem[] = [];
   const seen = new Map<string, PublicBeforeMergeItem>();
   const add = (
@@ -191,29 +195,58 @@ function publicBeforeMergeItems(options: {
       "blocked",
     );
   }
+  const upgradeProof: PublicBeforeMergeItem | undefined =
+    options.proofPolicy.assessment.dataModelCompatibility === "insufficient"
+      ? {
+          state: "blocked",
+          label: "Add data-model compatibility proof",
+          detail:
+            "The review found that existing stored data may not work after upgrade. Show that existing data still loads and works with this change.",
+        }
+      : undefined;
+  const addRatingStep = (step?: string) => {
+    if (
+      upgradeProof &&
+      (!step ||
+        [
+          upgradeProof.label,
+          upgradeProof.detail,
+          `${upgradeProof.label} ${upgradeProof.detail}`,
+        ].some(
+          (request) =>
+            publicReviewTextIsSame(step, request) ||
+            publicReviewTextIsSame(step, `${request} before merge`),
+        ))
+    ) {
+      // The concrete proof item takes the place of this contributor-owned patch follow-up.
+      upgradeProof.owner = "author";
+    } else {
+      add(
+        "Improve patch quality",
+        step ??
+          "Address the low patch-quality rating before merge; see the review scores for what is holding it back.",
+      );
+    }
+  };
   // A step that deduplicates against an existing item still counts as represented remediation.
   let ratingRemediationRepresented = false;
   for (const step of options.requiredRatingSteps) {
     const cleanStep = sentence(stripListMarker(step));
     if (!cleanStep || /^none[.!]?$/i.test(cleanStep) || isReportNoneList(cleanStep)) continue;
     ratingRemediationRepresented = true;
-    add("Improve patch quality", step);
+    addRatingStep(step);
   }
-  // A blocked patch rating must always leave a concrete follow-up, even when the
-  // rating supplied no usable next steps and no typed findings explain the block.
+  // Keep a follow-up for a low patch rating with no recorded remediation.
   if (
     options.patchQualityBlocked &&
     !ratingRemediationRepresented &&
     !options.findings.some((finding) => finding.priority < 3) &&
     options.securityReview.concerns.length === 0
   ) {
-    add(
-      "Improve patch quality",
-      "Address the low patch-quality rating before merge; see the review scores for what is holding it back.",
-    );
+    addRatingStep();
   }
 
-  return items;
+  return { items, upgradeProof };
 }
 
 function typedBlockerDetail(detail: string, fallback: string): string {
@@ -234,7 +267,7 @@ export function pullRequestReviewReadinessFromReport(markdown: string): PullRequ
     const decisionPending = Boolean(decision.maintainerDecision?.required);
     const rating = decision.prRating;
     const patchQualityBlocked = rating.patchTier === "F" || rating.patchTier === "D";
-    const items = publicBeforeMergeItems({
+    const { items, upgradeProof } = publicBeforeMergeItems({
       reviewFailed: reviewStatus !== "complete",
       proofPolicy: reportRealBehaviorProofPolicy(markdown),
       findings: decision.reviewFindings,
@@ -292,11 +325,7 @@ export function pullRequestReviewReadinessFromReport(markdown: string): PullRequ
       "maintainer",
     );
     // The model owns the stored-data judgement; the host only shows its verdict.
-    block(
-      reportRealBehaviorProofPolicy(markdown).assessment.dataModelCompatibility === "insufficient",
-      "Add data-model compatibility proof",
-      "The review found that existing stored data may not work after upgrade. Show that existing data still loads and works with this change.",
-    );
+    if (upgradeProof) items.push(upgradeProof);
     // The close path failed, not the patch. A maintainer decides between close and land.
     block(
       frontMatterValue(markdown, "action_taken") === "skipped_pr_close_coverage_proof",
@@ -311,7 +340,7 @@ export function pullRequestReviewReadinessFromReport(markdown: string): PullRequ
     if (
       correctness === "patch is incorrect" &&
       !advisoryOnly &&
-      !items.some((item) => item.state === "needs-changes")
+      !items.some(beforeMergeItemNeedsAuthor)
     ) {
       items.push({
         state: "needs-changes",
@@ -333,7 +362,7 @@ export function pullRequestReviewReadinessFromReport(markdown: string): PullRequ
     if (
       decision.workCandidate === "queue_fix_pr" &&
       !advisoryOnly &&
-      !items.some((item) => item.state === "needs-changes")
+      !items.some(beforeMergeItemNeedsAuthor)
     ) {
       items.push({
         state: "needs-changes",
@@ -396,7 +425,7 @@ function closeIntro(reason: CloseReason, profile: RepositoryProfile): string {
     case "mostly_implemented_on_main":
       return "Thanks for the context here. I did a careful shell check against current `main`, and the useful part of this older PR is already implemented there.";
     case "cannot_reproduce":
-      return "Thanks for the report. I gave this a fresh shell check against current `main`, and I could not reproduce it anymore.";
+      return "Thanks for the report.";
     case "clawhub":
       return `Thanks for the idea. I checked the current extension path, and this is a better fit for ${markdownLink("ClawHub.com", profile.communityUrl ?? "https://clawhub.ai/")} than OpenClaw core.`;
     case "duplicate_or_superseded":
@@ -410,9 +439,9 @@ function closeIntro(reason: CloseReason, profile: RepositoryProfile): string {
     case "unconfirmed_product_direction":
       return "Thanks for the contribution. ClawSweeper proposes closing this for now: the implementation may be reasonable, but passing review and proof does not establish that OpenClaw should add this product surface.";
     case "unsponsored_feature_request":
-      return "Thanks for sharing this idea. ClawSweeper is parking it in the idea archive because no maintainer has confirmed this product direction yet.";
+      return "Thanks for sharing this idea. The proposed product direction still needs maintainer sponsorship.";
     case "author_pr_budget_exceeded":
-      return "Thanks for the contribution. ClawSweeper is trimming this lowest-signal PR because the author is over the repository's open-PR budget.";
+      return "Thanks for the contribution. The author is over the repository's open-PR budget, and this is the lowest-signal PR.";
     case "stale_version_bug":
       return "Thanks for the report. This was filed against an older version, and the relevant code has changed substantially since then.";
     case "obsolete_fix_pr":
@@ -424,7 +453,7 @@ function closeIntro(reason: CloseReason, profile: RepositoryProfile): string {
     case "stale_insufficient_info":
       return "Thanks for the report. I checked current `main`, but this shell is missing enough reproduction detail to verify a current bug.";
     case "none":
-      return "Thanks for the context here. I checked this with Codex and am closing it based on the evidence below.";
+      return "Thanks for the context here. The review recommends closure based on the evidence below.";
   }
 }
 
@@ -432,36 +461,52 @@ function closeOutro(
   reason: CloseReason,
   canonicalLinks: readonly string[],
   profile: RepositoryProfile,
+  proposeDuplicateClose: boolean,
+  actionTaken?: string,
 ): string {
+  const outcome =
+    actionTaken === "closed"
+      ? "This item was closed."
+      : "This review recommends closure, subject to final checks.";
   switch (reason) {
     case "implemented_on_main":
-      return "So I’m closing this as already implemented rather than keeping a duplicate issue open.";
     case "mostly_implemented_on_main":
-      return "So I’m closing this older PR as already covered on `main` rather than keeping a mostly-duplicated branch open.";
+    case "not_actionable_in_repo":
+      return outcome;
     case "clawhub":
-      return `So I’m closing this as a scope-fit item for the plugin/community path. Please upload or publish it through ${markdownLink("ClawHub.com", profile.communityUrl ?? "https://clawhub.ai/")} so it can live as an installable ClawHub package instead of a bundled OpenClaw core change.`;
+      return `${outcome} Please upload or publish it through ${markdownLink("ClawHub.com", profile.communityUrl ?? "https://clawhub.ai/")} so it can live as an installable ClawHub package instead of a bundled OpenClaw core change.`;
     case "duplicate_or_superseded":
+      if (proposeDuplicateClose) {
+        return canonicalLinks.length
+          ? `The same work is tracked in ${formatCanonicalLinks(canonicalLinks)}. ${outcome} Please continue the discussion there.`
+          : outcome;
+      }
       return canonicalLinks.length
         ? `So I’m closing this here and keeping the remaining discussion on ${formatCanonicalLinks(canonicalLinks)}.`
         : "So I’m closing this here because the remaining work is already tracked in the canonical issue.";
     case "low_signal_unmergeable_pr":
-      return "So I’m closing this PR rather than keeping an unmergeable branch open. A new narrow PR that carries only the useful part is welcome.";
+      return `${outcome} A new narrow PR that carries only the useful part is welcome.`;
     case "stalled_unproven_pr":
-      return "So I’m closing this for now to keep the review queue honest. Please reopen or open a fresh PR with real-behavior proof (a live run, logs, or a reproducible validation transcript) and it will be reviewed again.";
+      return `${outcome} If this PR is closed, reopen it or open a fresh PR with real-behavior proof (a live run, logs, or a reproducible validation transcript) for another review.`;
     case "abandoned_pr":
-      return "So I’m closing this as inactive for now. If you pick the work back up, push a rebased branch with green checks and reopen (or open a fresh PR) and it will be reviewed again.";
+      return `${outcome} If you pick the work back up, push a rebased branch with green checks. You can reopen a closed PR or open a fresh one for review.`;
     case "unconfirmed_product_direction":
       return "This is a proposal only until the separate default-off apply policy is enabled and all live maintainer-signal checks pass. A maintainer can sponsor the direction, request a narrower version, or apply `clawsweeper:human-review` to keep it open.";
-    case "unsponsored_feature_request":
-      return `This idea is parked, not rejected. A maintainer can reopen this issue after reconsidering it. When the idea fits an extension, ${markdownLink("ClawHub.com", profile.communityUrl ?? "https://clawhub.ai/")} remains the self-serve path.`;
+    case "unsponsored_feature_request": {
+      const archiveOutcome =
+        actionTaken === "closed"
+          ? "ClawSweeper archived this idea. A maintainer can reopen this issue to sponsor it."
+          : actionTaken === "skipped_protected_label"
+            ? "A protected label kept this issue open. A maintainer can sponsor the idea here."
+            : "ClawSweeper recommends archiving this request until a maintainer sponsors the idea.";
+      return `${archiveOutcome} When the idea fits an extension, ${markdownLink("ClawHub.com", profile.communityUrl ?? "https://clawhub.ai/")} remains the self-serve path.`;
+    }
     case "author_pr_budget_exceeded":
-      return "Closing or finishing other open PRs frees review budget. This PR can be reopened once the author is under budget, or sooner when real behavior proof is added.";
+      return `${outcome} Finishing or closing other open PRs frees review budget. If this PR is closed, it can be reopened once the author is under budget or when real behavior proof is added.`;
     case "stale_version_bug":
       return "Please retest on the current release. If the problem still reproduces, add a fresh reproduction with the current version and this issue will be reopened.";
     case "obsolete_fix_pr":
       return "If the original problem still reproduces on current `main`, a fresh PR against the current code is very welcome.";
-    case "not_actionable_in_repo":
-      return "So I’m closing this as outside the OpenClaw source repository rather than keeping it open as core work.";
     default:
       return "";
   }
@@ -587,17 +632,24 @@ function renderCloseComment(
     rootCauseCluster?: RootCauseClusterAssessment;
     reviewLine: string;
     currentItem?: { repo?: string; kind?: ItemKind; number?: number } | undefined;
+    proposeDuplicateClose?: boolean;
+    actionTaken?: string | undefined;
   },
   profile: RepositoryProfile,
 ): string {
   const evidence = options.evidence.slice(0, 6).map((entry) => closeEvidenceLine(entry, profile));
   const likelyOwners = likelyOwnerLines(options.likelyOwners ?? [], profile);
   const summaryLine = sentence(options.summary);
-  const lines = [closeIntro(options.reason, profile), "", summaryLine];
+  const lines = [closeIntro(options.reason, profile)];
+  const leadWithReproduction = options.reason === "cannot_reproduce";
+  if (leadWithReproduction && options.reproductionAssessment) {
+    lines.push("", sentence(options.reproductionAssessment));
+  }
+  lines.push("", summaryLine);
   if (options.fixedPullRequest?.confidence === "high") {
     lines.push(
       "",
-      `I found the merged PR that appears to have closed this: ${markdownLink(
+      `The review identified a likely fix in this merged PR: ${markdownLink(
         `#${options.fixedPullRequest.number}: ${options.fixedPullRequest.title}`,
         options.fixedPullRequest.url,
       )}.`,
@@ -637,7 +689,11 @@ function renderCloseComment(
   if (bestSolutionLine && publicReviewTextDiffers(bestSolutionLine, summaryLine)) {
     details.push("Best possible solution:", "", bestSolutionLine);
   }
-  appendReviewQuestionDetails(details, options.reproductionAssessment, options.solutionAssessment);
+  appendReviewQuestionDetails(
+    details,
+    leadWithReproduction ? undefined : options.reproductionAssessment,
+    options.solutionAssessment,
+  );
   if (options.securityReview) {
     details.push("", "Security review:", "", securityReviewLine(options.securityReview));
     if (options.securityReview.concerns.length) {
@@ -651,7 +707,13 @@ function renderCloseComment(
 
   const clawhubHandoff = closeClawHubHandoffBlock(options.reason);
   if (clawhubHandoff) lines.push("", "**ClawHub handoff**", clawhubHandoff);
-  const outro = closeOutro(options.reason, canonicalLinks, profile);
+  const outro = closeOutro(
+    options.reason,
+    canonicalLinks,
+    profile,
+    options.proposeDuplicateClose === true,
+    options.actionTaken,
+  );
   if (outro) lines.push("", outro);
   if (options.reviewLine) details.push("", options.reviewLine);
   const detailsBlock = collapsedDetailsBlock("Review details", details);
@@ -664,6 +726,7 @@ export function renderCloseCommentFromReport(
   markdown: string,
   reason: CloseReason,
   profile: RepositoryProfile,
+  options: { proposeDuplicateClose?: boolean } = {},
 ): string {
   if (reason === "oversized_pull_request") {
     const size = parseOversizedPullRequestEvidence(
@@ -691,6 +754,8 @@ export function renderCloseCommentFromReport(
         securityReview: decision.securityReview,
         rootCauseCluster: decision.rootCauseCluster,
         reviewLine: closeReviewLineFromReport(markdown, profile),
+        actionTaken: frontMatterValue(markdown, "action_taken"),
+        ...options,
         currentItem: {
           repo: markdownRepository(markdown),
           number: Number(frontMatterValue(markdown, "number")),
@@ -799,17 +864,19 @@ export function publicRootCauseClusterBlock(
     "Members:",
     ...memberLines,
     "",
-    "Proposal only: this assessment does not dispatch repair, suppress jobs, mutate sibling items, close, or merge anything.",
+    "These related items are listed for context. Any action on an item requires its own checks.",
   ].join("\n");
 }
 
 function publicReproducibilityLine(reproductionAssessment: string): string {
   const assessmentLine = sentence(reproductionAssessment);
   if (!assessmentLine) return "";
-  const match = assessmentLine.match(/^(yes|no|unclear|not applicable)\b/i);
+  const match = assessmentLine.match(
+    /^(yes|no|unclear|not applicable)(?:\s*[,.:;]\s*|\s+[-–—]\s+|$)/i,
+  );
   if (!match) return `Reproducibility: ${assessmentLine}`;
   const status = match[1]?.toLowerCase() ?? "";
-  const detail = sentence(assessmentLine.slice(match[0].length).replace(/^[\s,.:;-]+/, ""));
+  const detail = sentence(assessmentLine.slice(match[0].length));
   return `Reproducibility: ${status}.${detail ? ` ${detail}` : ""}`;
 }
 

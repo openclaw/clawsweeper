@@ -1,3 +1,4 @@
+import { withGitHubRuntimeBudget } from "./clawsweeper-github-runtime.js";
 import { configuredGitcrawlClusterService } from "./gitcrawl-cluster-service.js";
 import { sha256 } from "./content-hash.js";
 import { GitHubItemMovedError } from "./github-item-identity.js";
@@ -66,8 +67,12 @@ import {
   isGitHubVerifiedFixedPullRequestSource,
 } from "./clawsweeper-policy.js";
 import { rawCommentBody } from "./clawsweeper-review-comments.js";
+import { canPatchReviewComment } from "./clawsweeper-review-comment-state.js";
 import { DurableReviewPublicationBlockedError } from "./clawsweeper-review-comment-publication.js";
-import { completeActivityContextSymbol } from "./clawsweeper-types.js";
+import {
+  completeActivityContextSymbol,
+  labelOnlyActivityContextSymbol,
+} from "./clawsweeper-types.js";
 import type {
   AcquiredReviewStartLease,
   ActionTaken,
@@ -464,14 +469,20 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
     } | null = null;
     const currentPublicationLease = (): AcquiredReviewStartLease | null =>
       activeApplyMutationLease?.lease ?? null;
+    // Spend the remaining time only on releasing a known lease. Keep the original
+    // deadline and the separate report-flush reserve, even after work has yielded.
+    const leaseCleanupBudget = { ...runtimeBudget };
+    const releaseOwnedApplyLease = (itemNumber: number, lease: AcquiredReviewStartLease) =>
+      withGitHubRuntimeBudget(leaseCleanupBudget, () =>
+        deleteOwnedDedicatedReviewStartLease(itemNumber, lease, { throwOnError: true }),
+      );
     const releaseActiveApplyMutationLease = (): void => {
       const active = activeApplyMutationLease;
       activeApplyMutationLease = null;
+      delete runtimeBudget.leaseCleanupReserveMs;
       if (!active) return;
       try {
-        deleteOwnedDedicatedReviewStartLease(active.itemNumber, active.lease, {
-          throwOnError: true,
-        });
+        releaseOwnedApplyLease(active.itemNumber, active.lease);
       } catch (error) {
         if (error instanceof GitHubRateLimitError) throw error;
         console.error(
@@ -1083,6 +1094,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         liveItem = fetchApplyItem(number);
       }
       const { item, state } = liveItem;
+      let expectedPullState = state;
       if (state === "open" && exactEventPublication && process.env.EXACT_REVIEW_DECISION &&
         requiresMaintainerReviewRequest(item) &&
         !isExplicitReviewRequest(JSON.parse(process.env.EXACT_REVIEW_DECISION))) {
@@ -1162,6 +1174,11 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         markdownBeforeApplyDecisionMutations,
         "review_timeline_revision",
       );
+      const reviewedHumanActivityRevision = frontMatterValue(
+        markdownBeforeApplyDecisionMutations,
+        "review_human_activity_revision",
+      );
+      const hasHumanActivityReceipt = /^[0-9a-f]{64}$/.test(reviewedHumanActivityRevision ?? "");
       const reviewHasCompleteActivityIdentity = Boolean(
         reviewedSourceRevision &&
           reviewedSourceRevision !== "unknown" &&
@@ -1171,16 +1188,20 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
             (frontMatterValue(markdownBeforeApplyDecisionMutations, "pull_head_sha") &&
               isReviewedPrActivityCursor(expectedReviewActivityCursor))),
       );
-      const completeReviewActivityReceiptMatches = (context: ItemContext): boolean => {
+      const completeReviewActivityReceiptMatches = (
+        context: ItemContext,
+        scope: "all" | "human" = "all",
+      ): boolean => {
         if (!reviewHasCompleteActivityIdentity || !context[completeActivityContextSymbol]) {
           return false;
         }
-        if (
-          context.sourceRevision !== reviewedSourceRevision ||
-          context.timelineRevision !== reviewedTimelineRevision
-        ) {
-          return false;
-        }
+        // Labels only need the human-visible source unchanged; closes need everything.
+        const sourceMatches =
+          scope === "human" && hasHumanActivityReceipt
+            ? context.humanActivityRevision === reviewedHumanActivityRevision
+            : context.sourceRevision === reviewedSourceRevision &&
+              context.timelineRevision === reviewedTimelineRevision;
+        if (!sourceMatches) return false;
         return (
           item.kind !== "pull_request" ||
           (freshPullRequestReviewHead(markdownBeforeApplyDecisionMutations, context) &&
@@ -1190,7 +1211,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
             ) === "equal")
         );
       };
-      const currentReviewActivityBlock = oversizedMetadataDecision ? () => oversizedActivityGuard?.check(liveReadGeneration.id) ?? null : createApplyReviewActivityGuard(dependencies, {
+      let currentReviewActivityBlock = oversizedMetadataDecision ? () => oversizedActivityGuard?.check(liveReadGeneration.id) ?? null : createApplyReviewActivityGuard(dependencies, {
         expectedCursor: expectedReviewActivityCursor,
         itemKind: item.kind,
         number,
@@ -1262,9 +1283,10 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         deferLeasePost: true,
         canonicalBoundStaleReviewReason: (...args) => canonicalBoundStaleReviewReason(...args),
         closeDelayMs,
-        currentReviewActivityBlock,
+        currentReviewActivityBlock: () => currentReviewActivityBlock(),
         dryRun,
         getActiveApplyMutationLease: () => activeApplyMutationLease,
+        expectedPullState: () => expectedPullState,
         initialReviewHeadSha,
         item,
         liveReadGeneration,
@@ -1274,6 +1296,11 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         requiresApplyMutationLease,
         setActiveApplyMutationLease: (lease) => {
           activeApplyMutationLease = lease;
+          // Allow time for the ownership read and release without extending the run.
+          runtimeBudget.leaseCleanupReserveMs = Math.min(
+            10_000,
+            Math.floor(runtimeBudget.maxRuntimeMs / 10),
+          );
         },
       });
       currentApplyMutationBoundaryBlockReason = (): string | null => {
@@ -1752,6 +1779,26 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         state === "open" && item.kind === "pull_request"
           ? stalePullRequestReviewHead(markdown, currentItemContext())
           : null;
+      if (
+        syncCommentsOnly && !exactEventPublication && !isCloseProposal &&
+        item.kind === "pull_request" && decision === "keep_open"
+      ) {
+        if (action === "skipped_changed_since_review" && !stalePrReviewHead) continue;
+        if (
+          stalePrReviewHead &&
+          frontMatterValue(markdown, "review_status") === "complete" &&
+          isReviewedPrActivityCursor(expectedReviewActivityCursor) &&
+          canPatchReviewComment(existingReviewComment)
+        ) {
+          // Retraction describes the live head. Pin its activity through every write,
+          // even when a review on that head superseded the original activity cursor.
+          currentReviewActivityBlock = createApplyReviewActivityGuard(dependencies, {
+            expectedCursor: currentItemContext().pullReviewActivityCursor,
+            itemKind: item.kind,
+            number,
+          });
+        }
+      }
       const guardedReviewAction = isGuardedApplyReviewAction(action, isLiveRecheckGuardClose);
       const markReviewedSourceDrift = () => {
         console.error(`[apply] source drift #${number} ${JSON.stringify(driftDiagnostics())}`);
@@ -1841,6 +1888,18 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         resetMutationGuardBoundary();
       }
       if (!oversizedMetadataDecision && !restrictedPublication && state === "open" && item.kind === "pull_request") {
+        if (exactEventPublication && !isCloseProposal && decision === "keep_open" &&
+            frontMatterValue(markdown, "review_status") === "complete" &&
+            reviewHasCompleteActivityIdentity && hasHumanActivityReceipt) {
+          const context = currentItemContext();
+          // Finishing the comment would consume the automatic review while its labels are stale.
+          // Only a complete read can prove drift and request a fresh review.
+          if ((context[completeActivityContextSymbol] || context[labelOnlyActivityContextSymbol]) &&
+              context.humanActivityRevision && context.humanActivityRevision !== reviewedHumanActivityRevision) {
+            if (markApplySkipped("skipped_changed_since_review", "reviewed PR source or timeline changed before label publication")) break;
+            continue;
+          }
+        }
         const pullRequestLabels = syncApplyPullRequestLabels(dependencies, {
           currentItemContext,
           dryRun,
@@ -2615,9 +2674,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           if (!pairedLease) return;
           if (pairedOperationCompleted && options.onOperationCompleted) {
             try {
-              deleteOwnedDedicatedReviewStartLease(pairedLease.itemNumber, pairedLease.lease, {
-                throwOnError: true,
-              });
+              releaseOwnedApplyLease(pairedLease.itemNumber, pairedLease.lease);
             } catch (error) {
               console.error(
                 `[apply] linked issue #${pairedNumber} closed and archived but could not delete owned review lease ${pairedLease.lease.commentId}: ${mutationErrorMessage(error)}`,
@@ -2626,9 +2683,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
             return;
           }
           try {
-            deleteOwnedDedicatedReviewStartLease(pairedLease.itemNumber, pairedLease.lease, {
-              throwOnError: true,
-            });
+            releaseOwnedApplyLease(pairedLease.itemNumber, pairedLease.lease);
           } catch (error) {
             if (!operationError || !isLockedConversationCommentError(error)) throw error;
             console.error(
@@ -2831,6 +2886,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         },
         oversizedActivityBlock: () => oversizedActivityGuard ? oversizedActivityGuard.check(liveReadGeneration.id, true) : "missing metadata activity receipt",
         onOversizedClosed: () => {
+          expectedPullState = "closed";
           oversizedActivityGuard?.markClosed();
           try {
           const liveComment = withGuardReadOptions({ bypassGenerationCache: true }, () => issueReviewComment(number));

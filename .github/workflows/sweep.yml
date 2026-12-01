@@ -1557,23 +1557,12 @@ jobs:
             exit 1
           fi
           if jq -s -e 'length == 1 and .[0].superseded == true' "$response_file" >/dev/null 2>&1; then
+            echo "superseded=true" >> "$GITHUB_OUTPUT"
             echo "::notice::Exact-review publication revision $(jq -r '.publication_revision // "unknown"' "$response_file") was superseded by revision $(jq -r '.superseded_by_revision // "unknown"' "$response_file"); the newer publisher owns final delivery."
             exit 0
           fi
           jq -s -e 'length == 1 and .[0].ok == true and (.[0].queued == true or .[0].deduped == true)' "$response_file" >/dev/null
-
-      - name: Expire queued exact review lease
-        if: ${{ always() && !cancelled() && steps.claim-exact-review-queue.outputs.claimed == 'true' && steps.queue-exact-review-publication.outcome == 'success' && steps.direct-exact-review-publication.outputs.accepted != 'true' && steps.reserve-exact-review-lease.outputs.status == 'posted' && steps.reserve-exact-review-lease.outputs.queue_only != 'true' }}
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ steps.target-write-token.outputs.token }}
-          TARGET_REPO: ${{ steps.target.outputs.target_repo }}
-          ITEM_NUMBER: ${{ steps.target.outputs.item_number }}
-          COMMENT_ID: ${{ steps.reserve-exact-review-lease.outputs.comment_id }}
-        run: |
-          set -euo pipefail
-          node dist/clawsweeper.js expire-review-lease \
-            --repo "$TARGET_REPO" --item-number "$ITEM_NUMBER" --comment-id "$COMMENT_ID"
+          echo "superseded=false" >> "$GITHUB_OUTPUT"
 
       - name: Release unsuccessful workflow-owned review lease
         if: ${{ always() && steps.claim-exact-review-queue.outputs.claimed == 'true' && steps.live-item.outputs.proceed == 'true' && steps.mark-re-review-command-in-progress.outputs.terminal_state != 'true' && steps.reserve-exact-review-lease.outputs.status != 'held' && steps.reserve-exact-review-lease.outputs.queue_only != 'true' && steps.prepare-direct-exact-review-publication.outputs.failure_kind != 'github_rate_limit' && steps.prepare-direct-exact-review-publication.outputs.failure_kind != 'github_transient' && steps.direct-exact-review-publication.outputs.accepted != 'true' && steps.queue-exact-review-publication.outcome != 'success' }}
@@ -1609,7 +1598,7 @@ jobs:
             fi
             gh api "repos/$TARGET_REPO/issues/comments/$lease_id" --method DELETE
           done <<< "$lease_ids"
-          bot_logins="$(node src/workflow-bot-comments.ts bot-logins)"
+          bot_logins="$(node src/workflow-bot-comments.ts rest-bot-logins)"
           reaction_ids="$(gh api -X GET \
             -H "Accept: application/vnd.github+json" \
             "repos/$TARGET_REPO/issues/$ITEM_NUMBER/reactions" \
@@ -1663,7 +1652,6 @@ jobs:
             exit 1
           fi
           state="Failed"
-          detail="The exact review did not produce a publishable artifact. The durable queue will determine whether this revision can retry or has exhausted its retry budget."
           if [ "$ADMISSION_REVIEW_HOLD" = "maintainer_request_required" ]; then
             # Not terminal, so a later continuation of the same request still runs.
             state="Waiting"
@@ -1673,7 +1661,7 @@ jobs:
           elif [ "$REVIEW_FAILURE_REASON" = "findings" ]; then
             detail="The input scanner refused the reviewed source. Automatic review is on hold until a fresh explicit re-review or intentional scanner-policy update."
           elif [ "$REVIEW_FAILURE_REASON" = "source_incompatible" ]; then
-            detail="The reviewed source does not contain a valid exact Codex version pin. The durable queue will not retry this unchanged revision; update or rebase it before requesting review again."
+            detail="ClawSweeper cannot prepare this revision for review: it has no valid exact Codex version pin, or its tracked files exceed the review checkout size limit (the linked run names which). The durable queue will not retry this unchanged revision; update or rebase it before requesting review again."
           elif [ -n "$REVIEW_FAILURE_REASON" ]; then
             detail="The input scanner could not safely complete review. Automatic review is on hold until a fresh explicit re-review or intentional scanner-policy update."
           elif [ "$RESERVATION_STATUS" = "superseded" ] || [ "$REVIEW_SUPERSEDED" = "true" ]; then
@@ -1685,6 +1673,9 @@ jobs:
           elif [ "$REVIEW_OUTCOME" = "cancelled" ] || [ -n "$RETRY_AT" ]; then
             state="Interrupted"
             detail="The exact review was interrupted. The durable queue will determine the next disposition; another attempt is not guaranteed."
+          else
+            state="Waiting"
+            detail="This attempt did not publish a review. The queue will determine whether to retry."
           fi
           pnpm run repair:update-command-status -- \
             --repo "$TARGET_REPO" \
@@ -1895,6 +1886,7 @@ jobs:
               "$queue_url/internal/exact-review/complete")"; then
               response="$(<"$response_file")"
               if [[ "$status" == 2* ]]; then
+                echo "superseded=false" >> "$GITHUB_OUTPUT"
                 exit 0
               fi
               if [ "$status" = "400" ] &&
@@ -1915,6 +1907,7 @@ jobs:
                   echo "Unexpected exact-review completion conflict: $response" >&2
                   exit 1
                 }
+                echo "superseded=true" >> "$GITHUB_OUTPUT"
                 echo "::notice::Exact-review completion skipped because its lease was superseded: $conflict_reason"
                 exit 0
               fi
@@ -1925,6 +1918,26 @@ jobs:
             fi
             exit 1
           done
+
+      - name: Settle publication review lease
+        if: ${{ always() && !cancelled() && steps.claim-exact-review-queue.outputs.claimed == 'true' && ((steps.queue-exact-review-publication.outcome == 'success' && steps.direct-exact-review-publication.outputs.accepted != 'true') || steps.direct-exact-review-publication.outputs.superseded == 'true') && steps.reserve-exact-review-lease.outputs.status == 'posted' && steps.reserve-exact-review-lease.outputs.queue_only != 'true' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ steps.target-write-token.outputs.token }}
+          TARGET_REPO: ${{ steps.target.outputs.target_repo }}
+          ITEM_NUMBER: ${{ steps.target.outputs.item_number }}
+          COMMENT_ID: ${{ steps.reserve-exact-review-lease.outputs.comment_id }}
+          RELEASE_BANNER: ${{ steps.review-exact-event-item.outputs.terminal_during_review == 'true' || steps.queue-exact-review-publication.outputs.superseded == 'true' || steps.direct-exact-review-publication.outputs.superseded == 'true' || steps.complete-exact-review-queue.outputs.superseded == 'true' }}
+          LEASE_OWNER: github-run-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          args=(--repo "$TARGET_REPO" --item-number "$ITEM_NUMBER" --comment-id "$COMMENT_ID")
+          if [ "$RELEASE_BANNER" = "true" ]; then
+            args+=(--release-owner "$LEASE_OWNER")
+          else
+            args+=(--review-lease-owner "$LEASE_OWNER")
+          fi
+          node dist/clawsweeper.js expire-review-lease "${args[@]}"
 
       - name: Submit direct GitHub egress telemetry
         if: ${{ always() && steps.claim-exact-review-queue.outputs.claimed == 'true' && steps.direct-github-egress-observer.outcome == 'success' }}
@@ -2598,44 +2611,18 @@ jobs:
           GH_TOKEN: ${{ steps.target-write-token.outputs.token }}
           TARGET_REPO: ${{ steps.publication-context.outputs.target_repo }}
           ITEM_NUMBER: ${{ steps.publication-context.outputs.item_number }}
-        run: |
-          set -euo pipefail
-          test -n "$GH_TOKEN"
-          test "$(gh api "repos/$TARGET_REPO/issues/$ITEM_NUMBER" --jq .state)" = "closed"
-          lease_ids="$(gh api "repos/$TARGET_REPO/issues/$ITEM_NUMBER/comments?per_page=100" --paginate --jq '.[]' |
-            node src/workflow-bot-comments.ts review-lease-comment-ids --item-number "$ITEM_NUMBER")"
-          while IFS= read -r lease_id; do
-            [ -n "$lease_id" ] || continue
-            lease_body="$(gh api "repos/$TARGET_REPO/issues/comments/$lease_id" --jq .body)"
-            if grep -Eqi '<!--[[:space:]]*clawsweeper-command-(ack|status):' <<< "$lease_body"; then
-              continue
-            fi
-            gh api "repos/$TARGET_REPO/issues/comments/$lease_id" --method DELETE
-          done <<< "$lease_ids"
-          bot_logins="$(node src/workflow-bot-comments.ts bot-logins)"
-          reaction_ids="$(gh api -X GET \
-            -H "Accept: application/vnd.github+json" \
-            "repos/$TARGET_REPO/issues/$ITEM_NUMBER/reactions" \
-            -f content="eyes" \
-            -F per_page=100 \
-            --paginate \
-            --jq '.[]' |
-            jq -r --argjson bot_logins "$bot_logins" \
-              'select(.content == "eyes") | select(.user.login as $login | $bot_logins | index($login)) | .id')"
-          while IFS= read -r reaction_id; do
-            [ -n "$reaction_id" ] || continue
-            gh api "repos/$TARGET_REPO/issues/$ITEM_NUMBER/reactions/$reaction_id" --method DELETE
-          done <<< "$reaction_ids"
+        run: node dist/repair/release-terminal-review-leases.js
 
       - name: Confirm terminal item remains closed
         id: confirm-terminal-item
         if: ${{ always() && steps.publication-context.outputs.claimed == 'true' && steps.publication-context.outputs.direct_lifecycle_recovery != 'true' && steps.release-terminal-review-leases.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ steps.publication-context.outputs.target_repo == 'openclaw/openclaw' && github.token || steps.target-write-token.outputs.token }}
+          REPO_TOKEN: ${{ github.token }}
           TARGET_REPO: ${{ steps.publication-context.outputs.target_repo }}
           ITEM_NUMBER: ${{ steps.publication-context.outputs.item_number }}
         run: |
-          test "$(gh api "repos/$TARGET_REPO/issues/$ITEM_NUMBER" --jq .state)" = "closed"
+          node dist/repair/confirm-terminal-item-closed.js
           echo "confirmed=true" >> "$GITHUB_OUTPUT"
 
       - name: React to target item completion
@@ -2654,7 +2641,7 @@ jobs:
             gh api -X POST -H "Accept: application/vnd.github+json" \
               "repos/$TARGET_REPO/issues/$ITEM_NUMBER/reactions" -f content="+1" >/dev/null || true
           fi
-          bot_logins="$(node src/workflow-bot-comments.ts bot-logins)"
+          bot_logins="$(node src/workflow-bot-comments.ts rest-bot-logins)"
           reaction_ids="$(gh api -X GET -H "Accept: application/vnd.github+json" \
             "repos/$TARGET_REPO/issues/$ITEM_NUMBER/reactions" \
             -f content="eyes" -F per_page=100 --paginate --jq '.[]' |
@@ -2685,7 +2672,7 @@ jobs:
             fi
             gh api "repos/$TARGET_REPO/issues/comments/$lease_id" --method DELETE
           done <<< "$lease_ids"
-          bot_logins="$(node src/workflow-bot-comments.ts bot-logins)"
+          bot_logins="$(node src/workflow-bot-comments.ts rest-bot-logins)"
           reaction_ids="$(gh api -X GET \
             -H "Accept: application/vnd.github+json" \
             "repos/$TARGET_REPO/issues/$ITEM_NUMBER/reactions" \

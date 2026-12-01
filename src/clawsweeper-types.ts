@@ -15,6 +15,7 @@ import type { SchedulerDueCandidate } from "./scheduler-policy.js";
 
 /** Shared ClawSweeper domain, review, scheduling, and dashboard shapes. */
 export const completeActivityContextSymbol = Symbol("completeActivityContext");
+export const labelOnlyActivityContextSymbol = Symbol("labelOnlyActivityContext");
 
 export type ItemKind = "issue" | "pull_request";
 export type ApplyKind = ItemKind | "all";
@@ -443,6 +444,7 @@ export type LowValueTest = { file: string; reason: string } & (
   | {
       lineStart: number;
       lineEnd: number;
+      sourceLines?: string[]; // Absent in stored reviews that verified only the survivor.
       behaviors: {
         behavior: string;
         fault: string;
@@ -682,6 +684,7 @@ export interface CompleteActivityContext {
 export interface ItemContext {
   securityReview?: SecurityReview;
   [completeActivityContextSymbol]?: CompleteActivityContext;
+  [labelOnlyActivityContextSymbol]?: CompleteActivityContext;
   issue: unknown;
   comments: unknown[];
   timeline: unknown[];
@@ -689,6 +692,8 @@ export interface ItemContext {
   goodFirstIssueHumanLabelState?: GoodFirstIssueHumanLabelState;
   sourceRevision?: string;
   timelineRevision?: string;
+  /** Source and timeline revision without bot or app activity; label sync only. */
+  humanActivityRevision?: string;
   previousClawSweeperReview?: unknown;
   closingPullRequests?: unknown[];
   referencingMergedPullRequests?: unknown[];
@@ -1139,6 +1144,7 @@ export interface AuditResult {
 export type ReviewArtifactDestination = "items" | "closed" | "skip_closed";
 
 export interface GitHubRuntimeBudget {
+  leaseCleanupReserveMs?: number;
   startedAtMs: number;
   maxRuntimeMs: number;
   limitReason?: string;
@@ -1434,7 +1440,7 @@ export interface PublicBeforeMergeItem {
   detail: string;
   state: Exclude<PullRequestReviewState, "ready" | "awaiting-maintainer">;
   /** Explicit routing only; absent ownership must not be inferred from prose. */
-  owner?: "maintainer";
+  owner?: "maintainer" | "author";
 }
 
 export interface PullRequestReviewReadiness {

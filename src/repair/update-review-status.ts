@@ -10,9 +10,13 @@ import { repoRoot } from "./paths.js";
 import { CLAWSWEEPER_BOT_LOGINS } from "../clawsweeper-bot-identity.js";
 import { isAllowedMutationActor } from "./comment-router/admission.js";
 import { commaSet, issueNumberFromUrl, writePayload } from "./comment-router-utils.js";
-
-const REVIEW_PROGRESS_START = "<!-- clawsweeper-review-progress:start -->";
-const REVIEW_PROGRESS_END = "<!-- clawsweeper-review-progress:end -->";
+import {
+  automaticReviewCompleteSection,
+  automaticReviewStartSection,
+  refreshLegacyReceiptIntro,
+  REVIEW_PROGRESS_START,
+  REVIEW_PROGRESS_END,
+} from "../automatic-review-receipt.js";
 
 export type { TerminalReviewFailureReason } from "../exact-review-failure-reason.js";
 
@@ -40,8 +44,9 @@ export function terminalReviewStatusCopy(reason: TerminalReviewFailureReason) {
       };
     case "source_incompatible":
       return {
-        reason: "This revision does not contain a valid exact Codex version pin.",
-        next: "Update or rebase the revision, then request a fresh review.",
+        reason:
+          "ClawSweeper cannot prepare this revision for review: it has no valid exact Codex version pin, or its tracked files exceed the review checkout size limit.",
+        next: "Fix the pin or shrink the tracked files, then update or rebase the revision and request a fresh review.",
       };
     case "incomplete_source":
       return {
@@ -60,31 +65,17 @@ export function renderReviewProgressSection(
   options: Pick<Options, "state" | "failureReason" | "runUrl">,
 ) {
   if (options.state === "reviewing") {
-    return [
-      REVIEW_PROGRESS_START,
-      "### ClawSweeper review in progress",
-      "",
-      "ClawSweeper is reviewing this revision. This supersedes any previous blocked status.",
-      ...(options.runUrl ? ["", `[View the workflow run](${options.runUrl}).`] : []),
-      REVIEW_PROGRESS_END,
-    ].join("\n");
+    return automaticReviewStartSection(options.runUrl);
   }
   if (options.state === "complete") {
-    return [
-      REVIEW_PROGRESS_START,
-      "### ClawSweeper review complete",
-      "",
-      "ClawSweeper finished reviewing this revision. The review result is being finalized.",
-      ...(options.runUrl ? ["", `[View the workflow run](${options.runUrl}).`] : []),
-      REVIEW_PROGRESS_END,
-    ].join("\n");
+    return automaticReviewCompleteSection(options.runUrl);
   }
   if (options.state === "closed") {
     return [
       REVIEW_PROGRESS_START,
       "### ClawSweeper review ended",
       "",
-      "ClawSweeper stopped reviewing this revision because the pull request closed.",
+      "The pull request closed before ClawSweeper published a verdict for this run.",
       ...(options.runUrl ? ["", `[View the workflow run](${options.runUrl}).`] : []),
       REVIEW_PROGRESS_END,
     ].join("\n");
@@ -110,9 +101,10 @@ export function renderReviewProgressSection(
 }
 
 export function mergeReviewProgressSection(
-  body: string,
+  existingBody: string,
   options: Pick<Options, "state" | "failureReason" | "runUrl">,
 ) {
+  const body = refreshLegacyReceiptIntro(existingBody);
   const section = renderReviewProgressSection(options);
   const start = body.indexOf(REVIEW_PROGRESS_START);
   const end = body.indexOf(REVIEW_PROGRESS_END);
@@ -126,7 +118,16 @@ export function mergeReviewProgressSection(
 
 async function runReviewStatusUpdate(options: Options) {
   const comment = fetchReviewAcknowledgement(options);
-  const body = mergeReviewProgressSection(String(comment.body), options);
+  let state = options.state;
+  if (state === "complete") {
+    const pull = ghJsonWithRetry<{ state: string }>([
+      "api",
+      `repos/${options.repo}/pulls/${options.itemNumber}`,
+    ]);
+    if (pull.state === "closed") state = "closed";
+    else if (pull.state !== "open") throw new Error("could not verify pull request state");
+  }
+  const body = mergeReviewProgressSection(String(comment.body), { ...options, state });
   const updated =
     body === comment.body
       ? comment

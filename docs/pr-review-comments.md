@@ -31,6 +31,11 @@ Each synced comment includes the durable identity marker:
 ClawSweeper edits that comment in place instead of posting repeated comments.
 Report front matter stores the synced comment id, URL, hash, and sync time.
 
+Apply publishes the review comment before the final close checks. A closure
+recommendation in that comment describes the review even if the item later
+closes or a check keeps it open. A merged fixing PR and related items explain
+the recommendation. GitHub records the outcome in the item timeline.
+
 A newly completed exact-head re-review refreshes the existing comment's
 `reviewed_at` and review-version marker even when its verdict and prose are
 unchanged. Reapplying that same completed review remains idempotent; item-update
@@ -117,6 +122,10 @@ the same authorized run reuses its own active lease instead of posting another
 status comment. Exhausted service failures remain failures for normal queue
 recovery, not successful supersession. Other workers' leases remain protected.
 
+When a re-review attempt ends without publishing a review or reporting a specific
+reason, the command acknowledgement says `Waiting` while the queue decides
+whether to retry. A known non-retryable failure can show `Failed` immediately.
+
 A queued command can reuse its acknowledgement ID under a later review owner.
 For the same reviewed revision, a later report may replace the older durable
 review only while a freshly elected status lease matches the report's original
@@ -184,21 +193,38 @@ editing its acknowledgement, then converges on one status comment containing
 both `clawsweeper-command-ack:<source-comment-id>` and a version-specific
 `clawsweeper-command-status` marker. Retries may repeat GitHub reads and writes,
 but they must reuse the command receipt and must not enqueue the same comment
-version twice.
+version twice. An edit that only adds or removes trailing whitespace on an
+accepted re-review keeps the original review and status marker. Editing the
+requested focus creates a new version with its own receipt. The first progress update replaces the queued notice, so the
+receipt shows the current command state.
 
 Automatically received pull requests keep their lightweight
-`clawsweeper-pr-ack` receipt separate from command status. When a deterministic
-input refusal (any non-retryable agent-input scan reason, or `source_incompatible`) stops
-review, ClawSweeper edits that exact trusted-bot receipt with bounded,
-reason-specific guidance. It never reproduces scanner findings, detected values,
-paths, or source excerpts. The failure ledger records whether the edit was
+`clawsweeper-pr-ack` receipt separate from command status. The opening text only
+confirms receipt, so it stays accurate when a requested review posts its own
+verdict. A status edit also replaces the old opening promise on existing receipts.
+
+When a deterministic input refusal (any non-retryable agent-input scan reason,
+or `source_incompatible`) stops review, ClawSweeper edits that exact trusted-bot
+receipt with bounded, reason-specific guidance. It never reproduces scanner
+findings, detected values, paths, or source excerpts. The failure ledger records whether the edit was
 observed, failed, or unavailable; failed delivery raises operator health without
 restarting the unchanged review. A later queue claim replaces the blocked
-section with review-in-progress text, and a successful review replaces that
-with a completed state. If the pull request closes during review, the same
-receipt records that the review ended. Failure to persist either terminal state
-leaves the workflow durably failed while queue completion still prevents a
-review loop. Scheduled PR claims recover the same trusted receipt and bind its
+section with a start notice linked to the run. The notice records an event so it
+stays accurate if that run loses its lease and can no longer edit the receipt.
+When a newer revision supersedes an automatic attempt, the queue records the
+receipt ID with the supersession. Its alarm replaces that run’s start notice
+or its generation-complete notice with “review superseded” before dispatching a
+successor. Delivery can retry while the supersession audit is retained. A newer
+owner that takes the receipt’s status fence takes precedence. A late callback
+from the old run cannot edit it.
+A superseded publication handoff releases the producer’s temporary banner or
+removes its status from an existing verdict. An ordinary queued handoff expires
+the matching lease and retains its marker for publication. A successful review
+replaces the notice with a completed state. The receipt writer checks the pull
+request's live state even when generation produced a report. If the pull
+request closed during review, the receipt explains that no verdict was published.
+Failure to persist either terminal state leaves the workflow durably failed while queue completion
+still prevents a review loop. Scheduled PR claims recover the same trusted receipt and bind its
 ID to the active queue lease before editing it. Source-authority fallback waits for the acknowledgement
 lookup to resolve, with a bounded crash-recovery deadline, so it cannot normally
 enqueue a routed review before the receipt identity is durable. Webhook
@@ -254,9 +280,11 @@ merge, and why not yet" in this order:
    `Measure | Result | What it means` table. Crab ranks stay visible, and every
    ranked value also shows its six-point score: S is `6/6`, A is `5/6`, B is
    `4/6`, C is `3/6`, D is `2/6`, and F is `1/6`. The `Proof confidence` row
-   shows the rated proof summary. When the contributor proof gate does not
-   apply, the tier stays rated and the row says what proof exists, not "Not
-   applicable"; only an `NA` tier reads "Not applicable". When missing proof
+   pairs the reviewer's tier with their recorded evidence assessment. When host
+   policy waives a recorded request for contributor action, the score table uses
+   the recorded proof status and the rating rubric so it can omit the request.
+   The comment explains the waiver below the scores. The reviewer's grades still
+   supply the rating label. When missing proof
    blocks merge, the row only points to `Before merge`, which owns the proof
    ask. Evidence entries that only repeat the proof statement are dropped, and
    label justifications state only the label meaning. The rating scale and
@@ -295,7 +323,7 @@ merge, and why not yet" in this order:
 9. `## Findings` always renders for completed reviews. Its leading block lists
    up to three review findings and three security concerns as
    `- [P1] title — \`file:line\``, or `None.`; review history and the comment
-router parse only this block. A `### Provenance`subsection lists`overrides_without_reason`and`unknown`provenance entries, and a`### Tests` subsection lists low-value tests (file and reason) and the
+   router parse only this block. A `### Provenance`subsection lists`overrides_without_reason`and`unknown`provenance entries, and a`### Tests` subsection lists low-value tests (file and reason) and the
    missing end-to-end scenario. Neither subsection uses P-severity labels, so
    neither starts repair routing.
 
@@ -306,10 +334,17 @@ notes do not create decisions or Before-merge blockers. A recorded design decisi
 cited in a maintainer-authored PR counts as accepted within its current scope.
 Stored-data changes require compatibility evidence, not human acknowledgement.
 Codex records this in `realBehaviorProof.dataModelCompatibility`; only
-`insufficient` adds the `Add data-model compatibility proof` blocker. The host
-does not classify paths or patches for config or stored-data changes. Defects,
-security concerns, missing proof, and undecided product or plugin API direction
-still block. Readiness does not itself grant merge authority.
+`insufficient` adds the `Add data-model compatibility proof` blocker. This
+checklist item also covers a D/F patch rating when the reviewer gives no
+separate repair or repeats the upgrade-proof request. In those cases it keeps
+the author follow-up on the PR. The reviewer puts the upgrade run in the
+compatibility assessment and reserves rating steps for additional repairs.
+For stored reports, the renderer recognizes the checkbox title, detail or both,
+including a trailing “before merge.” It keeps other wording because a rating
+step can include an independent repair. The host does not classify paths or
+patches for config or stored-data changes. Defects, security concerns, missing
+proof, and undecided product or plugin API direction still block. Readiness does
+not itself grant merge authority.
 
 The review prompt keeps evidence-backed implementation choices with the PR owner:
 individually source-verified oracle/snapshot/baseline exceptions for tool-owned
@@ -467,8 +502,12 @@ testing proof path, security, evidence (security concern detail, acceptance
 criteria, what was checked, likely related people tied to a verified commit;
 unverified routing candidates are not published), PR surface, review metrics
 (only when present), stored-data warnings, root-cause clusters, proof
-suggestions, labels, optional rank-up moves, a one-line rating scale, a
-one-line workflow note, and review history.
+suggestions, labels, rating guidance, a one-line rating scale, a one-line workflow
+note, and review history. The reviewer reserves rating suggestions for discretionary
+improvements, except at patch tier D/F where remediation belongs in `Before merge`.
+Stored rating steps can also mention required checks, proof, or owner decisions.
+The public heading describes their effect on the score without waiving those requirements.
+Re-reviews read both `Rating guidance` and the older `Rank-up moves` heading.
 
 The label section explicitly says `No label changes.` when the publisher supplies
 confirmed previous labels, the review is not failed, and owned-label
@@ -864,7 +903,7 @@ Neither attribute enrolls a repair or merge workflow.
 
 - `hold` tells why the verdict is human-only: `normalization_failed`,
   `review_identity`, `maintainer_decision`, `review_failed`, `security`,
-  `proof`, `not_opted_in` (a retained historical readiness classification),
+  `proof`, `not_opted_in` (historical comments only),
   `blocked`, or `undecided`. `maintainer_decision` appears only when no
   Before-merge item remains beside the decision, and `proof` only when the proof
   ask is the one Before-merge item; otherwise the hold is `blocked`.
@@ -881,14 +920,30 @@ owned by the separate guarded apply lane.
 
 Completed current-head PR reviews carrying complete source, timeline, and
 review-activity receipts reconcile managed labels only while those receipts match.
+For labels, the source and timeline receipt is `review_human_activity_revision`,
+which leaves out bot and app comments and events: another bot posting or editing
+its comment while the review runs no longer skips every review label. Closes
+still compare the full source and timeline receipts.
+If a complete read proves this receipt changed, ordinary exact publication of
+a completed keep-open PR review requests a fresh review before publishing the
+verdict. This lets the retry publish readiness and retire intake labels together.
 Captured activity before review completion can be reconciled; human activity in or after
 the completion timestamp's whole second blocks label updates. This preserves
 GitHub's timestamp precision even when `reviewed_at` includes milliseconds.
+If the PR advertises inline comments but the paginated list is empty, label
+reconciliation can use a matching GraphQL activity cursor that confirms zero
+reviews and zero threads. Close decisions still require the advertised counts.
 OpenClaw Bay is unaffected: no observer data contract or controls change.
 
 PR reports include `pull_head_sha` in front matter when GitHub provides it.
 ClawSweeper copies that SHA into the hidden markers, and review publication
 checks the current source identity before applying the result.
+
+When comment maintenance finds a keep-open verdict for an older PR head, it
+removes the review-derived labels and edits the durable comment to name the
+reviewed and live heads. It checks the live head's review activity throughout
+that cleanup. A native review on the new head can invalidate the old verdict
+without requiring another Codex review.
 
 ## Operational Notes
 

@@ -192,9 +192,8 @@ test("a report without a typed next step fails closed; explicit none is ready", 
   assert.doesNotMatch(after, /Run a fresh ClawSweeper review|1 item remains/);
   assert.equal(publicSection(after, "Review scores"), publicSection(before, "Review scores"));
   assert.match(reviewAutomationMarkersFromReport(report), /clawsweeper-review-state:ready/);
-  for (const comment of [before, after]) {
-    assert.doesNotMatch(comment, /clawsweeper-verdict:pass/);
-  }
+  assert.doesNotMatch(before, /clawsweeper-verdict:pass/);
+  assert.match(after, /clawsweeper-verdict:pass/);
 });
 
 test("a required next step is one Before-merge item without a priority, whatever its wording", () => {
@@ -1242,10 +1241,7 @@ Full review comments:
   );
 
   // The verdict leads; the review time closes the visible comment, after the details.
-  assert.match(
-    comment,
-    /^Codex review: needs maintainer review before merge\.\n\n## What this changes\n/,
-  );
+  assert.match(comment, /^Codex review: passed\.\n\n## What this changes\n/);
   assert.doesNotMatch(comment, /^# ClawSweeper review$/m);
   const reviewedAt = comment.indexOf("_Reviewed May 22, 2026, 12:43 AM ET / 04:43 UTC._");
   assert.ok(reviewedAt > comment.lastIndexOf("</details>"), comment);
@@ -1299,7 +1295,7 @@ Full review comments:
   assert.ok(comment.indexOf("### Rating scale") < comment.indexOf("### Workflow"));
   assert.match(
     comment,
-    /<!-- clawsweeper-verdict:needs-human item=74265 sha=abc123def456abc123def456abc123def456abcd/,
+    /<!-- clawsweeper-verdict:pass item=74265 sha=abc123def456abc123def456abc123def456abcd/,
   );
 });
 
@@ -1478,7 +1474,7 @@ Full review comments:
   });
 
   const visible = comment.slice(0, comment.indexOf("\n<details>"));
-  assert.match(visible, /^Codex review: needs maintainer review before merge\./);
+  assert.match(visible, /^Codex review: passed\./);
   assert.deepEqual(
     [...visible.matchAll(/^## (.+)$/gm)].map((match) => match[1]),
     [
@@ -1631,6 +1627,21 @@ Reason: The bug is narrow and source-reproducible.
   );
 });
 
+test("issue summary preserves a negated reproduction assessment", () => {
+  const assessment = "No high-confidence current-main reproduction is available.";
+  const comment = renderReviewCommentFromReport(
+    typedRendererReport(
+      reportFrontMatter({ type: "issue", number: "158373", decision: "keep_open" }),
+      {
+        summary: "Keep open pending a faithful fixture.",
+        reproductionAssessment: assessment,
+      },
+    ),
+    "none",
+  );
+  assert.ok(comment.includes(`Reproducibility: ${assessment}`), comment.split("**Next step**")[0]);
+});
+
 test("high-confidence root-cause clusters appear in keep-open review comments", () => {
   const rootCauseCluster: Decision["rootCauseCluster"] = {
     confidence: "high",
@@ -1674,7 +1685,7 @@ Review the linked candidate PR.
   assert.match(comment, /Relationship: `same_root_cause`/);
   assert.match(comment, /Canonical: https:\/\/github\.com\/openclaw\/openclaw\/pull\/75880/);
   assert.match(comment, /- `canonical`: https:\/\/github\.com\/openclaw\/openclaw\/pull\/75880/);
-  assert.match(comment, /Proposal only: this assessment does not dispatch repair/);
+  assert.match(comment, /related items are listed for context/);
 });
 
 test("low-confidence root-cause clusters stay out of public comments", () => {
@@ -1702,7 +1713,7 @@ Keep open for more evidence.
   );
 
   assert.doesNotMatch(comment, /\*\*Root-cause cluster\*\*/);
-  assert.doesNotMatch(comment, /Proposal only: this assessment/);
+  assert.doesNotMatch(comment, /related items are listed for context/);
 });
 
 test("high-confidence root-cause clusters appear in close comments", () => {
@@ -1731,6 +1742,15 @@ test("high-confidence root-cause clusters appear in close comments", () => {
   assert.match(comment, /\*\*Root-cause cluster\*\*/);
   assert.match(comment, /Relationship: `duplicate`/);
   assert.match(comment, /Canonical: https:\/\/github\.com\/openclaw\/clawsweeper\/issues\/400/);
+  assert.match(comment, /This review recommends closure, subject to final checks/);
+});
+
+test("a recorded close is reported as completed", () => {
+  const comment = renderReviewCommentFromReport(
+    implementedCloseReport({ action_taken: "closed" }),
+    "implemented_on_main",
+  );
+  assert.match(comment, /This item was closed\./);
 });
 
 const verifiedPredecessor = {
@@ -1962,6 +1982,31 @@ test("regression assessments retain confidence and evidence without attributing 
     );
     assert.doesNotMatch(comment, /pull\/936|Verified regression provenance/);
   }
+});
+
+test("a source-only close comment tells the reporter what I checked in plain language", () => {
+  const reason = "cannot_reproduce";
+  const report = withReviewRecord(
+    reportFrontMatter({
+      number: 123,
+      decision: "close",
+      close_reason: reason,
+      action_taken: "proposed_close",
+    }),
+    {
+      decision: "close",
+      closeReason: reason,
+      reproductionStatus: "not_reproduced",
+      reproductionAssessment: "I didn't try to reproduce it. I read the test on `main`.",
+      summary: "The test expects the run to finish.",
+    },
+  );
+  const comment = renderReviewCommentFromReport(report, reason);
+  const [visible] = comment.split("<details>");
+  assert.equal(
+    visible.trim(),
+    "Thanks for the report.\n\nI didn't try to reproduce it. I read the test on `main`.\n\nThe test expects the run to finish.",
+  );
 });
 
 test("pull request close comments emit close-required automation markers", () => {

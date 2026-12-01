@@ -1,0 +1,1 @@
+- When ClawSweeper can't confirm a reported bug, its close comment says whether it tried the steps or only read the code.

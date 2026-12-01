@@ -1,0 +1,1 @@
+- Keep one review and one progress receipt when an edit only changes trailing whitespace on a re-review command.

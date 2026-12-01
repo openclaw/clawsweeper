@@ -28,6 +28,82 @@ import {
 import { ExactReviewReviewLoopStore } from "../dashboard/exact-review-review-loop.ts";
 import { isExplicitReviewRequest } from "../src/maintainer-review-policy.ts";
 
+test("only new lifecycle facts advance the projection timestamp", (t) => {
+  const target = "openclaw/openclaw#71";
+  const identity = { canonicalTargetKey: target, fenceKey: target, revision: 1 };
+  const address = { statusMarker: "review-status", statusCommentId: 71 };
+  const claim = { claimGeneration: 1, runId: "1071", runAttempt: 1 };
+  const lifecycle = new ExactReviewLifecycleProjectionStore(new MemoryDurableStorage());
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  lifecycle.recordAdmission({
+    ...identity,
+    ...address,
+    deliveryId: "review-command",
+    sourceAction: "manual_explicit_review",
+    commandOriginated: true,
+    observedAt: now,
+  });
+
+  const read = () => lifecycle.read(target, target, 1)!;
+  const checkReplay = (record: (observedAt: number) => void) => {
+    record(++now);
+    const first = read();
+    assert.equal(first.updatedAt, now);
+    record(++now);
+    assert.deepEqual(read(), first);
+  };
+  checkReplay((observedAt) => lifecycle.recordClaim({ ...identity, ...claim, observedAt }));
+  checkReplay((observedAt) =>
+    lifecycle.recordReviewResult({ ...identity, ...claim, outcome: "completed", observedAt }),
+  );
+  checkReplay((observedAt) =>
+    lifecycle.recordGithubEffect({
+      ...identity,
+      commentId: 72,
+      digest: "a".repeat(64),
+      observedAt,
+    }),
+  );
+  checkReplay((observedAt) =>
+    lifecycle.recordCanonicalReceipt({
+      ...identity,
+      receiptId: "canonical",
+      outcome: "accepted",
+      observedAt,
+    }),
+  );
+  checkReplay((observedAt) =>
+    lifecycle.recordRouterReceipt({
+      ...identity,
+      receiptId: "router",
+      outcome: "durable",
+      observedAt,
+    }),
+  );
+  const terminal = { ...identity, kind: "review_completed_routed" as const };
+  checkReplay((observedAt) => lifecycle.recordTerminalDisposition({ ...terminal, observedAt }));
+  // A new operation ID is a new fact even when the terminal kind already matches.
+  checkReplay((observedAt) =>
+    lifecycle.recordTerminalDisposition({ ...terminal, operationId: "completion", observedAt }),
+  );
+  assert.equal(
+    lifecycle.authorizeCommandAcknowledgement({ ...identity, ...address, observedAt: ++now })
+      .allowed,
+    true,
+  );
+  checkReplay((observedAt) => {
+    const receipt = lifecycle.observeCommandAcknowledgement({
+      ...identity,
+      ...address,
+      commandCommentId: 70,
+      completionCommentId: 71,
+      observedAt,
+    });
+    assert.equal(receipt.accepted, true);
+  });
+});
+
 test("early policy no-op workflow completion finishes the queue and Bay lifecycle without publication", async () => {
   const storage = new MemoryDurableStorage();
   const leased = leasedExactReviewQueueItem(42, "420");
@@ -2374,6 +2450,61 @@ test("active pull request supersession preserves the command without its publica
   });
 });
 
+test("a superseding PR event hands the unfinished re-review to its new source", async (t) => {
+  for (const phase of ["status", "review"]) {
+    const storage = new MemoryDurableStorage();
+    t.after(() => storage.sql.close());
+    const item = leasedExactReviewQueueItem(42, "420");
+    const marker = "<!-- clawsweeper-command-status:42:re_review:requested -->";
+    Object.assign(item.decision, {
+      itemKind: "pull_request",
+      sourceEvent: "pull_request",
+      sourceAction: "re_review",
+      sourceAuthoritySeq: 1,
+      sourceHeadSha: "a".repeat(40),
+      sourceHeadVerified: true,
+      sourceCommentId: 42,
+      sourceCommentVerified: true,
+      sourceCommentUpdatedAt: "2026-12-01T10:07:58Z",
+      commandBodyDigest: "e".repeat(64),
+      commandOrigin: "hosted_webhook",
+      commandStatusMarker: marker,
+    });
+    await storage.put("exact-review-queue", {
+      items: { [item.key]: { ...item, leaseDecision: item.decision, leasePhase: phase } },
+    });
+    const queue = publicPublicationQueue(storage);
+    const head = "b".repeat(40);
+    const response = await queue.fetch(
+      buildExactReviewQueueRequest(
+        "new-head",
+        42,
+        "synchronize",
+        "pull_request",
+        "openclaw/openclaw",
+        {
+          sourceHeadSha: head,
+          sourceHeadVerified: true,
+          sourceAuthoritySeq: 2,
+        },
+      ),
+    );
+    assert.equal(response.status, 202);
+    const state = (await storage.get("exact-review-queue")) as {
+      items: Record<string, ExactReviewQueueItem>;
+    };
+    const successor = state.items[item.key].decision;
+    assert.equal(successor.sourceHeadSha, head);
+    assert.equal(successor.commandStatusMarker, marker);
+    assert.equal(isExplicitReviewRequest(successor), true);
+    assert.equal(
+      new ExactReviewLifecycleProjectionStore(storage).read(item.key, item.key, item.revision)
+        ?.terminalDisposition?.kind,
+      "requeue",
+    );
+  }
+});
+
 test("direct lifecycle requeue continues an unpublished explicit request", async (t) => {
   const direct = await savedDirectRequeueFixture("accepted", true, {
     itemKind: "pull_request",
@@ -4144,17 +4275,32 @@ test("terminal acknowledgement dispatch rejection remains a durable fenced retry
   }
 });
 
-test("direct command publication retains its terminal acknowledgement driver after durable handoff", async () => {
+test("successful same-revision command retry retains its terminal acknowledgement driver", async () => {
   const storage = new MemoryDurableStorage();
   const leased = leasedExactReviewQueueItem(787, "7870");
   leased.revision = 4;
   leased.leaseRevision = 4;
   leased.claimGeneration = 2;
+  Object.assign(leased, { claimedAt: Date.now() });
   const marker = "<!-- clawsweeper-command-status:787:re_review:direct -->";
   Object.assign(leased.decision, { commandStatusMarker: marker, statusCommentId: 7871 });
   Object.assign(leased.leaseDecision!, { commandStatusMarker: marker, statusCommentId: 7871 });
   await storage.put("exact-review-queue", { deliveries: {}, items: { [leased.key]: leased } });
   const queue = publicPublicationQueue(storage);
+  await queue.fetch(new Request("https://queue/stats"));
+  const lifecycle = new ExactReviewLifecycleProjectionStore(storage);
+  const identity = { canonicalTargetKey: leased.key, fenceKey: leased.key, revision: 4 };
+  const beforeRetry = Date.now() - 1_000;
+  lifecycle.recordAdmission({
+    ...identity,
+    deliveryId: "original-command",
+    sourceAction: "re_review",
+    commandOriginated: true,
+    statusMarker: marker,
+    statusCommentId: 7871,
+    observedAt: beforeRetry,
+  });
+  lifecycle.recordTerminalDisposition({ ...identity, kind: "requeue", observedAt: beforeRetry });
   const env = {
     CLAWSWEEPER_WEBHOOK_SECRET: "direct-command-secret",
     EXACT_REVIEW_QUEUE: new MemoryDurableNamespace(queue),
@@ -4180,6 +4326,7 @@ test("direct command publication retains its terminal acknowledgement driver aft
       },
     ],
     totalBytes: 1,
+    lifecycle: { kind: "router" },
   };
   const body = JSON.stringify(publication);
   const signature = `sha256=${createHmac("sha256", "direct-command-secret").update(body).digest("hex")}`;
@@ -4192,18 +4339,22 @@ test("direct command publication retains its terminal acknowledgement driver aft
     env,
   );
   assert.equal(published.status, 202);
-  const routed = await queue.fetch(
-    new Request("https://clawsweeper-exact-review-queue/lifecycle/router-receipt", {
-      method: "POST",
-      body: JSON.stringify({
-        canonical_target_key: publication.canonicalTargetKey,
-        fence_key: publication.fenceKey,
-        revision: publication.revision,
-        outcome: "durable",
-        receipt_id: "direct-command:787:router",
+  const route = (runId: string) =>
+    queue.fetch(
+      new Request("https://clawsweeper-exact-review-queue/lifecycle/router-receipt", {
+        method: "POST",
+        body: JSON.stringify({
+          canonical_target_key: publication.canonicalTargetKey,
+          fence_key: publication.fenceKey,
+          revision: publication.revision,
+          outcome: "durable",
+          receipt_id: `router-direct:${runId}:1`,
+        }),
       }),
-    }),
-  );
+    );
+  const delayed = await route("7869");
+  assert.equal((await delayed.json()).lifecycle_state, "requeue");
+  const routed = await route(leased.claimedRunId);
   assert.equal(routed.status, 200);
   const completed = await queue.fetch(
     new Request("https://clawsweeper-exact-review-queue/complete", {

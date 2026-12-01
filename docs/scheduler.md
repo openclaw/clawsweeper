@@ -32,7 +32,11 @@ manifest with `failure.stage: agent_input_scan` and `retryable: false`, using
 `failure.reason_code` verbatim. The accepted scanner reasons are
 `scanner_unavailable`, `scanner_failed`, `findings`, `deadline`, `staging_limit`,
 `incomplete_source`, `source_drift`, `unsafe_path`, and `unsupported_content`;
-`source_incompatible` remains a separate terminal source-preparation reason.
+`source_incompatible` remains a separate terminal source-preparation reason. A
+pull request head whose tracked files exceed the review checkout's fixed file or
+byte limit reports `source_incompatible`, since the same head always fails the
+same way. Too little runner disk stays `review_checkout_unavailable` and is
+retried.
 Operators can follow the [input-scan diagnostic inspection recipe](input-scan-diagnostics.md)
 from the failed workflow summary without reading raw scanner logs.
 The shared allowlist lives in `src/exact-review-failure-reason.ts`. Exit codes
@@ -311,9 +315,11 @@ scheduled selection, claimed reviews, and hosted publication apply this policy,
 and an unknown creation time keeps the request rule. The periodic parked-item
 check releases a `maintainer_request_required` hold once the live item no
 longer requires a request. A verified request stays open while the queue
-finishes answering it: when the item changes before the request's review
-fully applies, including a close check that drifts after the durable review
-comment synced, the queue requeues that generation in place instead of
+finishes answering it. When a PR source event supersedes a requested review,
+the successor reviews the latest source under the same request, including when
+the event arrives during the acknowledgement write. When the item changes
+before the request's review fully applies, including a close check that drifts
+after the durable review comment synced, the queue requeues that generation in place instead of
 finalizing the command, keeping the command status and verification, and the
 retry continues the same request. When the review's publication was deferred,
 its publisher requeues the claimed decision instead; the queue keeps the
@@ -451,6 +457,9 @@ If a successful exact-review run loses its completion callback, reconciliation
 uses the saved lease's accepted or deduplicated direct-publication receipt and
 requeue plan to preserve one owed source-drift review. The terminal `requeue`
 disposition is recorded before completion and stays on the old fenced revision.
+When generation fails and the queue retries the same revision, the successful
+retry's direct router receipt can finish the original command. A delayed receipt
+from the failed run cannot answer it.
 A superseded receipt cannot authorize a requeue; a newer command keeps its
 current decision and revision through the ordinary finishing path.
 The terminal-run backstop retains its `*/15 * * * *` schedule. Event-triggered

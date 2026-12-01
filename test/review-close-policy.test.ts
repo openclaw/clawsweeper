@@ -131,13 +131,19 @@ test("external desktop-product bugs close without inventing upstream maintainer 
 });
 
 test("close-first triage keeps actionable upstream work and invites better reports", () => {
+  const prompt = reviewPrompt("issue");
+  assert.match(
+    prompt,
+    /`bestSolution`[^.]*`closeComment`\. [^.]*reply here[^.]*maintainer can reopen/i,
+  );
+  assert.doesNotMatch(prompt, /invite the author to reopen|invite reopening with an official/i);
   for (const closeReason of ["not_actionable_in_repo", "incoherent", "cannot_reproduce"] as const) {
     const decision = closeDecision({
       closeReason,
       itemCategory: "bug",
       summary: "This report does not establish an actionable upstream OpenClaw defect.",
       closeComment:
-        "Please reopen with the official OpenClaw version, affected component, and clear reproduction.",
+        "Please reply with the OpenClaw version, affected component, and reproduction steps so a maintainer can reopen this issue.",
       workCandidate: "none",
     });
     assert.deepEqual(validateCloseDecision(item(), decision), { ok: true }, closeReason);
@@ -214,6 +220,42 @@ test("unsponsored feature issue proposals emit source-bound trusted close marker
   assert.match(markers, /reason=unsponsored_feature_request/);
   assert.match(markers, /source_revision=0123456789abcdef/);
   assert.doesNotMatch(markers, /needs-human/);
+});
+
+test("an unsponsored feature review describes the recorded archive outcome", () => {
+  const reason = "unsponsored_feature_request";
+  for (const action of ["skipped_protected_label", "proposed_close", "closed"]) {
+    const report = withReviewRecord(
+      reportFrontMatter({
+        type: "issue",
+        number: 321,
+        decision: "close",
+        close_reason: reason,
+        action_taken: action,
+      }),
+      {
+        decision: "close",
+        closeReason: reason,
+        summary: "A maintainer needs to confirm the requested behavior.",
+      },
+    );
+    const comment = renderReviewCommentFromReport(report, reason);
+    assert.match(comment, /A maintainer needs to confirm the requested behavior/);
+    if (action === "closed") {
+      assert.match(comment, /reopen this issue/i);
+    } else {
+      assert.doesNotMatch(
+        comment,
+        /parking it in the idea archive|idea is parked|reopen this issue/i,
+      );
+      assert.match(
+        comment,
+        action === "skipped_protected_label"
+          ? /protected label kept this issue open/i
+          : /recommends archiving/i,
+      );
+    }
+  }
 });
 
 test("protected labels and maintainer authorship exclude unsolicited planning", () => {
@@ -416,7 +458,7 @@ test("close comments reference high-confidence merged fixing PRs", () => {
   assert.equal(action.actionTaken, "proposed_close");
   assert.match(
     action.closeComment,
-    /merged PR that appears to have closed this: \[#456: fix: wire the shell check\]\(https:\/\/github\.com\/openclaw\/openclaw\/pull\/456\)/,
+    /likely fix in this merged PR: \[#456: fix: wire the shell check\]\(https:\/\/github\.com\/openclaw\/openclaw\/pull\/456\)/,
   );
   assert.match(
     action.closeComment,
@@ -869,7 +911,7 @@ Yes. Keeping the implementation as-is is the narrowest maintainable outcome.
 
   assert.match(
     comment,
-    /merged PR that appears to have closed this: \[#456: fix: wire the shell check\]\(https:\/\/github\.com\/openclaw\/openclaw\/pull\/456\)/,
+    /likely fix in this merged PR: \[#456: fix: wire the shell check\]\(https:\/\/github\.com\/openclaw\/openclaw\/pull\/456\)/,
   );
   assert.match(comment, /fix evidence: merged PR \[#456\]/);
 });

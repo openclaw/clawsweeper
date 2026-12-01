@@ -1,0 +1,1 @@
+- Distinguish a closure recommendation from a recorded close in review comments, and describe related items and merged fixes as evidence.

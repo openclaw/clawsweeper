@@ -1,5 +1,8 @@
 import type { CreateApplyDecisionWorkflowDependencies } from "./clawsweeper-apply-dependencies.js";
-import { completeActivityContextSymbol } from "./clawsweeper-types.js";
+import {
+  completeActivityContextSymbol,
+  labelOnlyActivityContextSymbol,
+} from "./clawsweeper-types.js";
 import type { ApplyResult, Item, ItemContext } from "./clawsweeper-types.js";
 import { asRecord, login, nonBlankStringOrUndefined } from "./value-coerce.js";
 import { parseIsoMs } from "./iso-time.js";
@@ -29,7 +32,7 @@ interface ApplySourceFreshnessOptions {
   action: string | undefined;
   /** Live issue comments read after the apply fetched `item`. */
   comments: readonly Record<string, unknown>[];
-  completeReviewActivityReceiptMatches: (context: ItemContext) => boolean;
+  completeReviewActivityReceiptMatches: (context: ItemContext, scope?: "all" | "human") => boolean;
   currentItemContext: () => ItemContext;
   currentState: () => {
     isCloseProposal: boolean;
@@ -399,12 +402,17 @@ export function createApplySourceFreshness(
       frontMatterValue(markdown, "review_status") === "complete" &&
       freshPullRequestReviewHead(markdown, currentItemContext());
     if (completeFreshHeadReview && reviewHasCompleteActivityIdentity) {
-      if (!completeReviewActivityReceiptMatches(currentItemContext())) return false;
+      const context = currentItemContext();
+      const labelActivity = context[labelOnlyActivityContextSymbol];
+      const labelContext = labelActivity
+        ? { ...context, [completeActivityContextSymbol]: labelActivity }
+        : context;
+      if (!completeReviewActivityReceiptMatches(labelContext, "human")) return false;
       const reviewedAtMs = parseIsoMs(frontMatterValue(markdown, "reviewed_at"));
       if (reviewedAtMs === null) return false;
       // GitHub activity has second precision; that whole second is ambiguous.
       const reviewSecondStartMs = Math.floor(reviewedAtMs / 1000) * 1000;
-      return !contextHasNonAutomationActivityAfter(currentItemContext(), reviewSecondStartMs - 1, {
+      return !contextHasNonAutomationActivityAfter(labelContext, reviewSecondStartMs - 1, {
         useCompleteActivityContext: true,
       });
     }

@@ -1,4 +1,15 @@
-import { CLAWSWEEPER_BOT_LOGINS } from "../src/clawsweeper-bot-identity.ts";
+import {
+  AUTOMATIC_PR_RECEIPT,
+  automaticReviewCompleteSection,
+  automaticReviewStartSection,
+  refreshLegacyReceiptIntro,
+  REVIEW_PROGRESS_START,
+  REVIEW_PROGRESS_END,
+} from "../src/automatic-review-receipt.ts";
+import {
+  CLAWSWEEPER_APP_BOT_LOGINS,
+  CLAWSWEEPER_BOT_LOGINS,
+} from "../src/clawsweeper-bot-identity.ts";
 import { MAINTAINER_REVIEW_REMINDER } from "../src/maintainer-review-policy.ts";
 
 type GitHubJsonRequest = (options: {
@@ -50,6 +61,48 @@ export async function resolvePullRequestAcknowledgement(
   }
 }
 
+export function supersededAcknowledgementBody(
+  comment: Record<string, unknown>,
+  targetRepo: string,
+  itemNumber: number,
+  commentId: number,
+  runUrl: string,
+): string | null {
+  const body = comment.body;
+  if (
+    comment.id !== commentId ||
+    String(comment.issue_url).toLowerCase() !==
+      `https://api.github.com/repos/${targetRepo.toLowerCase()}/issues/${itemNumber}` ||
+    !CLAWSWEEPER_APP_BOT_LOGINS.has(String(objectValue(comment.user).login).toLowerCase()) ||
+    typeof body !== "string" ||
+    !new RegExp(
+      `^<!-- clawsweeper-pr-ack:(?:opened|ready_for_review) item=${itemNumber} -->$`,
+      "m",
+    ).test(body) ||
+    body.indexOf(REVIEW_PROGRESS_START) !== body.lastIndexOf(REVIEW_PROGRESS_START) ||
+    body.indexOf(REVIEW_PROGRESS_END) !== body.lastIndexOf(REVIEW_PROGRESS_END)
+  )
+    return null;
+  const start = automaticReviewStartSection(runUrl);
+  const complete = automaticReviewCompleteSection(runUrl);
+  const generationFinished = body.includes(complete);
+  if (!generationFinished && !body.includes(start)) return null;
+  return refreshLegacyReceiptIntro(body).replace(
+    generationFinished ? complete : start,
+    [
+      REVIEW_PROGRESS_START,
+      "### ClawSweeper review superseded",
+      "",
+      generationFinished
+        ? "ClawSweeper finished reviewing an earlier revision. A newer revision superseded that attempt."
+        : "A newer revision replaced this review attempt before it published a verdict.",
+      "",
+      `[View the superseded run](${runUrl}).`,
+      REVIEW_PROGRESS_END,
+    ].join("\n"),
+  );
+}
+
 export async function settlePullRequestAcknowledgement(options: PullRequestAcknowledgementOptions) {
   await prunePullRequestAcknowledgements(
     options,
@@ -79,7 +132,7 @@ async function createPullRequestAcknowledgement(options: PullRequestAcknowledgem
       body: {
         body: options.maintainerOptIn
           ? `${marker}\n${MAINTAINER_REVIEW_REMINDER}`
-          : renderPullRequestAcknowledgement(marker),
+          : `${marker}\n${AUTOMATIC_PR_RECEIPT}`,
       },
       errorLabel: "ClawSweeper ack comment",
     }),
@@ -182,16 +235,6 @@ function isStatusBearingAcknowledgement(comment: Record<string, unknown>) {
 
 function acknowledgementPrefix(options: PullRequestAcknowledgementOptions) {
   return options.maintainerOptIn ? "clawsweeper-maintainer-opt-in:" : "clawsweeper-pr-ack:";
-}
-
-function renderPullRequestAcknowledgement(marker: string) {
-  return [
-    marker,
-    "🦞👀",
-    "ClawSweeper picked this up.",
-    "",
-    "Pull request received. I will update this pull request when review starts.",
-  ].join("\n");
 }
 
 function objectValue(value: unknown): Record<string, unknown> {

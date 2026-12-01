@@ -1,0 +1,1 @@
+- Keep an unfinished PR re-review request open when a newer revision takes over, so the replacement review can publish a verdict on the current head.

@@ -1,0 +1,1 @@
+- Retry a completed PR review when its source or timeline changes before label publication, so the verdict and readiness labels agree.
