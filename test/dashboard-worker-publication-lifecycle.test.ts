@@ -2450,6 +2450,61 @@ test("active pull request supersession preserves the command without its publica
   });
 });
 
+test("a superseding PR event hands the unfinished re-review to its new source", async (t) => {
+  for (const phase of ["status", "review"]) {
+    const storage = new MemoryDurableStorage();
+    t.after(() => storage.sql.close());
+    const item = leasedExactReviewQueueItem(42, "420");
+    const marker = "<!-- clawsweeper-command-status:42:re_review:requested -->";
+    Object.assign(item.decision, {
+      itemKind: "pull_request",
+      sourceEvent: "pull_request",
+      sourceAction: "re_review",
+      sourceAuthoritySeq: 1,
+      sourceHeadSha: "a".repeat(40),
+      sourceHeadVerified: true,
+      sourceCommentId: 42,
+      sourceCommentVerified: true,
+      sourceCommentUpdatedAt: "2026-12-01T10:07:58Z",
+      commandBodyDigest: "e".repeat(64),
+      commandOrigin: "hosted_webhook",
+      commandStatusMarker: marker,
+    });
+    await storage.put("exact-review-queue", {
+      items: { [item.key]: { ...item, leaseDecision: item.decision, leasePhase: phase } },
+    });
+    const queue = publicPublicationQueue(storage);
+    const head = "b".repeat(40);
+    const response = await queue.fetch(
+      buildExactReviewQueueRequest(
+        "new-head",
+        42,
+        "synchronize",
+        "pull_request",
+        "openclaw/openclaw",
+        {
+          sourceHeadSha: head,
+          sourceHeadVerified: true,
+          sourceAuthoritySeq: 2,
+        },
+      ),
+    );
+    assert.equal(response.status, 202);
+    const state = (await storage.get("exact-review-queue")) as {
+      items: Record<string, ExactReviewQueueItem>;
+    };
+    const successor = state.items[item.key].decision;
+    assert.equal(successor.sourceHeadSha, head);
+    assert.equal(successor.commandStatusMarker, marker);
+    assert.equal(isExplicitReviewRequest(successor), true);
+    assert.equal(
+      new ExactReviewLifecycleProjectionStore(storage).read(item.key, item.key, item.revision)
+        ?.terminalDisposition?.kind,
+      "requeue",
+    );
+  }
+});
+
 test("direct lifecycle requeue continues an unpublished explicit request", async (t) => {
   const direct = await savedDirectRequeueFixture("accepted", true, {
     itemKind: "pull_request",

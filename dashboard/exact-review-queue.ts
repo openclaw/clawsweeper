@@ -21,7 +21,10 @@ import { stableJson } from "../src/stable-json.ts";
 import { CLAWSWEEPER_APP_BOT_LOGINS } from "../src/clawsweeper-bot-identity.ts";
 import { exactReviewSourceRevisionMaterial } from "./exact-review-source-revision.ts";
 import { requiresVerifiedMaintainerReviewRequest } from "./maintainer-author.ts";
-import { requiresMaintainerReviewRequest } from "../src/maintainer-review-policy.ts";
+import {
+  isExplicitReviewRequest,
+  requiresMaintainerReviewRequest,
+} from "../src/maintainer-review-policy.ts";
 import { INITIAL_PR_REVIEW_QUIET_MS } from "../src/pr-review-policy.ts";
 import {
   normalizePublicReviewFailure,
@@ -2532,12 +2535,25 @@ export class ExactReviewQueue {
                 : current.decision;
             // Revoke the active lease, but carry a still-current pull request command
             // onto its authoritative pull request successor just as pending coalescing does.
-            const nextDecision =
+            let nextDecision =
               supersedesActiveReview && !preservesActiveCommand
                 ? decision
                 : mergeable || queuesCommandFollowUp
                   ? mergePendingExactReviewDecision(followUpMergeBase, decision)
                   : decision;
+            // The status writer retains its old lease until its next review heartbeat.
+            // Its replacement must already own the request when the lifecycle advances.
+            if (
+              continuesRequestedReview &&
+              !decisionPublicationPolicy(current.decision) &&
+              isExplicitReviewRequest(current.decision) &&
+              (current.state === "pending" || current.statusSupersedingRevision !== undefined)
+            ) {
+              nextDecision = exactReviewDecisionWithCommand(nextDecision, {
+                ...current.decision,
+                sourceAction: "re_review",
+              });
+            }
             if (
               current.prReviewObservation &&
               isAutomaticPullRequestReview(nextDecision) &&
