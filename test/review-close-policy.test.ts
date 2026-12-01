@@ -131,13 +131,19 @@ test("external desktop-product bugs close without inventing upstream maintainer 
 });
 
 test("close-first triage keeps actionable upstream work and invites better reports", () => {
+  const prompt = reviewPrompt("issue");
+  assert.match(
+    prompt,
+    /`bestSolution`[^.]*`closeComment`\. [^.]*reply here[^.]*maintainer can reopen/i,
+  );
+  assert.doesNotMatch(prompt, /invite the author to reopen|invite reopening with an official/i);
   for (const closeReason of ["not_actionable_in_repo", "incoherent", "cannot_reproduce"] as const) {
     const decision = closeDecision({
       closeReason,
       itemCategory: "bug",
       summary: "This report does not establish an actionable upstream OpenClaw defect.",
       closeComment:
-        "Please reopen with the official OpenClaw version, affected component, and clear reproduction.",
+        "Please reply with the OpenClaw version, affected component, and reproduction steps so a maintainer can reopen this issue.",
       workCandidate: "none",
     });
     assert.deepEqual(validateCloseDecision(item(), decision), { ok: true }, closeReason);
