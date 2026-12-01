@@ -493,8 +493,12 @@ testing proof path, security, evidence (security concern detail, acceptance
 criteria, what was checked, likely related people tied to a verified commit;
 unverified routing candidates are not published), PR surface, review metrics
 (only when present), stored-data warnings, root-cause clusters, proof
-suggestions, labels, optional rank-up moves, a one-line rating scale, a
-one-line workflow note, and review history.
+suggestions, labels, rating guidance, a one-line rating scale, a one-line workflow
+note, and review history. The reviewer reserves rating suggestions for discretionary
+improvements, except at patch tier D/F where remediation belongs in `Before merge`.
+Stored rating steps can also mention required checks, proof, or owner decisions.
+The public heading describes their effect on the score without waiving those requirements.
+Re-reviews read both `Rating guidance` and the older `Rank-up moves` heading.
 
 The label section explicitly says `No label changes.` when the publisher supplies
 confirmed previous labels, the review is not failed, and owned-label

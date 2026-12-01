@@ -767,6 +767,7 @@ test("maintainer and bot proof exemptions keep readiness, ratings, and security 
   });
   const contributorComment = renderReviewCommentFromReport(contributorReport, "none");
   assert.match(contributorComment, /needs real behavior proof before merge/i);
+  assert.match(contributorComment, /### Rating guidance\n\n- Add real behavior proof\./);
   assert.match(
     reviewAutomationMarkersFromReport(contributorReport),
     /clawsweeper-verdict:needs-human/,

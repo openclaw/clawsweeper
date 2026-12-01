@@ -127,8 +127,8 @@ not as a handoff.
 1. Read the latest durable ClawSweeper comment, its reviewed head, proof
    guidance, accepted findings, and any contributor-facing blocker.
 2. Address every accepted or actionable finding. Apply an applicable
-   `Rank-up moves:` item, or explain the exception in the main PR body; those
-   optional moves are not blockers by themselves.
+   rating suggestion, or explain the exception in the main PR body. A suggestion
+   in `Rating guidance` does not by itself block merge.
 3. Put the updated proof and each finding's disposition or supporting evidence
    in the main PR body. Do not leave required proof only in a comment.
 4. If the branch head or review-content body changed after the latest durable review, treat

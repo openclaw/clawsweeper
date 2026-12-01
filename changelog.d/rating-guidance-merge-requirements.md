@@ -1,0 +1,1 @@
+- Keep required CI, proof, and owner decisions out of optional rating advice in pull request reviews.
