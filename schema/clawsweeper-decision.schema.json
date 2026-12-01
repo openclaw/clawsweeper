@@ -1134,7 +1134,7 @@
     },
     "closeComment": {
       "type": "string",
-      "description": "Close comment: opening sentence, blank line, evidence bullets (the reason, that this was a Codex review, credited discussion, paths, release, SHA, or fix time), and for thin evidence a reopen invitation naming what is missing."
+      "description": "Close comment: opening sentence, blank line, evidence bullets (the reason, that this was a Codex review, credited discussion, paths, release, SHA, or fix time), and for thin evidence a follow-up naming the missing evidence."
     },
     "workCandidate": {
       "type": "string",
