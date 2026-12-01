@@ -1,0 +1,1 @@
+- Keep waived proof requests out of the score explanations on pull request reviews.

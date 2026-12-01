@@ -546,6 +546,19 @@ test("maintainer and bot proof exemptions keep readiness, ratings, and security 
       ...scenario,
       decision: {
         nextStep: { kind: "none", text: "" },
+        realBehaviorProof: {
+          status: scenario.status,
+          evidenceKind: "terminal",
+          needsContributorAction: scenario.status !== "insufficient",
+          summary: "Provide terminal output or logs for the installed CLI.",
+        },
+        prRating: {
+          overallTier: "D",
+          proofTier: "D",
+          patchTier: "B",
+          summary: "Required behavior proof is incomplete.",
+          nextSteps: [],
+        },
         testingReview: {
           proofPath: "in_process_harness",
           lowValueTests: [],
@@ -563,19 +576,16 @@ test("maintainer and bot proof exemptions keep readiness, ratings, and security 
     const published = reportReviewDecision(report);
     assert.deepEqual(published.realBehaviorProof, recorded.realBehaviorProof);
     assert.deepEqual(published.prRating, recorded.prRating);
+    assert.doesNotMatch(comment, /Provide terminal output|Required behavior proof is incomplete/i);
     const proofRow = comment
       .split("\n")
       .find((line) => line.startsWith("| **Proof confidence** |"));
-    assert.ok(proofRow?.includes(recorded.realBehaviorProof.summary), scenario.author);
-    assert.ok(!proofRow?.includes("not required"), scenario.author);
+    assert.ok(proofRow?.includes("**(2/6)**"), scenario.author);
+    assert.ok(proofRow.includes("terminal evidence"), scenario.author);
+    assert.ok(proofRow.includes(scenario.status.replaceAll("_", " ")), scenario.author);
     assert.match(
       comment,
       /The scores reflect the reviewer's assessment\. Real behavior proof is not required/,
-      scenario.author,
-    );
-    assert.match(
-      comment,
-      /\| \*\*Overall readiness\*\* \| [^|]+ \| The model capped readiness based on its recorded proof assessment\. \|/,
       scenario.author,
     );
     assert.doesNotMatch(comment, /needs real behavior proof before merge/i, scenario.author);
