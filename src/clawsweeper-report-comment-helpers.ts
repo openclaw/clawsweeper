@@ -69,6 +69,10 @@ import { formatReviewFreshnessTimestamp } from "./clawsweeper-status-presentatio
 import { markdownRepository } from "./clawsweeper-repository-paths.js";
 import { pullHeadShaFromReport } from "./clawsweeper-record-metadata.js";
 
+export function beforeMergeItemNeedsAuthor(item: Pick<PublicBeforeMergeItem, "state" | "owner">) {
+  return item.state === "needs-changes" || item.owner === "author";
+}
+
 function publicBeforeMergeItems(options: {
   reviewFailed: boolean;
   proofPolicy: RealBehaviorProofPolicy;
@@ -78,7 +82,7 @@ function publicBeforeMergeItems(options: {
   nextStepAssessment: NextStepAssessment | undefined;
   patchQualityBlocked: boolean;
   requiredRatingSteps: readonly string[];
-}): PublicBeforeMergeItem[] {
+}) {
   const items: PublicBeforeMergeItem[] = [];
   const seen = new Map<string, PublicBeforeMergeItem>();
   const add = (
@@ -191,29 +195,58 @@ function publicBeforeMergeItems(options: {
       "blocked",
     );
   }
+  const upgradeProof: PublicBeforeMergeItem | undefined =
+    options.proofPolicy.assessment.dataModelCompatibility === "insufficient"
+      ? {
+          state: "blocked",
+          label: "Add data-model compatibility proof",
+          detail:
+            "The review found that existing stored data may not work after upgrade. Show that existing data still loads and works with this change.",
+        }
+      : undefined;
+  const addRatingStep = (step?: string) => {
+    if (
+      upgradeProof &&
+      (!step ||
+        [
+          upgradeProof.label,
+          upgradeProof.detail,
+          `${upgradeProof.label} ${upgradeProof.detail}`,
+        ].some(
+          (request) =>
+            publicReviewTextIsSame(step, request) ||
+            publicReviewTextIsSame(step, `${request} before merge`),
+        ))
+    ) {
+      // The concrete proof item takes the place of this contributor-owned patch follow-up.
+      upgradeProof.owner = "author";
+    } else {
+      add(
+        "Improve patch quality",
+        step ??
+          "Address the low patch-quality rating before merge; see the review scores for what is holding it back.",
+      );
+    }
+  };
   // A step that deduplicates against an existing item still counts as represented remediation.
   let ratingRemediationRepresented = false;
   for (const step of options.requiredRatingSteps) {
     const cleanStep = sentence(stripListMarker(step));
     if (!cleanStep || /^none[.!]?$/i.test(cleanStep) || isReportNoneList(cleanStep)) continue;
     ratingRemediationRepresented = true;
-    add("Improve patch quality", step);
+    addRatingStep(step);
   }
-  // A blocked patch rating must always leave a concrete follow-up, even when the
-  // rating supplied no usable next steps and no typed findings explain the block.
+  // Keep a follow-up for a low patch rating with no recorded remediation.
   if (
     options.patchQualityBlocked &&
     !ratingRemediationRepresented &&
     !options.findings.some((finding) => finding.priority < 3) &&
     options.securityReview.concerns.length === 0
   ) {
-    add(
-      "Improve patch quality",
-      "Address the low patch-quality rating before merge; see the review scores for what is holding it back.",
-    );
+    addRatingStep();
   }
 
-  return items;
+  return { items, upgradeProof };
 }
 
 function typedBlockerDetail(detail: string, fallback: string): string {
@@ -234,7 +267,7 @@ export function pullRequestReviewReadinessFromReport(markdown: string): PullRequ
     const decisionPending = Boolean(decision.maintainerDecision?.required);
     const rating = decision.prRating;
     const patchQualityBlocked = rating.patchTier === "F" || rating.patchTier === "D";
-    const items = publicBeforeMergeItems({
+    const { items, upgradeProof } = publicBeforeMergeItems({
       reviewFailed: reviewStatus !== "complete",
       proofPolicy: reportRealBehaviorProofPolicy(markdown),
       findings: decision.reviewFindings,
@@ -292,11 +325,7 @@ export function pullRequestReviewReadinessFromReport(markdown: string): PullRequ
       "maintainer",
     );
     // The model owns the stored-data judgement; the host only shows its verdict.
-    block(
-      reportRealBehaviorProofPolicy(markdown).assessment.dataModelCompatibility === "insufficient",
-      "Add data-model compatibility proof",
-      "The review found that existing stored data may not work after upgrade. Show that existing data still loads and works with this change.",
-    );
+    if (upgradeProof) items.push(upgradeProof);
     // The close path failed, not the patch. A maintainer decides between close and land.
     block(
       frontMatterValue(markdown, "action_taken") === "skipped_pr_close_coverage_proof",
@@ -311,7 +340,7 @@ export function pullRequestReviewReadinessFromReport(markdown: string): PullRequ
     if (
       correctness === "patch is incorrect" &&
       !advisoryOnly &&
-      !items.some((item) => item.state === "needs-changes")
+      !items.some(beforeMergeItemNeedsAuthor)
     ) {
       items.push({
         state: "needs-changes",
@@ -333,7 +362,7 @@ export function pullRequestReviewReadinessFromReport(markdown: string): PullRequ
     if (
       decision.workCandidate === "queue_fix_pr" &&
       !advisoryOnly &&
-      !items.some((item) => item.state === "needs-changes")
+      !items.some(beforeMergeItemNeedsAuthor)
     ) {
       items.push({
         state: "needs-changes",

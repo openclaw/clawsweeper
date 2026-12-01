@@ -1440,7 +1440,7 @@ export interface PublicBeforeMergeItem {
   detail: string;
   state: Exclude<PullRequestReviewState, "ready" | "awaiting-maintainer">;
   /** Explicit routing only; absent ownership must not be inferred from prose. */
-  owner?: "maintainer";
+  owner?: "maintainer" | "author";
 }
 
 export interface PullRequestReviewReadiness {
