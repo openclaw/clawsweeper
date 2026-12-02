@@ -334,9 +334,12 @@ notes do not create decisions or Before-merge blockers. A recorded design decisi
 cited in a maintainer-authored PR counts as accepted within its current scope.
 Stored-data changes require compatibility evidence, not human acknowledgement.
 Codex records this in `realBehaviorProof.dataModelCompatibility`; only
-`insufficient` adds the `Add data-model compatibility proof` blocker. This
-checklist item also covers a D/F patch rating when the reviewer gives no
-separate repair or repeats the upgrade-proof request. In those cases it keeps
+`insufficient` blocks merge until existing data is shown to work after upgrade.
+When the contributor also owes runtime proof, one evidence checkbox names both
+requirements. Use the same capture if it shows both; otherwise include the
+additional evidence. A maintainer proof decision remains a separate item.
+The compatibility checklist item also covers a D/F patch rating when the
+reviewer gives no separate repair or repeats the upgrade-proof request. In those cases it keeps
 the author follow-up on the PR. The reviewer puts the upgrade run in the
 compatibility assessment and reserves rating steps for additional repairs.
 For stored reports, the renderer recognizes the checkbox title, detail or both,
