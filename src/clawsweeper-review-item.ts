@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { asRecord } from "./value-coerce.js";
 import { applyHiddenPayloadSecurityReview } from "./repair/security-signals.js";
 import { writeFileSync } from "node:fs";
 import { UserFacingCommandError } from "./command.js";
@@ -278,15 +279,17 @@ export function writePreparedReviewReport(
   } = options;
   const { reviewActionForDecision, reportFileName, markdownFor, renderReviewCommentFromReport } =
     dependencies;
-  const action = reviewActionForDecision({
-    item,
-    decision,
-    git,
-    runtime,
-    ...(context.linkedDocsPages ? { linkedDocsPages: context.linkedDocsPages } : {}),
-  });
+  const docs = context.linkedDocsPages
+    ? {
+        requiredDocsPages: asRecord(context.issue).bodyCoverage
+          ? context.linkedDocsPages
+          : context.linkedDocsPages.filter((page) => !decision.incidentalDocsPages?.includes(page)),
+      }
+    : {};
+  const action = reviewActionForDecision({ item, decision, git, runtime, ...docs });
   const reportPath = join(artifactDir, reportFileName(item.repo, item.number));
   const markdown = markdownFor({
+    ...docs,
     item,
     context,
     decision,

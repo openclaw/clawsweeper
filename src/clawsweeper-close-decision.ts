@@ -245,7 +245,7 @@ export function validateCloseDecision(
   options: {
     requireCloseComment?: boolean;
     profile?: RepositoryProfile;
-    linkedDocsPages?: readonly string[];
+    requiredDocsPages?: readonly string[];
     reviewedMainSha?: string;
   } = {},
 ): { ok: true } | { ok: false; actionTaken: ActionTaken; reason: string } {
@@ -468,14 +468,13 @@ export function validateCloseDecision(
       reason: `${decision.closeReason} requires fixedRelease or fixedAt`,
     };
   }
-  const linkedDocsPages = options.linkedDocsPages ?? [];
+  const requiredDocsPages = options.requiredDocsPages ?? [];
   if (
     item.kind === "issue" &&
     isImplementationCloseReason(decision.closeReason) &&
     !decision.fixedRelease?.trim() &&
-    linkedDocsPages.some(
+    requiredDocsPages.some(
       (page) =>
-        !decision.incidentalDocsPages?.includes(page) &&
         !decision.evidence.some(
           (entry) =>
             entry.repo === item.repo &&

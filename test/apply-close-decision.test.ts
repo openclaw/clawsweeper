@@ -76,23 +76,23 @@ test("main-only closes need current evidence for the reported procedure, not bac
   const raw = implementedCloseReport({
     repository: item.repo,
     main_sha: sha,
-    issue_body_docs_pages: JSON.stringify([page, background]),
+    required_docs_pages: JSON.stringify([page]),
   });
   const citation = { repo: item.repo, file: "docs/concepts/memory-provenance.md", sha };
-  const check = (changes = {}, incidentalDocsPages: string[] = [background]) =>
+  const check = (changes = {}, pages = [page]) =>
     validateReportClose(
       { validateCloseDecision },
       item,
-      withReviewRecord(raw, {
+      withReviewRecord(replaceFrontMatterValue(raw, "required_docs_pages", JSON.stringify(pages)), {
         fixedRelease: null,
-        incidentalDocsPages,
+        incidentalDocsPages: [background],
         evidence: [{ ...closeDecision().evidence[0], ...citation, ...changes }],
       }),
       "implemented_on_main",
       { requireCloseComment: false },
     );
   assert.deepEqual(check(), { ok: true });
-  assert.equal(check({}, []).actionTaken, "kept_open");
+  assert.equal(check({}, [page, background]).actionTaken, "kept_open");
   for (const change of [
     { repo: null },
     { repo: "other/repo" },
@@ -105,7 +105,7 @@ test("main-only closes need current evidence for the reported procedure, not bac
   }
   for (const repo of [item.repo, "openclaw/clawsweeper", "openclaw/clawhub"]) {
     const legacy = withReviewRecord(implementedCloseReport({ repository: repo })).replace(
-      /^issue_body_docs_pages: .*\n/m,
+      /^required_docs_pages: .*\n/m,
       "",
     );
     const result = validateReportClose(

@@ -565,7 +565,7 @@ export interface CreateApplyDecisionWorkflowDependencies {
     decision: Decision,
     options?: {
       requireCloseComment?: boolean;
-      linkedDocsPages?: readonly string[];
+      requiredDocsPages?: readonly string[];
       reviewedMainSha?: string;
     },
   ) => { ok: true } | { ok: false; actionTaken: ActionTaken; reason: string };

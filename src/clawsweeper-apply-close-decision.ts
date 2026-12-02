@@ -68,9 +68,9 @@ export function validateReportClose(
       reason: freshReviewReason(error),
     };
   }
-  const linkedDocsPages = frontMatterValue(markdown, "issue_body_docs_pages");
+  const requiredDocsPages = frontMatterValue(markdown, "required_docs_pages");
   if (
-    linkedDocsPages === undefined &&
+    requiredDocsPages === undefined &&
     item.kind === "issue" &&
     repositoryProfileFor(item.repo).docsUrl &&
     isImplementationCloseReason(closeReason) &&
@@ -84,7 +84,7 @@ export function validateReportClose(
   }
   return dependencies.validateCloseDecision(item, decision, {
     ...options,
-    linkedDocsPages: parseFrontMatterStringArray(linkedDocsPages),
+    requiredDocsPages: parseFrontMatterStringArray(requiredDocsPages),
     reviewedMainSha: frontMatterValue(markdown, "main_sha") ?? "",
   });
 }

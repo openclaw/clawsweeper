@@ -272,7 +272,7 @@ export function createReviewCoreRuntime({
         type: "array",
         items: { type: "string" },
         description:
-          "Exact URLs from linkedDocsPages used only for background, not the instructions the reporter says they followed. Do not exempt the reported procedure, even when the proposed remedy is a runtime fix. When unclear, leave the page out of this list.",
+          "Exact URLs from linkedDocsPages used only for background. Do not exempt the reported procedure even if the proposed fix is runtime-only. When the issue body is shortened or usage is uncertain, do not claim an exemption. For main-only implementation closes cite each non-exempt docs page in evidence: explicit target repo, docs source file, and the full fetched main SHA.",
       };
       schema.required.push("incidentalDocsPages");
       return JSON.stringify(schema, null, 2);

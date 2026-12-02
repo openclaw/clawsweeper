@@ -226,6 +226,7 @@ export interface CreateReviewCommandWorkflowDependencies {
     decision: Decision;
     git: GitInfo;
     action: Action;
+    requiredDocsPages?: readonly string[];
     reviewMode: "propose" | "apply";
     localRange?: boolean;
     snapshotHash: string;
@@ -285,7 +286,7 @@ export interface CreateReviewCommandWorkflowDependencies {
     decision: Decision;
     git: GitInfo;
     runtime?: Pick<ReviewRuntime, "model" | "reasoningEffort">;
-    linkedDocsPages?: readonly string[];
+    requiredDocsPages?: readonly string[];
   }) => Action;
   reviewCodexForcedLoginMethod: (args: Args) => string;
   reviewLeaseStillMatchesContext: (

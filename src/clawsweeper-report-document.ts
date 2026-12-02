@@ -482,6 +482,7 @@ export function markdownFor(options: {
   decision: Decision;
   git: GitInfo;
   action: Action;
+  requiredDocsPages?: readonly string[];
   reviewMode: "propose" | "apply";
   localRange?: boolean;
   snapshotHash: string;
@@ -619,7 +620,7 @@ latest_release_sha: ${options.git.latestRelease?.sha ?? "unknown"}
 fixed_release: ${options.decision.fixedRelease ?? "unknown"}
 fixed_sha: ${options.decision.fixedSha ?? "unknown"}
 fixed_at: ${options.decision.fixedAt ?? "unknown"}
-${options.context.linkedDocsPages ? `issue_body_docs_pages: ${JSON.stringify(options.context.linkedDocsPages)}\n` : ""}fixed_pr_url: ${fixedPullRequest?.url ?? "unknown"}
+${options.requiredDocsPages ? `required_docs_pages: ${JSON.stringify(options.requiredDocsPages)}\n` : ""}fixed_pr_url: ${fixedPullRequest?.url ?? "unknown"}
 fixed_pr_number: ${fixedPullRequest?.number ?? "unknown"}
 fixed_pr_title: ${fixedPullRequest ? JSON.stringify(fixedPullRequest.title) : "unknown"}
 fixed_pr_merged_at: ${fixedPullRequest?.mergedAt ?? "unknown"}
