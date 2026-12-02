@@ -151,14 +151,14 @@ export function linkedDocsPages(
   for (const [link] of text.matchAll(/https?:\/\/[^\s<>()[\]"'`]+/gi)) {
     let url: URL;
     try {
-      url = new URL(link.replace(/[.,;:!*_~]+$/, ""));
+      url = new URL(link.replace(/[.,;:!*_~>)\]]+$/, ""));
     } catch {
       continue;
     }
     if (url.origin !== docsOrigin) continue;
     const page = url.pathname.replace(/\/+$/, "").replace(/(?:\/index)?\.mdx?$/, "");
     // Generated resources such as llms.txt have no docs page source.
-    if (/\.[a-z0-9]+$/i.test(page)) continue;
+    if (/\.(?:txt|json|xml|png|jpe?g|gif|svg|webp|ico|pdf|zip|css|js)$/i.test(page)) continue;
     pages.add(
       page ? `${docsUrl}${page}` : docsPageUrl("docs/index.md", profile.targetRepo, profile)!,
     );

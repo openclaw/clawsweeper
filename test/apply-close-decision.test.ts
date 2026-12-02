@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { validateCloseDecision } from "../dist/clawsweeper.js";
+import { linkedDocsPages as linkedPages } from "../dist/clawsweeper-links.js";
+import { repositoryProfileFor } from "../dist/repository-profiles.js";
 import { validateReportClose } from "../dist/clawsweeper-apply-close-decision.js";
 import { executeApplyClose } from "../dist/clawsweeper-apply-close-execution.js";
 import { replaceFrontMatterValue, reportWithoutReviewRecord } from "../dist/report-front-matter.js";
@@ -79,6 +81,13 @@ test("a main-only close checks the source of a docs page the issue links", () =>
   assert.equal(validateCloseDecision(item, withDocs, { linkedDocsPages }).ok, true);
   const twoPages = [...linkedDocsPages, "https://docs.openclaw.ai/concepts/memory"];
   assert.equal(validateCloseDecision(item, withDocs, { linkedDocsPages: twoPages }).ok, false);
+  assert.deepEqual(
+    linkedPages(
+      "**https://DOCS.openclaw.ai/concepts/memory-provenance#x** https://docs.openclaw.ai/llms.txt (https://docs.openclaw.ai/reference/AGENTS.default)",
+      repositoryProfileFor("openclaw/openclaw"),
+    ),
+    [...linkedDocsPages, "https://docs.openclaw.ai/reference/AGENTS.default"],
+  );
   const unchecked = report.replace(/^linked_docs_pages: .*\n/m, "");
   assert.equal(validate(unchecked).result.actionTaken, "skipped_changed_since_review");
 });
