@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { validateCloseDecision } from "../dist/clawsweeper.js";
+import { parseDecision, validateCloseDecision } from "../dist/clawsweeper.js";
 import { validateReportClose } from "../dist/clawsweeper-apply-close-decision.js";
+import { writePreparedReviewReport } from "../dist/clawsweeper-review-item.js";
+import { reviewActionForDecision } from "../dist/clawsweeper-review-action.js";
+import { markdownFor } from "../dist/clawsweeper-report-document.js";
+import { reportFileName } from "../dist/clawsweeper-repository-paths.js";
+import { frontMatterStringArray } from "../dist/report-front-matter.js";
 import { executeApplyClose } from "../dist/clawsweeper-apply-close-execution.js";
 import { replaceFrontMatterValue, reportWithoutReviewRecord } from "../dist/report-front-matter.js";
 import type { Decision } from "../src/clawsweeper-types.ts";
-import { closeDecision, implementedCloseReport, withReviewRecord } from "./helpers.ts";
+import { closeDecision, git, implementedCloseReport, withReviewRecord } from "./helpers.ts";
 import { hydratePrimaryBody } from "./primary-body-fixture.ts";
 
 const issue = { repo: "openclaw/clawsweeper", kind: "issue" as const, labels: [] };
@@ -56,16 +61,48 @@ test("the record decides the close when the report text disagrees", () => {
   });
 });
 
-test("issue hydration captures linked docs pages before the diagnostic log is shortened", () => {
-  const body =
-    "diagnostic message\n".repeat(1100) +
-    "\n## Evidence\n**http://DOCS.openclaw.ai/concepts/memory-provenance#x** https://docs.openclaw.ai/llms.txt (https://docs.openclaw.ai/reference/AGENTS.default)";
-  const { context } = hydratePrimaryBody(body, "issue");
-  assert.ok(!context.issue.body.includes("memory-provenance"));
-  assert.deepEqual(context.linkedDocsPages, [
+test("only complete issue text can exempt background docs from the proposal and apply record", () => {
+  const pages = [
     "https://docs.openclaw.ai/concepts/memory-provenance",
     "https://docs.openclaw.ai/reference/AGENTS.default",
-  ]);
+  ];
+  const body =
+    "## Evidence\n**http://DOCS.openclaw.ai/concepts/memory-provenance#x** https://docs.openclaw.ai/llms.txt (https://docs.openclaw.ai/reference/AGENTS.default)";
+  for (const prefix of ["", "diagnostic message\n".repeat(1100)]) {
+    const { target, context } = hydratePrimaryBody(prefix + body, "issue");
+    assert.deepEqual(context.linkedDocsPages, pages);
+    const { action, reportMarkdown } = writePreparedReviewReport(
+      {
+        item: target,
+        context,
+        decision: parseDecision(closeDecision({ incidentalDocsPages: pages }), target),
+        git,
+        artifactDir: ".",
+        runtime: { model: "test", reasoningEffort: "none" },
+        snapshotHash: "sample",
+        contentDigest: "sample",
+        reviewPolicy: "sample",
+        structuralRecord: null,
+        localRange: false,
+        itemLocalReviewHistoryPath: null,
+        previousLocalReviewCommentBody: "",
+        metadataBytes: 0,
+        writeOutputReport() {},
+        writeOutputMetadata() {},
+      },
+      {
+        reviewActionForDecision,
+        markdownFor,
+        reportFileName,
+        renderReviewCommentFromReport: () => "",
+      },
+    );
+    assert.equal(action.actionTaken, prefix ? "kept_open" : "proposed_close");
+    assert.deepEqual(
+      frontMatterStringArray(reportMarkdown, "required_docs_pages"),
+      prefix ? pages : [],
+    );
+  }
 });
 
 test("main-only closes need current evidence for the reported procedure, not background links", () => {
