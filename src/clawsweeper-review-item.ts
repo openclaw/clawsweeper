@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { requiredDocsSources } from "./issue-docs-close-evidence.js";
 import { applyHiddenPayloadSecurityReview } from "./repair/security-signals.js";
 import { writeFileSync } from "node:fs";
 import { UserFacingCommandError } from "./command.js";
@@ -233,6 +234,7 @@ export function writePreparedReviewReport(
     git: GitInfo;
     runtime: ReturnType<typeof runPreparedReviewItem>["runtime"];
     artifactDir: string;
+    targetDir: string;
     snapshotHash: string;
     contentDigest: string;
     reviewPolicy: string;
@@ -278,9 +280,12 @@ export function writePreparedReviewReport(
   } = options;
   const { reviewActionForDecision, reportFileName, markdownFor, renderReviewCommentFromReport } =
     dependencies;
-  const action = reviewActionForDecision({ item, decision, git, runtime });
+  const sources = requiredDocsSources(context, decision, item.repo, git.mainSha, options.targetDir);
+  const docs = sources ? { requiredDocsSources: sources } : {};
+  const action = reviewActionForDecision({ item, decision, git, runtime, ...docs });
   const reportPath = join(artifactDir, reportFileName(item.repo, item.number));
   const markdown = markdownFor({
+    ...docs,
     item,
     context,
     decision,

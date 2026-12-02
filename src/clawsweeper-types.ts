@@ -643,6 +643,7 @@ export interface Decision {
   /** Runner-owned failure classification for scheduled infrastructure retries. */
   checkoutInspectionFailed?: boolean;
   codexTerminalFailure?: boolean;
+  incidentalDocsPages?: string[];
   fixedRelease?: string | null;
   fixedSha?: string | null;
   fixedAt?: string | null;
@@ -682,6 +683,7 @@ export interface CompleteActivityContext {
 }
 
 export interface ItemContext {
+  linkedDocsPages?: string[];
   securityReview?: SecurityReview;
   [completeActivityContextSymbol]?: CompleteActivityContext;
   [labelOnlyActivityContextSymbol]?: CompleteActivityContext;

@@ -139,6 +139,52 @@ export function docsPageUrl(
   return `${docsUrl}/${page}`;
 }
 
+export function citedDocsPage(
+  entry: Evidence,
+  repo: string,
+  mainSha: string | undefined,
+  profile: RepositoryProfile,
+): string | null {
+  if (
+    !mainSha ||
+    !/^[a-f0-9]{40}$/.test(mainSha) ||
+    entry.sha?.toLowerCase() !== mainSha ||
+    entry.repo !== repo ||
+    !entry.file ||
+    !/\.mdx?$/.test(entry.file) ||
+    entry.file.includes("\0")
+  )
+    return null;
+  return docsPageUrl(entry.file, repo, profile);
+}
+
+// First-party docs pages a text links, in the form docsPageUrl renders them.
+export function linkedDocsPages(
+  text: unknown,
+  profile: RepositoryProfile = targetProfile(),
+): string[] {
+  const docsUrl = profile.docsUrl;
+  if (!docsUrl || typeof text !== "string") return [];
+  const docsHost = new URL(docsUrl).host;
+  const pages = new Set<string>();
+  for (const [link] of text.matchAll(/https?:\/\/[^\s<>()[\]"'`|]+/gi)) {
+    let url: URL;
+    try {
+      url = new URL(link.replace(/[.,;:!*_~>)\]]+$/, ""));
+    } catch {
+      continue;
+    }
+    if (url.host !== docsHost) continue;
+    const page = url.pathname.replace(/\/+$/, "").replace(/(?:\/index)?\.mdx?$/, "");
+    // Generated resources such as llms.txt have no docs page source.
+    if (/\.(?:txt|json|xml|png|jpe?g|gif|svg|webp|ico|pdf|zip|css|js)$/i.test(page)) continue;
+    pages.add(
+      page ? `${docsUrl}${page}` : docsPageUrl("docs/index.md", profile.targetRepo, profile)!,
+    );
+  }
+  return [...pages].sort();
+}
+
 export function markdownLink(label: string, url: string): string {
   return `[${label.replaceAll("|", "\\|")}](${url})`;
 }

@@ -1093,6 +1093,14 @@ export function createDecisionParser({
         record.overallConfidenceScore,
         "decision.overallConfidenceScore",
       ),
+      ...(record.incidentalDocsPages === undefined
+        ? {}
+        : {
+            incidentalDocsPages: requireSingleLineStringArray(
+              record.incidentalDocsPages,
+              "decision.incidentalDocsPages",
+            ),
+          }),
       ...optional("fixedRelease", requireNullableSingleLineString),
       ...optional("fixedSha", requireNullableSingleLineString),
       ...optional("fixedAt", requireNullableSingleLineString),

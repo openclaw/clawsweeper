@@ -1,0 +1,1 @@
+- Keep main-only fixes open without current source evidence for the docs instructions an issue reports, without requiring citations for unrelated background links.

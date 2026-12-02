@@ -1,3 +1,4 @@
+import type { RequiredDocsSources } from "./issue-docs-close-evidence.js";
 import { sha256 } from "./content-hash.js";
 import { parseOversizedPullRequestEvidence } from "./clawsweeper-oversized-pr-policy.js";
 import { closeReasonText } from "./clawsweeper-close-reasons.js";
@@ -482,6 +483,7 @@ export function markdownFor(options: {
   decision: Decision;
   git: GitInfo;
   action: Action;
+  requiredDocsSources?: RequiredDocsSources;
   reviewMode: "propose" | "apply";
   localRange?: boolean;
   snapshotHash: string;
@@ -619,7 +621,7 @@ latest_release_sha: ${options.git.latestRelease?.sha ?? "unknown"}
 fixed_release: ${options.decision.fixedRelease ?? "unknown"}
 fixed_sha: ${options.decision.fixedSha ?? "unknown"}
 fixed_at: ${options.decision.fixedAt ?? "unknown"}
-fixed_pr_url: ${fixedPullRequest?.url ?? "unknown"}
+${options.requiredDocsSources ? `required_docs_sources: ${JSON.stringify(options.requiredDocsSources)}\n` : ""}fixed_pr_url: ${fixedPullRequest?.url ?? "unknown"}
 fixed_pr_number: ${fixedPullRequest?.number ?? "unknown"}
 fixed_pr_title: ${fixedPullRequest ? JSON.stringify(fixedPullRequest.title) : "unknown"}
 fixed_pr_merged_at: ${fixedPullRequest?.mergedAt ?? "unknown"}

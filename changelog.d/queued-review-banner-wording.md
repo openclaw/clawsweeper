@@ -1,1 +1,1 @@
-- Say a separate review banner is waiting for publication instead of still starting once its review finished and publication is queued.
+- Link the temporary review comment to the current pull request review status instead of reporting an active worker after the run ends.

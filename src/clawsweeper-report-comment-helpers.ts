@@ -111,11 +111,12 @@ function publicBeforeMergeItems(options: {
         : undefined);
     if (duplicate) {
       if (state === "blocked") duplicate.state = "blocked";
-      return;
+      return duplicate;
     }
     const item = { label, detail: cleanDetail, state, ...(owner ? { owner } : {}) };
     seen.set(key, item);
     items.push(item);
+    return item;
   };
 
   if (options.reviewFailed) {
@@ -126,8 +127,9 @@ function publicBeforeMergeItems(options: {
       "blocked",
     );
   }
+  let runtimeProof: PublicBeforeMergeItem | undefined;
   if (!options.reviewFailed && options.proofPolicy.proofBlocksMerge) {
-    add(
+    runtimeProof = add(
       options.proofPolicy.needsContributorAction
         ? "Add real behavior proof"
         : "Resolve real behavior proof assessment",
@@ -246,6 +248,12 @@ function publicBeforeMergeItems(options: {
     addRatingStep();
   }
 
+  if (runtimeProof && upgradeProof && options.proofPolicy.needsContributorAction) {
+    runtimeProof.label = "Show runtime behavior and upgrade compatibility";
+    runtimeProof.detail = `Show that existing data still loads and works after upgrade. If the runtime evidence shows that too, use it for both checks. ${runtimeProof.detail}`;
+    if (upgradeProof.owner) runtimeProof.owner = upgradeProof.owner;
+    return { items, upgradeProof: undefined };
+  }
   return { items, upgradeProof };
 }
 

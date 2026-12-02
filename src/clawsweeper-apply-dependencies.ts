@@ -1,3 +1,4 @@
+import type { RequiredDocsSources } from "./issue-docs-close-evidence.js";
 import { type Args } from "./clawsweeper-args.js";
 import type { MergeRiskLabelName } from "./clawsweeper-policy.js";
 import type {
@@ -563,6 +564,10 @@ export interface CreateApplyDecisionWorkflowDependencies {
   validateCloseDecision: (
     item: Pick<Item, "kind" | "labels" | "repo"> & Partial<Pick<Item, "authorAssociation">>,
     decision: Decision,
-    options?: { requireCloseComment?: boolean },
+    options?: {
+      requireCloseComment?: boolean;
+      requiredDocsSources?: RequiredDocsSources;
+      reviewedMainSha?: string;
+    },
   ) => { ok: true } | { ok: false; actionTaken: ActionTaken; reason: string };
 }
