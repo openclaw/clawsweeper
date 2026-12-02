@@ -1,0 +1,1 @@
+- Explain on the automatic review receipt when the pull request closed during apply and no verdict was published.

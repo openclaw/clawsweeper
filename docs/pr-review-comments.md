@@ -223,6 +223,9 @@ the matching lease and retains its marker for publication. A successful review
 replaces the notice with a completed state. The receipt writer checks the pull
 request's live state even when generation produced a report. If the pull
 request closed during review, the receipt explains that no verdict was published.
+If the direct publisher instead finds the pull request closed during apply and
+publishes no verdict, the producer retakes its status fence and gives only its
+own run's progress section the same explanation.
 Failure to persist either terminal state leaves the workflow durably failed while queue completion
 still prevents a review loop. Scheduled PR claims recover the same trusted receipt and bind its
 ID to the active queue lease before editing it. Source-authority fallback waits for the acknowledgement

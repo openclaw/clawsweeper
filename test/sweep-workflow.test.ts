@@ -1461,8 +1461,8 @@ test("exact event review publishes directly with a queue-bounded canonical fallb
   const completeStatusFence = step(reviewer, "Fence automatic review completion");
   const markComplete = step(reviewer, "Mark automatic review complete");
   const releaseCompleteStatusFence = step(reviewer, "Release automatic review completion fence");
-  const fenceAutomatic = step(reviewer, "Fence terminal automatic review failure");
-  const terminalReviewStatus = step(reviewer, "Mark terminal automatic review failure");
+  const fenceAutomatic = step(reviewer, "Fence terminal automatic review status");
+  const terminalReviewStatus = step(reviewer, "Mark terminal automatic review status");
   const releaseTerminalStatusFence = step(
     reviewer,
     "Release terminal automatic review status fence",
@@ -1546,7 +1546,7 @@ test("exact event review publishes directly with a queue-bounded canonical fallb
   assert.match(fenceAutomatic.run ?? "", acknowledgedStatusHeartbeat);
   assert.match(fenceAutomatic.run ?? "", /internal\/exact-review\/heartbeat/);
   assert.match(terminalReviewStatus.if ?? "", /terminal-review-status-fence\.outputs\.authorized/);
-  assert.match(terminalReviewStatus.run ?? "", /--state blocked/);
+  assert.match(terminalReviewStatus.run ?? "", /--state "\$REVIEW_STATUS_STATE"/);
   assert.match(terminalReviewStatus.run ?? "", /--failure-reason/);
   assert.match(releaseTerminalStatusFence.run ?? "", /heartbeat --phase finalizing\)/);
   assert.ok(

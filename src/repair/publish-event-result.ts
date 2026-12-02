@@ -306,6 +306,16 @@ async function publishEventResult(options: EventOptions): Promise<void> {
     legacyTuplelessReviewLease,
     disposition: applyDisposition,
   } = exactEventApplyProof(actions, Number(options.itemNumber), snapshotActionTaken);
+  const [closedWithoutVerdict] = exactActions;
+  if (
+    process.env.GITHUB_OUTPUT &&
+    exactActions.length === 1 &&
+    closedWithoutVerdict?.action === "skipped_already_closed" &&
+    closedWithoutVerdict.terminalStateVerified &&
+    !closedWithoutVerdict.durableReviewSynced &&
+    !closedWithoutVerdict.commentMutationOccurred
+  )
+    fs.appendFileSync(process.env.GITHUB_OUTPUT, "closed_without_verdict=true\n");
   const requeueLatestExpected = eventApplyRequeueLatestExpected({
     disposition: applyDisposition,
     exactEventPublication: options.exactEventPublication,

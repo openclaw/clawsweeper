@@ -25,7 +25,7 @@ type Options = {
   itemNumber: number;
   statusCommentId: number;
   trustedBots: Set<string>;
-  state: "reviewing" | "complete" | "closed" | "blocked";
+  state: "reviewing" | "complete" | "closed" | "closed-without-verdict" | "blocked";
   failureReason: TerminalReviewFailureReason | null;
   runUrl: string;
 };
@@ -70,7 +70,7 @@ export function renderReviewProgressSection(
   if (options.state === "complete") {
     return automaticReviewCompleteSection(options.runUrl);
   }
-  if (options.state === "closed") {
+  if (options.state === "closed" || options.state === "closed-without-verdict") {
     return [
       REVIEW_PROGRESS_START,
       "### ClawSweeper review ended",
@@ -108,6 +108,15 @@ export function mergeReviewProgressSection(
   const section = renderReviewProgressSection(options);
   const start = body.indexOf(REVIEW_PROGRESS_START);
   const end = body.indexOf(REVIEW_PROGRESS_END);
+  if (options.state === "closed-without-verdict") {
+    const previous = body.slice(start, end + REVIEW_PROGRESS_END.length);
+    if (
+      !options.runUrl ||
+      (previous !== automaticReviewStartSection(options.runUrl) &&
+        previous !== automaticReviewCompleteSection(options.runUrl))
+    )
+      return existingBody;
+  }
   if (start >= 0 && end > start) {
     return `${body.slice(0, start).trimEnd()}\n\n${section}\n${body
       .slice(end + REVIEW_PROGRESS_END.length)
@@ -128,6 +137,7 @@ async function runReviewStatusUpdate(options: Options) {
     else if (pull.state !== "open") throw new Error("could not verify pull request state");
   }
   const body = mergeReviewProgressSection(String(comment.body), { ...options, state });
+  if (state === "closed-without-verdict" && body === comment.body) return;
   const updated =
     body === comment.body
       ? comment
@@ -214,7 +224,13 @@ export function parseOptions(argv: string[]): Options {
   if (!Number.isSafeInteger(statusCommentId) || statusCommentId < 1) {
     throw new Error("invalid review acknowledgement comment id");
   }
-  if (state !== "reviewing" && state !== "complete" && state !== "closed" && state !== "blocked") {
+  if (
+    state !== "reviewing" &&
+    state !== "complete" &&
+    state !== "closed" &&
+    state !== "closed-without-verdict" &&
+    state !== "blocked"
+  ) {
     throw new Error("invalid review status state");
   }
   if ((state === "blocked") !== Boolean(failureReason)) {

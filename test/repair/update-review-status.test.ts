@@ -139,6 +139,12 @@ test("review progress replaces one marker-backed section in place", () => {
   assert.match(closed, /review ended/i);
   assert.match(closed, /pull request closed/i);
   assert.doesNotMatch(closed, /review started|review blocked/i);
+  const unpublished = { state: "closed-without-verdict", failureReason: null, runUrl } as const;
+  assert.equal(mergeReviewProgressSection(complete, unpublished), closed);
+  assert.equal(
+    mergeReviewProgressSection(complete, { ...unpublished, runUrl: runUrl + "6" }),
+    complete,
+  );
 });
 
 test("review status mutation receipt requires the exact server-returned body", () => {

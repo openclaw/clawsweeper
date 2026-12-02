@@ -1688,9 +1688,9 @@ jobs:
             --refuse-terminal-state \
             --require-queue-authority-fence
 
-      - name: Fence terminal automatic review failure
+      - name: Fence terminal automatic review status
         id: terminal-review-status-fence
-        if: ${{ always() && steps.claim-exact-review-queue.outputs.claimed == 'true' && steps.target.outputs.has_command_context != 'true' && steps.review-exact-event-item.outputs.failure_reason != '' && fromJSON(steps.claim-exact-review-queue.outputs.decision).itemKind == 'pull_request' && steps.automatic-review-status.outputs.status_comment_id != '' }}
+        if: ${{ always() && steps.claim-exact-review-queue.outputs.claimed == 'true' && steps.target.outputs.has_command_context != 'true' && (steps.review-exact-event-item.outputs.failure_reason != '' || (steps.prepare-direct-exact-review-publication.outputs.closed_without_verdict == 'true' && steps.direct-exact-review-publication.outputs.accepted == 'true' && steps.direct-exact-review-publication.outputs.superseded != 'true')) && fromJSON(steps.claim-exact-review-queue.outputs.decision).itemKind == 'pull_request' && steps.automatic-review-status.outputs.status_comment_id != '' }}
         continue-on-error: true
         env:
           QUEUE_URL: ${{ vars.CLAWSWEEPER_EXACT_REVIEW_QUEUE_URL || 'https://clawsweeper.openclaw.ai' }}
@@ -1724,7 +1724,7 @@ jobs:
           echo "Unable to fence terminal review status against the active queue lease." >&2
           exit 1
 
-      - name: Mark terminal automatic review failure
+      - name: Mark terminal automatic review status
         id: terminal-review-status
         if: ${{ always() && steps.claim-exact-review-queue.outputs.claimed == 'true' && steps.terminal-review-status-fence.outputs.authorized == 'true' && steps.setup-pnpm.outcome == 'success' && steps.target-write-token.outputs.token != '' }}
         continue-on-error: true
@@ -1733,6 +1733,7 @@ jobs:
           TARGET_REPO: ${{ steps.target.outputs.target_repo }}
           ITEM_NUMBER: ${{ steps.target.outputs.item_number }}
           STATUS_COMMENT_ID: ${{ steps.automatic-review-status.outputs.status_comment_id }}
+          REVIEW_STATUS_STATE: ${{ steps.review-exact-event-item.outputs.failure_reason != '' && 'blocked' || 'closed-without-verdict' }}
           REVIEW_FAILURE_REASON: ${{ steps.review-exact-event-item.outputs.failure_reason }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -1740,7 +1741,7 @@ jobs:
             --repo "$TARGET_REPO" \
             --item-number "$ITEM_NUMBER" \
             --status-comment-id "$STATUS_COMMENT_ID" \
-            --state blocked \
+            --state "$REVIEW_STATUS_STATE" \
             --failure-reason "$REVIEW_FAILURE_REASON" \
             --run-url "$RUN_URL"
 
