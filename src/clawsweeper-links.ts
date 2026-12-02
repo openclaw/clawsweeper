@@ -153,7 +153,8 @@ export function linkedDocsPages(
       .replace(/[.,;:!]+$/, "")
       .replace(/\/+$/, "")
       .replace(/(?:\/index)?\.mdx?$/, "");
-    if (page.startsWith(`${docsUrl}/`)) pages.add(page);
+    if (page === docsUrl) pages.add(docsPageUrl("docs/index.md", profile.targetRepo, profile)!);
+    else if (page.startsWith(`${docsUrl}/`)) pages.add(page);
   }
   return [...pages].sort();
 }
