@@ -1,0 +1,1 @@
+- Prioritize stale verdict and readiness-label cleanup after a push without requesting another review or repeatedly retrying a superseded report ahead of other PRs.

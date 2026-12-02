@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "./lib.js";
 import { isJsonObject } from "./json-types.js";
 import { frontMatterValue } from "../report-front-matter.js";
+import { githubReadModelRequestSync } from "../github-webhook-read-model-client.js";
 import { reportReviewDecision } from "../report-review-decision.js";
 import { requireReviewRecord, ReviewRecordFormatError } from "../review-record.js";
 import { AUTOMATION_LIMITS, WORKER_CONFIG, workerLimit, type WorkerLane } from "../limits.js";
@@ -2172,6 +2173,21 @@ function commentSyncCandidates(
   const itemsDir = path.join("records", slugForRepo(targetRepo.toLowerCase()), "items");
   if (!fs.existsSync(itemsDir)) return [];
 
+  const pushes = automaticAllItemCursor
+    ? githubReadModelRequestSync("answered-pushes", { repository: targetRepo })?.pushes
+    : null;
+  const pushed = new Map<number, { head: string; at: number }>();
+  for (const row of Array.isArray(pushes) ? pushes : []) {
+    if (
+      isJsonObject(row) &&
+      typeof row.item_id === "number" &&
+      typeof row.pushed_at === "number" &&
+      typeof row.pushed_head === "string"
+    ) {
+      pushed.set(row.item_id, { head: row.pushed_head, at: row.pushed_at });
+    }
+  }
+
   return fs
     .readdirSync(itemsDir)
     .filter((name) => /(?:^|[a-z0-9-]-)\d+\.md$/.test(name))
@@ -2273,7 +2289,7 @@ function commentSyncCandidates(
       ) {
         return [];
       }
-      // PR head changes are discoverable only through the executor's live fetch.
+      // Unhinted PRs still need routine live head checks.
       if (
         automaticAllItemCursor &&
         type === "issue" &&
@@ -2302,17 +2318,37 @@ function commentSyncCandidates(
         return [];
       }
       const number = numberFor(name);
-      if (
-        automaticAllItemCursor &&
-        verifiedLocalCheckout &&
-        (!hasStoredReviewComment ||
-          invalidReviewCommentHash ||
-          (!hasSyncedTimestamp && Number.isFinite(verifiedAt)) ||
-          (guardedReview && commentConfirmedAt <= 0) ||
-          ((actionTaken === "kept_open" || actionTaken === "proposed_close" || guardedReview) &&
-            freshlyReviewedSinceSync))
-      ) {
-        urgentCandidates.set(number, reviewedAt);
+      const blockedAt = Date.parse(
+        frontMatterValue(markdown, "review_comment_sync_blocked_at") ?? "",
+      );
+      const push =
+        type === "pull_request" && hasStoredReviewComment ? pushed.get(number) : undefined;
+      const checkedHead =
+        frontMatterValue(markdown, "current_pull_head_sha") ||
+        frontMatterValue(markdown, "pull_head_sha");
+      if (automaticAllItemCursor && verifiedLocalCheckout) {
+        // GitHub push timestamps have whole-second precision. The head mismatch,
+        // not timestamp ordering within that second, is why this needs a live visit.
+        const lastConfirmedSecond =
+          Math.floor(Math.max(commentConfirmedAt, reviewedAt) / 1000) * 1000;
+        if (
+          push &&
+          push.at >= lastConfirmedSecond &&
+          push.at > (blockedAt || 0) &&
+          checkedHead !== push.head
+        ) {
+          urgentCandidates.set(number, push.at);
+        } else if (
+          !(blockedAt >= reviewedAt) &&
+          (!hasStoredReviewComment ||
+            invalidReviewCommentHash ||
+            (!hasSyncedTimestamp && Number.isFinite(verifiedAt)) ||
+            (guardedReview && commentConfirmedAt <= 0) ||
+            ((actionTaken === "kept_open" || actionTaken === "proposed_close" || guardedReview) &&
+              freshlyReviewedSinceSync))
+        ) {
+          urgentCandidates.set(number, reviewedAt);
+        }
       }
       return [number];
     })

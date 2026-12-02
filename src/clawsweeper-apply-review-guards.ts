@@ -105,11 +105,15 @@ export function createApplyReviewGuards(
     newerReviewTupleVerified = false,
   ): boolean => {
     const state = getState();
-    const markdown = replaceFrontMatterValue(
+    const checkedAt = new Date().toISOString();
+    let markdown = replaceFrontMatterValue(
       restoreOriginal ? markdownBeforeApplyDecisionMutations : state.markdown,
       "apply_checked_at",
-      new Date().toISOString(),
+      checkedAt,
     );
+    if (action === "skipped_stale_review_comment_sync" && !state.staleCanonicalCommentSyncPending) {
+      markdown = replaceFrontMatterValue(markdown, "review_comment_sync_blocked_at", checkedAt);
+    }
     setState({ ...state, markdown });
     if (!dryRun) writeReportMarkdown(path, markdown);
     results.push({

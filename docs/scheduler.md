@@ -1173,6 +1173,16 @@ publish those records, and synchronize the selected durable review comments in
 the same job. Exact issue/PR reviews likewise synchronize their selected comments
 before completing. Neither path dispatches a second broad comment scan.
 
+When a push to an already-reviewed PR needs a new explicit request, the queue
+retains the head and source time on its existing answer row. Automatic comment
+maintenance reads the target's most recent 256 such pushes from the last day.
+A published verdict that still names a different head can use an urgent slot in
+the same 40-item window. A failed hint read falls back to normal cursor order;
+the executor still checks the live PR before editing the comment or its labels.
+A local report that lost the publication freshness check stays in ordinary
+cursor order instead of repeatedly claiming an urgent slot for the same review.
+This does not start a review or bypass a busy target mutation lock.
+
 Review publication requires the exact comment ID, a trusted author, and the
 complete intended body. If the write response cannot verify those facts, a
 fresh byte-preserving read verifies the target. This avoids the GitHub CLI's

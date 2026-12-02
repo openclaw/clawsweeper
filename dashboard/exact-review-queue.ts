@@ -1915,6 +1915,18 @@ export class ExactReviewQueue {
         ) {
           // Reject before revision allocation or supersession: a later push
           // must not replace the completed answer's publication/finalizer.
+          if (
+            decision.sourceAction === "synchronize" &&
+            decision.sourceHeadSha &&
+            decision.sourceUpdatedAt
+          ) {
+            this.directPublicationStore.recordAnsweredPush(
+              decision.targetRepo.toLowerCase().replaceAll("/", "-"),
+              decision.itemNumber,
+              decision.sourceHeadSha,
+              Math.min(now, Date.parse(decision.sourceUpdatedAt)),
+            );
+          }
           const disposition: ExactReviewScheduledDisposition = {
             ok: true,
             deduped: true,
@@ -4941,6 +4953,18 @@ export class ExactReviewQueue {
       return json(result, 202);
     }
 
+    if (request.method === "POST" && url.pathname === "/github-read-model/answered-pushes") {
+      const { repository } = objectValue(await request.json().catch(() => null));
+      if (typeof repository !== "string" || !/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i.test(repository)) {
+        return json({ error: "invalid_repository" }, 400);
+      }
+      return json({
+        pushes: this.directPublicationStore.recentAnsweredPushes(
+          repository.toLowerCase().replaceAll("/", "-"),
+          Date.now(),
+        ),
+      });
+    }
     if (request.method === "POST" && url.pathname === "/github-read-model/item") {
       try {
         return json(

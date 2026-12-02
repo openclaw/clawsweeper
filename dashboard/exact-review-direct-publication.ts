@@ -296,6 +296,16 @@ export class ExactReviewDirectPublicationStore {
          PRIMARY KEY (repo_slug, item_id)
        ) STRICT`,
     );
+    const answerColumns = sqlColumnNames(this.storage, PR_REVIEW_ANSWER_TABLE);
+    if (!answerColumns.has("pushed_head")) {
+      this.storage.sql.exec(`ALTER TABLE ${PR_REVIEW_ANSWER_TABLE} ADD COLUMN pushed_head TEXT`);
+    }
+    if (!answerColumns.has("pushed_at")) {
+      this.storage.sql.exec(`ALTER TABLE ${PR_REVIEW_ANSWER_TABLE} ADD COLUMN pushed_at INTEGER`);
+    }
+    this.storage.sql.exec(
+      `CREATE INDEX IF NOT EXISTS pr_review_answer_pushes ON ${PR_REVIEW_ANSWER_TABLE} (repo_slug, pushed_at DESC) WHERE pushed_at IS NOT NULL`,
+    );
     this.storage.sql.exec(
       `CREATE TABLE IF NOT EXISTS ${EXACT_REVIEW_DIRECT_PUBLICATION_TABLE} (
          item_key TEXT NOT NULL,
@@ -1998,6 +2008,29 @@ export class ExactReviewDirectPublicationStore {
       ),
     )[0];
     return row ? this.recordExportEntrySync(row) : null;
+  }
+
+  recordAnsweredPush(repoSlug: string, number: number, head: string, pushedAt: number) {
+    this.storage.sql.exec(
+      `UPDATE ${PR_REVIEW_ANSWER_TABLE} SET pushed_head = ?, pushed_at = ?
+       WHERE repo_slug = ? AND item_id = ? AND answered = 1 AND (pushed_at IS NULL OR pushed_at <= ?)`,
+      head,
+      pushedAt,
+      repoSlug,
+      number,
+      pushedAt,
+    );
+  }
+
+  recentAnsweredPushes(repoSlug: string, now: number) {
+    return Array.from(
+      this.storage.sql.exec(
+        `SELECT item_id, pushed_head, pushed_at FROM ${PR_REVIEW_ANSWER_TABLE}
+       WHERE repo_slug = ? AND pushed_at >= ? ORDER BY pushed_at DESC LIMIT 256`,
+        repoSlug,
+        now - 24 * 60 * 60_000,
+      ),
+    );
   }
 
   hasCompletedPullRequestReview(repoSlug: string, itemId: number): boolean {

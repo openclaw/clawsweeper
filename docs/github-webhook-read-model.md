@@ -137,6 +137,11 @@ The consumers are exact-item review planning and review-placeholder discovery.
 Each retains a bounded repair poll. The comment router and dashboard workflow
 health use GitHub polling directly.
 
+The separately scoped `answered-pushes` reader uses the same authenticated
+transport to return scheduling hints from the queue's completed PR answers,
+not a webhook snapshot or a completeness watermark. Only the automatic comment
+cursor consumes it. A missing hint never establishes that a verdict is current.
+
 Placeholder repairs retain bodies only for unresolved placeholder comments.
 Other live comments retain ordering metadata with an empty, retired payload;
 this also clears completed placeholders without letting delayed events restore

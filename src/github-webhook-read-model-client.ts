@@ -29,10 +29,19 @@ export type GithubReadModelResponse = JsonRecord & {
   };
 };
 
+type GithubReadModelOperation =
+  | "item"
+  | "comments"
+  | "activity"
+  | "workflows"
+  | "placeholders"
+  | "repair"
+  | "answered-pushes";
+
 const reportedDegradations = new Set<string>();
 
 export function githubReadModelRequestSync(
-  operation: "item" | "comments" | "activity" | "workflows" | "placeholders" | "repair",
+  operation: GithubReadModelOperation,
   payload: JsonRecord,
   env: GithubReadModelEnvironment = process.env,
 ): GithubReadModelResponse | null {
@@ -70,7 +79,7 @@ export function githubReadModelRequestSync(
 }
 
 export async function githubReadModelRequest(
-  operation: "item" | "comments" | "activity" | "workflows" | "placeholders" | "repair",
+  operation: GithubReadModelOperation,
   payload: JsonRecord,
   options: {
     env?: GithubReadModelEnvironment;
@@ -226,7 +235,7 @@ function githubReadModelConfig(env: GithubReadModelEnvironment): {
 }
 
 function githubReadModelSyncRequest(
-  operation: "item" | "comments" | "activity" | "workflows" | "placeholders" | "repair",
+  operation: GithubReadModelOperation,
   payload: JsonRecord,
   env: GithubReadModelEnvironment,
 ): { url: string; body: string; headers: Array<readonly [string, string]> } | null {

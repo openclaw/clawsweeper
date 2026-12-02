@@ -301,7 +301,11 @@ test("completed PR rejects webhook and scheduled repeats, even with automation l
           action.startsWith("clawsweeper:") ? "synchronize" : action,
           "pull_request",
           repo,
-          action === "manual_explicit_review" ? { publicationPolicy: "record_comment_only" } : {},
+          action === "synchronize"
+            ? { sourceHeadSha: live.head.sha, sourceUpdatedAt: new Date().toISOString() }
+            : action === "manual_explicit_review"
+              ? { publicationPolicy: "record_comment_only" }
+              : {},
         );
         queued.headers.set(EXACT_REVIEW_AUTHENTICATED_BODY_FINGERPRINT_HEADER, "f".repeat(64));
         return queued;
@@ -329,6 +333,16 @@ test("completed PR rejects webhook and scheduled repeats, even with automation l
         );
         assert.equal(observations.at(-1)?.delivery_hash, firstDeliveryHash);
         assert.equal(h.dispatched.length, 0);
+        const pushes = await h.queue.fetch(
+          new Request("https://queue/github-read-model/answered-pushes", {
+            method: "POST",
+            body: JSON.stringify({ repository: repo }),
+          }),
+        );
+        assert.deepEqual(
+          (await pushes.json()).pushes.map((row: { pushed_head: string }) => row.pushed_head),
+          action === "synchronize" ? [live.head.sha] : [],
+        );
       }
     });
   }

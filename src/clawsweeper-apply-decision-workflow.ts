@@ -1365,6 +1365,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         applyCanonicalCommentSyncGuard,
         recordActiveReviewLeaseSkip,
         recordRefreshedReviewStaleReason,
+        recordReviewGuardSkip,
         recordReviewLeaseSkip,
         refreshedReviewStaleReason,
         verifiedNewerReviewTuple,
@@ -1721,20 +1722,10 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           }
           continue;
         }
-        markdown = replaceFrontMatterValue(markdown, "apply_checked_at", new Date().toISOString());
-        if (!dryRun) writeReportMarkdown(path, markdown);
-        results.push({
-          number,
-          action: "skipped_stale_review_comment_sync",
-          reason: staleReviewCommentReason,
-          ...(emitEventApplyProof &&
-          verifiedNewerReviewTuple(markdown, existingReviewComment, staleReviewCommentReason)
-            ? { newerReviewTupleVerified: true }
-            : {}),
-        });
-        processedCount += 1;
-        maybeLogProgress(`skipped stale review comment sync #${number}`);
-        if (processedCount >= processedLimit) break;
+        if (recordReviewGuardSkip(
+          "skipped_stale_review_comment_sync", staleReviewCommentReason, false, undefined,
+          emitEventApplyProof && verifiedNewerReviewTuple(markdown, existingReviewComment, staleReviewCommentReason),
+        )) break;
         continue;
       }
       const {
@@ -2392,24 +2383,10 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
               latestLeaseState.currentLease,
             );
             if (latestStaleSyncReason) {
-              markdown = replaceFrontMatterValue(
-                markdown,
-                "apply_checked_at",
-                new Date().toISOString(),
-              );
-              writeReportAfterDiscardingIssueLabelBatch(path, markdown);
-              results.push({
-                number,
-                action: "skipped_stale_review_comment_sync",
-                reason: latestStaleSyncReason,
-                ...(emitEventApplyProof &&
-                verifiedNewerReviewTuple(markdown, existingReviewComment, latestStaleSyncReason)
-                  ? { newerReviewTupleVerified: true }
-                  : {}),
-              });
-              processedCount += 1;
-              maybeLogProgress(`skipped stale review comment sync #${number}`);
-              if (processedCount >= processedLimit) break;
+              if (recordReviewGuardSkip(
+                "skipped_stale_review_comment_sync", latestStaleSyncReason, false, undefined,
+                emitEventApplyProof && verifiedNewerReviewTuple(markdown, existingReviewComment, latestStaleSyncReason),
+              )) break;
               continue;
             }
             const lowSignalCommentSyncBlockReason =
