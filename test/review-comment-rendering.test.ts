@@ -936,6 +936,17 @@ test("review start status comments neutralize marker-like PR titles", () => {
   assert.equal(comment.match(/<!-- clawsweeper-review-lease item=74453 -->/g)?.length, 1);
 });
 
+test("the standalone reservation points to the automatic receipt, not an active worker", () => {
+  const body = renderReviewStartStatusComment(
+    { number: 73, kind: "pull_request", title: "fix" },
+    "85",
+  );
+  const visible = body.replace(/<details>[\s\S]*?<\/details>/g, "");
+  assert.match(visible, /\/pull\/73#issuecomment-85\)/);
+  assert.doesNotMatch(visible, /review started|starting|active worker/i);
+  assert.match(body, /ClawSweeper status: review started\./);
+});
+
 test("existing durable review comments acquire and refresh one canonical start lease", () => {
   const existing = [
     "Codex review: passed.",

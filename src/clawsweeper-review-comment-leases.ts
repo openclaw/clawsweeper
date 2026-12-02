@@ -284,7 +284,10 @@ export function postReviewStartStatusComment(
     (durableReviewVersion(durable, options.item.number) !== null ||
       isCodexReviewCommentBody(commentBody(durable) ?? "")) &&
     !identitylessPublicationFallback(options.item.number, durable);
-  let body = renderReviewStartStatusComment(leaseOptions);
+  let body = renderReviewStartStatusComment(
+    leaseOptions,
+    process.env.REVIEW_ACKNOWLEDGEMENT_COMMENT_ID,
+  );
   if (quiet) {
     durable = losslessReviewComment(commentId(durable)!);
     // Revalidate the raw GET, including a lease installed since the list read.
