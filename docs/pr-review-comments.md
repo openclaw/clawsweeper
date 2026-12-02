@@ -219,7 +219,8 @@ owner that takes the receipt’s status fence takes precedence. A late callback
 from the old run cannot edit it.
 A superseded publication handoff releases the producer’s temporary banner or
 removes its status from an existing verdict. An ordinary queued handoff expires
-the matching lease and retains its marker for publication. A successful review
+the matching lease and retains its marker for publication. A separate banner
+then says the review finished and its result is queued for publication. A successful review
 replaces the notice with a completed state. The receipt writer checks the pull
 request's live state even when generation produced a report. If the pull
 request closed during review, the receipt explains that no verdict was published.

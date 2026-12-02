@@ -79,7 +79,16 @@ export function expireReviewStartStatusLease(
     (_match, prefix: string) => `${prefix}${expiresAt}`,
   );
   const offset = body.lastIndexOf(marker);
-  return body.slice(0, offset) + rewritten + body.slice(offset + marker.length);
+  const status = /^<!--\s*clawsweeper-review-lease\b/i.test(identity[0])
+    ? body
+        .slice(0, offset)
+        .replace(/^I am starting a fresh review of this /m, "I finished a fresh review of this ")
+        .replace(
+          "This temporary status tracks the active review worker.",
+          "Its result is queued for publication.",
+        )
+    : body.slice(0, offset);
+  return status + rewritten + body.slice(offset + marker.length);
 }
 
 export function markedReviewCommentBody(number: number, body: string): string {

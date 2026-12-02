@@ -660,6 +660,24 @@ test("canonical lease expiry releases admission without rewriting surrounding by
     "<!-- clawsweeper-review-status:started item=1 lease_expires_at=later -->\n<!-- clawsweeper-review-lease item=2 -->",
   ])
     assert.equal(state.expireReviewStartStatusLease(noncanonical, queuedAt), noncanonical);
+  const banner = state.renderReviewStartStatusComment({
+    number: itemNumber,
+    kind: "pull_request",
+    title: "fixture",
+    headSha,
+    startedAt: "2026-09-02T21:00:00.000Z",
+    leaseExpiresAt: expiresAt,
+    leaseOwner: "worker-1",
+  });
+  const queued = state.expireReviewStartStatusLease(banner, queuedAt);
+  assert.match(
+    queued,
+    /^ClawSweeper status: review started\.\n\nI finished a fresh review of this pull request: fixture\n\nIts result is queued for publication\./,
+  );
+  assert.equal(
+    queued.slice(queued.indexOf("<!--")),
+    banner.slice(banner.indexOf("<!--")).replace(expiresAt, queuedAt),
+  );
 });
 
 test("close-applied evidence uses typed fixing PR metadata and rejects legacy records", () => {

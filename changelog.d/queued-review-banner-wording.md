@@ -1,0 +1,1 @@
+- Say a separate review banner is waiting for publication instead of still starting once its review finished and publication is queued.
