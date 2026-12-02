@@ -67,7 +67,7 @@ interface RefusedScan {
 type ClassifiedScan =
   | { kind: "classified"; notices: ScanClassificationNotice[] }
   | {
-      kind: "git_metadata_proof_required";
+      kind: "masked_proof_required";
       notices: ScanClassificationNotice[];
       proofInputs: ReadonlyMap<string, Buffer>;
     };
@@ -231,6 +231,113 @@ function isApprovedSyntheticValue(finding: Record<string, unknown>): boolean {
   }
 }
 
+// The redaction test supplies one synthetic URI and expects its masked form.
+// Include the complete lines so a query option discarded by Postgres normalization
+// cannot be part of the text removed for the independent native scan.
+const postgresRedactionPath = "src/logging/redact.test.ts";
+const postgresRedactionLines = [
+  { indent: "      ", password: "secret" },
+  { indent: "        ", password: "***" },
+].map(({ indent, password }) => {
+  const uri = ["postgres", `secret:${password}@db.example.test`].join("://");
+  return { raw: `${uri}:5432`, line: Buffer.from(`\n${indent}"${uri}/openclaw",\n`) };
+});
+
+function isPostgresRedactionBlob(
+  input: StagedScanInput,
+): input is StagedScanInput & { kind: "blob"; bytes: Buffer } {
+  const bytes = input.bytes;
+  return (
+    input.kind === "blob" &&
+    bytes !== undefined &&
+    input.references.length > 0 &&
+    input.references.every(
+      (ref) =>
+        ref.source === postgresRedactionPath &&
+        ref.mode === "100644" &&
+        (ref.role === "base" || ref.role === "head"),
+    ) &&
+    postgresRedactionLines.every(({ line }) => bytes.includes(line))
+  );
+}
+
+// Bind this section of the host-generated, full-index diff to its two staged
+// endpoints. Hunk content carries a prefix, including lines that quote a diff.
+function postgresRedactionPatch(
+  bytes: Buffer,
+  range: { from: string; to: string },
+  inputs: ReadonlyMap<string, StagedScanInput>,
+): { section: Buffer; offset: number } | undefined {
+  const blobs = [...inputs.values()].filter(isPostgresRedactionBlob);
+  const blobAt = (role: "base" | "head", revision: string) =>
+    blobs.find((blob) =>
+      blob.references.some((ref) => ref.role === role && ref.revision === revision),
+    );
+  const base = blobAt("base", range.from);
+  const head = blobAt("head", range.to);
+  if (!base || !head) return undefined;
+  const path = postgresRedactionPath;
+  const header = Buffer.from(
+    `diff --git a/${path} b/${path}\nindex ${base.id}..${head.id} 100644\n--- a/${path}\n+++ b/${path}\n@@ `,
+  );
+  const start = bytes.indexOf(header);
+  if (start < 0 || (start > 0 && bytes[start - 1] !== 10)) return undefined;
+  const offset = start + header.length;
+  const next = bytes.indexOf("\ndiff --git ", offset);
+  return { section: bytes.subarray(offset, next === -1 ? undefined : next + 1), offset };
+}
+
+function maskPostgresRedactionFixture(
+  finding: Record<string, unknown>,
+  input: StagedScanInput,
+  inputs: ReadonlyMap<string, StagedScanInput>,
+  previous: Buffer | undefined,
+): Buffer | undefined {
+  const parts = object(finding.SecretParts);
+  const extra = object(finding.ExtraData);
+  if (
+    !input.bytes ||
+    finding.SourceType !== 15 ||
+    finding.DetectorName !== "Postgres" ||
+    !["PLAIN", "HTML", "ESCAPED_UNICODE"].includes(String(finding.DecoderName)) ||
+    finding.Verified !== false ||
+    typeof finding.VerificationError !== "string" ||
+    !finding.VerificationError ||
+    finding.StructuredData !== null ||
+    finding.Redacted !== "" ||
+    !postgresRedactionLines.some(({ raw }) => finding.Raw === raw) ||
+    finding.RawV2 !== finding.Raw ||
+    !exactStringRecord(parts, ["connection_string"]) ||
+    parts?.connection_string !== finding.Raw ||
+    !exactStringRecord(extra, ["database", "host", "sslmode", "username"]) ||
+    extra?.database !== "openclaw" ||
+    extra.host !== "db.example.test:5432" ||
+    extra.sslmode !== "<unset>" ||
+    extra.username !== "secret"
+  )
+    return undefined;
+  const patch = input.kind === "patch";
+  const scope = patch
+    ? postgresRedactionPatch(input.bytes, input, inputs)
+    : isPostgresRedactionBlob(input) && { section: input.bytes, offset: 0 };
+  if (!scope) return undefined;
+  const masked = previous ?? Buffer.from(input.bytes);
+  let witnessed = false;
+  for (const { raw, line } of postgresRedactionLines) {
+    for (const prefix of patch ? [" ", "+", "-"] : [""]) {
+      const completeLine = prefix
+        ? Buffer.concat([Buffer.from("\n" + prefix), line.subarray(1)])
+        : line;
+      const index = scope.section.indexOf(completeLine);
+      if (index < 0) continue;
+      const start = scope.offset + index;
+      masked.fill("_", start + 1 + prefix.length, start + completeLine.length - 1);
+      if (finding.Raw === raw) witnessed = true;
+    }
+  }
+  return witnessed ? masked : undefined;
+}
+
 /** Classify a complete native scan. Any finding not explained here refuses. */
 export function classifyScan(
   status: number,
@@ -359,6 +466,14 @@ function classifyFindings(
       continue;
     }
 
+    if (finding.DetectorType === 968) {
+      const masked = maskPostgresRedactionFixture(finding, staged, inputs, proofInputs.get(file));
+      if (!masked) return refuse("finding_not_reviewed");
+      proofInputs.set(file, masked);
+      record("approved_value", "Postgres", staged.id, scannerLine, decoder);
+      continue;
+    }
+
     // Host-generated diff `index` lines contain Git object IDs that the
     // Cloudflare global-key detector mistakes for keys. Prove each one is that
     // metadata, then require a masked re-scan to clear everything else.
@@ -414,6 +529,6 @@ function classifyFindings(
         .map(([, value]) => value),
     }));
   return proofInputs.size
-    ? { kind: "git_metadata_proof_required", notices, proofInputs }
+    ? { kind: "masked_proof_required", notices, proofInputs }
     : { kind: "classified", notices };
 }

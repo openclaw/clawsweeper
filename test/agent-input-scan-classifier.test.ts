@@ -313,15 +313,14 @@ test("approved values retain detector, decoder, verification and native-part bin
   assert.equal(classify([uriFinding(approvedUri, { DecoderName: "HTML" })]).kind, "classified");
 });
 
-test("normalized Postgres findings never gain a value-only approval", () => {
-  // This was an approved native pair, but native normalization can discard an
-  // overriding query password. Its apparent identity is not a complete value.
+test("Postgres redaction findings require the committed fixture and a clean masked scan", () => {
   const raw = ["postgres", "secret:secret@db.example.test:5432"].join("://");
   const finding = uriFinding(approvedUri, {
     DetectorType: 968,
     DetectorName: "Postgres",
     Raw: raw,
     RawV2: raw,
+    Redacted: "",
     SecretParts: { connection_string: raw },
     ExtraData: {
       database: "openclaw",
@@ -330,7 +329,46 @@ test("normalized Postgres findings never gain a value-only approval", () => {
       username: "secret",
     },
   });
-  assert.equal(classify([finding]).kind, "refused");
+  const uri = raw.replace(":5432", "/openclaw");
+  const fixture = `\n      "${uri}",\n        "${uri.replace(":secret@", ":***@")}",\n`;
+  const ref = {
+    source: "src/logging/redact.test.ts",
+    role: "base",
+    mode: "100644",
+    revision: "a".repeat(40),
+  } as const;
+  const blob = {
+    kind: "blob",
+    id: "b".repeat(40),
+    references: [ref],
+    bytes: Buffer.from(fixture + uri),
+  } as const;
+  const result = classify([finding], blob);
+  assert.equal(result.kind, "masked_proof_required");
+  const remainder = result.proofInputs.get(file)!;
+  assert.equal(remainder.toString().replace(/_/g, ""), "\n\n\n" + uri);
+  // The second scan sees an unattributed remainder, including a second occurrence.
+  assert.equal(
+    classify([finding], { kind: "additional", id: "2", bytes: remainder }).kind,
+    "refused",
+  );
+  assert.equal(classify([{ ...finding, Verified: true }], blob).kind, "refused");
+  assert.equal(
+    classify([finding], {
+      ...blob,
+      bytes: Buffer.from(fixture.replace(uri, uri + "?password=other")),
+    }).kind,
+    "refused",
+  );
+  for (const foreign of [
+    { source: "other.test.ts" },
+    { role: "index" as const },
+    { mode: "100755" },
+  ])
+    assert.equal(
+      classify([finding], { ...blob, references: [ref, { ...ref, ...foreign }] }).kind,
+      "refused",
+    );
 });
 
 test("migrated approvals have distinct, complete detector and native value identities", () => {

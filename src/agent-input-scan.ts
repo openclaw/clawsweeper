@@ -707,15 +707,18 @@ export function scanAgentInput(options: {
       const classification = classifyScan(result.status!, result.stdout, result.stderr, inputs);
       if (classification.kind === "refused")
         throw new AgentInputScanError(classification.reason, classification.diagnostic);
-      if (classification.kind === "git_metadata_proof_required") {
-        const proofDir = join(root, "metadata-proof");
+      if (classification.kind === "masked_proof_required") {
+        const proofDir = join(root, "masked-proof");
         mkdirSync(proofDir, { mode: 0o700 });
         for (const [file, bytes] of classification.proofInputs) {
           const original = inputs.get(file);
+          if (original?.kind === "blob") {
+            // The remainder has no fixture provenance. Any residual Postgres finding refuses.
+            stage(bytes, { kind: "additional" }, undefined, proofDir);
+            continue;
+          }
           if (original?.kind !== "patch" && original?.kind !== "raw_diff")
             throw new AgentInputScanError("incomplete_source");
-          // The replay only confirms what remains once proven metadata is masked;
-          // no Git object metadata can qualify again, and original bytes stay provenance.
           stage(
             bytes,
             { kind: "metadata_proof", from: original.from, to: original.to },
@@ -723,8 +726,8 @@ export function scanAgentInput(options: {
             proofDir,
           );
         }
-        // Decoder coordinates do not identify original bytes. A complete native
-        // replay with metadata masked must independently clear decoded content.
+        // Decoder coordinates do not identify original bytes. The complete native
+        // replay must independently clear everything outside the masked spans.
         const proof = scan(proofDir);
         const confirmation = classifyScan(proof.status!, proof.stdout, proof.stderr, inputs);
         if (confirmation.kind === "refused")
