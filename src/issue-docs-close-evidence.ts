@@ -1,7 +1,7 @@
 import type { Decision, ItemContext } from "./clawsweeper-types.js";
 import { docsPageUrl } from "./clawsweeper-links.js";
 import { readReviewGit } from "./pr-review-evidence.js";
-import { repositoryProfileFor } from "./repository-profiles.js";
+import { targetProfile } from "./repository-profiles.js";
 import { asRecord } from "./value-coerce.js";
 
 export type RequiredDocsSources = Record<string, string | null>;
@@ -30,7 +30,7 @@ export function requiredDocsSources(
     !/^[a-f0-9]{40}$/.test(mainSha)
   )
     return sources;
-  const profile = repositoryProfileFor(repo);
+  const profile = targetProfile();
   const files = new Map<string, string>();
   for (const { file, sha, repo: citedRepo } of decision.evidence) {
     if (

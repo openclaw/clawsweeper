@@ -46,7 +46,7 @@ import {
   reviewCommentContentRevision,
   reviewTimelineDigestParts,
 } from "./clawsweeper-source-revision.js";
-import { repositoryProfileFor, targetRepo } from "./repository-profiles.js";
+import { targetProfile, targetRepo } from "./repository-profiles.js";
 import { linkedDocsPages } from "./clawsweeper-links.js";
 
 const emptyGraphqlReviewActivity = createReviewedPrActivityCursorV2({
@@ -163,7 +163,7 @@ export function createItemContext(relatedContext: ItemContextRelations) {
     const timelineWindow = timelineRead.window;
     const timeline = timelineWindow.items;
     const fullTimeline = timelineRead.complete ?? null;
-    const profile = item.kind === "issue" ? repositoryProfileFor(item.repo) : undefined;
+    const profile = item.kind === "issue" ? targetProfile() : undefined;
     const context: ItemContext = {
       ...(profile?.docsUrl ? { linkedDocsPages: linkedDocsPages(issueRecord.body, profile) } : {}),
       issue: {

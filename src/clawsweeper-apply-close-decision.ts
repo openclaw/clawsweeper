@@ -1,6 +1,6 @@
 import type { CreateApplyDecisionWorkflowDependencies } from "./clawsweeper-apply-dependencies.js";
 import type { ActionTaken, CloseReason, Decision, Item } from "./clawsweeper-types.js";
-import { repositoryProfileFor } from "./repository-profiles.js";
+import { configuredRepositoryProfileFor } from "./repository-profiles.js";
 import { isImplementationCloseReason } from "./clawsweeper-close-decision.js";
 import { frontMatterValue } from "./report-front-matter.js";
 import { reportReviewDecision } from "./report-review-decision.js";
@@ -87,7 +87,7 @@ export function validateReportClose(
   if (
     sources === undefined &&
     item.kind === "issue" &&
-    repositoryProfileFor(item.repo).docsUrl &&
+    configuredRepositoryProfileFor(item.repo)?.docsUrl &&
     isImplementationCloseReason(closeReason) &&
     !decision.fixedRelease?.trim()
   ) {
