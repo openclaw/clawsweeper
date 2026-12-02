@@ -146,7 +146,7 @@ export function linkedDocsPages(
 ): string[] {
   const docsUrl = profile.docsUrl;
   if (!docsUrl || typeof text !== "string") return [];
-  const docsOrigin = new URL(docsUrl).origin;
+  const docsHost = new URL(docsUrl).host;
   const pages = new Set<string>();
   for (const [link] of text.matchAll(/https?:\/\/[^\s<>()[\]"'`]+/gi)) {
     let url: URL;
@@ -155,7 +155,7 @@ export function linkedDocsPages(
     } catch {
       continue;
     }
-    if (url.origin !== docsOrigin) continue;
+    if (url.host !== docsHost) continue;
     const page = url.pathname.replace(/\/+$/, "").replace(/(?:\/index)?\.mdx?$/, "");
     // Generated resources such as llms.txt have no docs page source.
     if (/\.(?:txt|json|xml|png|jpe?g|gif|svg|webp|ico|pdf|zip|css|js)$/i.test(page)) continue;

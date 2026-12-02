@@ -83,7 +83,7 @@ test("a main-only close checks the source of a docs page the issue links", () =>
   assert.equal(validateCloseDecision(item, withDocs, { linkedDocsPages: twoPages }).ok, false);
   assert.deepEqual(
     linkedPages(
-      "**https://DOCS.openclaw.ai/concepts/memory-provenance#x** https://docs.openclaw.ai/llms.txt (https://docs.openclaw.ai/reference/AGENTS.default)",
+      "**http://DOCS.openclaw.ai/concepts/memory-provenance#x** https://docs.openclaw.ai/llms.txt (https://docs.openclaw.ai/reference/AGENTS.default)",
       repositoryProfileFor("openclaw/openclaw"),
     ),
     [...linkedDocsPages, "https://docs.openclaw.ai/reference/AGENTS.default"],
