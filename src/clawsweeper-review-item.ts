@@ -279,11 +279,16 @@ export function writePreparedReviewReport(
   } = options;
   const { reviewActionForDecision, reportFileName, markdownFor, renderReviewCommentFromReport } =
     dependencies;
+  const issue = asRecord(context.issue);
+  const completeBody =
+    typeof issue.body === "string" &&
+    issue.body.length > 0 &&
+    !Object.hasOwn(issue, "bodyCoverage");
   const docs = context.linkedDocsPages
     ? {
-        requiredDocsPages: asRecord(context.issue).bodyCoverage
-          ? context.linkedDocsPages
-          : context.linkedDocsPages.filter((page) => !decision.incidentalDocsPages?.includes(page)),
+        requiredDocsPages: completeBody
+          ? context.linkedDocsPages.filter((page) => !decision.incidentalDocsPages?.includes(page))
+          : context.linkedDocsPages,
       }
     : {};
   const action = reviewActionForDecision({ item, decision, git, runtime, ...docs });
