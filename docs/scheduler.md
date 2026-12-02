@@ -332,10 +332,10 @@ still-current request and keeps its newer source. An active, parked, or
 request-bearing queued review stays untouched. The publisher's lifecycle
 `requeue` then stands only when a review at the item admitted the same request
 after the request's review; otherwise the queue records the request as
-superseded, so its status still gets a terminal answer. Any other source-drift
-requeue keeps the command
-status but not the verification: the queue enforces this whenever it loads an
-item, so a requeue that found no queued item, including one persisted before
+superseded, so its command status ends as `Superseded` rather than `Complete`.
+Any other source-drift requeue keeps the command status but not the verification:
+the queue enforces this whenever it loads an item, so a requeue that found no
+queued item, including one persisted before
 this rule, cannot let a finished or replaced request authorize another review.
 Both continuation prefixes are queue-owned: `/enqueue` rejects a caller delivery
 id that uses either one as `reserved_delivery_id`. When a retry that still

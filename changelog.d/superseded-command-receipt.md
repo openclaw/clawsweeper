@@ -1,0 +1,1 @@
+- Report superseded re-review requests as Superseded instead of Complete on issues and pull requests. Thanks @daniel-lxs.
