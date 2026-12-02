@@ -1,6 +1,7 @@
 import type { CreateApplyDecisionWorkflowDependencies } from "./clawsweeper-apply-dependencies.js";
 import type { ActionTaken, CloseReason, Decision, Item } from "./clawsweeper-types.js";
-import { frontMatterStringArray } from "./report-front-matter.js";
+import { isImplementationCloseReason } from "./clawsweeper-close-decision.js";
+import { frontMatterValue, parseFrontMatterStringArray } from "./report-front-matter.js";
 import { reportReviewDecision } from "./report-review-decision.js";
 import { requireReviewRecord, ReviewRecordFormatError } from "./review-record.js";
 
@@ -66,8 +67,21 @@ export function validateReportClose(
       reason: freshReviewReason(error),
     };
   }
+  const linkedDocsPages = frontMatterValue(markdown, "linked_docs_pages");
+  if (
+    linkedDocsPages === undefined &&
+    item.kind === "issue" &&
+    isImplementationCloseReason(closeReason) &&
+    !decision.fixedRelease?.trim()
+  ) {
+    return {
+      ok: false,
+      actionTaken: "skipped_changed_since_review",
+      reason: "review predates the linked docs page check; fresh review required",
+    };
+  }
   return dependencies.validateCloseDecision(item, decision, {
     ...options,
-    linkedDocsPages: frontMatterStringArray(markdown, "linked_docs_pages"),
+    linkedDocsPages: parseFrontMatterStringArray(linkedDocsPages),
   });
 }

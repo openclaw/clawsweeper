@@ -77,6 +77,8 @@ test("a main-only close checks the source of a docs page the issue links", () =>
   );
   const withDocs = { ...decision, evidence: [...decision.evidence, docs] };
   assert.equal(validateCloseDecision(item, withDocs, { linkedDocsPages }).ok, true);
+  const unchecked = report.replace(/^linked_docs_pages: .*\n/m, "");
+  assert.equal(validate(unchecked).result.actionTaken, "skipped_changed_since_review");
 });
 
 test("apply execution honors a recorded unresolved-security veto", () => {
