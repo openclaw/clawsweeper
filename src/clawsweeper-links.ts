@@ -151,7 +151,7 @@ export function linkedDocsPages(
   for (const [link] of text.matchAll(/https?:\/\/[^\s<>()[\]"'`]+/gi)) {
     let url: URL;
     try {
-      url = new URL(link.replace(/[.,;:!]+$/, ""));
+      url = new URL(link.replace(/[.,;:!*_~]+$/, ""));
     } catch {
       continue;
     }
