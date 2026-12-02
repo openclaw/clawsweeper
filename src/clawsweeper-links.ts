@@ -146,15 +146,22 @@ export function linkedDocsPages(
 ): string[] {
   const docsUrl = profile.docsUrl;
   if (!docsUrl || typeof text !== "string") return [];
+  const docsOrigin = new URL(docsUrl).origin;
   const pages = new Set<string>();
-  for (const [url] of text.matchAll(/https?:\/\/[^\s<>()[\]"'`]+/g)) {
-    const page = url
-      .split(/[?#]/)[0]!
-      .replace(/[.,;:!]+$/, "")
-      .replace(/\/+$/, "")
-      .replace(/(?:\/index)?\.mdx?$/, "");
-    if (page === docsUrl) pages.add(docsPageUrl("docs/index.md", profile.targetRepo, profile)!);
-    else if (page.startsWith(`${docsUrl}/`)) pages.add(page);
+  for (const [link] of text.matchAll(/https?:\/\/[^\s<>()[\]"'`]+/gi)) {
+    let url: URL;
+    try {
+      url = new URL(link.replace(/[.,;:!]+$/, ""));
+    } catch {
+      continue;
+    }
+    if (url.origin !== docsOrigin) continue;
+    const page = url.pathname.replace(/\/+$/, "").replace(/(?:\/index)?\.mdx?$/, "");
+    // Generated resources such as llms.txt have no docs page source.
+    if (/\.[a-z0-9]+$/i.test(page)) continue;
+    pages.add(
+      page ? `${docsUrl}${page}` : docsPageUrl("docs/index.md", profile.targetRepo, profile)!,
+    );
   }
   return [...pages].sort();
 }
