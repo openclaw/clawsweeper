@@ -472,11 +472,12 @@ export function validateCloseDecision(
     item.kind === "issue" &&
     isImplementationCloseReason(decision.closeReason) &&
     !decision.fixedRelease?.trim() &&
-    linkedDocsPages.length > 0 &&
-    !decision.evidence.some(
-      (entry) =>
-        Boolean(entry.file?.trim() && entry.sha?.trim()) &&
-        linkedDocsPages.includes(docsPageUrl(entry.file!, entry.repo ?? item.repo, profile) ?? ""),
+    !linkedDocsPages.every((page) =>
+      decision.evidence.some(
+        (entry) =>
+          Boolean(entry.file?.trim() && entry.sha?.trim()) &&
+          docsPageUrl(entry.file!, entry.repo ?? item.repo, profile) === page,
+      ),
     )
   ) {
     return {
