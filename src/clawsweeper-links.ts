@@ -148,7 +148,7 @@ export function linkedDocsPages(
   if (!docsUrl || typeof text !== "string") return [];
   const docsHost = new URL(docsUrl).host;
   const pages = new Set<string>();
-  for (const [link] of text.matchAll(/https?:\/\/[^\s<>()[\]"'`]+/gi)) {
+  for (const [link] of text.matchAll(/https?:\/\/[^\s<>()[\]"'`|]+/gi)) {
     let url: URL;
     try {
       url = new URL(link.replace(/[.,;:!*_~>)\]]+$/, ""));

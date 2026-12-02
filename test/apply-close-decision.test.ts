@@ -72,7 +72,7 @@ test("only complete issue text can exempt background docs from the proposal and 
     "https://docs.openclaw.ai/reference/AGENTS.default",
   ];
   const body =
-    "## Evidence\n**http://DOCS.openclaw.ai/concepts/memory-provenance#x** https://docs.openclaw.ai/llms.txt (https://docs.openclaw.ai/reference/AGENTS.default)";
+    "## Evidence\n**http://DOCS.openclaw.ai/concepts/memory-provenance#x** https://docs.openclaw.ai/llms.txt |https://docs.openclaw.ai/reference/AGENTS.default|";
   for (const prefix of ["", "diagnostic message\n".repeat(1100)]) {
     const { target, context } = hydratePrimaryBody(prefix + body, "issue");
     assert.deepEqual(context.linkedDocsPages, pages);
