@@ -2450,8 +2450,12 @@ test("active pull request supersession preserves the command without its publica
   });
 });
 
-test("a superseding PR event hands the unfinished re-review to its new source", async (t) => {
-  for (const phase of ["status", "review"]) {
+test("a PR source event carries the unfinished re-review to the successor revision", async (t) => {
+  for (const [phase, action] of [
+    ["status", "synchronize"],
+    ["review", "synchronize"],
+    ["review", "converted_to_draft"],
+  ] as const) {
     const storage = new MemoryDurableStorage();
     t.after(() => storage.sql.close());
     const item = leasedExactReviewQueueItem(42, "420");
@@ -2463,6 +2467,7 @@ test("a superseding PR event hands the unfinished re-review to its new source", 
       sourceAuthoritySeq: 1,
       sourceHeadSha: "a".repeat(40),
       sourceHeadVerified: true,
+      sourceIsDraft: false,
       sourceCommentId: 42,
       sourceCommentVerified: true,
       sourceCommentUpdatedAt: "2026-12-01T10:07:58Z",
@@ -2474,20 +2479,15 @@ test("a superseding PR event hands the unfinished re-review to its new source", 
       items: { [item.key]: { ...item, leaseDecision: item.decision, leasePhase: phase } },
     });
     const queue = publicPublicationQueue(storage);
-    const head = "b".repeat(40);
+    const draft = action === "converted_to_draft";
+    const head = (draft ? "a" : "b").repeat(40);
     const response = await queue.fetch(
-      buildExactReviewQueueRequest(
-        "new-head",
-        42,
-        "synchronize",
-        "pull_request",
-        "openclaw/openclaw",
-        {
-          sourceHeadSha: head,
-          sourceHeadVerified: true,
-          sourceAuthoritySeq: 2,
-        },
-      ),
+      buildExactReviewQueueRequest(action, 42, action, "pull_request", "openclaw/openclaw", {
+        sourceHeadSha: head,
+        sourceHeadVerified: true,
+        sourceAuthoritySeq: 2,
+        sourceIsDraft: draft,
+      }),
     );
     assert.equal(response.status, 202);
     const state = (await storage.get("exact-review-queue")) as {
