@@ -450,14 +450,18 @@ and their total count. No raw paths, matched values, literal digests, or
 verification messages are retained; this provenance does not authorize a finding.
 
 TruffleHog runs with `--results=verified,unknown`: verified credentials block
-review. Credentials it could not test also block unless the supported native value
-pair is already reviewed as synthetic. These approvals bind the detector, observed
+review. Credentials it could not test also block unless the scanner recognizes a
+reviewed synthetic fixture. Value-only approvals bind the detector, observed
 decoder, and SHA-256 of both `Raw` and `RawV2`, rather than a source path or
 whole-file hash. Editing surrounding test code does not require another approval;
-new credential values still do. Postgres findings remain blocked: the pinned
-detector normalizes away connection options, including overriding query passwords,
-so its reported value pair cannot qualify a complete credential. The six prior
-Postgres pairs are excluded from global approval. Reserved domains and loopback addresses never
+new credential values still do. The Postgres detector normalizes away connection
+options, including overriding query passwords, so a reported value pair cannot
+qualify a Postgres credential on its own. For
+[OpenClaw's logging redaction test](https://github.com/openclaw/openclaw/blob/66264e87846e41348b3ab1daa6accb4a8a4f6f6b/src/logging/redact.test.ts#L167-L184),
+the scanner checks the committed file path, mode, and exact lines for the
+synthetic input and its masked output. A patch must match both committed blob
+IDs for that file. The scanner masks the exact fixture lines in the affected
+blob or patch section and scans the remaining bytes again. Reserved domains and loopback addresses never
 establish that a password is synthetic: private DNS, local proxies, and database
 connection options can lead to real systems. Verified findings and incomplete
 scans still refuse. Host-generated Git object IDs in diff `index` lines that the

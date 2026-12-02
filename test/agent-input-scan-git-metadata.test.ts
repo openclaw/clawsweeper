@@ -181,8 +181,8 @@ test("Git object metadata in raw diffs requires header-only replay for modified,
     const f = rawMetadataFixture(change);
     const original = Buffer.from(f.inputs.get(f.rawFile)!.bytes!);
     const result = classify([f.finding], f.inputs);
-    assert.equal(result.kind, "git_metadata_proof_required", change);
-    if (result.kind !== "git_metadata_proof_required") throw new Error("expected metadata proof");
+    assert.equal(result.kind, "masked_proof_required", change);
+    if (result.kind !== "masked_proof_required") throw new Error("expected metadata proof");
     assert.deepEqual(
       result.proofInputs.get(f.rawFile),
       Buffer.from(original.toString().replaceAll(f.key, "_".repeat(f.key.length))),
@@ -279,12 +279,8 @@ test("Git object metadata findings require full canonical patch, raw diff, and b
           },
         };
         const result = classify([finding], f.inputs);
-        assert.equal(
-          result.kind,
-          "git_metadata_proof_required",
-          `${mode}: ${material}: ${decoder}`,
-        );
-        if (result.kind === "git_metadata_proof_required") {
+        assert.equal(result.kind, "masked_proof_required", `${mode}: ${material}: ${decoder}`);
+        if (result.kind === "masked_proof_required") {
           assert.equal(result.notices.length, 1);
           assert.equal(
             JSON.stringify(result).includes(f.oldId),
@@ -596,8 +592,8 @@ process.exit(finding ? 183 : 0);
 function supplementalFixture() {
   const f = fixture(true);
   const primary = classify([f.finding, f.uriFinding], f.inputs);
-  assert.equal(primary.kind, "git_metadata_proof_required");
-  if (primary.kind !== "git_metadata_proof_required") throw new Error("expected metadata proof");
+  assert.equal(primary.kind, "masked_proof_required");
+  if (primary.kind !== "masked_proof_required") throw new Error("expected metadata proof");
   const original = f.inputs.get(f.file)!;
   const bytes = primary.proofInputs.get(f.file)!;
   const proofFile = "/private/metadata-proof/patch";
@@ -620,7 +616,7 @@ test("metadata replay retains original URI witnesses in either primary detector 
   for (const uriFirst of [false, true]) {
     const f = fixture(true);
     const findings = uriFirst ? [f.uriFinding, f.finding] : [f.finding, f.uriFinding];
-    assert.equal(classify(findings, f.inputs).kind, "git_metadata_proof_required");
+    assert.equal(classify(findings, f.inputs).kind, "masked_proof_required");
   }
   const f = supplementalFixture();
   const masked = Buffer.from(f.proof.bytes);

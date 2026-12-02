@@ -1,0 +1,1 @@
+- Pull requests that edit OpenClaw's logging redaction tests can proceed through secret scanning when their PostgreSQL fixture is intact.

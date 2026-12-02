@@ -18,6 +18,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import test from "node:test";
 import { runAgentProcess, runAgentCheckoutInspection } from "../dist/agent-runner.js";
+import { TRUFFLEHOG_VERSION } from "../dist/review-tool-bootstrap.js";
 import {
   AgentInputScanError,
   AGENT_INPUT_FINDINGS_EXIT_CODE,
@@ -871,3 +872,50 @@ process.exit(183);
     assert.equal(existsSync(f.calls), false);
   });
 }
+
+test(
+  "a nearby edit qualifies only the redaction fixture's own Git patch section",
+  { skip: process.platform === "win32" },
+  (t) => {
+    const f = fixture(t);
+    const authority = ["postgres", "secret:secret@db.example.test"].join("://");
+    const uri = authority + "/openclaw";
+    const lines = `      "${uri}",\n        "${uri.replace(":secret@", ":***@")}",\n`;
+    const file = join(f.cwd, "src/logging/redact.test.ts");
+    mkdirSync(join(f.cwd, "src/logging"), { recursive: true });
+    writeFileSync(file, "// before\n" + lines);
+    const baseSha = f.commit();
+    writeFileSync(file, "// after\n" + lines);
+    useFakeScanner(
+      t,
+      `
+const raw = ${JSON.stringify(authority + ":5432")};
+const patch = inputs.find(({ bytes }) => bytes.toString().startsWith("diff --git "));
+assert.ok(patch);
+const found = patch.bytes.includes(${JSON.stringify(uri)});
+if (found) console.log(JSON.stringify({
+  SourceType: 15, DetectorType: 968, DetectorName: "Postgres", DecoderName: "PLAIN",
+  Verified: false, VerificationError: "synthetic", Raw: raw, RawV2: raw, Redacted: "",
+  SourceMetadata: { Data: { Filesystem: { file: path.join(inputDir, patch.name), line: 8 } } },
+  SecretParts: { connection_string: raw }, StructuredData: null,
+  ExtraData: { database: "openclaw", host: "db.example.test:5432", sslmode: "<unset>", username: "secret" }
+}));
+console.error(JSON.stringify({
+  level: "info-0", logger: "trufflehog", msg: "finished scanning", trufflehog_version: "${TRUFFLEHOG_VERSION}",
+  chunks: 1, bytes: 1, verified_secrets: 0, unverified_secrets: Number(found)
+}));
+process.exit(found ? 183 : 0);
+`,
+    );
+    const scan = () =>
+      scanAgentInput({
+        cwd: f.cwd,
+        prompt: "Review",
+        timeoutMs: 30_000,
+        source: { kind: "committed", baseSha, headSha: f.commit() },
+      });
+    scan();
+    writeFileSync(join(f.cwd, "unrelated.ts"), lines);
+    assert.throws(scan, (e) => e instanceof AgentInputScanError && e.reason === "findings");
+  },
+);
