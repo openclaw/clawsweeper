@@ -285,6 +285,7 @@ export interface CreateReviewCommandWorkflowDependencies {
     decision: Decision;
     git: GitInfo;
     runtime?: Pick<ReviewRuntime, "model" | "reasoningEffort">;
+    linkedDocsPages?: readonly string[];
   }) => Action;
   reviewCodexForcedLoginMethod: (args: Args) => string;
   reviewLeaseStillMatchesContext: (

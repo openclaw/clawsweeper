@@ -1,0 +1,1 @@
+- Keep an issue open when a fix exists only on `main` and the review never read the docs page the issue links.

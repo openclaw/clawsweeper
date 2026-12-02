@@ -1,5 +1,6 @@
 import type { CreateApplyDecisionWorkflowDependencies } from "./clawsweeper-apply-dependencies.js";
 import type { ActionTaken, CloseReason, Decision, Item } from "./clawsweeper-types.js";
+import { frontMatterStringArray } from "./report-front-matter.js";
 import { reportReviewDecision } from "./report-review-decision.js";
 import { requireReviewRecord, ReviewRecordFormatError } from "./review-record.js";
 
@@ -65,5 +66,8 @@ export function validateReportClose(
       reason: freshReviewReason(error),
     };
   }
-  return dependencies.validateCloseDecision(item, decision, options);
+  return dependencies.validateCloseDecision(item, decision, {
+    ...options,
+    linkedDocsPages: frontMatterStringArray(markdown, "linked_docs_pages"),
+  });
 }

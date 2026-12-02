@@ -563,6 +563,6 @@ export interface CreateApplyDecisionWorkflowDependencies {
   validateCloseDecision: (
     item: Pick<Item, "kind" | "labels" | "repo"> & Partial<Pick<Item, "authorAssociation">>,
     decision: Decision,
-    options?: { requireCloseComment?: boolean },
+    options?: { requireCloseComment?: boolean; linkedDocsPages?: readonly string[] },
   ) => { ok: true } | { ok: false; actionTaken: ActionTaken; reason: string };
 }

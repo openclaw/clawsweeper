@@ -10,6 +10,7 @@ export function reviewActionForDecision(options: {
   git: GitInfo;
   runtime?: Pick<ReviewRuntime, "model" | "reasoningEffort">;
   profile?: RepositoryProfile;
+  linkedDocsPages?: readonly string[];
 }): Action {
   if (options.decision.decision !== "close") return { actionTaken: "kept_open", closeComment: "" };
   if (
@@ -22,6 +23,7 @@ export function reviewActionForDecision(options: {
   const validation = validateCloseDecision(options.item, options.decision, {
     requireCloseComment: false,
     ...(options.profile ? { profile: options.profile } : {}),
+    ...(options.linkedDocsPages ? { linkedDocsPages: options.linkedDocsPages } : {}),
   });
   if (!validation.ok) return { actionTaken: validation.actionTaken, closeComment: "" };
   const closeComment = normalizeComment(

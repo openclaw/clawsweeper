@@ -18,6 +18,7 @@ import { closeReasonItemKindError } from "./clawsweeper-close-reasons.js";
 import type { ActionTaken, CloseReason, Decision, Item } from "./clawsweeper-types.js";
 import { NEEDS_SECURITY_REVIEW_LABEL } from "./repair/exact-review-guard-labels.js";
 import { isIsoTimestamp } from "./iso-time.js";
+import { docsPageUrl } from "./clawsweeper-links.js";
 import {
   applyBlockingProtectedLabels,
   applyProtectedLabelReason,
@@ -241,7 +242,11 @@ function obsoleteFixPrDecisionBlockReason(
 export function validateCloseDecision(
   item: Pick<Item, "kind" | "labels" | "repo"> & Partial<Pick<Item, "authorAssociation">>,
   decision: Decision,
-  options: { requireCloseComment?: boolean; profile?: RepositoryProfile } = {},
+  options: {
+    requireCloseComment?: boolean;
+    profile?: RepositoryProfile;
+    linkedDocsPages?: readonly string[];
+  } = {},
 ): { ok: true } | { ok: false; actionTaken: ActionTaken; reason: string } {
   const requireCloseComment = options.requireCloseComment !== false;
   const profile = options.profile ?? repositoryProfileFor(item.repo);
@@ -460,6 +465,24 @@ export function validateCloseDecision(
       ok: false,
       actionTaken: "skipped_invalid_decision",
       reason: `${decision.closeReason} requires fixedRelease or fixedAt`,
+    };
+  }
+  const linkedDocsPages = options.linkedDocsPages ?? [];
+  if (
+    item.kind === "issue" &&
+    isImplementationCloseReason(decision.closeReason) &&
+    !decision.fixedRelease?.trim() &&
+    linkedDocsPages.length > 0 &&
+    !decision.evidence.some(
+      (entry) =>
+        Boolean(entry.file?.trim() && entry.sha?.trim()) &&
+        linkedDocsPages.includes(docsPageUrl(entry.file!, entry.repo ?? item.repo, profile) ?? ""),
+    )
+  ) {
+    return {
+      ok: false,
+      actionTaken: "kept_open",
+      reason: "main-only fix needs evidence from the source of the docs page the issue links",
     };
   }
   return { ok: true };

@@ -55,6 +55,30 @@ test("the record decides the close when the report text disagrees", () => {
   });
 });
 
+test("a main-only close checks the source of a docs page the issue links", () => {
+  const linkedDocsPages = ["https://docs.openclaw.ai/concepts/memory-provenance"];
+  const report = replaceFrontMatterValue(
+    withReviewRecord(implementedCloseReport(), { fixedRelease: null }),
+    "linked_docs_pages",
+    JSON.stringify(linkedDocsPages),
+  );
+  const decision = validate(report).decision!;
+  const docs = { ...decision.evidence[0]!, file: "docs/concepts/memory-provenance.md" };
+  const item = { ...issue, repo: "openclaw/openclaw" };
+  assert.deepEqual(
+    validateReportClose({ validateCloseDecision }, item, report, "implemented_on_main", {
+      requireCloseComment: true,
+    }),
+    {
+      ok: false,
+      actionTaken: "kept_open",
+      reason: "main-only fix needs evidence from the source of the docs page the issue links",
+    },
+  );
+  const withDocs = { ...decision, evidence: [...decision.evidence, docs] };
+  assert.equal(validateCloseDecision(item, withDocs, { linkedDocsPages }).ok, true);
+});
+
 test("apply execution honors a recorded unresolved-security veto", () => {
   const report = withReviewRecord(implementedCloseReport(), {
     securityReview: { status: "needs_attention", summary: "Moderation required.", concerns: [] },

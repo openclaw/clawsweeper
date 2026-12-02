@@ -139,6 +139,25 @@ export function docsPageUrl(
   return `${docsUrl}/${page}`;
 }
 
+// First-party docs pages a text links, in the form docsPageUrl renders them.
+export function linkedDocsPages(
+  text: unknown,
+  profile: RepositoryProfile = targetProfile(),
+): string[] {
+  const docsUrl = profile.docsUrl;
+  if (!docsUrl || typeof text !== "string") return [];
+  const pages = new Set<string>();
+  for (const [url] of text.matchAll(/https?:\/\/[^\s<>()[\]"'`]+/g)) {
+    const page = url
+      .split(/[?#]/)[0]!
+      .replace(/[.,;:!]+$/, "")
+      .replace(/\/+$/, "")
+      .replace(/(?:\/index)?\.mdx?$/, "");
+    if (page.startsWith(`${docsUrl}/`)) pages.add(page);
+  }
+  return [...pages].sort();
+}
+
 export function markdownLink(label: string, url: string): string {
   return `[${label.replaceAll("|", "\\|")}](${url})`;
 }
