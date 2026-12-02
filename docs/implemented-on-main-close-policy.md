@@ -17,13 +17,13 @@ current source, history provenance, and release or current-main timing evidence;
 PR and paired-issue proposals additionally require the GitHub relationships
 below. This is not an exception for model-generated product rejection.
 
-When an issue links first-party docs pages and its fix is main-only, the
-evidence must also cite each linked page's source file, or the issue stays
-open. The review records the linked pages so apply rechecks the same
-requirement; a main-only issue proposal written before this check gets a fresh
-review instead of a close. This
-shows only that the page was read; whether it still misleads release users
-remains the review's judgment
+For a main-only issue fix, collect first-party docs links from the full report
+before shortening it for review. The reviewer may identify links that are
+only background; missing or uncertain classifications exempt nothing. For
+every remaining page, review and apply require a source citation in the
+reviewed repository at the exact reviewed main commit. A citation alone does
+not establish that the instructions work for release users. A legacy proposal
+needs a fresh docs check only for repositories with a configured docs site
 ([#210618](https://github.com/openclaw/openclaw/issues/210618)).
 
 ## Required relationship

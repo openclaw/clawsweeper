@@ -1,5 +1,6 @@
 import type { CreateApplyDecisionWorkflowDependencies } from "./clawsweeper-apply-dependencies.js";
 import type { ActionTaken, CloseReason, Decision, Item } from "./clawsweeper-types.js";
+import { repositoryProfileFor } from "./repository-profiles.js";
 import { isImplementationCloseReason } from "./clawsweeper-close-decision.js";
 import { frontMatterValue, parseFrontMatterStringArray } from "./report-front-matter.js";
 import { reportReviewDecision } from "./report-review-decision.js";
@@ -67,10 +68,11 @@ export function validateReportClose(
       reason: freshReviewReason(error),
     };
   }
-  const linkedDocsPages = frontMatterValue(markdown, "linked_docs_pages");
+  const linkedDocsPages = frontMatterValue(markdown, "issue_body_docs_pages");
   if (
     linkedDocsPages === undefined &&
     item.kind === "issue" &&
+    repositoryProfileFor(item.repo).docsUrl &&
     isImplementationCloseReason(closeReason) &&
     !decision.fixedRelease?.trim()
   ) {
@@ -83,5 +85,6 @@ export function validateReportClose(
   return dependencies.validateCloseDecision(item, decision, {
     ...options,
     linkedDocsPages: parseFrontMatterStringArray(linkedDocsPages),
+    reviewedMainSha: frontMatterValue(markdown, "main_sha") ?? "",
   });
 }

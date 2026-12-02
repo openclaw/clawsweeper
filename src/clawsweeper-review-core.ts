@@ -264,8 +264,19 @@ export function createReviewCoreRuntime({
     return prCloseCoverageProofPromptTemplateCache;
   }
 
-  function reviewDecisionSchemaText(kind?: Item["kind"]): string {
+  function reviewDecisionSchemaText(kind?: Item["kind"], hasLinkedDocs = false): string {
     reviewDecisionSchemaCache ??= readFileSync(CLAWSWEEPER_DECISION_SCHEMA_PATH, "utf8");
+    if (kind === "issue" && hasLinkedDocs) {
+      const schema = JSON.parse(reviewDecisionSchemaCache);
+      schema.properties.incidentalDocsPages = {
+        type: "array",
+        items: { type: "string" },
+        description:
+          "Exact URLs from linkedDocsPages used only for background, not the instructions the reporter says they followed. Do not exempt the reported procedure, even when the proposed remedy is a runtime fix. When unclear, leave the page out of this list.",
+      };
+      schema.required.push("incidentalDocsPages");
+      return JSON.stringify(schema, null, 2);
+    }
     if (kind !== "pull_request") return reviewDecisionSchemaCache;
     const schema = JSON.parse(reviewDecisionSchemaCache);
     delete schema.properties.triagePriority;
@@ -342,7 +353,7 @@ export function createReviewCoreRuntime({
           runtimeHints.provenanceEvidence ?? PROVENANCE_NOT_RUN,
         )}\n\`\`\`\n`
       : "";
-    const schema = reviewDecisionSchemaText(item.kind);
+    const schema = reviewDecisionSchemaText(item.kind, Boolean(context.linkedDocsPages?.length));
     const proofScratchDir = runtimeHints.proofScratchDir?.trim();
     const mediaProofPrompt = sections.media
       ? mediaProofRuntimePrompt(runtimeHints.mediaProofSummary, runtimeHints.mediaProofManifestPath)
@@ -867,7 +878,10 @@ ${extra}
     });
     ensureDir(options.workDir);
     const schemaPath = join(options.workDir, `${options.item.number}.schema.json`);
-    writeFileSync(schemaPath, reviewDecisionSchemaText(options.item.kind));
+    writeFileSync(
+      schemaPath,
+      reviewDecisionSchemaText(options.item.kind, Boolean(options.context.linkedDocsPages?.length)),
+    );
     const promptPath = join(options.workDir, `${options.item.number}.prompt.md`);
     rmSync(promptPath, { force: true });
     const proofScratchDir =

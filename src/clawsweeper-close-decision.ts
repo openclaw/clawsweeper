@@ -246,6 +246,7 @@ export function validateCloseDecision(
     requireCloseComment?: boolean;
     profile?: RepositoryProfile;
     linkedDocsPages?: readonly string[];
+    reviewedMainSha?: string;
   } = {},
 ): { ok: true } | { ok: false; actionTaken: ActionTaken; reason: string } {
   const requireCloseComment = options.requireCloseComment !== false;
@@ -472,18 +473,26 @@ export function validateCloseDecision(
     item.kind === "issue" &&
     isImplementationCloseReason(decision.closeReason) &&
     !decision.fixedRelease?.trim() &&
-    !linkedDocsPages.every((page) =>
-      decision.evidence.some(
-        (entry) =>
-          Boolean(entry.file?.trim() && entry.sha?.trim()) &&
-          docsPageUrl(entry.file!, entry.repo ?? item.repo, profile) === page,
-      ),
+    linkedDocsPages.some(
+      (page) =>
+        !decision.incidentalDocsPages?.includes(page) &&
+        !decision.evidence.some(
+          (entry) =>
+            entry.repo === item.repo &&
+            entry.file &&
+            /\.mdx?$/.test(entry.file) &&
+            entry.sha &&
+            /^[a-f0-9]{40}$/.test(entry.sha) &&
+            entry.sha === options.reviewedMainSha &&
+            docsPageUrl(entry.file, entry.repo, profile) === page,
+        ),
     )
   ) {
     return {
       ok: false,
       actionTaken: "kept_open",
-      reason: "main-only fix needs evidence from the source of the docs page the issue links",
+      reason:
+        "main-only fix needs evidence from the reported docs page at the reviewed main commit",
     };
   }
   return { ok: true };

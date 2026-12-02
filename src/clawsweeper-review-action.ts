@@ -22,6 +22,7 @@ export function reviewActionForDecision(options: {
   }
   const validation = validateCloseDecision(options.item, options.decision, {
     requireCloseComment: false,
+    reviewedMainSha: options.git.mainSha,
     ...(options.profile ? { profile: options.profile } : {}),
     ...(options.linkedDocsPages ? { linkedDocsPages: options.linkedDocsPages } : {}),
   });

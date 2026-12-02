@@ -3,8 +3,6 @@ import { applyHiddenPayloadSecurityReview } from "./repair/security-signals.js";
 import { writeFileSync } from "node:fs";
 import { UserFacingCommandError } from "./command.js";
 import { reviewStatusForDecision } from "./clawsweeper-report-document.js";
-import { linkedDocsPages } from "./clawsweeper-links.js";
-import { asRecord } from "./value-coerce.js";
 import { AgentInputScanError } from "./agent-input-scan.js";
 import { reviewNetworkCapability } from "./agent-runner.js";
 import { mediaProofRuntimeHints } from "./clawsweeper-media-proof.js";
@@ -285,7 +283,7 @@ export function writePreparedReviewReport(
     decision,
     git,
     runtime,
-    linkedDocsPages: linkedDocsPages(asRecord(context.issue).body),
+    ...(context.linkedDocsPages ? { linkedDocsPages: context.linkedDocsPages } : {}),
   });
   const reportPath = join(artifactDir, reportFileName(item.repo, item.number));
   const markdown = markdownFor({

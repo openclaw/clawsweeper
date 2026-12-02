@@ -1,1 +1,1 @@
-- Keep an issue open when a fix exists only on `main` and the review never read the docs page the issue links.
+- Keep main-only fixes open without current source evidence for the docs instructions an issue reports, without requiring citations for unrelated background links.

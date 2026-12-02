@@ -2,13 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { validateCloseDecision } from "../dist/clawsweeper.js";
-import { linkedDocsPages as linkedPages } from "../dist/clawsweeper-links.js";
-import { repositoryProfileFor } from "../dist/repository-profiles.js";
 import { validateReportClose } from "../dist/clawsweeper-apply-close-decision.js";
 import { executeApplyClose } from "../dist/clawsweeper-apply-close-execution.js";
 import { replaceFrontMatterValue, reportWithoutReviewRecord } from "../dist/report-front-matter.js";
 import type { Decision } from "../src/clawsweeper-types.ts";
-import { implementedCloseReport, withReviewRecord } from "./helpers.ts";
+import { closeDecision, implementedCloseReport, withReviewRecord } from "./helpers.ts";
+import { hydratePrimaryBody } from "./primary-body-fixture.ts";
 
 const issue = { repo: "openclaw/clawsweeper", kind: "issue" as const, labels: [] };
 
@@ -57,39 +56,70 @@ test("the record decides the close when the report text disagrees", () => {
   });
 });
 
-test("a main-only close checks the source of a docs page the issue links", () => {
-  const linkedDocsPages = ["https://docs.openclaw.ai/concepts/memory-provenance"];
-  const report = replaceFrontMatterValue(
-    withReviewRecord(implementedCloseReport(), { fixedRelease: null }),
-    "linked_docs_pages",
-    JSON.stringify(linkedDocsPages),
-  );
-  const decision = validate(report).decision!;
-  const docs = { ...decision.evidence[0]!, file: "docs/concepts/memory-provenance.md" };
+test("issue hydration captures linked docs pages before the diagnostic log is shortened", () => {
+  const body =
+    "diagnostic message\n".repeat(1100) +
+    "\n## Evidence\n**http://DOCS.openclaw.ai/concepts/memory-provenance#x** https://docs.openclaw.ai/llms.txt (https://docs.openclaw.ai/reference/AGENTS.default)";
+  const { context } = hydratePrimaryBody(body, "issue");
+  assert.ok(!context.issue.body.includes("memory-provenance"));
+  assert.deepEqual(context.linkedDocsPages, [
+    "https://docs.openclaw.ai/concepts/memory-provenance",
+    "https://docs.openclaw.ai/reference/AGENTS.default",
+  ]);
+});
+
+test("main-only closes need current evidence for the reported procedure, not background links", () => {
+  const page = "https://docs.openclaw.ai/concepts/memory-provenance";
+  const background = "https://docs.openclaw.ai/install";
+  const sha = "b".repeat(40);
   const item = { ...issue, repo: "openclaw/openclaw" };
-  assert.deepEqual(
-    validateReportClose({ validateCloseDecision }, item, report, "implemented_on_main", {
-      requireCloseComment: true,
-    }),
-    {
-      ok: false,
-      actionTaken: "kept_open",
-      reason: "main-only fix needs evidence from the source of the docs page the issue links",
-    },
-  );
-  const withDocs = { ...decision, evidence: [...decision.evidence, docs] };
-  assert.equal(validateCloseDecision(item, withDocs, { linkedDocsPages }).ok, true);
-  const twoPages = [...linkedDocsPages, "https://docs.openclaw.ai/concepts/memory"];
-  assert.equal(validateCloseDecision(item, withDocs, { linkedDocsPages: twoPages }).ok, false);
-  assert.deepEqual(
-    linkedPages(
-      "**http://DOCS.openclaw.ai/concepts/memory-provenance#x** https://docs.openclaw.ai/llms.txt (https://docs.openclaw.ai/reference/AGENTS.default)",
-      repositoryProfileFor("openclaw/openclaw"),
-    ),
-    [...linkedDocsPages, "https://docs.openclaw.ai/reference/AGENTS.default"],
-  );
-  const unchecked = report.replace(/^linked_docs_pages: .*\n/m, "");
-  assert.equal(validate(unchecked).result.actionTaken, "skipped_changed_since_review");
+  const raw = implementedCloseReport({
+    repository: item.repo,
+    main_sha: sha,
+    issue_body_docs_pages: JSON.stringify([page, background]),
+  });
+  const citation = { repo: item.repo, file: "docs/concepts/memory-provenance.md", sha };
+  const check = (changes = {}, incidentalDocsPages: string[] = [background]) =>
+    validateReportClose(
+      { validateCloseDecision },
+      item,
+      withReviewRecord(raw, {
+        fixedRelease: null,
+        incidentalDocsPages,
+        evidence: [{ ...closeDecision().evidence[0], ...citation, ...changes }],
+      }),
+      "implemented_on_main",
+      { requireCloseComment: false },
+    );
+  assert.deepEqual(check(), { ok: true });
+  assert.equal(check({}, []).actionTaken, "kept_open");
+  for (const change of [
+    { repo: null },
+    { repo: "other/repo" },
+    { sha: "main" },
+    { sha: sha.slice(0, 7) },
+    { sha: "a".repeat(40) },
+    { file: "docs/install.md" },
+  ]) {
+    assert.equal(check(change).actionTaken, "kept_open");
+  }
+  for (const repo of [item.repo, "openclaw/clawsweeper", "openclaw/clawhub"]) {
+    const legacy = withReviewRecord(implementedCloseReport({ repository: repo })).replace(
+      /^issue_body_docs_pages: .*\n/m,
+      "",
+    );
+    const result = validateReportClose(
+      { validateCloseDecision },
+      { ...item, repo },
+      legacy,
+      "implemented_on_main",
+      { requireCloseComment: false },
+    );
+    assert.equal(
+      result.ok ? "ok" : result.actionTaken,
+      repo === item.repo ? "skipped_changed_since_review" : "ok",
+    );
+  }
 });
 
 test("apply execution honors a recorded unresolved-security veto", () => {

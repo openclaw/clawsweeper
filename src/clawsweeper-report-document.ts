@@ -33,13 +33,11 @@ import { replaceFrontMatterValue } from "./report-front-matter.js";
 import { reviewRecordFrontMatterLine } from "./review-record.js";
 import {
   fileUrl,
-  linkedDocsPages,
   linkedRelease,
   linkedSha,
   markdownLink,
   normalizeEvidence,
 } from "./clawsweeper-links.js";
-import { asRecord } from "./value-coerce.js";
 import { compactPullFilePaths } from "./clawsweeper-context-hydration.js";
 import { jsonFrontMatterValue, workStatusForDecision } from "./clawsweeper-dashboard.js";
 import { labelJustificationsMarkdown } from "./clawsweeper-label-presentation.js";
@@ -621,8 +619,7 @@ latest_release_sha: ${options.git.latestRelease?.sha ?? "unknown"}
 fixed_release: ${options.decision.fixedRelease ?? "unknown"}
 fixed_sha: ${options.decision.fixedSha ?? "unknown"}
 fixed_at: ${options.decision.fixedAt ?? "unknown"}
-linked_docs_pages: ${JSON.stringify(linkedDocsPages(asRecord(options.context.issue).body))}
-fixed_pr_url: ${fixedPullRequest?.url ?? "unknown"}
+${options.context.linkedDocsPages ? `issue_body_docs_pages: ${JSON.stringify(options.context.linkedDocsPages)}\n` : ""}fixed_pr_url: ${fixedPullRequest?.url ?? "unknown"}
 fixed_pr_number: ${fixedPullRequest?.number ?? "unknown"}
 fixed_pr_title: ${fixedPullRequest ? JSON.stringify(fixedPullRequest.title) : "unknown"}
 fixed_pr_merged_at: ${fixedPullRequest?.mergedAt ?? "unknown"}
