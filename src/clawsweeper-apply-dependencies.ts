@@ -1,3 +1,4 @@
+import type { RequiredDocsSources } from "./issue-docs-close-evidence.js";
 import { type Args } from "./clawsweeper-args.js";
 import type { MergeRiskLabelName } from "./clawsweeper-policy.js";
 import type {
@@ -565,7 +566,7 @@ export interface CreateApplyDecisionWorkflowDependencies {
     decision: Decision,
     options?: {
       requireCloseComment?: boolean;
-      requiredDocsPages?: readonly string[];
+      requiredDocsSources?: RequiredDocsSources;
       reviewedMainSha?: string;
     },
   ) => { ok: true } | { ok: false; actionTaken: ActionTaken; reason: string };

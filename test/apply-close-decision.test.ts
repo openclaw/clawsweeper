@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { requiredDocsSources } from "../dist/issue-docs-close-evidence.js";
 
 import { parseDecision, validateCloseDecision } from "../dist/clawsweeper.js";
 import { validateReportClose } from "../dist/clawsweeper-apply-close-decision.js";
@@ -7,7 +12,7 @@ import { writePreparedReviewReport } from "../dist/clawsweeper-review-item.js";
 import { reviewActionForDecision } from "../dist/clawsweeper-review-action.js";
 import { markdownFor } from "../dist/clawsweeper-report-document.js";
 import { reportFileName } from "../dist/clawsweeper-repository-paths.js";
-import { frontMatterStringArray } from "../dist/report-front-matter.js";
+import { frontMatterValue } from "../dist/report-front-matter.js";
 import { executeApplyClose } from "../dist/clawsweeper-apply-close-execution.js";
 import { replaceFrontMatterValue, reportWithoutReviewRecord } from "../dist/report-front-matter.js";
 import type { Decision } from "../src/clawsweeper-types.ts";
@@ -78,6 +83,7 @@ test("only complete issue text can exempt background docs from the proposal and 
         decision: parseDecision(closeDecision({ incidentalDocsPages: pages }), target),
         git,
         artifactDir: ".",
+        targetDir: ".",
         runtime: { model: "test", reasoningEffort: "none" },
         snapshotHash: "sample",
         contentDigest: "sample",
@@ -99,7 +105,7 @@ test("only complete issue text can exempt background docs from the proposal and 
     );
     assert.equal(action.actionTaken, prefix ? "kept_open" : "proposed_close");
     assert.deepEqual(
-      frontMatterStringArray(reportMarkdown, "required_docs_pages"),
+      Object.keys(JSON.parse(frontMatterValue(reportMarkdown, "required_docs_sources")!)),
       prefix ? pages : [],
     );
   }
@@ -113,14 +119,14 @@ test("main-only closes need current evidence for the reported procedure, not bac
   const raw = implementedCloseReport({
     repository: item.repo,
     main_sha: sha,
-    required_docs_pages: JSON.stringify([page]),
+    required_docs_sources: JSON.stringify({ [page]: "docs/concepts/memory-provenance.md" }),
   });
   const citation = { repo: item.repo, file: "docs/concepts/memory-provenance.md", sha };
-  const check = (changes = {}, pages = [page]) =>
+  const check = (changes = {}) =>
     validateReportClose(
       { validateCloseDecision },
       item,
-      withReviewRecord(replaceFrontMatterValue(raw, "required_docs_pages", JSON.stringify(pages)), {
+      withReviewRecord(raw, {
         fixedRelease: null,
         incidentalDocsPages: [background],
         evidence: [{ ...closeDecision().evidence[0], ...citation, ...changes }],
@@ -129,7 +135,6 @@ test("main-only closes need current evidence for the reported procedure, not bac
       { requireCloseComment: false },
     );
   assert.deepEqual(check(), { ok: true });
-  assert.equal(check({}, [page, background]).actionTaken, "kept_open");
   for (const change of [
     { repo: null },
     { repo: "other/repo" },
@@ -142,7 +147,7 @@ test("main-only closes need current evidence for the reported procedure, not bac
   }
   for (const repo of [item.repo, "openclaw/clawsweeper", "openclaw/clawhub"]) {
     const legacy = withReviewRecord(implementedCloseReport({ repository: repo })).replace(
-      /^required_docs_pages: .*\n/m,
+      /^required_docs_sources: .*\n/m,
       "",
     );
     const result = validateReportClose(
@@ -156,6 +161,30 @@ test("main-only closes need current evidence for the reported procedure, not bac
       result.ok ? "ok" : result.actionTaken,
       repo === item.repo ? "skipped_changed_since_review" : "ok",
     );
+  }
+});
+
+test("only a tracked regular docs file at the pinned commit satisfies a page citation", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "docs-tree-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-C", root, ...args], { encoding: "utf8" }).trim();
+  git("init", "-q");
+  mkdirSync(join(root, "docs"));
+  writeFileSync(join(root, "docs", "guide.md"), "Follow these steps.");
+  git("add", "docs/guide.md");
+  git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-qm", "guide");
+  const sha = git("rev-parse", "HEAD"),
+    page = "https://docs.openclaw.ai/guide",
+    repo = "openclaw/openclaw";
+  const context = { issue: { body: page }, linkedDocsPages: [page], comments: [], timeline: [] };
+  for (const file of ["docs/guide.md", "docs/guide.mdx"]) {
+    const decision = parseDecision(
+      closeDecision({ evidence: [{ ...closeDecision().evidence[0], repo, sha, file }] }),
+    );
+    assert.deepEqual(requiredDocsSources(context, decision, repo, sha, root), {
+      [page]: file.endsWith(".md") ? file : null,
+    });
   }
 });
 

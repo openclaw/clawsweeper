@@ -1,3 +1,4 @@
+import type { RequiredDocsSources } from "./issue-docs-close-evidence.js";
 import {
   parseOversizedPullRequestEvidence,
   ACCEPTED_LARGE_LABEL,
@@ -245,7 +246,7 @@ export function validateCloseDecision(
   options: {
     requireCloseComment?: boolean;
     profile?: RepositoryProfile;
-    requiredDocsPages?: readonly string[];
+    requiredDocsSources?: RequiredDocsSources;
     reviewedMainSha?: string;
   } = {},
 ): { ok: true } | { ok: false; actionTaken: ActionTaken; reason: string } {
@@ -468,18 +469,18 @@ export function validateCloseDecision(
       reason: `${decision.closeReason} requires fixedRelease or fixedAt`,
     };
   }
-  const requiredDocsPages = options.requiredDocsPages ?? [];
+  const requiredDocsSources = options.requiredDocsSources ?? {};
   if (
     item.kind === "issue" &&
     isImplementationCloseReason(decision.closeReason) &&
     !decision.fixedRelease?.trim() &&
-    requiredDocsPages.some(
-      (page) =>
+    Object.entries(requiredDocsSources).some(
+      ([page, file]) =>
         !decision.evidence.some(
           (entry) =>
             entry.repo === item.repo &&
-            entry.file &&
-            /\.mdx?$/.test(entry.file) &&
+            file &&
+            entry.file === file &&
             entry.sha &&
             /^[a-f0-9]{40}$/.test(entry.sha) &&
             entry.sha === options.reviewedMainSha &&

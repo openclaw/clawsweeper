@@ -189,6 +189,7 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
     const { decision, runtime, codexFailure, snapshotHash } = result;
     const { action, reportPath } = writePreparedReviewReport(
       {
+        targetDir: openclawDir,
         item,
         context,
         decision,

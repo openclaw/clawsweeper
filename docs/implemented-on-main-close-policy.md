@@ -21,8 +21,9 @@ For a main-only issue fix, collect first-party docs links from the full report
 before shortening it for review. The reviewer may identify links that are
 only background. A shortened report might omit a second use of that page, so
 only a complete issue body can support an exemption. For every remaining
-page, review and apply require a source citation in the reviewed repository
-at the exact reviewed main commit. A citation alone does
+page, the report records the cited file only if it is a regular file in the
+target Git tree at the reviewed main commit. Apply requires that exact source
+and revision in the stored evidence. A citation alone does
 not establish that the instructions work for release users. A legacy proposal
 needs a fresh docs check only for repositories with a configured docs site
 ([#210618](https://github.com/openclaw/openclaw/issues/210618)).
