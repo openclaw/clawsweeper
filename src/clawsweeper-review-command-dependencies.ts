@@ -1,3 +1,4 @@
+import type { RequiredDocsSources } from "./issue-docs-close-evidence.js";
 import type { ActionEvent } from "./action-ledger.js";
 import type { ActionEventReasonCode, ActionEventStatus } from "./action-ledger.js";
 import type { Args } from "./clawsweeper-args.js";
@@ -226,6 +227,7 @@ export interface CreateReviewCommandWorkflowDependencies {
     decision: Decision;
     git: GitInfo;
     action: Action;
+    requiredDocsSources?: RequiredDocsSources;
     reviewMode: "propose" | "apply";
     localRange?: boolean;
     snapshotHash: string;
@@ -285,6 +287,7 @@ export interface CreateReviewCommandWorkflowDependencies {
     decision: Decision;
     git: GitInfo;
     runtime?: Pick<ReviewRuntime, "model" | "reasoningEffort">;
+    requiredDocsSources?: RequiredDocsSources;
   }) => Action;
   reviewCodexForcedLoginMethod: (args: Args) => string;
   reviewLeaseStillMatchesContext: (

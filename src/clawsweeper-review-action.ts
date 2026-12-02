@@ -1,3 +1,4 @@
+import type { RequiredDocsSources } from "./issue-docs-close-evidence.js";
 import type { Action, Decision, GitInfo, Item, ReviewRuntime } from "./clawsweeper-types.js";
 import { hasUsableCloseComment, validateCloseDecision } from "./clawsweeper-close-decision.js";
 import { isMaintainerAuthored, isVerifiedFixedCloseReason } from "./clawsweeper-item-policy.js";
@@ -10,6 +11,7 @@ export function reviewActionForDecision(options: {
   git: GitInfo;
   runtime?: Pick<ReviewRuntime, "model" | "reasoningEffort">;
   profile?: RepositoryProfile;
+  requiredDocsSources?: RequiredDocsSources;
 }): Action {
   if (options.decision.decision !== "close") return { actionTaken: "kept_open", closeComment: "" };
   if (
@@ -21,7 +23,9 @@ export function reviewActionForDecision(options: {
   }
   const validation = validateCloseDecision(options.item, options.decision, {
     requireCloseComment: false,
+    reviewedMainSha: options.git.mainSha,
     ...(options.profile ? { profile: options.profile } : {}),
+    ...(options.requiredDocsSources ? { requiredDocsSources: options.requiredDocsSources } : {}),
   });
   if (!validation.ok) return { actionTaken: validation.actionTaken, closeComment: "" };
   const closeComment = normalizeComment(

@@ -819,6 +819,7 @@ export const DECISION_SCHEMA_KEYS = new Set([
   "featureShowcase",
   "overallCorrectness",
   "overallConfidenceScore",
+  "incidentalDocsPages",
   "fixedRelease",
   "fixedSha",
   "fixedAt",

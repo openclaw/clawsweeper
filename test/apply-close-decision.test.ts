@@ -1,12 +1,23 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { requiredDocsSources } from "../dist/issue-docs-close-evidence.js";
 
-import { validateCloseDecision } from "../dist/clawsweeper.js";
+import { parseDecision, validateCloseDecision } from "../dist/clawsweeper.js";
 import { validateReportClose } from "../dist/clawsweeper-apply-close-decision.js";
+import { writePreparedReviewReport } from "../dist/clawsweeper-review-item.js";
+import { reviewActionForDecision } from "../dist/clawsweeper-review-action.js";
+import { markdownFor } from "../dist/clawsweeper-report-document.js";
+import { reportFileName } from "../dist/clawsweeper-repository-paths.js";
+import { frontMatterValue } from "../dist/report-front-matter.js";
 import { executeApplyClose } from "../dist/clawsweeper-apply-close-execution.js";
 import { replaceFrontMatterValue, reportWithoutReviewRecord } from "../dist/report-front-matter.js";
 import type { Decision } from "../src/clawsweeper-types.ts";
-import { implementedCloseReport, withReviewRecord } from "./helpers.ts";
+import { closeDecision, git, implementedCloseReport, withReviewRecord } from "./helpers.ts";
+import { hydratePrimaryBody } from "./primary-body-fixture.ts";
 
 const issue = { repo: "openclaw/clawsweeper", kind: "issue" as const, labels: [] };
 
@@ -53,6 +64,138 @@ test("the record decides the close when the report text disagrees", () => {
     actionTaken: "skipped_invalid_decision",
     reason: "implemented_on_main requires fixedSha",
   });
+});
+
+test("only complete issue text can exempt background docs from the proposal and apply record", () => {
+  const pages = [
+    "https://docs.openclaw.ai/concepts/memory-provenance",
+    "https://docs.openclaw.ai/reference/AGENTS.default",
+  ];
+  const body =
+    "## Evidence\n**http://DOCS.openclaw.ai/concepts/memory-provenance#x** https://docs.openclaw.ai/llms.txt |https://docs.openclaw.ai/reference/AGENTS.default|";
+  for (const prefix of ["", "diagnostic message\n".repeat(1100)]) {
+    const { target, context } = hydratePrimaryBody(prefix + body, "issue");
+    assert.deepEqual(context.linkedDocsPages, pages);
+    const { action, reportMarkdown } = writePreparedReviewReport(
+      {
+        item: target,
+        context,
+        decision: parseDecision(closeDecision({ incidentalDocsPages: pages }), target),
+        git,
+        artifactDir: ".",
+        targetDir: ".",
+        runtime: { model: "test", reasoningEffort: "none" },
+        snapshotHash: "sample",
+        contentDigest: "sample",
+        reviewPolicy: "sample",
+        structuralRecord: null,
+        localRange: false,
+        itemLocalReviewHistoryPath: null,
+        previousLocalReviewCommentBody: "",
+        metadataBytes: 0,
+        writeOutputReport() {},
+        writeOutputMetadata() {},
+      },
+      {
+        reviewActionForDecision,
+        markdownFor,
+        reportFileName,
+        renderReviewCommentFromReport: () => "",
+      },
+    );
+    assert.equal(action.actionTaken, prefix ? "kept_open" : "proposed_close");
+    assert.ok(
+      !Object.hasOwn(
+        JSON.parse(frontMatterValue(reportMarkdown, "review_record")!).decision,
+        "incidentalDocsPages",
+      ),
+    );
+    assert.deepEqual(
+      Object.keys(JSON.parse(frontMatterValue(reportMarkdown, "required_docs_sources")!)),
+      prefix ? pages : [],
+    );
+  }
+});
+
+test("main-only closes need current evidence for the reported procedure, not background links", () => {
+  const page = "https://docs.openclaw.ai/concepts/memory-provenance";
+  const background = "https://docs.openclaw.ai/install";
+  const sha = "b".repeat(40);
+  const item = { ...issue, repo: "openclaw/openclaw" };
+  const raw = implementedCloseReport({
+    repository: item.repo,
+    main_sha: sha,
+    required_docs_sources: JSON.stringify({ [page]: "docs/concepts/memory-provenance.md" }),
+  });
+  const citation = { repo: item.repo, file: "docs/concepts/memory-provenance.md", sha };
+  const check = (changes = {}) =>
+    validateReportClose(
+      { validateCloseDecision },
+      item,
+      withReviewRecord(raw, {
+        fixedRelease: null,
+        incidentalDocsPages: [background],
+        evidence: [{ ...closeDecision().evidence[0], ...citation, ...changes }],
+      }),
+      "implemented_on_main",
+      { requireCloseComment: false },
+    );
+  for (const digest of [sha, sha.toUpperCase(), sha.slice(0, 20) + sha.slice(20).toUpperCase()]) {
+    assert.deepEqual(check({ sha: digest }), { ok: true });
+  }
+  for (const change of [
+    { repo: null },
+    { repo: "other/repo" },
+    { sha: "main" },
+    { sha: sha.slice(0, 7) },
+    { sha: "a".repeat(40) },
+    { file: "docs/install.md" },
+  ]) {
+    assert.equal(check(change).actionTaken, "kept_open");
+  }
+  for (const repo of [item.repo, "openclaw/clawsweeper", "openclaw/clawhub"]) {
+    const legacy = withReviewRecord(implementedCloseReport({ repository: repo })).replace(
+      /^required_docs_sources: .*\n/m,
+      "",
+    );
+    const result = validateReportClose(
+      { validateCloseDecision },
+      { ...item, repo },
+      legacy,
+      "implemented_on_main",
+      { requireCloseComment: false },
+    );
+    assert.equal(
+      result.ok ? "ok" : result.actionTaken,
+      repo === item.repo ? "skipped_changed_since_review" : "ok",
+    );
+  }
+});
+
+test("only a tracked regular docs file at the pinned commit satisfies a page citation", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "docs-tree-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-C", root, ...args], { encoding: "utf8" }).trim();
+  git("init", "-q");
+  mkdirSync(join(root, "docs"));
+  writeFileSync(join(root, "docs", "guide.md"), "Follow these steps.");
+  git("add", "docs/guide.md");
+  git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-qm", "guide");
+  const sha = git("rev-parse", "HEAD"),
+    page = "https://docs.openclaw.ai/guide",
+    repo = "openclaw/openclaw";
+  const context = { issue: { body: page }, linkedDocsPages: [page], comments: [], timeline: [] };
+  for (const file of ["docs/guide.md", "docs/guide.mdx"]) {
+    const decision = parseDecision(
+      closeDecision({
+        evidence: [{ ...closeDecision().evidence[0], repo, sha: sha.toUpperCase(), file }],
+      }),
+    );
+    assert.deepEqual(requiredDocsSources(context, decision, repo, sha, root), {
+      [page]: file.endsWith(".md") ? file : null,
+    });
+  }
 });
 
 test("apply execution honors a recorded unresolved-security veto", () => {

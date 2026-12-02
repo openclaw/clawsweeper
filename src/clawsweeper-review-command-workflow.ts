@@ -1426,6 +1426,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
         if (codexFailure) codexFailures += 1;
         structuralRecord = await refreshStructuralRecordForVerdict();
         const { action, reportPath } = writePreparedReviewReport({
+          targetDir: reviewOpenclawDir,
           item, context, decision, git, runtime, artifactDir, snapshotHash, contentDigest,
           reviewPolicy, structuralRecord, acquiredReviewLease,
           itemLocalReviewHistoryPath, previousLocalReviewCommentBody,

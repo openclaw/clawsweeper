@@ -1,5 +1,8 @@
 import type { CreateApplyDecisionWorkflowDependencies } from "./clawsweeper-apply-dependencies.js";
 import type { ActionTaken, CloseReason, Decision, Item } from "./clawsweeper-types.js";
+import { configuredRepositoryProfileFor } from "./repository-profiles.js";
+import { isImplementationCloseReason } from "./clawsweeper-close-decision.js";
+import { frontMatterValue } from "./report-front-matter.js";
 import { reportReviewDecision } from "./report-review-decision.js";
 import { requireReviewRecord, ReviewRecordFormatError } from "./review-record.js";
 
@@ -65,5 +68,38 @@ export function validateReportClose(
       reason: freshReviewReason(error),
     };
   }
-  return dependencies.validateCloseDecision(item, decision, options);
+  const stored = frontMatterValue(markdown, "required_docs_sources");
+  let sources: Record<string, string | null> | undefined;
+  if (stored) {
+    try {
+      const value = JSON.parse(stored);
+      if (
+        value &&
+        typeof value === "object" &&
+        !Array.isArray(value) &&
+        Object.values(value).every((file) => file === null || typeof file === "string")
+      )
+        sources = value;
+    } catch {
+      /* An unreadable receipt needs a fresh review. */
+    }
+  }
+  if (
+    sources === undefined &&
+    item.kind === "issue" &&
+    configuredRepositoryProfileFor(item.repo)?.docsUrl &&
+    isImplementationCloseReason(closeReason) &&
+    !decision.fixedRelease?.trim()
+  ) {
+    return {
+      ok: false,
+      actionTaken: "skipped_changed_since_review",
+      reason: "review predates the linked docs page check; fresh review required",
+    };
+  }
+  return dependencies.validateCloseDecision(item, decision, {
+    ...options,
+    ...(sources ? { requiredDocsSources: sources } : {}),
+    reviewedMainSha: frontMatterValue(markdown, "main_sha") ?? "",
+  });
 }

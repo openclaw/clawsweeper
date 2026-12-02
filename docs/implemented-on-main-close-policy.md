@@ -2,7 +2,7 @@
 
 - Status: active
 - Owner: ClawSweeper maintainers
-- Owning code: `src/clawsweeper-status-context.ts` and `src/clawsweeper-apply-close-execution.ts`
+- Owning code: `src/clawsweeper-status-context.ts`, `src/clawsweeper-close-decision.ts`, and `src/clawsweeper-apply-close-execution.ts`
 - Update when: implementation-provenance, linked-issue, or paired-close guards change
 
 `implemented_on_main` and `mostly_implemented_on_main` are destructive apply
@@ -16,6 +16,19 @@ freshness, or any implementation evidence. Issue-only proposals still require
 current source, history provenance, and release or current-main timing evidence;
 PR and paired-issue proposals additionally require the GitHub relationships
 below. This is not an exception for model-generated product rejection.
+
+For a main-only issue fix, collect first-party docs links from the full report
+before shortening it for review. The reviewer may identify links that are
+only background. A shortened report might omit a second use of that page, so
+only a complete issue body can support an exemption. For every remaining
+page, the report records the cited file only if it is a regular file in the
+target Git tree at the reviewed main commit. Apply requires that exact source
+and full commit ID in the stored evidence; hexadecimal letter case is immaterial.
+The background-page classification is review input only: the report stores the
+host’s required sources, not the model’s exemption list, so earlier record
+readers can read new decisions. A citation alone does not establish that the
+instructions work for release users. A legacy proposal needs a fresh docs
+check only for repositories with a configured docs site.
 
 ## Required relationship
 
