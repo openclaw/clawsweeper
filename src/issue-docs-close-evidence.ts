@@ -1,5 +1,5 @@
 import type { Decision, ItemContext } from "./clawsweeper-types.js";
-import { docsPageUrl } from "./clawsweeper-links.js";
+import { citedDocsPage } from "./clawsweeper-links.js";
 import { readReviewGit } from "./pr-review-evidence.js";
 import { targetProfile } from "./repository-profiles.js";
 import { asRecord } from "./value-coerce.js";
@@ -23,26 +23,13 @@ export function requiredDocsSources(
     (page) => !complete || !decision.incidentalDocsPages?.includes(page),
   );
   const sources: RequiredDocsSources = Object.fromEntries(pages.map((page) => [page, null]));
-  if (
-    !pages.length ||
-    decision.closeReason !== "implemented_on_main" ||
-    decision.fixedRelease ||
-    !/^[a-f0-9]{40}$/.test(mainSha)
-  )
+  if (!pages.length || decision.closeReason !== "implemented_on_main" || decision.fixedRelease)
     return sources;
   const profile = targetProfile();
   const files = new Map<string, string>();
-  for (const { file, sha, repo: citedRepo } of decision.evidence) {
-    if (
-      citedRepo !== repo ||
-      sha !== mainSha ||
-      !file ||
-      !/\.mdx?$/.test(file) ||
-      file.includes("\0")
-    )
-      continue;
-    const page = docsPageUrl(file, repo, profile);
-    if (page && Object.hasOwn(sources, page)) files.set(file, page);
+  for (const entry of decision.evidence) {
+    const page = citedDocsPage(entry, repo, mainSha, profile);
+    if (page && entry.file && Object.hasOwn(sources, page)) files.set(entry.file, page);
   }
   if (!files.size) return sources;
   const tree = readReviewGit(targetDir, [

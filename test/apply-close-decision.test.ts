@@ -104,6 +104,12 @@ test("only complete issue text can exempt background docs from the proposal and 
       },
     );
     assert.equal(action.actionTaken, prefix ? "kept_open" : "proposed_close");
+    assert.ok(
+      !Object.hasOwn(
+        JSON.parse(frontMatterValue(reportMarkdown, "review_record")!).decision,
+        "incidentalDocsPages",
+      ),
+    );
     assert.deepEqual(
       Object.keys(JSON.parse(frontMatterValue(reportMarkdown, "required_docs_sources")!)),
       prefix ? pages : [],
@@ -134,7 +140,9 @@ test("main-only closes need current evidence for the reported procedure, not bac
       "implemented_on_main",
       { requireCloseComment: false },
     );
-  assert.deepEqual(check(), { ok: true });
+  for (const digest of [sha, sha.toUpperCase(), sha.slice(0, 20) + sha.slice(20).toUpperCase()]) {
+    assert.deepEqual(check({ sha: digest }), { ok: true });
+  }
   for (const change of [
     { repo: null },
     { repo: "other/repo" },
@@ -180,7 +188,9 @@ test("only a tracked regular docs file at the pinned commit satisfies a page cit
   const context = { issue: { body: page }, linkedDocsPages: [page], comments: [], timeline: [] };
   for (const file of ["docs/guide.md", "docs/guide.mdx"]) {
     const decision = parseDecision(
-      closeDecision({ evidence: [{ ...closeDecision().evidence[0], repo, sha, file }] }),
+      closeDecision({
+        evidence: [{ ...closeDecision().evidence[0], repo, sha: sha.toUpperCase(), file }],
+      }),
     );
     assert.deepEqual(requiredDocsSources(context, decision, repo, sha, root), {
       [page]: file.endsWith(".md") ? file : null,

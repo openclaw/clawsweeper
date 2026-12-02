@@ -139,6 +139,25 @@ export function docsPageUrl(
   return `${docsUrl}/${page}`;
 }
 
+export function citedDocsPage(
+  entry: Evidence,
+  repo: string,
+  mainSha: string | undefined,
+  profile: RepositoryProfile,
+): string | null {
+  if (
+    !mainSha ||
+    !/^[a-f0-9]{40}$/.test(mainSha) ||
+    entry.sha?.toLowerCase() !== mainSha ||
+    entry.repo !== repo ||
+    !entry.file ||
+    !/\.mdx?$/.test(entry.file) ||
+    entry.file.includes("\0")
+  )
+    return null;
+  return docsPageUrl(entry.file, repo, profile);
+}
+
 // First-party docs pages a text links, in the form docsPageUrl renders them.
 export function linkedDocsPages(
   text: unknown,

@@ -23,10 +23,12 @@ only background. A shortened report might omit a second use of that page, so
 only a complete issue body can support an exemption. For every remaining
 page, the report records the cited file only if it is a regular file in the
 target Git tree at the reviewed main commit. Apply requires that exact source
-and revision in the stored evidence. A citation alone does
-not establish that the instructions work for release users. A legacy proposal
-needs a fresh docs check only for repositories with a configured docs site
-([#210618](https://github.com/openclaw/openclaw/issues/210618)).
+and full commit ID in the stored evidence; hexadecimal letter case is immaterial.
+The background-page classification is review input only: the report stores the
+host’s required sources, not the model’s exemption list, so earlier record
+readers can read new decisions. A citation alone does not establish that the
+instructions work for release users. A legacy proposal needs a fresh docs
+check only for repositories with a configured docs site.
 
 ## Required relationship
 

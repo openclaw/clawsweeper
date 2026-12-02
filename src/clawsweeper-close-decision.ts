@@ -19,7 +19,7 @@ import { closeReasonItemKindError } from "./clawsweeper-close-reasons.js";
 import type { ActionTaken, CloseReason, Decision, Item } from "./clawsweeper-types.js";
 import { NEEDS_SECURITY_REVIEW_LABEL } from "./repair/exact-review-guard-labels.js";
 import { isIsoTimestamp } from "./iso-time.js";
-import { docsPageUrl } from "./clawsweeper-links.js";
+import { citedDocsPage } from "./clawsweeper-links.js";
 import {
   applyBlockingProtectedLabels,
   applyProtectedLabelReason,
@@ -478,13 +478,9 @@ export function validateCloseDecision(
       ([page, file]) =>
         !decision.evidence.some(
           (entry) =>
-            entry.repo === item.repo &&
-            file &&
+            file !== null &&
             entry.file === file &&
-            entry.sha &&
-            /^[a-f0-9]{40}$/.test(entry.sha) &&
-            entry.sha === options.reviewedMainSha &&
-            docsPageUrl(entry.file, entry.repo, profile) === page,
+            citedDocsPage(entry, item.repo, options.reviewedMainSha, profile) === page,
         ),
     )
   ) {
