@@ -1,0 +1,1 @@
+- Show contributor runtime and stored-data upgrade proof in one evidence checklist item without waiving either requirement.

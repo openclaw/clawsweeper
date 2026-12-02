@@ -96,6 +96,26 @@ test("sufficient compatibility preserves an undecided plugin API direction", () 
   assert.doesNotMatch(reviewAutomationMarkersFromReport(report), /clawsweeper-verdict:pass/);
 });
 
+test("the contributor can submit runtime and stored-data evidence together without clearing either gate", () => {
+  const summary = "Attach the redacted stable-to-candidate Linux capture.";
+  const report = compatibilityReport({
+    summary,
+    compatibility: "insufficient",
+    metadata: {
+      real_behavior_proof_status: "insufficient",
+      real_behavior_proof_needs_contributor_action: "true",
+    },
+  });
+  const comment = renderReviewCommentFromReport(report, "none");
+  assert.match(comment, /Blocked before merge - 1 item remains/);
+  const [checkbox] = comment.match(/^- \[ \] .+$/gm) ?? [];
+  assert.ok(checkbox?.includes(summary) && checkbox.includes("existing data"));
+  assert.equal(
+    prStatusLabelKindFromReport(report, { comments: [], timeline: [] }, []),
+    "needs_proof",
+  );
+});
+
 const upgradeAction = "Add data-model compatibility proof";
 const upgradeDetail =
   "The review found that existing stored data may not work after upgrade. Show that existing data still loads and works with this change.";
