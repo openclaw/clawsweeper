@@ -203,6 +203,14 @@ export const APPROVED_SYNTHETIC_VALUES: readonly ApprovedSyntheticValue[] = [
   [17,"URI",["ESCAPED_UNICODE","HTML","PLAIN"],"e86d617b3e5670ce0a6c4f92f89148535c8a379bdb84a9fc144f2004ac4743a4","26450b6aba4123d2f67a8d940c50bf9b6c492993c657100d6a02c4345b67ea3a"],
   // worker/test/fleet.test.ts
   [17,"URI",["HTML","PLAIN"],"feadf36b48cb372414d8668b56c965d97d8e34d206d323b3790e863ac233f675","feadf36b48cb372414d8668b56c965d97d8e34d206d323b3790e863ac233f675"],
+  // packages/net-policy/src/redact-sensitive-url.test.ts
+  [17,"URI",["ESCAPED_UNICODE","PLAIN"],"bdf03633c5c453428291e941a31807efce9861157fc4ab4f21cde6b58ad2d6b7","bdf03633c5c453428291e941a31807efce9861157fc4ab4f21cde6b58ad2d6b7"],
+  // packages/net-policy/src/redact-sensitive-url.test.ts
+  [17,"URI",["ESCAPED_UNICODE","PLAIN"],"a86af086b361126b39d7b995d29362888e46b45997f89d6c8b36d962396679e4","a86af086b361126b39d7b995d29362888e46b45997f89d6c8b36d962396679e4"],
+  // packages/net-policy/src/redact-sensitive-url.test.ts
+  [17,"URI",["ESCAPED_UNICODE","PLAIN"],"08edc7ad557345f18e7edb5e70d445d7b62e4c87078fa787252fb5f696f3e882","08edc7ad557345f18e7edb5e70d445d7b62e4c87078fa787252fb5f696f3e882"],
+  // packages/net-policy/src/redact-sensitive-url.test.ts
+  [17,"URI",["ESCAPED_UNICODE","PLAIN"],"bc9d5c3d12abf816a24e18d32081e22f61d096209647320516abc7a4dec20e88","bc9d5c3d12abf816a24e18d32081e22f61d096209647320516abc7a4dec20e88"],
   // src/logging/redact.test.ts
   [895,"MongoDB",["ESCAPED_UNICODE","HTML","PLAIN"],"087c10edd5d21290a4a8695083ff8c42554fc1d1a1becea9053b11c4790b859c","e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"],
   // src/gateway/server-cron-notifications.test.ts

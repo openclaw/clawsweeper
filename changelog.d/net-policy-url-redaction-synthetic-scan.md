@@ -1,0 +1,1 @@
+- Admit the exact reviewed synthetic URI credentials in OpenClaw's sensitive-URL redaction test fixtures without broadening admission policy.
