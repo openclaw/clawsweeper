@@ -1,0 +1,1 @@
+- Keep test assertions that catch a fault when another check uses the same faulty code to compute its expected value.
