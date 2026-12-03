@@ -217,4 +217,6 @@ export const APPROVED_SYNTHETIC_VALUES: readonly ApprovedSyntheticValue[] = [
   [899,"FTP",["HTML","PLAIN"],"927664cc6f3d082fb8acb9e01b47942d21d8043ddf150a6d833b5660bc240e07","e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"],
   // .grilltrack/events.jsonl
   [938,"Privacy",["PLAIN"],"6e31751daf97832583d6877d6f79a17eb9b74188d3916d1668d136af36a9ea45","e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"],
+  // ClawRouter MiniMax music rejection fixture: https://github.com/openclaw/clawrouter/pull/1627; native qualification: openclaw/clawsweeper#2297
+  [17,"URI",["ESCAPED_UNICODE","PLAIN"],"387fe1be9e01a7e5894e8b4c97ecbe40991db1d22864bcf3c508c1c12eb5e445","12646df5b0d3e62d1fc2e0c99b0ed6338559ba97c536e825affbd90c36544e30"],
 ];

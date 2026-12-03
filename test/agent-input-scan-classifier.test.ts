@@ -141,6 +141,49 @@ test("ClawRouter bootstrap rejection fixture retains its exact native pair", () 
   assert.equal(classify([finding, uriFinding(value + "x", { Raw: raw })]).kind, "refused");
 });
 
+test("ClawRouter MiniMax music rejection fixture retains its exact native pair", () => {
+  // The negative test supplies one synthetic credentialed audio_url and asserts
+  // preparation rejects it before egress. The native pair truncates at "/a", and
+  // the pinned scanner binds it to PLAIN and, intermittently, ESCAPED_UNICODE.
+  const raw = ["https://", "user:synthetic@media.example"].join("");
+  const value = raw + "/a";
+  const finding = uriFinding(value, { Raw: raw });
+  for (const decoder of ["PLAIN", "ESCAPED_UNICODE"]) {
+    const observed = { ...finding, DecoderName: decoder };
+    for (const input of [
+      { kind: "blob", id: "blob", references: [], bytes: Buffer.from(value + ".mp3") },
+      {
+        kind: "patch",
+        id: "patch",
+        from: "a".repeat(40),
+        to: "b".repeat(40),
+        bytes: Buffer.from("- " + value + ".mp3"),
+      },
+    ] satisfies StagedScanInput[]) {
+      const result = classify([observed], input);
+      assert.equal(result.kind, "classified");
+      assert.equal(JSON.stringify(result).includes("synthetic"), false);
+    }
+  }
+  for (const override of [
+    { Raw: raw + "x" },
+    { RawV2: value + "x" },
+    { Verified: true },
+    { DetectorType: 10 },
+    { DetectorName: "Other" },
+    { DecoderName: "HTML" },
+    { DecoderName: "BASE64" },
+    { VerificationError: "" },
+    { SourceType: 0 },
+    { StructuredData: {} },
+    { SecretParts: { ...finding.SecretParts, password: "changed" } },
+    { ExtraData: {} },
+  ])
+    assert.equal(classify([{ ...finding, ...override }]).kind, "refused");
+  assert.equal(classify([finding], undefined, false).kind, "refused");
+  assert.equal(classify([finding, uriFinding(value + "x", { Raw: raw })]).kind, "refused");
+});
+
 test("Crabbox's Git remote fixture is classified in a deleted patch line", () => {
   const raw = ["https://", "runner:token@example.test"].join("");
   // TruffleHog captures the path through /repo in the .git URL.
@@ -373,7 +416,7 @@ test("Postgres redaction findings require the committed fixture and a clean mask
 
 test("migrated approvals have distinct, complete detector and native value identities", () => {
   const keys = new Set<string>();
-  assert.equal(APPROVED_SYNTHETIC_VALUES.length, 102);
+  assert.equal(APPROVED_SYNTHETIC_VALUES.length, 103);
   for (const [type, name, decoders, raw, rawV2] of APPROVED_SYNTHETIC_VALUES) {
     assert.ok([10, 17, 895, 899, 938].includes(type));
     assert.ok(["JDBC", "URI", "MongoDB", "FTP", "Privacy"].includes(name));

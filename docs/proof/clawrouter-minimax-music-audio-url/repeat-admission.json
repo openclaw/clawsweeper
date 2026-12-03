@@ -1,0 +1,88 @@
+{
+  "schema": 1,
+  "limits": "Repeat counts of the real scanAgentInput entrypoint over the complete committed range with the controlled prompt; native verification enabled, no model call. No raw scanner values retained.",
+  "beforeDecoderQualification": {
+    "policy": "exact value pair approved for the PLAIN decoder only",
+    "currentPrHead": {
+      "runs": 11,
+      "admitted": 6,
+      "refused": 5,
+      "refusedDecoders": [
+        "ESCAPED_UNICODE"
+      ],
+      "policyHeads": [
+        "70db245e5f8123f0fb1fab830a7e99f8787d798b"
+      ],
+      "sourceDirty": [
+        true
+      ],
+      "approvedValuesModuleDigests": [
+        "eca746ab410eee81c5f67124a9b28036f89fc89ee1f2cd7848006426b045ef57"
+      ],
+      "target": {
+        "base": "cae337c1c47f89ed1161625ddf4dd9cc9792aced",
+        "head": "6018fdd29bd601d29be2861ae54d435d603337b2"
+      }
+    }
+  },
+  "afterDecoderQualification": {
+    "policy": "exact value pair approved for the observed PLAIN and ESCAPED_UNICODE decoders",
+    "hostedFailedHead": {
+      "runs": 6,
+      "admitted": 6,
+      "refused": 0,
+      "refusedDecoders": [],
+      "policyHeads": [
+        "70db245e5f8123f0fb1fab830a7e99f8787d798b"
+      ],
+      "sourceDirty": [
+        true
+      ],
+      "approvedValuesModuleDigests": [
+        "f2618b57fb262b91fbf4522d5d9b6c516f53aad41e184e7ce709fe8ee977ab5e"
+      ],
+      "target": {
+        "base": "cae337c1c47f89ed1161625ddf4dd9cc9792aced",
+        "head": "d311104d4ceb179d26351ecc0564fc99fb7565d5"
+      }
+    },
+    "currentPrHead": {
+      "runs": 10,
+      "admitted": 10,
+      "refused": 0,
+      "refusedDecoders": [],
+      "policyHeads": [
+        "70db245e5f8123f0fb1fab830a7e99f8787d798b"
+      ],
+      "sourceDirty": [
+        true
+      ],
+      "approvedValuesModuleDigests": [
+        "f2618b57fb262b91fbf4522d5d9b6c516f53aad41e184e7ce709fe8ee977ab5e"
+      ],
+      "target": {
+        "base": "cae337c1c47f89ed1161625ddf4dd9cc9792aced",
+        "head": "6018fdd29bd601d29be2861ae54d435d603337b2"
+      }
+    },
+    "cleanCommittedReceipt": {
+      "runs": 1,
+      "admitted": 1,
+      "refused": 0,
+      "refusedDecoders": [],
+      "policyHeads": [
+        "203e78c20c3fed6c46a7ba9a823aff78e8954b63"
+      ],
+      "sourceDirty": [
+        false
+      ],
+      "approvedValuesModuleDigests": [
+        "f2618b57fb262b91fbf4522d5d9b6c516f53aad41e184e7ce709fe8ee977ab5e"
+      ],
+      "target": {
+        "base": "cae337c1c47f89ed1161625ddf4dd9cc9792aced",
+        "head": "d311104d4ceb179d26351ecc0564fc99fb7565d5"
+      }
+    }
+  }
+}
