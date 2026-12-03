@@ -1,0 +1,1 @@
+- Keep CI workflow approval out of the pull request review checklist and waiting-on-maintainer label.
