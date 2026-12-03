@@ -1,6 +1,7 @@
 import { createHash, createHmac, generateKeyPairSync, sign } from "node:crypto";
 import http from "node:http";
 import type { TestContext } from "node:test";
+import MarkdownIt from "markdown-it/browser";
 import { keylessCommentRouter } from "./helpers/keyless-comment-router.ts";
 
 import {
@@ -550,7 +551,7 @@ async function startCommandIntakeFixture(t: TestContext) {
   return { fixture, storage, env, queue };
 }
 
-test("removing a trailing newline keeps the original re-review and its receipt", async (t) => {
+test("re-review edits share a receipt only while the visible request stays the same", async (t) => {
   const { fixture: github, storage, queue } = await startCommandIntakeFixture(t);
   const submit = async (body: string, updatedAt: string) => {
     github.sourceCommentBody = body;
@@ -561,18 +562,33 @@ test("removing a trailing newline keeps the original re-review and its receipt",
     await queue.alarm();
     return intake.decision;
   };
-  const command = "@clawsweeper re-review";
+  const examples = [
+    "Check `<!-- one -->`.",
+    "Check `x\n2. <!-- ordered -->\ny`.",
+    "Inspect [the file][file].\n\n[file]: https://example.org/v(2)/<!--target-->",
+    "- > ```html\n  > <!-- fenced -->\n  > ```",
+    ">     <!-- quoted -->",
+  ].join("\n\n");
+  const command =
+    "@clawsweeper re-review\n" +
+    examples +
+    "\n\n10. > Check <!-- note\n    > # Focus -->\n\n> <!-- meta\n> # hidden heading\n> -->";
   const original = await submit(command + "\n", COMMAND_UPDATED_AT);
   const [receipt] = github.acknowledgements;
 
   await submit(command, "2026-08-12T16:25:45Z");
+  await submit(command, "2026-08-12T16:25:46Z");
+  const annotated =
+    "<!-- arbitrary\nmetadata -->\n" +
+    command.replace("Check", "Check<!-- other -->").replace("# hidden heading", "# hidden edit");
+  await submit(annotated + "\n<!-- footer -->", "2026-08-12T16:25:50Z");
   assert.deepEqual(github.acknowledgements, [receipt]);
   const state = (await storage.get("exact-review-queue")) as ExactReviewQueueState;
   const queued = state.items["openclaw/openclaw#42"];
   assert.equal(queued.decision.sourceDeliveryId, original.sourceDeliveryId);
 
   github.failAcknowledgement = true;
-  const focus = command + " check retries";
+  const focus = annotated.replace("<!-- fenced -->", "<!-- two -->");
   const changed = await submit(focus, "2026-08-12T16:26:00Z");
   assert.deepEqual(github.acknowledgements, [receipt]);
   github.failAcknowledgement = false;
@@ -582,8 +598,32 @@ test("removing a trailing newline keeps the original re-review and its receipt",
     github.acknowledgements.map((ack) => ack.body.split("\n")[1]),
     [original.commandStatusMarker, changed.commandStatusMarker],
   );
-  const restored = await submit(command, "2026-08-12T16:26:15Z");
-  assert.ok(github.acknowledgements.some((ack) => ack.body.includes(restored.commandStatusMarker)));
+  const assertNewReceipt = async (body: string, updatedAt: string) => {
+    const edit = await submit(body, updatedAt);
+    assert.ok(github.acknowledgements.at(-1)?.body.includes(edit.commandStatusMarker));
+  };
+  await assertNewReceipt(
+    focus.replace("<!-- quoted -->", "<!-- revised -->"),
+    "2026-08-12T16:26:12Z",
+  );
+  const edited = (await storage.get("exact-review-queue")) as ExactReviewQueueState;
+  const prompt = edited.items["openclaw/openclaw#42"].decision.additionalPrompt;
+  await assertNewReceipt(command, "2026-08-12T16:26:15Z");
+  const heading = command.replace("# Focus", "# Revised focus");
+  await assertNewReceipt(heading, "2026-08-12T16:26:18Z");
+  await assertNewReceipt(
+    heading.replace("<!-- ordered -->", "<!-- reordered -->"),
+    "2026-08-12T16:26:19Z",
+  );
+  assert.ok(
+    prompt?.includes("<!-- two -->") &&
+      prompt.includes("<!-- revised -->") &&
+      prompt.includes("<!-- ordered -->") &&
+      prompt.includes("https://example.org/v(2)/%3C!--target--%3E"),
+  );
+  assert.ok(!prompt.includes("<!-- other -->") && !prompt.includes("hidden edit"));
+  await submit(command + "\nCheck <<!-- join -->!-- example -->", "2026-08-12T16:26:20Z");
+  await assertNewReceipt(command + "\nCheck <!-- example -->", "2026-08-12T16:26:25Z");
 });
 
 test("hosted durable command intake deduplicates redelivery and records canonical acknowledgement", async (t) => {
@@ -1077,6 +1117,7 @@ function receiptOutcome(storage: MemoryDurableStorage, commandVersion: string) {
 }
 
 async function startGithubLoopback() {
+  const markdown = new MarkdownIt("commonmark", { html: true, breaks: true });
   const acknowledgements: Array<{
     id: number;
     body: string;
@@ -1132,6 +1173,9 @@ async function startGithubLoopback() {
         id: COMMAND_COMMENT_ID,
         ...commandWebhookPayload().comment,
         body: state.sourceCommentBody,
+        ...(request.headers.accept === "application/vnd.github.full+json"
+          ? { body_html: markdown.render(state.sourceCommentBody) }
+          : {}),
         author_association: state.sourceAssociation,
         user: { login: state.sourceAuthor },
         updated_at: state.sourceCommentUpdatedAt,
@@ -1656,7 +1700,6 @@ test("keyless OIDC comment intake uses live authority and coalesces with the App
       reviewAcknowledgements: 1,
       reviewReactions: 1,
       authority: "live GitHub comment",
-      schemaChanges: false,
       routerAllowedStop: "labels removed and human-review added",
       routerAllowedReplay: "coalesced",
       routerRevokedNonAuthor: "delayed delivery and retry ignored; zero label writes",

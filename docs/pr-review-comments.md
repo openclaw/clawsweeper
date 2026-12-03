@@ -193,9 +193,16 @@ editing its acknowledgement, then converges on one status comment containing
 both `clawsweeper-command-ack:<source-comment-id>` and a version-specific
 `clawsweeper-command-status` marker. Retries may repeat GitHub reads and writes,
 but they must reuse the command receipt and must not enqueue the same comment
-version twice. An edit that only adds or removes trailing whitespace on an
-accepted re-review keeps the original review and status marker. Editing the
-requested focus creates a new version with its own receipt. The first progress update replaces the queued notice, so the
+version twice. The same live GitHub read returns both the original bytes and the
+rendered comment. The queue compares the rendered request so hidden HTML edits
+keep the accepted review; changing displayed code or a link destination starts a
+new review. The authorized focus retains literal examples and links. A nullable
+rendered digest sits alongside the original raw and whitespace-trimmed digests.
+Receipts written before this column exists can reuse their whitespace comparison;
+a first HTML edit may need a fresh review to establish the rendered baseline.
+If GitHub omits its rendered representation, intake still verifies the raw source
+and can match an edit by its whitespace-trimmed bytes.
+The first progress update replaces the queued notice, so the
 receipt shows the current command state.
 
 Automatically received pull requests keep their lightweight

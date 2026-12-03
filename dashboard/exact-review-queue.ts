@@ -168,7 +168,9 @@ import {
 } from "./pull-request-acknowledgement.ts";
 import {
   ExactReviewCommandIntakeStore,
+  renderedReReviewBody,
   type ExactReviewCommandIntakeRecord,
+  type VerifiedReReviewCommand,
 } from "./exact-review-command-intake.ts";
 import { recentDurablePublicationEvents } from "./recent-durable-publication-events.ts";
 import { sanitizedServerError } from "./error-safety.ts";
@@ -14863,7 +14865,7 @@ export class ExactReviewQueue {
       const token = () => (tokenPromise ??= exactReviewCommandTargetToken(this.env, record.intake));
       try {
         let current = record;
-        let verified: { decision: DirectReReviewDecision; trimmedBodyDigest: string } | null = null;
+        let verified: VerifiedReReviewCommand | null = null;
         if (current.stage === "verify_pending") {
           verified = await this.verifyCommandIntake(current, token());
           if (!verified) continue;
@@ -14899,9 +14901,8 @@ export class ExactReviewQueue {
             );
             continue;
           }
-          const { decision, trimmedBodyDigest } = verified;
-          if (this.commandIntakeStore.resumeWhitespaceEdit(trimmedBodyDigest, decision, Date.now()))
-            continue;
+          const { decision } = verified;
+          if (this.commandIntakeStore.resumeEquivalentEdit(verified, Date.now())) continue;
           current = { ...current, verifiedDecision: decision };
           const response = await this.fetch(
             new Request("https://clawsweeper-exact-review-queue/enqueue", {
@@ -14940,7 +14941,7 @@ export class ExactReviewQueue {
             "effects_pending",
             Date.now(),
             decision,
-            trimmedBodyDigest,
+            verified,
           );
           current = { ...current, stage: "effects_pending" };
         }
@@ -15016,6 +15017,7 @@ export class ExactReviewQueue {
           token: await token,
           path: `/repos/${intake.decision.targetRepo}/issues/comments/${intake.sourceCommentId}`,
           method: "GET",
+          accept: "application/vnd.github.full+json",
           body: undefined,
           errorLabel: "direct re-review source comment",
         }),
@@ -15143,8 +15145,12 @@ export class ExactReviewQueue {
     }
     // Discard producer or persisted context whenever authority is re-evaluated.
     // Matching authors retain self-review without acquiring maintainer powers.
+    const rendered =
+      typeof sourceComment.body_html === "string"
+        ? renderedReReviewBody(sourceComment.body_html)
+        : null;
     decision.additionalPrompt = directReReviewAdditionalPrompt({
-      body: sourceComment.body,
+      body: rendered && liveBody.includes("<!--") ? rendered.focus : liveBody,
       maintainerAuthorized: commandAllowed,
       author: requester,
       commentUrl: sourceComment.html_url,
@@ -15200,13 +15206,12 @@ export class ExactReviewQueue {
       };
     }
     const trimmed = liveBody.trimEnd();
-    return {
-      decision,
-      trimmedBodyDigest:
-        trimmed === liveBody
-          ? liveCommentDigest
-          : await sha256Hex(new TextEncoder().encode(trimmed)),
-    };
+    const trimmedBodyDigest =
+      trimmed === liveBody ? liveCommentDigest : await sha256Hex(new TextEncoder().encode(trimmed));
+    const renderedBodyDigest = rendered
+      ? await sha256Hex(new TextEncoder().encode(rendered.comparison))
+      : null;
+    return { decision, trimmedBodyDigest, renderedBodyDigest };
   }
 
   private async processSourceAuthorityReservations(
@@ -19751,14 +19756,22 @@ async function dispatchExactReviewBatchWorkflow({
   });
 }
 
-async function githubTokenJson({ env = {}, token, path, method = "GET", body, errorLabel }) {
+async function githubTokenJson({
+  env = {},
+  token,
+  path,
+  method = "GET",
+  body,
+  errorLabel,
+  accept = "application/vnd.github+json",
+}) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort("timeout"), GITHUB_TIMEOUT_MS);
   const init: RequestInit = {
     method,
     signal: controller.signal,
     headers: {
-      Accept: "application/vnd.github+json",
+      Accept: accept,
       "Content-Type": "application/json",
       "User-Agent": "openclaw-clawsweeper-webhook",
       Authorization: `Bearer ${token}`,

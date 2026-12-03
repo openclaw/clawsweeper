@@ -1,0 +1,1 @@
+- Keep one re-review reply when an edit changes only hidden HTML comments or trailing whitespace.
