@@ -211,6 +211,8 @@ export const APPROVED_SYNTHETIC_VALUES: readonly ApprovedSyntheticValue[] = [
   [17,"URI",["ESCAPED_UNICODE","PLAIN"],"08edc7ad557345f18e7edb5e70d445d7b62e4c87078fa787252fb5f696f3e882","08edc7ad557345f18e7edb5e70d445d7b62e4c87078fa787252fb5f696f3e882"],
   // packages/net-policy/src/redact-sensitive-url.test.ts
   [17,"URI",["ESCAPED_UNICODE","PLAIN"],"bc9d5c3d12abf816a24e18d32081e22f61d096209647320516abc7a4dec20e88","bc9d5c3d12abf816a24e18d32081e22f61d096209647320516abc7a4dec20e88"],
+  // src/gateway/config-get-response.test.ts
+  [17,"URI",["HTML","PLAIN"],"2c50eff281427a5e8cbe5d5756ce682fdbb745b8618cfce8c434e537ef5d49d0","2c50eff281427a5e8cbe5d5756ce682fdbb745b8618cfce8c434e537ef5d49d0"],
   // src/logging/redact.test.ts
   [895,"MongoDB",["ESCAPED_UNICODE","HTML","PLAIN"],"087c10edd5d21290a4a8695083ff8c42554fc1d1a1becea9053b11c4790b859c","e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"],
   // src/gateway/server-cron-notifications.test.ts

@@ -1,0 +1,1 @@
+- Admit the exact reviewed synthetic URI credential in OpenClaw's config.get response test fixture without broadening admission policy.
