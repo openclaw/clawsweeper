@@ -43,6 +43,10 @@ import {
 test("PR review scopes upgrade proof to changes in stored data or its format", () => {
   const prompt = reviewPrompt("pull_request");
   assert.match(prompt, /Use `not_applicable` for ordinary writes under the existing contract/);
+  assert.match(
+    prompt,
+    /read-only diagnostic with `dataModelCompatibility: not_applicable`[^\n]+Omit release provenance and upgrade steps/,
+  );
   assert.doesNotMatch(
     prompt,
     /need fresh-install and upgrade evidence|Doctor, or a protocol need an upgrade run/,
