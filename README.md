@@ -461,7 +461,11 @@ qualify a Postgres credential on its own. For
 the scanner checks the committed file path, mode, and exact lines for the
 synthetic input and its masked output. A patch must match both committed blob
 IDs for that file. The scanner masks the exact fixture lines in the affected
-blob or patch section and scans the remaining bytes again. Reserved domains and loopback addresses never
+blob or patch section and scans the remaining bytes again. The URI detector also
+omits query strings. For the installer and Crabbox diagnostic fixtures, only
+exact lines in the committed test blobs qualify. The scanner masks only the
+matched URI prefix and rescans the entire blob, including its query. The same
+finding in a patch or prompt still blocks review. Reserved domains and loopback addresses never
 establish that a password is synthetic: private DNS, local proxies, and database
 connection options can lead to real systems. Verified findings and incomplete
 scans still refuse. Host-generated Git object IDs in diff `index` lines that the

@@ -713,7 +713,7 @@ export function scanAgentInput(options: {
         for (const [file, bytes] of classification.proofInputs) {
           const original = inputs.get(file);
           if (original?.kind === "blob") {
-            // The remainder has no fixture provenance. Any residual Postgres finding refuses.
+            // The remainder has no fixture provenance. Source-bound findings cannot qualify again.
             stage(bytes, { kind: "additional" }, undefined, proofDir);
             continue;
           }

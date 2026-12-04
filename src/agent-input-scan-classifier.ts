@@ -1,5 +1,8 @@
 import { sha256 } from "./content-hash.js";
-import { APPROVED_SYNTHETIC_VALUES } from "./agent-input-scan-approved-values.js";
+import {
+  APPROVED_SYNTHETIC_VALUES,
+  type ApprovedSyntheticValue,
+} from "./agent-input-scan-approved-values.js";
 import { TRUFFLEHOG_VERSION } from "./review-tool-bootstrap.js";
 import { resolveGitObjectMetadata } from "./agent-input-scan-git-metadata.js";
 
@@ -150,7 +153,10 @@ function materialDiagnostic(input: StagedScanInput): ScanMaterialDiagnostic {
 // A reserved/local hostname is not evidence that the credential is synthetic:
 // JDBC properties can name a different destination, and loopback can proxy a
 // real database. Admit only complete values already reviewed as synthetic.
-function isApprovedSyntheticValue(finding: Record<string, unknown>): boolean {
+function isApprovedSyntheticValue(
+  finding: Record<string, unknown>,
+  values: readonly ApprovedSyntheticValue[] = APPROVED_SYNTHETIC_VALUES,
+): boolean {
   if (
     finding.SourceType !== 15 ||
     finding.Verified !== false ||
@@ -168,7 +174,7 @@ function isApprovedSyntheticValue(finding: Record<string, unknown>): boolean {
   const rawDigest = sha256(raw);
   const rawV2Digest = sha256(rawV2);
   if (
-    !APPROVED_SYNTHETIC_VALUES.some(
+    !values.some(
       ([type, name, decoders, expectedRaw, expectedRawV2]) =>
         finding.DetectorType === type &&
         finding.DetectorName === name &&
@@ -229,6 +235,69 @@ function isApprovedSyntheticValue(finding: Record<string, unknown>): boolean {
     default:
       return false;
   }
+}
+
+// The URI detector stops before the query and deduplicates repeated matches. Only mask
+// its literal prefix on reviewed complete lines; replay the query and every other byte.
+const uriBlobFixtures = [
+  {
+    path: "scripts/test-install-git-ref.sh",
+    value: [
+      17,
+      "URI",
+      ["PLAIN"],
+      "4a1ae7b9aa5356bf4e5e2d43dc956df9c3ae62aa7113808805430d7fb9501b57",
+      "d2429271f1f9ab349f831b8382c9f85636bb4546db98445b2685bbd569cad876",
+    ],
+    lines: [
+      "7719622fa5276a349c909755b4bad4aea872c6009873214ab3cc8d15380f0efe",
+      "df9393e3d46b6a8784b394e072e9939a966bad10bf96b43715eab091cd75f8da",
+      "ea30432591c31c2c4dff00add520aeb462fa0ce7c519f53bf0381f5bfb863053",
+    ],
+  },
+  {
+    path: "worker/test/http.test.ts",
+    value: [
+      17,
+      "URI",
+      ["PLAIN"],
+      "f3b8b03ec0739484ab1636aee02c2db49041d06daf240d7ee2c6759571918c0c",
+      "04fbbd8c160fb8912d66195352a6ee051815c9d6c84bbf2bcdb34ed0d6f18447",
+    ],
+    lines: ["24d70cdb30a89efd38b9d4759522362ee02bf31aad8878e46f632002898184a7"],
+  },
+] satisfies { path: string; value: ApprovedSyntheticValue; lines: string[] }[];
+
+function maskReviewedUriBlob(
+  finding: Record<string, unknown>,
+  input: StagedScanInput,
+  previous?: Buffer,
+): Buffer | undefined {
+  if (input.kind !== "blob" || !input.bytes || !input.references.length) return undefined;
+  const fixture = uriBlobFixtures.find(({ path }) =>
+    input.references.every(
+      (ref) =>
+        ref.source === path &&
+        ref.mode === "100644" &&
+        (ref.role === "base" || ref.role === "head"),
+    ),
+  );
+  if (!fixture || !isApprovedSyntheticValue(finding, [fixture.value])) return undefined;
+  const bytes = input.bytes;
+  const literal = Buffer.from(finding.RawV2 as string);
+  let masked: Buffer | undefined;
+  for (
+    let pos = bytes.indexOf(literal);
+    pos !== -1;
+    pos = bytes.indexOf(literal, pos + literal.length)
+  ) {
+    const start = pos ? bytes.lastIndexOf(10, pos - 1) + 1 : 0;
+    const end = bytes.indexOf(10, pos + literal.length);
+    if (end < 0 || !fixture.lines.includes(sha256(bytes.subarray(start, end)))) return undefined;
+    masked ??= previous ?? Buffer.from(bytes);
+    masked.fill("_", pos, pos + literal.length);
+  }
+  return masked;
 }
 
 // The redaction test supplies one synthetic URI and expects its masked form.
@@ -466,11 +535,15 @@ function classifyFindings(
       continue;
     }
 
-    if (finding.DetectorType === 968) {
-      const masked = maskPostgresRedactionFixture(finding, staged, inputs, proofInputs.get(file));
+    if (finding.DetectorType === 17 || finding.DetectorType === 968) {
+      const previous = proofInputs.get(file);
+      const masked =
+        finding.DetectorType === 17
+          ? maskReviewedUriBlob(finding, staged, previous)
+          : maskPostgresRedactionFixture(finding, staged, inputs, previous);
       if (!masked) return refuse("finding_not_reviewed");
       proofInputs.set(file, masked);
-      record("approved_value", "Postgres", staged.id, scannerLine, decoder);
+      record("approved_value", String(finding.DetectorName), staged.id, scannerLine, decoder);
       continue;
     }
 
