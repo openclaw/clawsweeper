@@ -734,12 +734,24 @@
               "sourceLines",
               "reason",
               "behaviors",
-              "interchangeable"
+              "interchangeableWith"
             ],
             "properties": {
-              "interchangeable": {
-                "type": "boolean",
-                "description": "Assess removal in both directions. True when either test could be removed with the other retained: supply both alternatives as separate entries, each with its own witnesses in the other test. False only for a one-way cut: explain in reason which distinct regression or required path would lose coverage in reverse. A different suite name or helper alone is no distinction."
+              "interchangeableWith": {
+                "description": "If either test can go, keep the earlier repository path, then the earlier line in that file. Propose only the later cut. Give the exact range of the equivalent case, row or assertion to keep; each behavior must cite a surviving assertion or triggering input inside that range. Give null for a one-way cut and explain what regression or required path the reverse cut would miss.",
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["file", "lineStart", "lineEnd"],
+                    "properties": {
+                      "file": { "type": "string", "minLength": 1 },
+                      "lineStart": { "type": "integer", "minimum": 1 },
+                      "lineEnd": { "type": "integer", "minimum": 1 }
+                    }
+                  },
+                  { "type": "null" }
+                ]
               },
               "file": {
                 "type": "string",
@@ -802,7 +814,7 @@
                             "line": {
                               "type": "integer",
                               "minimum": 1,
-                              "description": "1-based assertion line that remains after the selected removals. An interchangeable alternative may cite the other alternative."
+                              "description": "1-based assertion line that remains after the selected removals."
                             },
                             "assertion": {
                               "type": "string",

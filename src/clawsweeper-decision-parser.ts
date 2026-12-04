@@ -98,7 +98,7 @@ import {
   sanitizeArchitectureDiagram,
 } from "./clawsweeper-report-helpers.js";
 
-const MODEL_TEST_CUT_KEYS = new Set([...LOW_VALUE_TEST_SCHEMA_KEYS, "interchangeable"]);
+const MODEL_TEST_CUT_KEYS = new Set([...LOW_VALUE_TEST_SCHEMA_KEYS, "interchangeableWith"]);
 
 export interface DecisionParserDependencies {
   neutralizeOwnedSectionSpoofing: (value: string) => string;
@@ -674,16 +674,23 @@ export function createDecisionParser({
             });
             return [{ behavior, fault, survivor: { file, line, assertion, failure, inputs } }];
           });
-          const interchangeable =
-            source === "model" &&
-            requireBoolean(test.interchangeable, `${entryPath}.interchangeable`);
+          let interchangeableWith;
+          if (source === "model" && test.interchangeableWith !== null) {
+            const peerPath = `${entryPath}.interchangeableWith`;
+            const peer = requireRecord(test.interchangeableWith, peerPath);
+            rejectUnexpectedKeys(peer, new Set(["file", "lineStart", "lineEnd"]), peerPath);
+            interchangeableWith = {
+              file: requireSingleLineString(peer.file, `${peerPath}.file`),
+              ...testLineRange(peer, peerPath),
+            };
+          }
           return behaviors.length === test.behaviors.length
             ? [
                 {
                   ...cut,
                   ...range,
                   ...(sourceLines && { sourceLines }),
-                  ...(interchangeable && { interchangeable: true }),
+                  ...(interchangeableWith && { interchangeableWith }),
                   behaviors,
                 },
               ]

@@ -54,15 +54,26 @@ test("publish a surviving assertion from the reviewed commit only when it remain
   const cut = candidate(1, 2);
   assert.deepEqual(verifyTestCutSources([cut], root, sha), [cut]);
   const later = candidate(1, 1, assertion, peerFile);
-  const left = { ...candidate(1, 1), file: peerFile, interchangeable: true };
-  const right = { ...later, interchangeable: true };
+  const left = {
+    ...candidate(1, 1),
+    file: peerFile,
+    interchangeableWith: { file, lineStart: 1, lineEnd: 1 },
+  };
+  const right = { ...later, interchangeableWith: { file: peerFile, lineStart: 1, lineEnd: 1 } };
   for (const proposals of [[left], [right], [left, right], [right, left]]) {
     assert.deepEqual(
       verifyTestCutSources(proposals, root, sha),
-      proposals.length === 2 ? [later] : [],
+      proposals.includes(right) ? [later] : [],
     );
   }
+  const duplicateRow = candidate(4, 2);
+  const earlierRow = { file, lineStart: 3, lineEnd: 3 };
+  assert.deepEqual(
+    verifyTestCutSources([{ ...duplicateRow, interchangeableWith: earlierRow }], root, sha),
+    [duplicateRow],
+  );
   for (const cuts of [
+    [{ ...cut, interchangeableWith: right.interchangeableWith }],
     [candidate(1, 1)],
     [cut, candidate(2, 1)],
     [candidate(1, 1, assertion, "./" + file)],

@@ -445,7 +445,7 @@ export type LowValueTest = { file: string; reason: string } & (
       lineStart: number;
       lineEnd: number;
       sourceLines?: string[]; // Absent in stored reviews that verified only the survivor.
-      interchangeable?: true; // Model candidate awaiting a source-checked reverse cut.
+      interchangeableWith?: TestCutRange; // Model-only location of the equivalent test to keep.
       behaviors: {
         behavior: string;
         fault: string;

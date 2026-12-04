@@ -43,34 +43,35 @@ export function verifyTestCutSources(
             ),
         ),
     );
-  type Cut = (typeof present)[number];
-  function witnessOverlapsCut({ survivor }: Cut["behaviors"][number], cut: TestCutRange): boolean {
-    const overlaps = ({ file, lineStart, lineEnd }: TestCutRange) =>
-      cut.file === file && cut.lineStart <= lineEnd && lineStart <= cut.lineEnd;
-    return (
-      overlaps({ file: survivor.file, lineStart: survivor.line, lineEnd: survivor.line }) ||
-      survivor.inputs.some(overlaps)
-    );
+  type Behavior = (typeof present)[number]["behaviors"][number];
+  function witnessRanges({ survivor }: Behavior): TestCutRange[] {
+    return [
+      { file: survivor.file, lineStart: survivor.line, lineEnd: survivor.line },
+      ...survivor.inputs,
+    ];
   }
-  // When both directions have witnesses, keep the earlier path and line. Never
-  // construct the reverse deletion from evidence that only supports one side.
-  const selected = present.filter(
-    (cut) =>
-      !cut.interchangeable ||
-      present.some(
-        (other) =>
-          other.interchangeable &&
-          (other.file < cut.file || (other.file === cut.file && other.lineStart < cut.lineStart)) &&
-          cut.behaviors.every((behavior) => witnessOverlapsCut(behavior, other)) &&
-          other.behaviors.every((behavior) => witnessOverlapsCut(behavior, cut)),
-      ),
-  );
-  return selected
-    .filter(
-      (cut) =>
-        !selected.some((other) =>
-          cut.behaviors.some((behavior) => witnessOverlapsCut(behavior, other)),
+
+  const selected = present.filter((cut) => {
+    const peer = cut.interchangeableWith;
+    if (!peer) return true;
+    return (
+      peer.lineEnd <= lines(peer.file).length &&
+      (peer.file < cut.file || (peer.file === cut.file && peer.lineEnd < cut.lineStart)) &&
+      cut.behaviors.every((behavior) =>
+        witnessRanges(behavior).some(
+          (range) =>
+            range.file === peer.file &&
+            peer.lineStart <= range.lineStart &&
+            range.lineEnd <= peer.lineEnd,
         ),
-    )
-    .map(({ interchangeable: _alternative, ...cut }) => cut);
+      )
+    );
+  });
+  const remains = ({ file, lineStart, lineEnd }: TestCutRange) =>
+    !selected.some(
+      (cut) => cut.file === file && cut.lineStart <= lineEnd && lineStart <= cut.lineEnd,
+    );
+  return selected
+    .filter((cut) => cut.behaviors.every((behavior) => witnessRanges(behavior).every(remains)))
+    .map(({ interchangeableWith: _peer, ...cut }) => cut);
 }

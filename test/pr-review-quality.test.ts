@@ -160,7 +160,10 @@ test("report round trip preserves product, provenance, and testing reviews", () 
     provenance,
     testingReview: {
       ...testingReview,
-      lowValueTests: testingReview.lowValueTests.map((cut) => ({ ...cut, interchangeable: false })),
+      lowValueTests: testingReview.lowValueTests.map((cut) => ({
+        ...cut,
+        interchangeableWith: null,
+      })),
     },
   });
   const decision = reportReviewDecision(report);
@@ -229,7 +232,7 @@ test("one uncovered behavior withholds only its own deletion", () => {
     lowValueTests: [
       {
         ...cut,
-        interchangeable: false,
+        interchangeableWith: null,
         behaviors: [
           behavior,
           {
@@ -239,7 +242,7 @@ test("one uncovered behavior withholds only its own deletion", () => {
           },
         ],
       },
-      { ...lowValueTest(2), interchangeable: false },
+      { ...lowValueTest(2), interchangeableWith: null },
     ],
   };
   const report = generatedCompatibilityReport("sufficient", { testingReview });
@@ -325,7 +328,7 @@ test("low-value tests are listed without blocking readiness", () => {
   const result = readiness({
     testingReview: {
       ...shippedTesting,
-      lowValueTests: [{ ...lowValueTest(1), interchangeable: false }],
+      lowValueTests: [{ ...lowValueTest(1), interchangeableWith: null }],
     },
   });
   assert.match(result.comment, /## Before merge\s+None\./);
