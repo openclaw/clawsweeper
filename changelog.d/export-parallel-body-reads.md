@@ -1,0 +1,1 @@
+- Speed up review planning and snapshot builds by reading stored record bodies six at a time during record export instead of one at a time.
