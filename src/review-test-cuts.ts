@@ -43,16 +43,35 @@ export function verifyTestCutSources(
             ),
         ),
     );
-  function remains({ file, lineStart, lineEnd }: TestCutRange): boolean {
-    return !present.some(
+  type Behavior = (typeof present)[number]["behaviors"][number];
+  function witnessRanges({ survivor }: Behavior): TestCutRange[] {
+    return [
+      { file: survivor.file, lineStart: survivor.line, lineEnd: survivor.line },
+      ...survivor.inputs,
+    ];
+  }
+
+  const selected = present.filter((cut) => {
+    const peer = cut.interchangeableWith;
+    if (!peer) return true;
+    return (
+      peer.lineEnd <= lines(peer.file).length &&
+      (peer.file < cut.file || (peer.file === cut.file && peer.lineEnd < cut.lineStart)) &&
+      cut.behaviors.every((behavior) =>
+        witnessRanges(behavior).some(
+          (range) =>
+            range.file === peer.file &&
+            peer.lineStart <= range.lineStart &&
+            range.lineEnd <= peer.lineEnd,
+        ),
+      )
+    );
+  });
+  const remains = ({ file, lineStart, lineEnd }: TestCutRange) =>
+    !selected.some(
       (cut) => cut.file === file && cut.lineStart <= lineEnd && lineStart <= cut.lineEnd,
     );
-  }
-  return present.filter((cut) =>
-    cut.behaviors.every(
-      ({ survivor }) =>
-        remains({ file: survivor.file, lineStart: survivor.line, lineEnd: survivor.line }) &&
-        survivor.inputs.every(remains),
-    ),
-  );
+  return selected
+    .filter((cut) => cut.behaviors.every((behavior) => witnessRanges(behavior).every(remains)))
+    .map(({ interchangeableWith: _peer, ...cut }) => cut);
 }

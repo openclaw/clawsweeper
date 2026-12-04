@@ -98,6 +98,8 @@ import {
   sanitizeArchitectureDiagram,
 } from "./clawsweeper-report-helpers.js";
 
+const MODEL_TEST_CUT_KEYS = new Set([...LOW_VALUE_TEST_SCHEMA_KEYS, "interchangeableWith"]);
+
 export interface DecisionParserDependencies {
   neutralizeOwnedSectionSpoofing: (value: string) => string;
   sanitizeArchitectureDiagram: (value: string) => string;
@@ -612,7 +614,11 @@ export function createDecisionParser({
               throw new Error(`${survivorPath} check and regression must not be empty`);
             return [{ ...cut, survivor: { check, regression } }];
           }
-          rejectUnexpectedKeys(test, LOW_VALUE_TEST_SCHEMA_KEYS, entryPath);
+          rejectUnexpectedKeys(
+            test,
+            source === "model" ? MODEL_TEST_CUT_KEYS : LOW_VALUE_TEST_SCHEMA_KEYS,
+            entryPath,
+          );
           if (!cut.file || !cut.reason) throw new Error(`${entryPath} requires a file and reason`);
           const range = testLineRange(test, entryPath);
           const sourceLines =
@@ -668,8 +674,26 @@ export function createDecisionParser({
             });
             return [{ behavior, fault, survivor: { file, line, assertion, failure, inputs } }];
           });
+          let interchangeableWith;
+          if (source === "model" && test.interchangeableWith !== null) {
+            const peerPath = `${entryPath}.interchangeableWith`;
+            const peer = requireRecord(test.interchangeableWith, peerPath);
+            rejectUnexpectedKeys(peer, new Set(["file", "lineStart", "lineEnd"]), peerPath);
+            interchangeableWith = {
+              file: requireSingleLineString(peer.file, `${peerPath}.file`),
+              ...testLineRange(peer, peerPath),
+            };
+          }
           return behaviors.length === test.behaviors.length
-            ? [{ ...cut, ...range, ...(sourceLines && { sourceLines }), behaviors }]
+            ? [
+                {
+                  ...cut,
+                  ...range,
+                  ...(sourceLines && { sourceLines }),
+                  ...(interchangeableWith && { interchangeableWith }),
+                  behaviors,
+                },
+              ]
             : [];
         }),
       missingE2e: requireReportLine(record.missingE2e, `${path}.missingE2e`),
