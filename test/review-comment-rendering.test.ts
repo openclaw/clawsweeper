@@ -1144,7 +1144,7 @@ flowchart LR
 
 Status: sufficient
 
-Evidence kind: terminal
+Evidence kind: none
 
 Needs contributor action: false
 
@@ -1219,7 +1219,7 @@ Full review comments:
           'flowchart LR\n    session["Session settings"] --> resolver["Model resolver"]\n    resolver --> request["Agent request"]',
         realBehaviorProof: {
           status: "sufficient",
-          evidenceKind: "terminal",
+          evidenceKind: "none",
           needsContributorAction: false,
           summary: "A live session confirmed the override reaches the next request.",
         },
@@ -1267,7 +1267,10 @@ Full review comments:
   assert.match(comment, /## Review scores\n\n\| Measure \| Result \| What it means \|/);
   assert.match(comment, /\| \*\*Overall readiness\*\* \| .* \*\*\(5\/6\)\*\* \|/);
   assert.doesNotMatch(comment, /## Verification/);
-  assert.match(comment, /\| \*\*Proof confidence\*\* \| [^|]+ \| Sufficient \(terminal\):/);
+  assert.match(
+    comment,
+    /\| \*\*Proof confidence\*\* \| [^|]+ \| Sufficient: A live session confirmed the override reaches the next request\. \|/,
+  );
   assert.match(detailsBody(comment, "Agent review details"), /- \*\*targeted lane:\*\*/);
   assert.match(
     detailsBody(comment, "Agent review details"),

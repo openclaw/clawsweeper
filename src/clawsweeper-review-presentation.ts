@@ -332,6 +332,10 @@ export function publicSecurityReviewLine(review: SecurityReview): string {
   return `${prefix}: ${sentence(review.summary)}`;
 }
 
+function publicEvidenceKind(kind: RealBehaviorProof["evidenceKind"]): string {
+  return kind === "none" || kind === "not_applicable" ? "" : kind.replaceAll("_", " ");
+}
+
 // The proof tier stays rated when the contributor proof gate does not apply,
 // so the row shows what proof exists, not the gate status.
 function publicProofMeaning(
@@ -349,8 +353,11 @@ function publicProofMeaning(
       : "Real behavior proof does not apply to this change.";
   }
   switch (proof.status) {
-    case "sufficient":
-      return `Sufficient (${proof.evidenceKind}): ${summary}`;
+    case "sufficient": {
+      const kind = publicEvidenceKind(proof.evidenceKind);
+      const label = kind ? `Sufficient (${kind})` : "Sufficient";
+      return summary ? `${label}: ${summary}` : label;
+    }
     case "override":
       return `Override: ${summary || "A maintainer applied proof: override."}`;
     default:
@@ -410,10 +417,8 @@ export function publicReviewScoresBlock(
       ["missing", "mock_only", "insufficient"].includes(proof.status));
   const ratingSummary = waivedProofRequest ? "" : sentence(rating.summary);
   let overallMeaning = ratingSummary || overallReadinessExplanation;
-  const evidenceType =
-    proof.evidenceKind === "none" || proof.evidenceKind === "not_applicable"
-      ? "evidence"
-      : `${proof.evidenceKind.replaceAll("_", " ")} evidence`;
+  const evidenceKind = publicEvidenceKind(proof.evidenceKind);
+  const evidenceType = evidenceKind ? `${evidenceKind} evidence` : "evidence";
   const proofMeaning = waivedProofRequest
     ? `The reviewer assessed the ${evidenceType} as ${proof.status.replaceAll("_", " ")}.`
     : publicProofMeaning(rating, proof, policy.proofBlocksMerge);
