@@ -1,0 +1,1 @@
+- Keep bug reports open when the fix has not reached an affected, separately maintained release line. Thanks @daniel-lxs.
