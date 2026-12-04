@@ -1,0 +1,1 @@
+- Ask for upgrade proof only when a pull request changes existing stored data or its format.

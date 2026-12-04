@@ -337,7 +337,12 @@ two distinct viable options that evidence cannot settle and a maintainer has not
 already decided. Routine landing approval, PR size, and PR-body merge/sign-off
 notes do not create decisions or Before-merge blockers. A recorded design decision
 cited in a maintainer-authored PR counts as accepted within its current scope.
-Stored-data changes require compatibility evidence, not human acknowledgement.
+The reviewer asks for upgrade evidence when the diff changes a stored format or
+changes the contents, identity, location, retention, or meaning of existing data.
+Preserving a field during a normal write or adding an entry to an extensible
+map receives `not_applicable` when old entries keep their meaning and remain readable.
+For a read-only diagnostic with that assessment, runtime proof shows the
+command’s output on representative data. The fixture can be created on the current build.
 Codex records this in `realBehaviorProof.dataModelCompatibility`; only
 `insufficient` blocks merge until existing data is shown to work after upgrade.
 When the contributor also owes runtime proof, one evidence checkbox names both
