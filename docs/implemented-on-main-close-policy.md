@@ -17,6 +17,12 @@ current source, history provenance, and release or current-main timing evidence;
 PR and paired-issue proposals additionally require the GitHub relationships
 below. This is not an exception for model-generated product rejection.
 
+A runtime fix on `main` need not wait for the next regular release. If the bug
+affects a separately maintained line, the reviewer checks that line’s support
+policy and latest published patch, including a line still eligible for patches
+during a retirement grace period. A fix on another line does not resolve that
+report. An unpublished or out-of-support line does not hold an issue open.
+
 For a main-only issue fix, collect first-party docs links from the full report
 before shortening it for review. The reviewer may identify links that are
 only background. A shortened report might omit a second use of that page, so
