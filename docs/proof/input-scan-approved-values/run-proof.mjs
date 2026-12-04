@@ -14,7 +14,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir, platform, arch } from "node:os";
+import { tmpdir, platform, arch, networkInterfaces } from "node:os";
 import { resolve, join, delimiter } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -237,15 +237,37 @@ const results = [];
 try {
   const scanner = execFileSync("trufflehog", ["--version"], { encoding: "utf8" }).trim();
   assert.equal(scanner, `trufflehog ${TRUFFLEHOG_VERSION}`);
-  scenarios: for (const [name, value, expected] of cases) {
+  if (args.includes("--installer-source")) {
+    assert.ok(
+      Object.values(networkInterfaces())
+        .flat()
+        .every((nic) => nic.internal),
+      "Disable networking for the installer control",
+    );
+    const path = resolve(args[args.indexOf("--installer-source") + 1]);
+    assert.equal(git(root, "hash-object", path), "77c714115b0a87d1aa1bb9ec682ca7729ea72112");
+    const source = readFileSync(path, "utf8");
+    const neverIssued =
+      "ghp_" +
+      createHash("sha256").update("never issued installer control").digest("hex").slice(0, 36);
+    for (const neighbor of ["inert", neverIssued]) {
+      const inert = neighbor === "inert";
+      const lines = source.split("\n");
+      lines.splice(46, 0, "# " + neighbor);
+      cases.push([inert ? "installer-inert" : "installer-pat", lines.join("\n"), inert, "scripts/test-install-git-ref.sh"]);
+    }
+  }
+  scenarios: for (const [name, value, expected, sourcePath] of cases) {
     const cwd = join(root, name);
     mkdirSync(cwd);
     git(cwd, "init", "-q");
-    writeFileSync(join(cwd, "fixture.txt"), "// before\n");
+    const file = join(cwd, sourcePath ?? "fixture.txt");
+    if (sourcePath) mkdirSync(join(cwd, "scripts"));
+    writeFileSync(file, sourcePath ? value : "// before\n");
     git(cwd, "add", ".");
     git(cwd, "commit", "-qm", "base");
     const baseSha = git(cwd, "rev-parse", "HEAD");
-    writeFileSync(join(cwd, "fixture.txt"), name === "trajectory-source" ? value : value + "\n");
+    writeFileSync(file, name === "trajectory-source" ? value : value + "\n");
     git(cwd, "add", ".");
     git(cwd, "commit", "-qm", "fixture");
     const headSha = git(cwd, "rev-parse", "HEAD");
@@ -255,7 +277,7 @@ try {
         "Committed fixture blob changed",
       );
     }
-    for (const surface of ["prompt", "committed"]) {
+    for (const surface of sourcePath ? ["committed"] : ["prompt", "committed"]) {
       let admitted = true,
         reason,
         diagnostic;
@@ -286,6 +308,15 @@ try {
       } finally {
         console.error = originalConsoleError;
       }
+      if (name === "installer-pat") {
+        assert.equal(
+          diagnostic?.detectorType,
+          8,
+          "The never-issued GitHub control must cause the refusal",
+        );
+        assert.equal(diagnostic.verified, false);
+      }
+      if (name === "installer-inert") assert.ok(notices.length, "Expected a qualified URI finding");
       const requiredApprovedNotice =
         name === "trajectory-source"
           ? surface === "committed"
