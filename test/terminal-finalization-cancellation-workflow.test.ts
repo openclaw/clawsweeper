@@ -18,7 +18,18 @@ for (const [status, body, success] of [
   [409, { error: "invalid_terminal_finalization_acknowledgement" }, false],
   [503, { error: "parked_command_target_unavailable" }, false],
   [418, { error: "unexpected_status" }, false],
-  [200, { ok: true, allowed: true, acknowledgement_state: "pending", attempt_id: "ack:1" }, true],
+  [
+    200,
+    {
+      ok: true,
+      allowed: true,
+      acknowledgement_state: "pending",
+      attempt_id: "ack:1",
+      terminal_disposition: "review_completed_routed",
+      review_run_id: "456",
+    },
+    true,
+  ],
 ] as const)
   test(`terminal acknowledgement workflow ${status} ${"error" in body ? body.error : "authorized"}`, async () => {
     const root = await fs.mkdtemp(path.join(tmpdir(), "terminal-cancellation-workflow-"));
@@ -58,6 +69,7 @@ for (const [status, body, success] of [
           EXACT_REVIEW_CLAIM_GENERATION: "1",
           GITHUB_RUN_ATTEMPT: "1",
           GITHUB_RUN_ID: "123",
+          GITHUB_REPOSITORY: "openclaw/clawsweeper",
           STATUS_MARKER: "synthetic-marker",
           STATUS_COMMENT_ID: "",
           GITHUB_OUTPUT: output,
@@ -69,6 +81,11 @@ for (const [status, body, success] of [
         const result = await fs.readFile(output, "utf8");
         assert.match(result, status === 409 ? /allowed=false/ : /allowed=true/);
         if (status === 409) assert.match(result, /acknowledgement_state=unavailable/);
+        else
+          assert.match(
+            result,
+            /^run_url=https:\/\/github\.com\/openclaw\/clawsweeper\/actions\/runs\/456$/m,
+          );
       } else {
         // A normal exit 1 after every retry, not the subprocess timeout.
         await assert.rejects(

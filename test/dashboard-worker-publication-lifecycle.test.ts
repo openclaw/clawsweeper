@@ -353,6 +353,7 @@ test("publication admission retains producer lineage across provenance refresh, 
   const physicalPublication = lifecycle.read(producer.canonicalTargetKey, fenceKey, 1)!;
   assert.deepEqual(physicalPublication.producerLineage, link);
   assert.equal(physicalPublication.claims[0]!.runId, "9000");
+  assert.equal(physicalPublication.canonicalReceipts[0]!.producerRunId, "2071");
   assert.equal(physicalPublication.claims[0]!.claimGeneration, generation);
 });
 
@@ -3579,6 +3580,7 @@ test("durable direct command acknowledgement survives successor lease expiry", a
     status_state: "Complete",
     status_detail: "The durable review result and its route handoff completed.",
     attempt_id: "ack:1",
+    review_run_id: "7060",
     version: 1,
   });
   assert.equal(

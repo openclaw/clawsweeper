@@ -4628,6 +4628,10 @@ export class ExactReviewQueue {
           accepted,
           now,
           publicationPath: deferredBatchCompletion ? "batch" : "direct",
+          producerRunId:
+            validFence && accepted.outcome === "accepted"
+              ? (authorityDecision?.publication?.producerRunId ?? owned?.claimedRunId)
+              : undefined,
         });
         if (!deferredBatchCompletion) {
           this.recordLifecycleTelemetryDirect({
@@ -10586,7 +10590,14 @@ export class ExactReviewQueue {
     );
   }
 
-  private recordLifecycleDirectPublication({ validated, owned, accepted, now, publicationPath }) {
+  private recordLifecycleDirectPublication({
+    validated,
+    owned,
+    accepted,
+    now,
+    publicationPath,
+    producerRunId,
+  }) {
     const sourceDecision = owned?.decision.publication
       ? owned.decision.publication.producerDecision
       : (owned?.leaseDecision ?? owned?.decision);
@@ -10652,6 +10663,7 @@ export class ExactReviewQueue {
     this.lifecycleProjectionStore.recordCanonicalReceipt({
       ...identity,
       outcome: accepted.outcome,
+      producerRunId,
       receiptId: `${publicationPath === "batch" ? "batch" : "direct-v2"}:${validated.fenceKey}:${validated.revision}:${accepted.outcome}`,
       observedAt: now,
     });
@@ -10811,6 +10823,7 @@ export class ExactReviewQueue {
     try {
       const projection = this.lifecycleProjectionStore.recordCanonicalReceipt({
         ...identity,
+        producerRunId: typeof body.producer_run_id === "string" ? body.producer_run_id : undefined,
         outcome,
         receiptId,
         observedAt: Date.now(),
@@ -11393,6 +11406,11 @@ export class ExactReviewQueue {
         terminal_disposition: finalization.disposition,
         status_state: finalization.statusState,
         status_detail: finalization.statusDetail,
+        review_run_id:
+          result.allowed && finalization.disposition === "review_completed_routed"
+            ? result.projection.canonicalReceipts.find((receipt) => receipt.outcome === "accepted")
+                ?.producerRunId
+            : undefined,
         ...(result.attemptId ? { attempt_id: result.attemptId } : {}),
         version: result.projection.version,
       });
