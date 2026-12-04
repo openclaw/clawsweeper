@@ -53,6 +53,7 @@ import {
   reviewFindingLocation,
   securityConcernLocation,
   sentence,
+  unprefixedFindingTitle,
 } from "./clawsweeper-review-presentation.js";
 import {
   contextCountText,
@@ -188,7 +189,7 @@ function renderReviewFindingsReportSection(decision: Decision): string {
     decision.reviewFindings
       .map((finding) =>
         [
-          `- **[${priorityLabel(finding.priority)}] ${finding.title}:** \`${reviewFindingLocation(
+          `- **[${priorityLabel(finding.priority)}] ${unprefixedFindingTitle(finding.title)}:** \`${reviewFindingLocation(
             finding,
           )}\``,
           `  - body: ${sentence(finding.body)}`,

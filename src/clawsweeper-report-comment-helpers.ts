@@ -40,6 +40,7 @@ import {
   securityReviewLine,
   sentence,
   stripListMarker,
+  unprefixedFindingTitle,
 } from "./clawsweeper-review-presentation.js";
 import { validReviewLeaseIdentity } from "./review-comment-markers.js";
 import {
@@ -140,9 +141,10 @@ function publicBeforeMergeItems(options: {
   }
   // P3 findings are advice: they stay in the Findings section but never gate merge.
   for (const finding of options.findings.filter((candidate) => candidate.priority < 3)) {
+    const title = unprefixedFindingTitle(finding.title);
     add(
-      `${finding.title.trim()} (${priorityLabel(finding.priority)})`,
-      typedBlockerDetail(finding.body, `Resolve ${finding.title.trim()} before merge.`),
+      `${title} (${priorityLabel(finding.priority)})`,
+      typedBlockerDetail(finding.body, `Resolve ${title} before merge.`),
       {
         distinctKey: `${finding.title} ${reviewFindingLocation(finding)}`,
       },

@@ -2279,81 +2279,37 @@ Reason: Normal maintainer review is sufficient.
   );
 });
 
-test("pull request keep-open review comments surface Codex-style findings", () => {
-  const comment = renderReviewCommentFromReport(
-    typedRendererReport(
-      `${reportFrontMatter({
-        type: "pull_request",
-        number: "74268",
-        decision: "keep_open",
-        close_reason: "none",
-        review_status: "complete",
-        work_candidate: "queue_fix_pr",
-        pull_head_sha: "abc123def456abc123def456abc123def456abcd",
-      })}
-
-## Summary
-
-This PR needs one correctness fix before merge.
-
-## What This Changes
-
-Adds a config patch command for scripted config edits.
-
-## Best Possible Solution
-
-Reject misspelled replacement paths before writing the updated config.
-
-## Review Findings
-
-Overall correctness: patch is incorrect
-
-Overall confidence: 0.86
-
-Full review comments:
-
-- **[P1] Validate replace paths:** \`src/config/apply.ts:42-44\`
-  - body: A misspelled replace path is currently ignored, so the command can report success while leaving the intended setting unchanged.
-  - confidence: 0.9
-
-## Work Candidate
-
-Candidate: queue_fix_pr
-
-Confidence: high
-
-Priority: high
-
-Status: candidate
-
-Reason: The fix is narrow and can be made on the PR branch.
-`,
-      {
-        summary: "This PR needs one correctness fix before merge.",
-        changeSummary: "Adds a config patch command for scripted config edits.",
-        bestSolution: "Reject misspelled replacement paths before writing the updated config.",
-        overallCorrectness: "patch is incorrect",
-        overallConfidenceScore: 0.86,
-        reviewFindings: [
-          {
-            title: "Validate replace paths",
-            body: "A misspelled replace path is currently ignored, so the command can report success while leaving the intended setting unchanged.",
-            priority: 1,
-            confidenceScore: 0.9,
-            file: "src/config/apply.ts",
-            lineStart: 42,
-            lineEnd: 44,
-          },
-        ],
-        workCandidate: "queue_fix_pr",
-        workConfidence: "high",
-        workPriority: "high",
-        workReason: "The fix is narrow and can be made on the PR branch.",
+test("keep-open reports and review comments show a finding's priority once", () => {
+  const report = evidenceReport(
+    [],
+    "keep_open",
+    { kind: "none", text: "" },
+    {
+      overallCorrectness: "patch is incorrect",
+      workCandidate: "queue_fix_pr",
+      realBehaviorProof: {
+        status: "sufficient",
+        evidenceKind: "terminal",
+        needsContributorAction: false,
+        summary: "The config command was exercised directly.",
       },
-    ),
-    "none",
+      reviewFindings: [
+        {
+          title: "[P1] Validate replace paths",
+          body: "A misspelled replace path is currently ignored.",
+          priority: 1,
+          confidenceScore: 0.9,
+          file: "src/config/apply.ts",
+          lineStart: 42,
+          lineEnd: 44,
+        },
+      ],
+    },
   );
+  const comment = renderReviewCommentFromReport(report, "none");
 
+  assert.ok(report.includes("- **[P1] Validate replace paths:** `src/config/apply.ts:42-44`"));
+  assert.ok(comment.includes("- [ ] **Validate replace paths (P1)**"));
   assert.match(comment, /Codex review: needs changes before merge\./);
   assert.doesNotMatch(comment, /\*\*Workflow note:\*\*/);
   assert.match(comment, /### Workflow/);

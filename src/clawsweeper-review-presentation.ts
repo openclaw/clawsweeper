@@ -68,6 +68,10 @@ export function priorityLabel(priority: ReviewFinding["priority"]): string {
   return `P${priority}`;
 }
 
+export function unprefixedFindingTitle(title: string): string {
+  return title.trim().replace(/^(?:\[P[0-3]\](?:\s+|$))+/i, "");
+}
+
 export function stripListMarker(text: string): string {
   return text
     .trim()
@@ -272,7 +276,7 @@ export function confidenceText(score: number): string {
 }
 
 export function reviewFindingSummaryLine(finding: ReviewFinding): string {
-  return `- [${priorityLabel(finding.priority)}] ${finding.title.trim()} — \`${reviewFindingLocation(
+  return `- [${priorityLabel(finding.priority)}] ${unprefixedFindingTitle(finding.title)} — \`${reviewFindingLocation(
     finding,
   )}\``;
 }

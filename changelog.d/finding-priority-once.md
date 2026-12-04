@@ -1,0 +1,1 @@
+- Show each finding’s priority once in review reports and pull request comments.
