@@ -163,6 +163,7 @@ export type ExactReviewLifecycleProjection = {
   reviewResults: LifecycleReviewResultFact[];
   githubEffect: { commentId: number; digest: string; observedAt: number } | null;
   canonicalReceipts: Array<{
+    producerRunId?: string;
     outcome: "accepted" | "deduped" | "superseded";
     receiptId: string;
     observedAt: number;
@@ -488,11 +489,7 @@ export class ExactReviewLifecycleProjectionStore {
   }
 
   recordCanonicalReceipt(
-    input: ProjectionIdentity & {
-      outcome: "accepted" | "deduped" | "superseded";
-      receiptId: string;
-      observedAt: number;
-    },
+    input: ProjectionIdentity & ExactReviewLifecycleProjection["canonicalReceipts"][number],
   ) {
     this.validateIdentity(input);
     if (!validText(input.receiptId, 1, 300)) throw new Error("invalid lifecycle canonical receipt");
@@ -505,6 +502,9 @@ export class ExactReviewLifecycleProjectionStore {
       }
       if (!existing) {
         projection.canonicalReceipts.push({
+          ...(input.producerRunId && validRunId(input.producerRunId)
+            ? { producerRunId: input.producerRunId }
+            : {}),
           outcome: input.outcome,
           receiptId: input.receiptId,
           observedAt: input.observedAt,
