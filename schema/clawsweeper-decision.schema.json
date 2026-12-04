@@ -727,8 +727,20 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["file", "lineStart", "lineEnd", "sourceLines", "reason", "behaviors"],
+            "required": [
+              "file",
+              "lineStart",
+              "lineEnd",
+              "sourceLines",
+              "reason",
+              "behaviors",
+              "interchangeable"
+            ],
             "properties": {
+              "interchangeable": {
+                "type": "boolean",
+                "description": "Assess removal in both directions. True when either test could be removed with the other retained: supply both alternatives as separate entries, each with its own witnesses in the other test. False only for a one-way cut: explain in reason which distinct regression or required path would lose coverage in reverse. A different suite name or helper alone is no distinction."
+              },
               "file": {
                 "type": "string",
                 "minLength": 1,
@@ -790,7 +802,7 @@
                             "line": {
                               "type": "integer",
                               "minimum": 1,
-                              "description": "1-based assertion line, outside every proposed cut."
+                              "description": "1-based assertion line that remains after the selected removals. An interchangeable alternative may cite the other alternative."
                             },
                             "assertion": {
                               "type": "string",
@@ -800,7 +812,7 @@
                             "failure": {
                               "type": "string",
                               "minLength": 1,
-                              "description": "Trace why this assertion fails for this specific fault on this input after every proposed cut."
+                              "description": "Trace why this assertion fails for this specific fault on this input after the selected cuts."
                             },
                             "inputs": {
                               "type": "array",

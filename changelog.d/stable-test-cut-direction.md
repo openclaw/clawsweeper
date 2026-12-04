@@ -1,0 +1,1 @@
+- Give contributors a consistent test to keep when two tests cover the same failures.

@@ -327,7 +327,10 @@ merge, and why not yet" in this order:
    `- [P1] title — \`file:line\``, or `None.`; review history and the comment
    router parse only this block. A `### Provenance`subsection lists`overrides_without_reason`and`unknown`provenance entries, and a`### Tests` subsection lists low-value tests (file and reason) and the
    missing end-to-end scenario. Neither subsection uses P-severity labels, so
-   neither starts repair routing.
+   neither starts repair routing. When either of two tests can be removed, the
+   reviewer supplies evidence in both directions. If both match the reviewed
+   source, the comment keeps the earlier repository path (then the earlier line
+   in the same file). A test with distinct coverage can still be the sole survivor.
 
 Maintainer decision packets are reserved for unresolved choices between at least
 two distinct viable options that evidence cannot settle and a maintainer has not

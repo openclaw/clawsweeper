@@ -43,16 +43,34 @@ export function verifyTestCutSources(
             ),
         ),
     );
-  function remains({ file, lineStart, lineEnd }: TestCutRange): boolean {
-    return !present.some(
-      (cut) => cut.file === file && cut.lineStart <= lineEnd && lineStart <= cut.lineEnd,
+  type Cut = (typeof present)[number];
+  function witnessOverlapsCut({ survivor }: Cut["behaviors"][number], cut: TestCutRange): boolean {
+    const overlaps = ({ file, lineStart, lineEnd }: TestCutRange) =>
+      cut.file === file && cut.lineStart <= lineEnd && lineStart <= cut.lineEnd;
+    return (
+      overlaps({ file: survivor.file, lineStart: survivor.line, lineEnd: survivor.line }) ||
+      survivor.inputs.some(overlaps)
     );
   }
-  return present.filter((cut) =>
-    cut.behaviors.every(
-      ({ survivor }) =>
-        remains({ file: survivor.file, lineStart: survivor.line, lineEnd: survivor.line }) &&
-        survivor.inputs.every(remains),
-    ),
+  // When both directions have witnesses, keep the earlier path and line. Never
+  // construct the reverse deletion from evidence that only supports one side.
+  const selected = present.filter(
+    (cut) =>
+      !cut.interchangeable ||
+      present.some(
+        (other) =>
+          other.interchangeable &&
+          (other.file < cut.file || (other.file === cut.file && other.lineStart < cut.lineStart)) &&
+          cut.behaviors.every((behavior) => witnessOverlapsCut(behavior, other)) &&
+          other.behaviors.every((behavior) => witnessOverlapsCut(behavior, cut)),
+      ),
   );
+  return selected
+    .filter(
+      (cut) =>
+        !selected.some((other) =>
+          cut.behaviors.some((behavior) => witnessOverlapsCut(behavior, other)),
+        ),
+    )
+    .map(({ interchangeable: _alternative, ...cut }) => cut);
 }

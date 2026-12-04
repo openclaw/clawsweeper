@@ -18,8 +18,10 @@ test("publish a surviving assertion from the reviewed commit only when it remain
   const file = "reload.test.ts";
   const assertion = 'expect(result.draft).toBe("saved");';
   const row = '["saved", "saved"],';
+  const peerFile = "archive.test.ts";
+  writeFileSync(join(root, peerFile), assertion + "\n");
   writeFileSync(join(root, file), [assertion, assertion, row, row].join("\n") + "\n");
-  git("add", file);
+  git("add", file, peerFile);
   git("-c", "commit.gpgSign=false", "commit", "-qm", "reload");
   const sha = git("rev-parse", "HEAD");
   writeFileSync(join(root, file), "uncommitted assertion\n");
@@ -51,6 +53,15 @@ test("publish a surviving assertion from the reviewed commit only when it remain
   });
   const cut = candidate(1, 2);
   assert.deepEqual(verifyTestCutSources([cut], root, sha), [cut]);
+  const later = candidate(1, 1, assertion, peerFile);
+  const left = { ...candidate(1, 1), file: peerFile, interchangeable: true };
+  const right = { ...later, interchangeable: true };
+  for (const proposals of [[left], [right], [left, right], [right, left]]) {
+    assert.deepEqual(
+      verifyTestCutSources(proposals, root, sha),
+      proposals.length === 2 ? [later] : [],
+    );
+  }
   for (const cuts of [
     [candidate(1, 1)],
     [cut, candidate(2, 1)],
