@@ -635,6 +635,28 @@ test("parked command terminalizes only after 30 continuous non-hosted days", asy
   }
 });
 
+test("terminalizing a long non-hosted parked command also retires its acknowledgement driver", async () => {
+  let nonHosted = false;
+  const h = await fixture("marker", () => jsonResponse(closed), {
+    hostedPublicTargetProbe: async () => (nonHosted ? "terminal" : "public"),
+  });
+  try {
+    await h.queue.alarm();
+    assert.ok(Object.values((await stateOf(h)).items).find((i) => i.terminalFinalization));
+    nonHosted = true;
+    const state = await stateOf(h);
+    state.items[key].nonHostedSince = Date.now() - 31 * 24 * 60 * 60 * 1000;
+    state.items[key].parkedTerminalCheckedAt = 0;
+    if (state.dispatcher) state.dispatcher.parkedTerminalCheckedAt = 0;
+    await h.storage.put("exact-review-queue", state);
+    await h.queue.alarm();
+    assert.deepEqual((await stateOf(h)).items, {});
+    assert.equal(h.dispatched.length, 0);
+  } finally {
+    h.restore();
+  }
+});
+
 test("Bay canonical queue card remains exhausted while its acknowledgement driver is pending", async () => {
   const h = await fixture("marker", () => jsonResponse(closed));
   try {

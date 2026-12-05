@@ -6334,6 +6334,12 @@ export class ExactReviewQueue {
             item.parkedTerminalCheckedAt = checkedAt;
             continue;
           }
+          // Its acknowledgement driver can no more write than the producer.
+          for (const driver of Object.values(checkedState.items)) {
+            const parked = driver.terminalFinalization?.parkedCommand;
+            if (parked?.itemKey === item.key && parked.revision === item.revision)
+              delete checkedState.items[driver.key];
+          }
         }
         this.terminalizeHostedTargetQueueItem(checkedState, item, checkedAt);
         terminalCompleted += 1;

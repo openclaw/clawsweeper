@@ -1677,8 +1677,8 @@ comment skip, and does not authorize generic deletion or finalizer dispatch.
 The exception is a parked command row whose repository has been continuously
 non-hosted for 30 days (the window starts at the first non-hosted observation
 and a public observation clears it): it can never be acknowledged, so the
-alarm terminalizes it like other non-hosted target work, without a write token
-or finalizer. An already-planned parked-command driver is deferred with its original fence
+alarm terminalizes it like other non-hosted target work, without a write token,
+and removes any acknowledgement driver planned for that producer revision. An already-planned parked-command driver is deferred with its original fence
 rather than superseded or discarded, so eligibility can recover safely. Such
 auxiliary drivers never replace their exhausted producer in the canonical
 queue projection; actual workflow activity remains a separate live overlay.
