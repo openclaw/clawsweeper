@@ -44,7 +44,7 @@ export const INTAKE_QUESTIONS = [
   {
     name: "environment",
     instructions:
-      "Does the submission identify a product version and relevant platform/runtime? Only inspect supplied text.",
+      "Does the submission identify a product version and relevant platform/runtime? For a pull request, count a tested product commit (base, parent, or head) as the version; an unrelated hash does not count. Only inspect supplied text.",
     choices: [
       { value: "present", description: "Both version and relevant environment are supplied." },
       {

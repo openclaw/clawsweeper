@@ -8,8 +8,9 @@
 
 Intake classifies the author's submission before source review. It answers three
 bounded questions: request category, whether trigger steps are supplied, and
-whether version and environment are supplied. It does not establish that a bug
-exists or that a patch is correct.
+whether version and environment are supplied. On a pull request, a tested product
+commit counts as the version; the relevant platform or runtime is still required.
+Intake does not establish that a bug exists or that a patch is correct.
 
 The ordinary Responses adapter works without the Decisions API. Both adapters
 use the same packet and rubric. A caller must record request intent before a
