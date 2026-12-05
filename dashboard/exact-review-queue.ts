@@ -2552,13 +2552,16 @@ export class ExactReviewQueue {
                 : mergeable || queuesCommandFollowUp
                   ? mergePendingExactReviewDecision(followUpMergeBase, decision)
                   : decision;
-            // The status writer retains its old lease until its next review heartbeat.
-            // Its replacement must already own the request when the lifecycle advances.
+            // Converting to draft advances the revision without revoking the running lease.
+            // Its successor needs the request before the old lifecycle is finalized, just
+            // like a superseding event that arrives during the status write.
             if (
               continuesRequestedReview &&
               !decisionPublicationPolicy(current.decision) &&
               isExplicitReviewRequest(current.decision) &&
-              (current.state === "pending" || current.statusSupersedingRevision !== undefined)
+              (current.state === "pending" ||
+                current.statusSupersedingRevision !== undefined ||
+                (!mergeable && decision.sourceAction === "converted_to_draft"))
             ) {
               nextDecision = exactReviewDecisionWithCommand(nextDecision, {
                 ...current.decision,
