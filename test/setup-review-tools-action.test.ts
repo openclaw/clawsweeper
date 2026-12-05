@@ -143,7 +143,7 @@ test(
         assert.equal(calls[index * 2], `--version|${home}|`);
         assert.equal(
           calls[index * 2 + 1],
-          `filesystem ${home}/smoke --results=verified,unknown --fail --fail-on-scan-errors --no-update --json --no-color|${home}|${home}`,
+          `filesystem ${home}/smoke --results=verified,unknown,unverified --fail --fail-on-scan-errors --no-update --json --no-color|${home}|${home}`,
         );
         assert.equal(existsSync(join(home, "archive.tar.gz")), false);
         assert.equal(existsSync(join(home, "smoke")), false);

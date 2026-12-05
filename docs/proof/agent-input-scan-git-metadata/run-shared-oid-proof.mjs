@@ -86,7 +86,7 @@ try {
   assert.equal(version.status, 0);
   assert.equal((version.stdout + version.stderr).trim(), `trufflehog ${TRUFFLEHOG_VERSION}`);
   const native = spawnSync(scanner, [
-    "filesystem", input, "--results=verified,unknown", "--fail", "--fail-on-scan-errors",
+    "filesystem", input, "--results=verified,unknown,unverified", "--fail", "--fail-on-scan-errors",
     "--no-update", "--json", "--no-color",
   ], { cwd: root, env: scanEnv, timeout: 180_000, maxBuffer: 1024 * 1024 });
   assert.equal(native.error, undefined);

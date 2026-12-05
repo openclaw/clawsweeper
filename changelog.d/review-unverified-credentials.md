@@ -1,0 +1,1 @@
+- Refuse new credential findings even when the service denies the verification request, while preserving the existing default-branch exception.

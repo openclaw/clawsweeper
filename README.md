@@ -449,11 +449,12 @@ references contain Git revisions and hashed paths, with at most four references
 and their total count. No raw paths, matched values, literal digests, or
 verification messages are retained; this provenance does not authorize a finding.
 
-TruffleHog runs with `--results=verified,unknown`: verified credentials block
-review. Credentials it could not test also block unless the scanner recognizes a
-reviewed synthetic fixture. Value-only approvals bind the detector, observed
-decoder, and SHA-256 of both `Raw` and `RawV2`, rather than a source path or
-whole-file hash. Editing surrounding test code does not require another approval;
+Verified credentials block review. The scanner also classifies unknown and
+unverified findings: a failed verification request, including an authenticated
+GET denied for one resource, does not prove the credential is unusable. Those
+findings block unless an exception below applies. Value-only approvals bind the
+detector, observed decoder, and SHA-256 of both `Raw` and `RawV2`, rather than
+a source path or whole-file hash. Editing surrounding test code does not require another approval;
 new credential values still do. The Postgres detector normalizes away connection
 options, including overriding query passwords, so a reported value pair cannot
 qualify a Postgres credential on its own. For

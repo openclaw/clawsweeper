@@ -681,7 +681,7 @@ export function scanAgentInput(options: {
         [
           "filesystem",
           directory,
-          "--results=verified,unknown",
+          "--results=verified,unknown,unverified",
           "--fail",
           "--fail-on-scan-errors",
           "--no-update",
