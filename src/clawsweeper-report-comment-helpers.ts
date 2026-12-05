@@ -579,43 +579,16 @@ function duplicateCanonicalTexts(options: {
   ];
 }
 
-function duplicateCanonicalLinks(
-  options: {
-    reason: CloseReason;
-    bestSolutionLine: string;
-    evidence: Evidence[];
-    currentItem?: { repo?: string; kind?: ItemKind; number?: number } | undefined;
-  },
-  profile: RepositoryProfile,
-): string[] {
-  const seen = new Set<string>();
-  const links: string[] = [];
-  const currentItemUrl = itemPublicUrl(options.currentItem, profile);
-  for (const text of duplicateCanonicalTexts(options)) {
-    for (const link of issueOrPullReferenceUrls(text)) {
-      if (link === currentItemUrl) continue;
-      if (seen.has(link)) continue;
-      seen.add(link);
-      links.push(link);
-    }
-  }
-  return links;
+function duplicateCanonicalLinks(candidates: string[], currentItemUrl: string): string[] {
+  return [...new Set(candidates.flatMap(issueOrPullReferenceUrls))].filter(
+    (url) => url !== currentItemUrl,
+  );
 }
 
-function duplicateCanonicalPathLine(options: {
-  reason: CloseReason;
-  summaryLine: string;
-  bestSolutionLine: string;
-  evidence: Evidence[];
-}): string {
-  const candidates = duplicateCanonicalTexts(options);
+function duplicateCanonicalPathLine(candidates: string[], summaryLine: string): string {
   const canonical =
-    candidates.find(
-      (candidate) => candidate && addsIssueOrPullReference(candidate, options.summaryLine),
-    ) ??
-    candidates.find(
-      (candidate) => candidate && publicReviewTextDiffers(candidate, options.summaryLine),
-    );
+    candidates.find((candidate) => candidate && addsIssueOrPullReference(candidate, summaryLine)) ??
+    candidates.find((candidate) => candidate && publicReviewTextDiffers(candidate, summaryLine));
   return canonical ? `Canonical path: ${canonical}` : "";
 }
 
@@ -676,24 +649,22 @@ function renderCloseComment(
   if (regressionAssessmentLine && !isVerifiedRegressionProvenance(options.regressionProvenance)) {
     lines.push("", regressionAssessmentLine);
   }
-  const rootCauseCluster = publicRootCauseClusterBlock(options.rootCauseCluster);
+  const cluster = options.rootCauseCluster;
+  const rootCauseCluster = publicRootCauseClusterBlock(cluster);
   if (rootCauseCluster) lines.push("", "**Root-cause cluster**", rootCauseCluster);
   const bestSolutionLine = sentence(options.bestSolution ?? "");
-  const canonicalLinks = duplicateCanonicalLinks(
-    {
-      reason: options.reason,
-      bestSolutionLine,
-      evidence: options.evidence,
-      currentItem: options.currentItem,
-    },
-    profile,
-  );
-  const canonicalPathLine = duplicateCanonicalPathLine({
-    reason: options.reason,
-    summaryLine,
-    bestSolutionLine,
-    evidence: options.evidence,
-  });
+  const canonicalRef =
+    options.reason === "duplicate_or_superseded" &&
+    cluster?.confidence === "high" &&
+    (cluster.currentItemRelationship === "duplicate" ||
+      cluster.currentItemRelationship === "superseded")
+      ? cluster.canonicalRef
+      : null;
+  const candidates = canonicalRef ? [] : duplicateCanonicalTexts({ ...options, bestSolutionLine });
+  const canonicalLinks = canonicalRef
+    ? [canonicalRef]
+    : duplicateCanonicalLinks(candidates, itemPublicUrl(options.currentItem, profile));
+  const canonicalPathLine = duplicateCanonicalPathLine(candidates, summaryLine);
   if (canonicalPathLine) lines.push("", canonicalPathLine);
   const details: string[] = [];
   if (bestSolutionLine && publicReviewTextDiffers(bestSolutionLine, summaryLine)) {
