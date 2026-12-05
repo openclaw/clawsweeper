@@ -421,6 +421,8 @@ export type ExactReviewQueueItem = {
   parkedRecoveryAttempts?: number;
   parkedRecoveryAt?: number;
   parkedTerminalCheckedAt?: number;
+  /** When a parked command's repository was first observed non-hosted. */
+  nonHostedSince?: number;
   dispatchFailureStatus?: number;
   dispatchFailureClass?: ExactReviewDispatchFailureClass;
   dispatchFailureAt?: number;
@@ -824,8 +826,9 @@ const EXACT_REVIEW_PUBLICATION_RECONCILE_LIMIT = 100;
 // individual indexed SQLite rows and are pruned in bounded batches.
 const EXACT_REVIEW_QUEUE_DELIVERY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 // An exhausted command on a repository that stays non-hosted cannot be
-// acknowledged. Past this bound it is a permanent row (one private-repository
-// row sat from August to December), so it terminalizes like other target work.
+// acknowledged. After this long continuously non-hosted it is a permanent row
+// (one private-repository row sat from August to December), so it terminalizes
+// like other target work. A public observation restarts the window.
 const EXACT_REVIEW_NON_HOSTED_COMMAND_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 // Publication health turns critical when a stale revision is 6 hours old. A
 // stale command publication whose successor evidence is still unproven after
@@ -6321,17 +6324,16 @@ export class ExactReviewQueue {
           ? dispatchTargetAdmissions.get(item.decision.targetRepo)
           : initialTargetAdmissions.get(item.decision.targetRepo);
       if (targetAdmission?.outcome === "terminal") {
-        if (
-          item.state === "parked" &&
-          exactReviewQueueHasCommandContext(item) &&
-          checkedAt - item.updatedAt < EXACT_REVIEW_NON_HOSTED_COMMAND_RETENTION_MS
-        ) {
-          // Losing hosted/public eligibility is not an acknowledgement receipt
-          // or an explicit skip. Preserve the exhausted obligation without
-          // target credentials, finalizer dispatch, or a retry-budget reset,
-          // for as long as the repository might become eligible again.
-          item.parkedTerminalCheckedAt = checkedAt;
-          continue;
+        if (item.state === "parked" && exactReviewQueueHasCommandContext(item)) {
+          item.nonHostedSince ??= checkedAt;
+          if (checkedAt - item.nonHostedSince < EXACT_REVIEW_NON_HOSTED_COMMAND_RETENTION_MS) {
+            // Losing hosted/public eligibility is not an acknowledgement receipt
+            // or an explicit skip. Preserve the exhausted obligation without
+            // target credentials, finalizer dispatch, or a retry-budget reset,
+            // while the repository might become eligible again.
+            item.parkedTerminalCheckedAt = checkedAt;
+            continue;
+          }
         }
         this.terminalizeHostedTargetQueueItem(checkedState, item, checkedAt);
         terminalCompleted += 1;
@@ -6350,6 +6352,7 @@ export class ExactReviewQueue {
         item.updatedAt = checkedAt;
         continue;
       }
+      if (targetAdmission?.outcome === "public") item.nonHostedSince = undefined;
       if (item.state === "parked" && exactReviewQueueHasCommandContext(item)) {
         // Operator deletion/recovery remains forbidden. A stable target
         // observation may schedule only a separate, fenced acknowledgement driver.

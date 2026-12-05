@@ -593,28 +593,45 @@ test("parked command driver survives temporary non-hosted admission and resumes 
   }
 });
 
-test("parked command on a repository non-hosted for 30 days terminalizes without a write", async () => {
-  for (const [ageDays, retained] of [
-    [29, true],
-    [31, false],
-  ] as const) {
-    let nonHosted = false;
-    const h = await fixture("marker", () => jsonResponse(closed), {
-      hostedPublicTargetProbe: async () => (nonHosted ? "terminal" : "public"),
-    });
-    try {
-      nonHosted = true;
-      const state = await stateOf(h);
-      state.items[key].updatedAt = Date.now() - ageDays * 24 * 60 * 60 * 1000;
-      await h.storage.put("exact-review-queue", state);
-      await h.queue.alarm();
-      const after = await stateOf(h);
-      assert.equal(Boolean(after.items[key]), retained, `${ageDays} days`);
-      assert.equal(Object.values(after.items).filter((i) => i.terminalFinalization).length, 0);
-      assert.equal(h.dispatched.length, 0);
-    } finally {
-      h.restore();
-    }
+test("parked command terminalizes only after 30 continuous non-hosted days", async () => {
+  const day = 24 * 60 * 60 * 1000;
+  let nonHosted = false;
+  // An open target plans no closure finalizer, so the producer is the only row.
+  const h = await fixture("marker", () => jsonResponse({ ...closed, state: "open" }), {
+    hostedPublicTargetProbe: async () => (nonHosted ? "terminal" : "public"),
+  });
+  const age = async (days: number) => {
+    const state = await stateOf(h);
+    state.items[key].nonHostedSince = Date.now() - days * day;
+    // Make the next alarm's parked terminal check due.
+    state.items[key].parkedTerminalCheckedAt = 0;
+    if (state.dispatcher) state.dispatcher.parkedTerminalCheckedAt = 0;
+    await h.storage.put("exact-review-queue", state);
+  };
+  try {
+    // An old row that only now loses eligibility starts a fresh window.
+    const state = await stateOf(h);
+    state.items[key].updatedAt = Date.now() - 90 * day;
+    await h.storage.put("exact-review-queue", state);
+    nonHosted = true;
+    await h.queue.alarm();
+    assert.ok((await stateOf(h)).items[key]?.nonHostedSince);
+    // A public observation clears the window.
+    await age(29);
+    nonHosted = false;
+    await h.queue.alarm();
+    assert.equal((await stateOf(h)).items[key]?.nonHostedSince, undefined);
+    // 31 continuous non-hosted days terminalize without a write or finalizer.
+    nonHosted = true;
+    await h.queue.alarm();
+    await age(31);
+    await h.queue.alarm();
+    const after = await stateOf(h);
+    assert.equal(after.items[key], undefined);
+    assert.equal(Object.values(after.items).filter((i) => i.terminalFinalization).length, 0);
+    assert.equal(h.dispatched.length, 0);
+  } finally {
+    h.restore();
   }
 });
 
