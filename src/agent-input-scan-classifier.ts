@@ -1,3 +1,6 @@
+import { stripTypeScriptTypes } from "node:module";
+import { parse, type Node, type AnyNode } from "acorn";
+import { ancestor } from "acorn-walk";
 import { sha256 } from "./content-hash.js";
 import { APPROVED_SYNTHETIC_VALUES } from "./agent-input-scan-approved-values.js";
 import { TRUFFLEHOG_VERSION } from "./review-tool-bootstrap.js";
@@ -298,6 +301,134 @@ function isAlreadyOnBase(
   );
 }
 
+// Bind the declaration and string literal in the same code block, not a comment,
+// template, or an unrelated function containing spelling that looks like code.
+function publicPairDeclaration(bytes: Buffer, path: string, reference: string, id: string) {
+  if (bytes.length > 2 * 1024 * 1024 || !/\.[cm]?[jt]s$/.test(path)) return;
+  try {
+    const source = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    const js = path.endsWith("ts") ? stripTypeScriptTypes(source) : source;
+    let pinScope: Node | undefined;
+    const declarations: { scope: Node; line: number; text: string }[] = [];
+    const scope = (parents: AnyNode[]) =>
+      parents.findLast((parent) => parent.type === "BlockStatement" || parent.type === "Program");
+    ancestor(parse(js, { ecmaVersion: "latest", sourceType: "module", locations: true }), {
+      Literal(node, _, parents) {
+        if (
+          node.value === reference &&
+          (node.raw === JSON.stringify(reference) || node.raw === "'" + reference + "'")
+        )
+          pinScope = scope(parents);
+      },
+      VariableDeclarator(node, _, parents) {
+        const block = scope(parents);
+        if (
+          block &&
+          parents.at(-3) === block &&
+          node.id.type === "Identifier" &&
+          node.id.name === id &&
+          node.id.loc &&
+          node.init?.type === "CallExpression"
+        ) {
+          declarations.push({
+            scope: block,
+            line: node.id.loc.start.line,
+            text: source.slice(node.start, node.end),
+          });
+        }
+      },
+    });
+    const matches = declarations.filter((decl) => decl.scope === pinScope);
+    return matches.length === 1 ? matches[0] : undefined;
+  } catch {
+    return;
+  }
+}
+
+// The native detector pairs every candidate ID and secret in its chunk. Its RawV2
+// is their concatenation, not a literal in the source. Never look up candidate secrets.
+function maskPublicWorkflowPin(
+  finding: Record<string, unknown>,
+  staged: StagedScanInput,
+  inputs: ReadonlyMap<string, StagedScanInput>,
+  scannerLine: number,
+  publicPins: ReadonlySet<string>,
+  previous: Buffer | undefined,
+): Buffer | undefined {
+  const id = finding.Raw;
+  const parts = object(finding.SecretParts);
+  if (
+    finding.DetectorName !== "GitHubOauth2" ||
+    finding.SourceType !== 15 ||
+    finding.DecoderName !== "PLAIN" ||
+    finding.Verified !== false ||
+    finding.VerificationError !== undefined ||
+    finding.StructuredData !== null ||
+    !exactStringRecord(parts, ["id", "secret"]) ||
+    typeof id !== "string" ||
+    !/^[A-Za-z][A-Za-z0-9]{19}$/.test(id) ||
+    parts?.id !== id ||
+    typeof parts.secret !== "string" ||
+    !/^[a-f0-9]{40}$/.test(parts.secret) ||
+    finding.RawV2 !== id + parts.secret ||
+    !exactStringRecord(finding.ExtraData, ["rotation_guide"]) ||
+    object(finding.ExtraData)?.rotation_guide !== "https://howtorotate.com/docs/tutorials/github/"
+  )
+    return undefined;
+  const pin = parts.secret;
+  const references = [...publicPins].filter(
+    (ref) => ref.endsWith("@" + pin) && staged.bytes?.includes(ref),
+  );
+  if (references.length !== 1) return;
+  const reference = references[0]!;
+  let originalDeclaration: string | undefined;
+  const witnesses = [...inputs.values()].filter(
+    (input) => input.bytes?.includes(id) || input.bytes?.includes(pin),
+  );
+  // A patch mentioning either part (including copies, moves and edits), another
+  // input, or ambiguous blob ownership is not an unchanged pair at this path.
+  if (witnesses.length !== 2 || !witnesses.includes(staged)) return undefined;
+  const refs: (ScanSourceReference & { blob: string })[] = [];
+  for (const input of witnesses) {
+    const bytes = input.bytes!;
+    const ref = input.kind === "blob" && input.references.length === 1 && input.references[0];
+    if (
+      !ref ||
+      ref.mode !== "100644" ||
+      bytes.indexOf(pin) < 0 ||
+      bytes.indexOf(pin) !== bytes.lastIndexOf(pin)
+    )
+      return;
+    const decl = publicPairDeclaration(bytes, ref.source, reference, id);
+    if (
+      !decl ||
+      (input === staged && decl.line !== scannerLine) ||
+      (originalDeclaration !== undefined && originalDeclaration !== decl.text)
+    )
+      return;
+    originalDeclaration = decl.text;
+    refs.push({ ...ref, blob: input.id });
+  }
+  const base = refs.find((ref) => ref.role === "base");
+  const head = refs.find((ref) => ref.role === "head");
+  if (!base || !head || base.source !== head.source) return undefined;
+  if (
+    ![...inputs.values()].some(
+      (input) =>
+        input.kind === "patch" &&
+        input.bytes &&
+        input.from === base.revision &&
+        input.to === head.revision &&
+        textPatchSection(input.bytes, base.source, base.blob, head.blob),
+    )
+  )
+    return undefined;
+  const masked = previous ?? Buffer.from(staged.bytes!);
+  const offset = staged.bytes!.indexOf(pin);
+  masked.fill(" ", offset, offset + pin.length);
+  return masked;
+}
+
 // The redaction test supplies one synthetic URI and expects its masked form.
 // Include the complete lines so a query option discarded by Postgres normalization
 // cannot be part of the text removed for the independent native scan.
@@ -343,9 +474,12 @@ function postgresRedactionPatch(
   const base = blobAt("base", range.from);
   const head = blobAt("head", range.to);
   if (!base || !head) return undefined;
-  const path = postgresRedactionPath;
+  return textPatchSection(bytes, postgresRedactionPath, base.id, head.id);
+}
+
+function textPatchSection(bytes: Buffer, path: string, baseId: string, headId: string) {
   const header = Buffer.from(
-    `diff --git a/${path} b/${path}\nindex ${base.id}..${head.id} 100644\n--- a/${path}\n+++ b/${path}\n@@ `,
+    `diff --git a/${path} b/${path}\nindex ${baseId}..${headId} 100644\n--- a/${path}\n+++ b/${path}\n@@ `,
   );
   const start = bytes.indexOf(header);
   if (start < 0 || (start > 0 && bytes[start - 1] !== 10)) return undefined;
@@ -412,6 +546,7 @@ export function classifyScan(
   stderr: Buffer,
   inputs: ReadonlyMap<string, StagedScanInput>,
   trustBase = false,
+  publicPins?: ReadonlySet<string>,
 ): ClassifiedScan | RefusedScan {
   const nativeFailure = (
     reason: Extract<ScanRefusalDiagnostic, { kind: "native_contract" }>["reason"],
@@ -458,13 +593,14 @@ export function classifyScan(
     completion.unverified_secrets !== findings.length - verifiedCount
   )
     return nativeFailure("completion_mismatch");
-  return classifyFindings(findings, inputs, trustBase);
+  return classifyFindings(findings, inputs, trustBase, publicPins);
 }
 
 function classifyFindings(
   findings: Record<string, unknown>[],
   inputs: ReadonlyMap<string, StagedScanInput>,
   trustBase: boolean,
+  publicPins?: ReadonlySet<string>,
 ): ClassifiedScan | RefusedScan {
   const groups = new Map<
     string,
@@ -532,6 +668,21 @@ function classifyFindings(
 
     if (isApprovedSyntheticValue(finding)) {
       record("approved_value", String(finding.DetectorName), staged.id, scannerLine, decoder);
+      continue;
+    }
+
+    if (trustBase && publicPins?.size && finding.DetectorType === 924) {
+      const masked = maskPublicWorkflowPin(
+        finding,
+        staged,
+        inputs,
+        scannerLine,
+        publicPins,
+        proofInputs.get(file),
+      );
+      if (!masked) return refuse("finding_not_reviewed");
+      proofInputs.set(file, masked);
+      record("already_on_base", "GitHubOauth2", staged.id, scannerLine, decoder);
       continue;
     }
 

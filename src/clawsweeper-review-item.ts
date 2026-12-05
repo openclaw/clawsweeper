@@ -46,6 +46,7 @@ export function runPreparedReviewItem(
     sandboxMode: string;
     localOnly: boolean;
     localRange: boolean;
+    publicWorkflowPins?: ReadonlySet<string> | undefined;
     reviewOpenclawDir: string;
     reviewTreesDir: string;
     additionalPrompt: string;
@@ -187,6 +188,7 @@ export function runPreparedReviewItem(
           serviceTier: itemCodexProfile.serviceTier,
           forcedLoginMethod,
           preserveCodexAuth: localOnly,
+          publicWorkflowPins: options.publicWorkflowPins,
           timeoutMs,
           workDir: codexWorkDir,
           additionalPrompt,

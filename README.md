@@ -473,7 +473,16 @@ those bytes no more often than the base blob at its path, and in a patch they ma
 appear only on hunk lines of such a path. A copy to another path or a second copy
 in the same file, a changed or decoded value, and the same bytes in the prompt or
 a diff header still refuse. Verified findings and incomplete
-scans still refuse. If a Deepgram or Cloudflare token detector, or the Cloudflare
+scans still refuse. For a public PR against its default branch, hosted preparation can
+also verify public reusable workflows. It reads GitHub's public workflow directory
+anonymously, verifies caller blobs against its object IDs, and resolves only pinned
+job references found in those public bytes. Missing evidence does not clear a finding.
+The scanner itself makes no provenance requests. It accepts a GitHub OAuth pairing
+only after locating the reported identifier declaration and the exact workflow literal
+in the same code block on both endpoints at the same path. A patch or other input
+mentioning either value refuses this exception. Only the proven commit bytes are
+masked for a second native scan. Local review does not perform these lookups.
+If a Deepgram or Cloudflare token detector, or the Cloudflare
 global-key detector, flags a Git object ID in a full-index patch header or raw
 diff record, the host proves the ID matches the committed blob and occurs only
 in object-ID fields. A masked re-scan must still clear the remaining bytes. See

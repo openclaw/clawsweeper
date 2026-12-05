@@ -847,6 +847,7 @@ ${extra}
   }
 
   function runCodex(options: {
+    publicWorkflowPins?: ReadonlySet<string> | undefined;
     item: Item;
     context: ItemContext;
     git: GitInfo;
@@ -922,6 +923,7 @@ ${extra}
             kind: "committed",
             baseSha: nonBlankStringOrUndefined(asRecord(pull.base).sha) ?? "",
             headSha: nonBlankStringOrUndefined(asRecord(pull.head).sha) ?? "",
+            publicWorkflowPins: options.publicWorkflowPins,
             trustBase: targetsDefaultBranch(
               asRecord(pull.base).ref,
               asRecord(pull.base).defaultBranch,

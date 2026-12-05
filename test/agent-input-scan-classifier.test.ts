@@ -31,6 +31,7 @@ function classify(
   input?: StagedScanInput | Map<string, StagedScanInput>,
   complete = true,
   trustBase = false,
+  publicPins?: ReadonlySet<string>,
 ) {
   const verified = findings.filter((finding) => finding.Verified === true).length;
   const log = {
@@ -53,8 +54,83 @@ function classify(
           [file, input ?? { kind: "prompt", id: "prompt", bytes: Buffer.from(approvedUri) }],
         ]),
     trustBase,
+    publicPins,
   );
 }
+
+test("a public workflow pin needs unchanged blob witnesses before native replay", () => {
+  const id = "publishOrchestration";
+  const pin = ["11f935929080ad9ff2fc", "539154b6521c1b85c123"].join("");
+  const reference = "openclaw/clawhub/.github/workflows/package-publish.yml@" + pin;
+  const pins = new Set([reference]);
+  const bytes = Buffer.from(
+    [
+      "expected(",
+      JSON.stringify(reference) + ",",
+      "    );",
+      "    const " + id + " = releasePublishOrchestration(releasePublishJob);",
+      "",
+    ].join("\n"),
+  );
+  const inputs = new Map<string, StagedScanInput>();
+  for (const role of ["base", "head"] as const) {
+    inputs.set(role, {
+      kind: "blob",
+      id: role,
+      bytes,
+      references: [{ source: "workflow.test.ts", role, revision: role, mode: "100644" }],
+    });
+  }
+  inputs.set("diff", {
+    kind: "patch",
+    id: "diff",
+    from: "base",
+    to: "head",
+    bytes: Buffer.from(
+      "diff --git a/workflow.test.ts b/workflow.test.ts\nindex base..head 100644\n--- a/workflow.test.ts\n+++ b/workflow.test.ts\n@@ -1 +1 @@\n-previous\n+updated\n",
+    ),
+  });
+  const finding = {
+    SourceType: 15,
+    DetectorType: 924,
+    DetectorName: "GitHubOauth2",
+    DecoderName: "PLAIN",
+    Verified: false,
+    SourceMetadata: { Data: { Filesystem: { file: "head", line: 4 } } },
+    StructuredData: null,
+    ExtraData: { rotation_guide: "https://howtorotate.com/docs/tutorials/github/" },
+    Raw: id,
+    RawV2: id + pin,
+    SecretParts: { id, secret: pin },
+  };
+  const result = classify([finding], inputs, true, true, pins);
+  assert.equal(result.kind, "masked_proof_required");
+  assert.equal(
+    result.proofInputs.get("head")?.toString(),
+    bytes.toString().replace(pin, " ".repeat(40)),
+  );
+  assert.equal(classify([finding], inputs).kind, "refused");
+  for (const override of [
+    { Verified: true },
+    { DecoderName: "HTML" },
+    { RawV2: pin },
+    { SecretParts: { id, secret: "0".repeat(40) } },
+  ])
+    assert.equal(classify([{ ...finding, ...override }], inputs, true, true, pins).kind, "refused");
+  assert.equal(classify([finding], inputs, true, true).kind, "refused");
+  const blob = inputs.get("head")!;
+  inputs.set("head", {
+    ...blob,
+    bytes: Buffer.from(bytes.toString().replace("    const ", " // const ")),
+  });
+  assert.equal(classify([finding], inputs, true, true, pins).kind, "refused");
+  inputs.set("head", blob);
+  inputs.set("copy", { kind: "additional", id: "copy", bytes: Buffer.from(pin) });
+  assert.equal(classify([finding], inputs, true, true, pins).kind, "refused");
+  inputs.delete("copy");
+  inputs.delete("base");
+  assert.equal(classify([finding], inputs, true, true, pins).kind, "refused");
+});
 
 test("reviewed synthetic values survive surrounding edits and material changes", () => {
   const materials: StagedScanInput[] = [

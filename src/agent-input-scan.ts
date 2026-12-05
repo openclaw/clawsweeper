@@ -39,7 +39,13 @@ import {
 
 export type AgentScanSource =
   | { kind: "prompt" }
-  | { kind: "committed"; baseSha: string; headSha: string; trustBase?: boolean }
+  | {
+      kind: "committed";
+      baseSha: string;
+      headSha: string;
+      trustBase?: boolean;
+      publicWorkflowPins?: ReadonlySet<string> | undefined;
+    }
   | {
       kind: "snapshot";
       baseSha: string;
@@ -711,12 +717,15 @@ export function scanAgentInput(options: {
     const result = scan(inputDir);
     if (result.status === 183 || result.stdout?.length) {
       const trustBase = options.source.kind === "committed" && options.source.trustBase === true;
+      const publicPins =
+        options.source.kind === "committed" ? options.source.publicWorkflowPins : undefined;
       const classification = classifyScan(
         result.status!,
         result.stdout,
         result.stderr,
         inputs,
         trustBase,
+        publicPins,
       );
       if (classification.kind === "refused")
         throw new AgentInputScanError(classification.reason, classification.diagnostic);
@@ -748,6 +757,7 @@ export function scanAgentInput(options: {
           proof.stderr,
           inputs,
           trustBase,
+          publicPins,
         );
         if (confirmation.kind === "refused")
           throw new AgentInputScanError(confirmation.reason, confirmation.diagnostic);

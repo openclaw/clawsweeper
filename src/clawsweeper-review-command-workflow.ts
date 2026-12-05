@@ -80,6 +80,7 @@ import {
   reviewOutputMediaLimits,
   writeReviewOutput,
 } from "./review-output-policy.js";
+import { preparePublicWorkflowPins } from "./hosted-public-workflow-pins.js";
 import { asRecord, nonBlankStringOrUndefined } from "./value-coerce.js";
 import { frontMatterValue, replaceFrontMatterValue } from "./report-front-matter.js";
 
@@ -520,7 +521,13 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
           }
           return true;
         };
-        const cachePreflightPasses = (headSha: string | null, context?: ItemContext): boolean => {
+        let pullRequestPayload: Record<string, unknown> | undefined;
+        let publicPins: ReturnType<typeof preparePublicWorkflowPins> | undefined;
+        const workflowPins = () => publicPins ??= preparePublicWorkflowPins({
+          hosted: !localOnly && process.env.GITHUB_ACTIONS === "true" && process.env.EXACT_EVENT_PUBLICATION === "true",
+          repo: item.repo, pull: pullRequestPayload, targetDir: openclawDir,
+        });
+        const cachePreflightPasses = async (headSha: string | null, context?: ItemContext): Promise<boolean> => {
           if (cachePreflightState !== "not_run") return cachePreflightState === "passed";
           if (item.kind === "pull_request" && (!headSha || !preparePullRequestReviewTree(headSha))) {
             cachePreflightState = "failed";
@@ -544,7 +551,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
                   : [],
               ),
               scanSource: item.kind === "pull_request"
-                ? { kind: "committed", baseSha: typeof baseSha === "string" ? baseSha : "", headSha: headSha ?? "", trustBase }
+                ? { kind: "committed", baseSha: typeof baseSha === "string" ? baseSha : "", headSha: headSha ?? "", trustBase, publicWorkflowPins: await workflowPins() }
                 : { kind: "prompt" },
               itemNumber: item.number,
               openclawDir: reviewOpenclawDir,
@@ -567,7 +574,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
         startReviewActionLedgerItem(reviewLedger, item);
         dependencies.activeReviewMutationRunner = reviewMutationRunner(reviewLedger, item);
         const pullObservedAt = prAdmissionInput ? prAdmissionInput.observedAt : new Date().toISOString();
-        const pullRequestPayload = item.kind === "pull_request"
+        pullRequestPayload = item.kind === "pull_request"
           ? prAdmissionInput?.pull ?? asRecord(dependencies.ghJson(["api", `repos/${item.repo}/pulls/${item.number}`]))
           : undefined;
         // Recompute display from this observed raw pull on fresh and cached reports;
@@ -993,7 +1000,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
                 structuralRecord = confirmedStructuralRecord;
                 item.updatedAt = confirmedStructuralRecord.activityUpdatedAt;
                 if (
-                  !cachePreflightPasses(
+                  !await cachePreflightPasses(
                     item.kind === "pull_request" ? confirmedStructuralRecord.pullHeadSha : null,
                   )
                 ) {
@@ -1345,7 +1352,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
           });
         if (
           contentCacheHit &&
-          cachePreflightPasses(
+          await cachePreflightPasses(
             item.kind === "pull_request" ? pullHeadShaFromContext(context) : null,
             context,
           )
@@ -1419,7 +1426,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
         );
         const usageLedger = reviewLedger;
         const { decision, runtime, codexFailure, codexFailureRetryable, snapshotHash } = runPreparedReviewItem({
-          item, context, git, model, sandboxMode, localOnly, localRange: false,
+          item, context, git, model, sandboxMode, localOnly, localRange: false, publicWorkflowPins: await workflowPins(),
           reviewOpenclawDir, reviewTreesDir, additionalPrompt, proofScratchDir,
           preparedMediaProof, resolveProvenancePull, shardIndex, shardCount, timeoutMs,
           humanLocalReview, outputSelection, outputBudget, itemOutputBudget, codexWorkDir,
