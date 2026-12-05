@@ -823,10 +823,6 @@ const EXACT_REVIEW_PUBLICATION_RECONCILE_LIMIT = 100;
 // This is an idempotency policy, not a storage-size control. Receipts live in
 // individual indexed SQLite rows and are pruned in bounded batches.
 const EXACT_REVIEW_QUEUE_DELIVERY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-// A week-old failed publication whose item has newer queued work (a review,
-// hold or later publication) can never be recovered: fresh recovery refuses
-// that target. Such open rows only keep the dashboard amber, so expire them.
-const EXACT_REVIEW_QUEUE_DEAD_LETTER_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 // Publication health turns critical when a stale revision is 6 hours old. A
 // stale command publication whose successor evidence is still unproven after
 // 5 hours stays unproven (production rows waited 74 days), so it is settled.
@@ -5775,7 +5771,6 @@ export class ExactReviewQueue {
       const current = this.readStateSync();
       this.syncLegacyCompatibilitySync(current);
       this.pruneStalePublicationsSync(current, batchItemKeys, startedAt);
-      this.expireReplacedDeadLettersSync(current, startedAt);
       return { current, payloads, workflowCoverage, backfillShadows, hydrationCache };
     });
     let snapshot = maintenance.current;
@@ -14471,34 +14466,6 @@ export class ExactReviewQueue {
       items,
       dispatcherJson: this.readStorageMetaSync()?.dispatcher_json ?? null,
     };
-  }
-
-  private expireReplacedDeadLettersSync(state: ExactReviewQueueState, now: number) {
-    const rows = this.storage.sql.exec(
-      `SELECT dead_letter_id, item_json FROM ${EXACT_REVIEW_QUEUE_DEAD_LETTER_TABLE}
-        WHERE status = 'open' AND last_failed_at <= ?`,
-      now - EXACT_REVIEW_QUEUE_DEAD_LETTER_TTL_MS,
-    ) as Iterable<{ dead_letter_id: string; item_json: string }>;
-    const keys = Object.keys(state.items);
-    for (const row of Array.from(rows)) {
-      const item = exactReviewDeadLetterItem(row.item_json);
-      const recovery = item ? exactReviewFreshRecoveryFromPublicationItem(item) : null;
-      // Same fence as fresh recovery: the target's review or another of its
-      // publications is queued. Rows with no queued work stay recoverable.
-      if (
-        !recovery ||
-        !keys.some((key) => key === recovery.key || key.startsWith(`${recovery.key}@`))
-      )
-        continue;
-      this.storage.sql.exec(
-        `UPDATE ${EXACT_REVIEW_QUEUE_DEAD_LETTER_TABLE}
-            SET status = 'resolved', resolution_note = ?, resolved_at = ?
-          WHERE dead_letter_id = ? AND status = 'open'`,
-        "expired: failed more than 7 days ago and the item has newer queued work",
-        now,
-        row.dead_letter_id,
-      );
-    }
   }
 
   private pruneDeliveryReceiptsSync(now: number) {

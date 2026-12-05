@@ -1485,13 +1485,7 @@ credential, target, revision, reset, member, or transition rows.
 An unattempted credential-circuit member appears as `transition: backoff` and
 does not increment `retried`. A retry-exhausted dead letter preserves the
 underlying completion reason in the cause row while the operator-facing dead
-letter retains its established `retry_exhausted` reason. The queue alarm
-resolves an open dead letter whose last failure is more than 7 days old when
-its item has newer queued work (its review, a hold, or another publication of
-the target), with the note `expired: failed more than 7 days ago and the item
-has newer queued work`. Fresh recovery refuses such a target, so the row could
-only keep `publication_dlq_open` raised. Rows without queued work stay open and
-recoverable. A terminal coverage
+letter retains its established `retry_exhausted` reason. A terminal coverage
 deferral is reported as `transition: deferred`, never as a publication. When a
 batch publishes its owned revision while a newer local revision is already
 queued, the ledger records both the completed publication and the follow-on
