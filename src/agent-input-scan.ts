@@ -39,7 +39,7 @@ import {
 
 export type AgentScanSource =
   | { kind: "prompt" }
-  | { kind: "committed"; baseSha: string; headSha: string }
+  | { kind: "committed"; baseSha: string; headSha: string; trustBase?: boolean }
   | {
       kind: "snapshot";
       baseSha: string;
@@ -62,6 +62,12 @@ export class AgentInputScanError extends Error {
     );
     this.name = "AgentInputScanError";
   }
+}
+
+// A pull request may target any branch its author can push, so only the default
+// branch's history counts as already public for the classifier's base rule.
+export function targetsDefaultBranch(baseRef: unknown, defaultBranch: unknown): boolean {
+  return typeof baseRef === "string" && baseRef !== "" && baseRef === defaultBranch;
 }
 
 export const INCOMPLETE_AGENT_INPUT_SOURCE_EXIT_CODE = 78;
@@ -704,7 +710,14 @@ export function scanAgentInput(options: {
     };
     const result = scan(inputDir);
     if (result.status === 183 || result.stdout?.length) {
-      const classification = classifyScan(result.status!, result.stdout, result.stderr, inputs);
+      const trustBase = options.source.kind === "committed" && options.source.trustBase === true;
+      const classification = classifyScan(
+        result.status!,
+        result.stdout,
+        result.stderr,
+        inputs,
+        trustBase,
+      );
       if (classification.kind === "refused")
         throw new AgentInputScanError(classification.reason, classification.diagnostic);
       if (classification.kind === "masked_proof_required") {
@@ -729,7 +742,13 @@ export function scanAgentInput(options: {
         // Decoder coordinates do not identify original bytes. The complete native
         // replay must independently clear everything outside the masked spans.
         const proof = scan(proofDir);
-        const confirmation = classifyScan(proof.status!, proof.stdout, proof.stderr, inputs);
+        const confirmation = classifyScan(
+          proof.status!,
+          proof.stdout,
+          proof.stderr,
+          inputs,
+          trustBase,
+        );
         if (confirmation.kind === "refused")
           throw new AgentInputScanError(confirmation.reason, confirmation.diagnostic);
         if (confirmation.kind !== "classified") throw new AgentInputScanError("findings");

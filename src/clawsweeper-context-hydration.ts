@@ -279,6 +279,7 @@ function compactPullRequest(value: unknown): unknown {
     base: {
       ref: base.ref,
       sha: base.sha,
+      defaultBranch: asRecord(base.repo).default_branch,
     },
     additions: pull.additions,
     deletions: pull.deletions,

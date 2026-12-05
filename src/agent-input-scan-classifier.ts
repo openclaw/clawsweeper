@@ -411,6 +411,7 @@ export function classifyScan(
   stdout: Buffer,
   stderr: Buffer,
   inputs: ReadonlyMap<string, StagedScanInput>,
+  trustBase = false,
 ): ClassifiedScan | RefusedScan {
   const nativeFailure = (
     reason: Extract<ScanRefusalDiagnostic, { kind: "native_contract" }>["reason"],
@@ -457,12 +458,13 @@ export function classifyScan(
     completion.unverified_secrets !== findings.length - verifiedCount
   )
     return nativeFailure("completion_mismatch");
-  return classifyFindings(findings, inputs);
+  return classifyFindings(findings, inputs, trustBase);
 }
 
 function classifyFindings(
   findings: Record<string, unknown>[],
   inputs: ReadonlyMap<string, StagedScanInput>,
+  trustBase: boolean,
 ): ClassifiedScan | RefusedScan {
   const groups = new Map<
     string,
@@ -533,7 +535,7 @@ function classifyFindings(
       continue;
     }
 
-    if (isAlreadyOnBase(finding, staged, inputs)) {
+    if (trustBase && isAlreadyOnBase(finding, staged, inputs)) {
       record("already_on_base", String(finding.DetectorName), staged.id, scannerLine, decoder);
       continue;
     }

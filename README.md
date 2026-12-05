@@ -465,7 +465,9 @@ blob or patch section and scans the remaining bytes again. Reserved domains and 
 establish that a password is synthetic: private DNS, local proxies, and database
 connection options can lead to real systems. An unverified plain-text finding
 whose exact `Raw` and `RawV2` bytes are already in the base blob at the same path
-is public already, so review reads the real checkout. Each scanned blob may hold
+is public already, so review reads the real checkout. This applies only when
+the pull request targets the repository's default branch; an author can push
+any other base branch themselves. Each scanned blob may hold
 those bytes no more often than the base blob at its path, and in a patch they may
 appear only on hunk lines of such a path. A copy to another path or a second copy
 in the same file, a changed or decoded value, and the same bytes in the prompt or

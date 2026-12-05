@@ -27,6 +27,7 @@ import {
   managedScannerCacheRoot,
   reviewToolBootstrapEnvironment,
   scanAgentInput,
+  targetsDefaultBranch,
 } from "../dist/agent-input-scan.js";
 import { useFakeScanner, writeFakeScanner } from "./agent-input-scan-helpers.ts";
 
@@ -917,5 +918,54 @@ process.exit(found ? 183 : 0);
     scan();
     writeFileSync(join(f.cwd, "unrelated.ts"), lines);
     assert.throws(scan, (e) => e instanceof AgentInputScanError && e.reason === "findings");
+  },
+);
+
+test(
+  "a value already on the base passes only when the pull request targets the default branch",
+  { skip: process.platform === "win32" },
+  (t) => {
+    const f = fixture(t);
+    const secret = ["fixture", "base", "token", "7f3a9c"].join("-");
+    writeFileSync(join(f.cwd, "a.ts"), "one\n");
+    f.commit();
+    writeFileSync(join(f.cwd, "a.ts"), `one\n${secret}\n`);
+    const baseSha = f.commit();
+    writeFileSync(join(f.cwd, "a.ts"), `two\none\n${secret}\n`);
+    const headSha = f.commit();
+    useFakeScanner(
+      t,
+      `
+const found = inputs.filter(({ bytes }) => bytes.includes(${JSON.stringify(secret)}));
+for (const { name } of found) console.log(JSON.stringify({
+  SourceType: 15, DetectorType: 8, DetectorName: "Github", DecoderName: "PLAIN",
+  Verified: false, VerificationError: "synthetic", Raw: ${JSON.stringify(secret)}, RawV2: "",
+  SourceMetadata: { Data: { Filesystem: { file: path.join(inputDir, name), line: 1 } } },
+  SecretParts: null, ExtraData: null, StructuredData: null
+}));
+console.error(JSON.stringify({
+  level: "info-0", logger: "trufflehog", msg: "finished scanning", trufflehog_version: "${TRUFFLEHOG_VERSION}",
+  chunks: 1, bytes: 1, verified_secrets: 0, unverified_secrets: found.length
+}));
+process.exit(found.length ? 183 : 0);
+`,
+    );
+    const scan = (baseRef: string) =>
+      scanAgentInput({
+        cwd: f.cwd,
+        prompt: "Review",
+        timeoutMs: 30_000,
+        source: {
+          kind: "committed",
+          baseSha,
+          headSha,
+          trustBase: targetsDefaultBranch(baseRef, "main"),
+        },
+      });
+    assert.throws(
+      () => scan("attacker-base"),
+      (e) => e instanceof AgentInputScanError && e.reason === "findings",
+    );
+    scan("main");
   },
 );

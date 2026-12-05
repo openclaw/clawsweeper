@@ -30,6 +30,7 @@ function classify(
   findings: Record<string, unknown>[],
   input?: StagedScanInput | Map<string, StagedScanInput>,
   complete = true,
+  trustBase = false,
 ) {
   const verified = findings.filter((finding) => finding.Verified === true).length;
   const log = {
@@ -51,6 +52,7 @@ function classify(
       : new Map([
           [file, input ?? { kind: "prompt", id: "prompt", bytes: Buffer.from(approvedUri) }],
         ]),
+    trustBase,
   );
 }
 
@@ -467,6 +469,8 @@ test("findings admitted only where the base blob already holds their exact bytes
         ["/s/patch", { kind: "patch", id: "patch", from: "1", to: "2", bytes: Buffer.from(patch) }],
         ...extra.map((input) => [`/s/${input.id}`, input] as const),
       ]),
+      true,
+      true,
     ).kind;
   const moved = `${secret}\none\n`;
   assert.equal(run(moved), "classified");
