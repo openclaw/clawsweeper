@@ -1,0 +1,1 @@
+- Remove the pending proof request when ClawSweeper closes a pull request as a duplicate or superseded.

@@ -20,6 +20,7 @@ import {
   reportWithSyncedReviewComment,
   runApplyDecisionsForTest,
   runOpenClawApplyDecisionsForTest,
+  stalePullRequestReport,
   tmpPrefix,
   withApplyTestWorkspace,
   withMockCodexProof,
@@ -217,21 +218,20 @@ test("apply-decisions checks duplicate PR coverage proof before syncing correcte
 
 test("apply-decisions closes existing duplicate PR close proposals when coverage proof says covered", () => {
   withApplyTestWorkspace(tmpPrefix, ({ root, itemsDir, closedDir, plansDir, reportPath }) => {
+    const canonical = "https://github.com/openclaw/openclaw/pull/400";
+    const mutationLog = join(root, "mutations.log");
     const synced = reportWithSyncedReviewComment(
-      lowSignalCloseReport({
+      stalePullRequestReport({
         number: 349,
         title: "Provider route fallback",
+        decision: "close",
+        action_taken: "proposed_close",
+        pull_head_sha: "head-sha",
+        reviewed_at: new Date().toISOString(),
         close_reason: "duplicate_or_superseded",
-        work_cluster_refs: JSON.stringify([
-          "Superseded by https://github.com/openclaw/openclaw/pull/400",
-        ]),
-        root_cause_cluster: canonicalPullRequestClusterForTest(
-          "https://github.com/openclaw/openclaw/pull/400",
-        ),
-      }).replace(
-        "Closing this PR because the branch is not a useful landing base.",
-        "Closing this PR as superseded by https://github.com/openclaw/openclaw/pull/400.",
-      ),
+        work_cluster_refs: JSON.stringify([`Superseded by ${canonical}`]),
+        root_cause_cluster: canonicalPullRequestClusterForTest(canonical),
+      }) + `\n## Close Comment\n\nClosing this PR as superseded by ${canonical}.\n`,
       349,
       "duplicate_or_superseded",
     );
@@ -243,11 +243,14 @@ test("apply-decisions closes existing duplicate PR close proposals when coverage
         number: 349,
         title: "Provider route fallback",
         comment: synced.comment,
+        closeCommandLogPath: mutationLog,
+        itemUpdatedAtAfterLabelSyncLogPath: mutationLog,
+        trackCommentActivity: true,
         linkedPulls: {
           400: {
             number: 400,
             title: "Provider cleanup",
-            html_url: "https://github.com/openclaw/openclaw/pull/400",
+            html_url: canonical,
             state: "closed",
             merged_at: "2026-05-02T00:00:00Z",
             body: "Includes the fallback route behavior from PR 349.",
@@ -270,13 +273,15 @@ test("apply-decisions closes existing duplicate PR close proposals when coverage
               closedDir,
               plansDir,
               reportPath,
-              dryRun: true,
+              extraArgs: ["--skip-dashboard", "--item-number", "349"],
             });
           },
         );
       },
     );
 
+    const afterClose = readFileSync(mutationLog, "utf8").split("pr close 349\n")[1] ?? "";
+    assert.match(afterClose, /^issue edit 349 --remove-label status: 📣 needs proof$/m);
     const report = JSON.parse(readFileSync(reportPath, "utf8")) as Array<{
       action: string;
       reason: string;
