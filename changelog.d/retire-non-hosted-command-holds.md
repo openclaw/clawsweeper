@@ -1,0 +1,1 @@
+- Terminalize an exhausted command review once its repository has stayed non-hosted for 30 continuous days, instead of keeping a row that can never be acknowledged.
