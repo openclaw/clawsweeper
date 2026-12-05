@@ -1759,6 +1759,34 @@ test("high-confidence root-cause clusters appear in close comments", () => {
   assert.match(comment, /This review recommends closure, subject to final checks/);
 });
 
+test("duplicate notices send the reporter to the canonical tracker, not evidence links", () => {
+  const issues = "https://github.com/openclaw/clawsweeper/issues/";
+  const canonical = issues + 10;
+  const related = issues + 20;
+  const report = withReviewRecord(
+    reportFrontMatter({ type: "issue", repository: "openclaw/clawsweeper", number: 30 }),
+    {
+      decision: "close",
+      closeReason: "duplicate_or_superseded",
+      bestSolution: `The closed ${related} addresses a different request.`,
+      rootCauseCluster: {
+        confidence: "high",
+        currentItemRelationship: "duplicate",
+        canonicalRef: canonical,
+        summary: "The tracker covers this request.",
+        members: [
+          { ref: canonical, relationship: "canonical", reason: "Tracks the requested work." },
+        ],
+      },
+    },
+  );
+  const comment = renderReviewCommentFromReport(report, "duplicate_or_superseded");
+  const handoff = comment
+    .split("\n")
+    .find((line) => line.includes("continue the discussion there"));
+  assert.ok(handoff?.includes(canonical) && !handoff.includes(related), handoff);
+});
+
 test("a recorded close is reported as completed", () => {
   const comment = renderReviewCommentFromReport(
     implementedCloseReport({ action_taken: "closed" }),
