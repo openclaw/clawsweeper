@@ -548,27 +548,40 @@ function classifyFindings(
       continue;
     }
 
-    // Host-generated diff `index` lines contain Git object IDs that the
-    // Cloudflare global-key detector mistakes for keys. Prove each one is that
-    // metadata, then require a masked re-scan to clear everything else.
-    if (finding.DetectorType === 58 && (staged.kind === "patch" || staged.kind === "raw_diff")) {
-      const raw = typeof finding.Raw === "string" ? finding.Raw : undefined;
+    const { DetectorType: type, DetectorName: detector, VerificationError: error } = finding;
+    const globalKey = type === 58 && detector === "CloudflareGlobalApiKey";
+    const token =
+      (type === 418 && detector === "Deepgram") ||
+      (type === 100 && detector === "CloudflareApiToken");
+    if ((globalKey || token) && (staged.kind === "patch" || staged.kind === "raw_diff")) {
+      const raw = finding.Raw;
       const parts = object(finding.SecretParts);
       if (
-        finding.DetectorName !== "CloudflareGlobalApiKey" ||
+        typeof raw !== "string" ||
+        !raw ||
         (staged.kind === "raw_diff" && scannerLine !== 1) ||
         finding.SourceType !== 15 ||
         finding.Verified !== false ||
-        typeof finding.VerificationError !== "string" ||
-        !finding.VerificationError ||
-        (decoder !== "PLAIN" && decoder !== "HTML") ||
         finding.ExtraData !== null ||
         finding.StructuredData !== null ||
-        !raw ||
-        !exactStringRecord(parts, ["key", "email"]) ||
         parts?.key !== raw ||
-        finding.RawV2 !== raw + parts.email ||
-        finding.Redacted !== parts.email
+        (error !== undefined && (typeof error !== "string" || !error))
+      )
+        return refuse("metadata_mismatch");
+      if (globalKey) {
+        if (
+          !error ||
+          (decoder !== "PLAIN" && decoder !== "HTML") ||
+          !exactStringRecord(parts, ["key", "email"]) ||
+          finding.RawV2 !== raw + parts.email ||
+          finding.Redacted !== parts.email
+        )
+          return refuse("metadata_mismatch");
+      } else if (
+        decoder !== "PLAIN" ||
+        !exactStringRecord(parts, ["key"]) ||
+        finding.RawV2 !== "" ||
+        finding.Redacted !== ""
       )
         return refuse("metadata_mismatch");
       const witnessKey = `${file}:${raw}`;
@@ -587,7 +600,7 @@ function classifyFindings(
       )
         proof.fill("_", offset, offset + literal.length);
       proofInputs.set(file, proof);
-      record("git_object_id", "CloudflareGlobalApiKey", staged.id, scannerLine, decoder);
+      record("git_object_id", detector, staged.id, scannerLine, decoder);
       continue;
     }
 

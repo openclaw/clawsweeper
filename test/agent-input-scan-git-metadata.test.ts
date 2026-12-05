@@ -191,6 +191,50 @@ test("Git object metadata in raw diffs requires header-only replay for modified,
   }
 });
 
+test("Deepgram and Cloudflare tokens need proven Git fields, not just 40 hex characters", () => {
+  for (const [DetectorType, DetectorName] of [
+    [418, "Deepgram"],
+    [100, "CloudflareApiToken"],
+  ] as const) {
+    const f = rawMetadataFixture("M");
+    const fields = [
+      [f.file, 2, f.oldId],
+      [f.rawFile, 1, f.newId],
+    ] as const;
+    const findings = fields.map(([file, line, key]) => ({
+      ...f.finding,
+      DetectorType,
+      DetectorName,
+      Raw: key,
+      RawV2: "",
+      Redacted: "",
+      VerificationError: undefined,
+      SecretParts: { key },
+      SourceMetadata: { Data: { Filesystem: { file, line } } },
+    }));
+    const result = classify(findings, f.inputs);
+    assert.equal(result.kind, "masked_proof_required");
+    if (result.kind !== "masked_proof_required") throw new Error("expected metadata proof");
+    for (const [file, , key] of fields)
+      assert.equal(
+        result.proofInputs.get(file)?.toString(),
+        f.inputs.get(file)!.bytes!.toString().replace(key, "_".repeat(40)),
+      );
+    for (const change of [
+      { Verified: true },
+      { RawV2: "another component" },
+      { DecoderName: "HTML" },
+    ])
+      assert.equal(classify([{ ...findings[0], ...change }], f.inputs).kind, "refused");
+    const patch = f.inputs.get(f.file)!;
+    patch.bytes = Buffer.concat([
+      patch.bytes!,
+      Buffer.from(`+index ${f.oldId}..${f.newId} 100644\n`),
+    ]);
+    assert.equal(classify(findings, f.inputs).kind, "refused");
+  }
+});
+
 test("Git object metadata raw diffs reject ambiguous records and unproven absent endpoints", () => {
   type Fixture = ReturnType<typeof rawMetadataFixture>;
   const cases: Array<[string, (f: Fixture) => void]> = [
