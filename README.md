@@ -473,9 +473,10 @@ those bytes no more often than the base blob at its path, and in a patch they ma
 appear only on hunk lines of such a path. A copy to another path or a second copy
 in the same file, a changed or decoded value, and the same bytes in the prompt or
 a diff header still refuse. Verified findings and incomplete
-scans still refuse. Host-generated Git object IDs in diff `index` lines that the
-Cloudflare global-key detector mistakes for keys are proven to be that metadata
-and require a masked re-scan to clear everything else. See
+scans still refuse. If a Deepgram or Cloudflare token detector, or the Cloudflare
+global-key detector, flags a Git object ID in a full-index patch header or raw
+diff record, the host proves the ID matches the committed blob and occurs only
+in object-ID fields. A masked re-scan must still clear the remaining bytes. See
 `src/agent-input-scan-classifier.ts` and `src/agent-input-scan-approved-values.ts`.
 After successful cleanup and final source fences, each classification emits a
 host-side structured stderr notice with `event`, `classification`, `detector`,

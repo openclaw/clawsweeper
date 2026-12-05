@@ -185,9 +185,63 @@ test("Git object metadata in raw diffs requires header-only replay for modified,
     if (result.kind !== "masked_proof_required") throw new Error("expected metadata proof");
     assert.deepEqual(
       result.proofInputs.get(f.rawFile),
-      Buffer.from(original.toString().replaceAll(f.key, "_".repeat(f.key.length))),
+      Buffer.from(original.toString().replaceAll(f.key, " ".repeat(f.key.length))),
     );
     assert.deepEqual(f.inputs.get(f.rawFile)!.bytes, original);
+  }
+});
+
+test("Deepgram and Cloudflare tokens need proven Git fields, not just 40 hex characters", () => {
+  for (const [DetectorType, DetectorName] of [
+    [418, "Deepgram"],
+    [100, "CloudflareApiToken"],
+  ] as const) {
+    const f = rawMetadataFixture("M");
+    const fields = [
+      [f.file, 2, f.oldId],
+      [f.rawFile, 1, f.newId],
+    ] as const;
+    const findings = fields.map(([file, line, key]) => ({
+      ...f.finding,
+      DetectorType,
+      DetectorName,
+      Raw: key,
+      RawV2: "",
+      Redacted: "",
+      VerificationError: undefined,
+      SecretParts: { key },
+      SourceMetadata: { Data: { Filesystem: { file, line } } },
+    }));
+    const result = classify(findings, f.inputs);
+    assert.equal(result.kind, "masked_proof_required");
+    if (result.kind !== "masked_proof_required") throw new Error("expected metadata proof");
+    for (const [file, , key] of fields)
+      assert.equal(
+        result.proofInputs.get(file)?.toString(),
+        f.inputs.get(file)!.bytes!.toString().replace(key, " ".repeat(40)),
+      );
+    for (const change of [
+      { Verified: true },
+      { RawV2: "another component" },
+      { DecoderName: "HTML" },
+      { SecretParts: { key: f.oldId, account: "other" } },
+      { DetectorName: "Other" },
+    ])
+      assert.equal(classify([{ ...findings[0], ...change }], f.inputs).kind, "refused");
+    // Even when native deduplication reports just the header, another copy is not metadata.
+    f.inputs.set("/private/scanner/extra", {
+      kind: "additional",
+      id: "extra",
+      bytes: Buffer.from(`${DetectorName} key: ${f.oldId}`),
+    });
+    assert.equal(classify(findings, f.inputs).kind, "refused");
+    f.inputs.delete("/private/scanner/extra");
+    const patch = f.inputs.get(f.file)!;
+    patch.bytes = Buffer.concat([
+      patch.bytes!,
+      Buffer.from(`+index ${f.oldId}..${f.newId} 100644\n`),
+    ]);
+    assert.equal(classify(findings, f.inputs).kind, "refused");
   }
 });
 
@@ -542,7 +596,7 @@ if (primary) {
 } else {
   assert.equal(inputs.length, 1);
   const before = fs.readFileSync(${JSON.stringify(original)}, 'utf8');
-  assert.equal(metadata.bytes.toString(), before.replace(key, '_'.repeat(key.length)));
+  assert.equal(metadata.bytes.toString(), before.replace(key, ' '.repeat(key.length)));
 }
 const finding = primary || outcome === 'decoded-content' || outcome === 'verified';
 const verified = !primary && outcome === 'verified';
@@ -693,7 +747,7 @@ if (primary) {
 } else {
   assert.equal(inputs.length, 1);
   const original = fs.readFileSync(${JSON.stringify(original)}, 'utf8');
-  assert.equal(patch.bytes.toString(), original.replace(key, '_'.repeat(key.length)));
+  assert.equal(patch.bytes.toString(), original.replace(key, ' '.repeat(key.length)));
 }
 const metadata = {
   DetectorType:58, DetectorName:'CloudflareGlobalApiKey', DecoderName:'PLAIN',
