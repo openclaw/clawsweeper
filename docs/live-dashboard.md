@@ -1433,8 +1433,12 @@ While batching is enabled, stats classify a pending batchable row that claim and
 departure exclude as superseded, and that no active batch owns, as `parked` with
 the stats-only reason `stale_revision`. The durable row stays pending; retention,
 pruning, supersession, the 80-day artifact refresh, and claim fences are unchanged.
-The row leaves the queue only through a newer revision's fenced cleanup, the
-closed-target retirement runbook below, or that refresh. Publication health keeps the age-based
+The row leaves the queue through a newer revision's fenced cleanup, the
+closed-target retirement runbook below, or that refresh. A command row whose
+successor evidence is still unproven after 5 hours leaves on the next alarm: a
+missing terminal disposition is settled as `superseded` (its status comment
+reports the superseded result), and a `requeue` row is dropped because the
+requeued revision carries the command. Publication health keeps the age-based
 severity these rows had as pending work: degraded `stale_revision_over_1h` and
 critical `stale_revision_over_6h`. Real dead letters keep `dead_letter_capacity`.
 Authenticated reconciliation samples report `successor_fence_state` only for
@@ -1480,7 +1484,11 @@ credential, target, revision, reset, member, or transition rows.
 An unattempted credential-circuit member appears as `transition: backoff` and
 does not increment `retried`. A retry-exhausted dead letter preserves the
 underlying completion reason in the cause row while the operator-facing dead
-letter retains its established `retry_exhausted` reason. A terminal coverage
+letter retains its established `retry_exhausted` reason. The queue alarm
+resolves open dead letters whose last failure is more than 7 days old with the
+note `expired: publication failed more than 7 days ago`; a publication that old
+is not worth posting, and the open row would only keep `publication_dlq_open`
+raised. A terminal coverage
 deferral is reported as `transition: deferred`, never as a publication. When a
 batch publishes its owned revision while a newer local revision is already
 queued, the ledger records both the completed publication and the follow-on

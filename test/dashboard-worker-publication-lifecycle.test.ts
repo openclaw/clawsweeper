@@ -5479,6 +5479,101 @@ test("stale command successor diagnostics match the alarm ownership fence", asyn
   }
 });
 
+test("alarm drops a stale command publication whose successor stays unproven past the wait", async () => {
+  for (const [scenario, ageMs, dropped] of [
+    ["terminal_missing", 6 * 60 * 60 * 1000, true],
+    ["lifecycle_requeued", 6 * 60 * 60 * 1000, true],
+    ["terminal_missing", 60_000, false],
+  ] as const) {
+    const storage = new MemoryDurableStorage();
+    const number = 18060;
+    const marker = `<!-- clawsweeper-command-status:${number}:re_review:${"e".repeat(40)} -->`;
+    const stale = leasedExactReviewPublicationItem(number, `${number}0`);
+    stale.state = "pending";
+    stale.revision = 4;
+    stale.createdAt = Date.now() - ageMs;
+    stale.decision.publication!.leaseRevision = 1;
+    Object.assign(stale.decision.publication!.producerDecision, {
+      commandStatusMarker: marker,
+      statusCommentId: number * 10,
+    });
+    // Two successors leave the successor fence ambiguous, as in production.
+    const items: Record<string, ExactReviewQueueItem> = { [stale.key]: stale };
+    for (const run of ["1", "2"]) {
+      const successor = leasedExactReviewPublicationItem(number, `${number}${run}`);
+      successor.state = "pending";
+      successor.decision.publication!.leaseRevision = 2;
+      Object.assign(successor.decision.publication!.producerDecision, {
+        commandStatusMarker: marker,
+        statusCommentId: number * 10,
+      });
+      items[successor.key] = successor;
+    }
+    await storage.put("exact-review-queue", { deliveries: {}, items });
+    const lifecycle = new ExactReviewLifecycleProjectionStore(storage);
+    const identity = {
+      canonicalTargetKey: `openclaw/openclaw#${number}`,
+      fenceKey: stale.key,
+      revision: stale.revision,
+    };
+    lifecycle.recordAdmission({
+      ...identity,
+      deliveryId: `expired-${scenario}`,
+      sourceAction: "re_review",
+      commandOriginated: true,
+      statusMarker: marker,
+      statusCommentId: number * 10,
+      observedAt: 1,
+    });
+    if (scenario === "lifecycle_requeued") {
+      lifecycle.recordTerminalDisposition({ ...identity, kind: "requeue", observedAt: 2 });
+    }
+    await publicPublicationQueue(storage).alarm();
+    const state = storage.sql.readNormalizedQueue() as {
+      items: Record<string, ExactReviewQueueItem>;
+    };
+    assert.equal(state.items[stale.key] === undefined, dropped, `${scenario} ${ageMs}`);
+    // An unsettled command is settled as superseded; a requeued one already
+    // moved its command to a newer revision and keeps that fact.
+    assert.equal(
+      lifecycle.read(identity.canonicalTargetKey, identity.fenceKey, identity.revision)
+        ?.terminalDisposition?.kind,
+      scenario === "lifecycle_requeued" ? "requeue" : dropped ? "superseded" : undefined,
+    );
+  }
+});
+
+test("alarm expires dead letters that failed more than seven days ago", async () => {
+  const storage = new MemoryDurableStorage();
+  const queue = publicPublicationQueue(storage);
+  await queue.fetch(new Request("https://queue/stats"));
+  const day = 24 * 60 * 60 * 1000;
+  for (const [id, ageDays] of [
+    ["expired", 8],
+    ["recent", 1],
+  ] as const) {
+    const failedAt = Date.now() - ageDays * day;
+    storage.sql.exec(
+      `INSERT INTO exact_review_queue_dead_letters
+         (dead_letter_id, item_key, revision, target_repo, item_number, producer_run_id,
+          producer_run_attempt, artifact_name, reason_code, attempts, first_failed_at,
+          last_failed_at, item_json, status)
+       VALUES (?, ?, 1, 'openclaw/openclaw', 1, '1', 1, 'artifact', 'retry_exhausted', 6, ?, ?, '{}', 'open')`,
+      id,
+      `openclaw/openclaw#1@publish:${id}`,
+      failedAt,
+      failedAt,
+    );
+  }
+  await queue.alarm();
+  const rows = Object.fromEntries(
+    Array.from(
+      storage.sql.exec("SELECT dead_letter_id, status FROM exact_review_queue_dead_letters"),
+    ).map((row) => [String(row.dead_letter_id), String(row.status)]),
+  );
+  assert.deepEqual(rows, { expired: "resolved", recent: "open" });
+});
+
 test("max-items one does not reclaim an unsampled expired lineage lease", async () => {
   const storage = new MemoryDurableStorage();
   const expired = leasedExactReviewPublicationItem(18021, "180210");

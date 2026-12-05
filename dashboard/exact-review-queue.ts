@@ -823,6 +823,14 @@ const EXACT_REVIEW_PUBLICATION_RECONCILE_LIMIT = 100;
 // This is an idempotency policy, not a storage-size control. Receipts live in
 // individual indexed SQLite rows and are pruned in bounded batches.
 const EXACT_REVIEW_QUEUE_DELIVERY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+// A publication that failed a week ago is never worth posting: the item has
+// been reviewed again or is held. Open rows only block reconciliation and
+// keep the dashboard amber, so expire them.
+const EXACT_REVIEW_QUEUE_DEAD_LETTER_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+// Publication health turns critical when a stale revision is 6 hours old. A
+// stale command publication whose successor evidence is still unproven after
+// 5 hours stays unproven (production rows waited 74 days), so it is settled.
+const EXACT_REVIEW_STALE_PUBLICATION_ACK_WAIT_MS = 5 * 60 * 60 * 1000;
 const EXACT_REVIEW_QUEUE_DELIVERY_PRUNE_BATCH = 1_000;
 const EXACT_REVIEW_QUEUE_DELIVERY_PRUNE_MAX_BATCHES = 5;
 const EXACT_REVIEW_QUEUE_SQL_BINDING_ROW_BATCH = 50;
@@ -5730,6 +5738,7 @@ export class ExactReviewQueue {
     const batchItemKeys = new Set<string>(this.batchStore.activeLeaseSnapshot(startedAt).itemKeys);
     const maintenance = this.storage.transactionSync(() => {
       this.pruneDeliveryReceiptsSync(startedAt);
+      this.expireDeadLettersSync(startedAt);
       this.commandIntakeStore.pruneTerminalReceipts(startedAt);
       this.directPublicationStore.pruneTerminalSync(startedAt);
       const payloads = this.githubWebhookReadModelStore.prunePayloadsSync(startedAt);
@@ -8529,11 +8538,31 @@ export class ExactReviewQueue {
       const producer = current.decision.publication!.producerDecision;
       if (hasCommand(producer)) {
         const successor = successors.get(currentRevision.targetKey);
-        if (
-          this.publicationSupersedeSafety(current).acknowledgement_unavailable_reason !==
-          "terminal_missing"
-        )
-          continue;
+        const unavailableReason =
+          this.publicationSupersedeSafety(current).acknowledgement_unavailable_reason;
+        if (now - current.createdAt >= EXACT_REVIEW_STALE_PUBLICATION_ACK_WAIT_MS) {
+          if (unavailableReason === "lifecycle_requeued") {
+            // The requeued revision carries the command; drop only this row.
+            delete state.items[current.key];
+            changed += 1;
+            continue;
+          }
+          if (unavailableReason === "terminal_missing") {
+            // Settle the command as superseded, as a newer revision would:
+            // its status comment gets a terminal outcome and the row goes.
+            this.recordLifecycleTerminalDispositionSync(
+              exactReviewTerminalFinalizationProjection(current, current.revision),
+              "superseded",
+              now,
+              state,
+              undefined,
+              false,
+            );
+            changed += 1;
+            continue;
+          }
+        }
+        if (unavailableReason !== "terminal_missing") continue;
         const evidence = this.publicationSuccessorEvidence(
           current,
           successor,
@@ -14435,6 +14464,17 @@ export class ExactReviewQueue {
       items,
       dispatcherJson: this.readStorageMetaSync()?.dispatcher_json ?? null,
     };
+  }
+
+  private expireDeadLettersSync(now: number) {
+    this.storage.sql.exec(
+      `UPDATE ${EXACT_REVIEW_QUEUE_DEAD_LETTER_TABLE}
+          SET status = 'resolved', resolution_note = ?, resolved_at = ?
+        WHERE status = 'open' AND last_failed_at <= ?`,
+      "expired: publication failed more than 7 days ago",
+      now,
+      now - EXACT_REVIEW_QUEUE_DEAD_LETTER_TTL_MS,
+    );
   }
 
   private pruneDeliveryReceiptsSync(now: number) {

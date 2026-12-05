@@ -1,0 +1,1 @@
+- Settle stale command publications that never get successor evidence after 5 hours, and expire publication dead letters older than 7 days, so the dashboard no longer stays red on rows nothing can clear.
