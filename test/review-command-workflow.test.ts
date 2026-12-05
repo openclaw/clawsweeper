@@ -671,7 +671,7 @@ process.exitCode = 1;
       }),
       fetchReviewStructuralRecord: async ({ onPullIdentity }) => {
         structuralFetches += 1;
-        if (pull) onPullIdentity?.({ baseSha: baseSha, headSha });
+        if (pull) onPullIdentity?.({ baseSha: baseSha, headSha, trustBase: true });
         return currentRecord;
       },
       finishReviewActionLedgerItem: (options: { completionReason?: string }) => {

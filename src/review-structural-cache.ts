@@ -285,6 +285,8 @@ export function reviewStructuralQuery(kind: ReviewStructuralKind): string {
       ? `
         headRefOid
         baseRefOid
+        baseRefName
+        baseRepository { defaultBranchRef { name } }
         isDraft
         mergeable
         mergeStateStatus

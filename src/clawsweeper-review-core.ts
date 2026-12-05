@@ -15,7 +15,11 @@ import {
   runAgentCheckoutInspection,
   runAgentProcess,
 } from "./agent-runner.js";
-import { AgentInputScanError, type AgentScanSource } from "./agent-input-scan.js";
+import {
+  AgentInputScanError,
+  targetsDefaultBranch,
+  type AgentScanSource,
+} from "./agent-input-scan.js";
 import { serializeReviewContext } from "./agent-input-scan-classifier.js";
 import { stringArg, type Args } from "./clawsweeper-args.js";
 import { CLASSIFICATION_RUBRIC } from "./clawsweeper-policy.js";
@@ -918,6 +922,10 @@ ${extra}
             kind: "committed",
             baseSha: nonBlankStringOrUndefined(asRecord(pull.base).sha) ?? "",
             headSha: nonBlankStringOrUndefined(asRecord(pull.head).sha) ?? "",
+            trustBase: targetsDefaultBranch(
+              asRecord(pull.base).ref,
+              asRecord(pull.base).defaultBranch,
+            ),
           }
         : { kind: "prompt" };
     const checkoutInspection = runReviewCheckoutInspection({

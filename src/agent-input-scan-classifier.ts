@@ -53,7 +53,7 @@ export type ScanRefusalDiagnostic =
     };
 
 export interface ScanClassificationNotice {
-  classification: "git_object_id" | "approved_value";
+  classification: "git_object_id" | "approved_value" | "already_on_base";
   detector: string;
   findings: { blob: string; scannerLine: number; decoder: string; occurrences: number }[];
 }
@@ -231,6 +231,73 @@ function isApprovedSyntheticValue(finding: Record<string, unknown>): boolean {
   }
 }
 
+// The base repository already holds these exact bytes, so review may read them. Every
+// staged copy must sit at a path whose base blob holds it at least as often; a copy,
+// a new path, a decoded form, the prompt or a diff header still refuses.
+function isAlreadyOnBase(
+  finding: Record<string, unknown>,
+  staged: StagedScanInput,
+  inputs: ReadonlyMap<string, StagedScanInput>,
+): boolean {
+  if (
+    finding.SourceType !== 15 ||
+    finding.Verified !== false ||
+    !["PLAIN", "HTML", "ESCAPED_UNICODE"].includes(String(finding.DecoderName))
+  )
+    return false;
+  const literals = [finding.Raw, finding.RawV2].flatMap((value) =>
+    typeof value === "string" && value ? [Buffer.from(value)] : [],
+  );
+  return (
+    literals.length > 0 &&
+    literals.every((literal) => {
+      if (!staged.bytes?.includes(literal)) return false;
+      const positions = (bytes: Buffer) => {
+        const found: number[] = [];
+        for (
+          let at = bytes.indexOf(literal);
+          at !== -1;
+          at = bytes.indexOf(literal, at + literal.length)
+        )
+          found.push(at);
+        return found;
+      };
+      const base = new Map<string, number>();
+      for (const input of inputs.values())
+        if (input.kind === "blob" && input.bytes)
+          for (const ref of input.references)
+            if (ref.role === "base") base.set(ref.source, positions(input.bytes).length);
+      return [...inputs.values()].every((input) => {
+        const bytes = input.bytes;
+        if (!bytes?.includes(literal)) return true;
+        if (input.kind === "blob" || input.kind === "worktree") {
+          const count = positions(bytes).length;
+          return (
+            input.references.length > 0 &&
+            input.references.every((ref) => count <= (base.get(ref.source) ?? 0))
+          );
+        }
+        if (input.kind !== "patch" && input.kind !== "metadata_proof") return false;
+        const text = Buffer.concat([Buffer.from("\n"), bytes]);
+        return positions(text).every((at) => {
+          const section = text.lastIndexOf("\ndiff --git a/", at);
+          const lineStart = text.lastIndexOf(10, at) + 1;
+          const header = /^diff --git a\/(.+) b\/\1\n/.exec(
+            text.subarray(section + 1, text.indexOf(10, section + 1) + 1).toString(),
+          );
+          return (
+            section >= 0 &&
+            text.lastIndexOf("\n@@ ", at) > section &&
+            " +-".includes(String.fromCharCode(text[lineStart]!)) &&
+            !!header &&
+            (base.get(header[1]!) ?? 0) > 0
+          );
+        });
+      });
+    })
+  );
+}
+
 // The redaction test supplies one synthetic URI and expects its masked form.
 // Include the complete lines so a query option discarded by Postgres normalization
 // cannot be part of the text removed for the independent native scan.
@@ -344,6 +411,7 @@ export function classifyScan(
   stdout: Buffer,
   stderr: Buffer,
   inputs: ReadonlyMap<string, StagedScanInput>,
+  trustBase = false,
 ): ClassifiedScan | RefusedScan {
   const nativeFailure = (
     reason: Extract<ScanRefusalDiagnostic, { kind: "native_contract" }>["reason"],
@@ -390,12 +458,13 @@ export function classifyScan(
     completion.unverified_secrets !== findings.length - verifiedCount
   )
     return nativeFailure("completion_mismatch");
-  return classifyFindings(findings, inputs);
+  return classifyFindings(findings, inputs, trustBase);
 }
 
 function classifyFindings(
   findings: Record<string, unknown>[],
   inputs: ReadonlyMap<string, StagedScanInput>,
+  trustBase: boolean,
 ): ClassifiedScan | RefusedScan {
   const groups = new Map<
     string,
@@ -463,6 +532,11 @@ function classifyFindings(
 
     if (isApprovedSyntheticValue(finding)) {
       record("approved_value", String(finding.DetectorName), staged.id, scannerLine, decoder);
+      continue;
+    }
+
+    if (trustBase && isAlreadyOnBase(finding, staged, inputs)) {
+      record("already_on_base", String(finding.DetectorName), staged.id, scannerLine, decoder);
       continue;
     }
 

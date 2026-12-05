@@ -134,7 +134,7 @@ export interface CreateReviewCommandWorkflowDependencies {
   ) => PreviousClawSweeperReview | null;
   fetchIssueReviewComments: (number: number) => Record<string, unknown>[];
   fetchReviewStructuralRecord: (options: {
-    onPullIdentity?: (identity: { baseSha: string; headSha: string }) => void;
+    onPullIdentity?: (identity: { baseSha: string; headSha: string; trustBase: boolean }) => void;
     item: Item;
     git: GitInfo;
     reviewPolicy: string;
