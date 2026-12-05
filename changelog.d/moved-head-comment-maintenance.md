@@ -1,0 +1,1 @@
+- Prioritize outdated pull request reviews during OpenClaw comment maintenance so old verdicts and their labels can be retired after a push.

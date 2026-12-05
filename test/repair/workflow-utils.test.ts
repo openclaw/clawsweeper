@@ -3097,6 +3097,37 @@ test("unverified checkouts and timestamp-less comments never monopolize urgent s
   }
 });
 
+test("two pending pushes behind the cursor share a window without promoting a matching head", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "clawsweeper-workflow-"));
+  const targetRepo = "openclaw/openclaw",
+    cursorPath = path.join(root, "openclaw-openclaw.json");
+  try {
+    for (const number of [1, 2, 3, 11, 12, 13])
+      writeCommentSyncRecord(root, number, "pull_request", "kept_open", {
+        pullHeadSha: "a".repeat(40),
+        decision: "keep_open",
+        reviewCommentId: String(9000 + number),
+        reviewCommentUrl: "stored",
+        reviewCommentHash: "e".repeat(64),
+        reviewedAt: "2026-05-01T01:00:00Z",
+        reviewCommentSyncedAt: "2026-05-01T01:00:00Z",
+      });
+    writeCommentSyncCursor(cursorPath, 10, targetRepo);
+    const pushes = [1, 2, 3].map((number) => ({
+      number,
+      head: (number === 3 ? "a" : "b").repeat(40),
+      delivery: "push-" + number,
+    }));
+    const opts = { targetRepo, applyKind: "all", batchSize: 3, cursorPath };
+    const batch = withCwd(root, () => commentSyncBatchOutput(opts, pushes));
+    assert.equal(batch.item_numbers, "11,1,2");
+    assert.deepEqual(JSON.parse(batch.pending_pushes), pushes.slice(0, 2));
+    assert.equal(withCwd(root, () => commentSyncBatchOutput(opts, [])).item_numbers, "11,12,13");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("all-item sync reserves its first slot for cursor progress before urgent maintenance", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "clawsweeper-workflow-"));
   const cursorPath = path.join(root, "results/comment-sync-cursors/openclaw-openclaw.json");

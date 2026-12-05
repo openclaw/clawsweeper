@@ -249,6 +249,7 @@ complete_comment_sync_batch() {
       completed_csv="${completed_csv:+$completed_csv,}$selected_item"
     fi
   done
+  comment_sync_examined_items="$completed_csv"
   # Apply removes an interrupted current item before writing this trace, so
   # completed_csv is the terminal execution prefix. An empty prefix returns
   # below before any wrap-cycle state can be persisted.

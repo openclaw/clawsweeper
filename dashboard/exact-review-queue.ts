@@ -25,7 +25,13 @@ import {
   isExplicitReviewRequest,
   requiresMaintainerReviewRequest,
 } from "../src/maintainer-review-policy.ts";
-import { INITIAL_PR_REVIEW_QUIET_MS } from "../src/pr-review-policy.ts";
+import {
+  INITIAL_PR_REVIEW_QUIET_MS,
+  isPendingCommentSync,
+  publishedKeepOpenPullHead,
+  type PendingCommentSync,
+} from "../src/pr-review-policy.ts";
+import { frontMatterValue } from "../src/report-front-matter.ts";
 import {
   normalizePublicReviewFailure,
   reviewFailureExplanation,
@@ -962,6 +968,10 @@ type AlarmScheduleDecision = readonly [AlarmWakeReason, number, number];
 // hung runner into a permanent queue owner. The Git fence blocks any in-flight
 // push that outlives this absolute coordinator horizon.
 const DEFAULT_STATE_WRITER_COORDINATOR_MAX_LEASE_AGE_MS = 30 * 60_000;
+const PENDING_COMMENT_SYNC_PREFIX = "pending-comment-sync:";
+const PENDING_COMMENT_SYNC_CURSOR = "pending-comment-sync-cursor";
+const PENDING_COMMENT_SYNC_LIMIT = 40;
+type CommentSyncObservation = PendingCommentSync & { sequence: number; digest?: string };
 const RECORD_EXPORT_DEFAULT_LIMIT = 200;
 const RECORD_EXPORT_MAX_LIMIT = 200;
 const RECORD_EXPORT_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
@@ -1144,6 +1154,42 @@ export class ExactReviewQueue {
     }
   }
 
+  private async confirmPendingCommentSync(
+    observation: CommentSyncObservation,
+  ): Promise<PendingCommentSync | null> {
+    const { number, head, delivery } = observation;
+    const key = PENDING_COMMENT_SYNC_PREFIX + number;
+    const digest = this.directPublicationStore.activeItemReportDigest("openclaw-openclaw", number);
+    let stale = Boolean(digest);
+    if (digest && observation.digest !== digest) {
+      const record = await this.directPublicationStore.readExportRecordAsync(
+        "openclaw-openclaw",
+        "items",
+        String(number),
+      );
+      if (
+        record?.content == null ||
+        this.directPublicationStore.activeItemReportDigest("openclaw-openclaw", number) !== digest
+      )
+        return null;
+      const reviewed = publishedKeepOpenPullHead(record.content);
+      stale = Boolean(
+        reviewed &&
+        reviewed !== head &&
+        frontMatterValue(record.content, "current_pull_head_sha") !== head,
+      );
+    }
+    // Acknowledgement or a newer push may win while the report body is in flight.
+    if (this.storage.kv.get(key)?.delivery !== delivery) return null;
+    if (!stale) {
+      this.storage.kv.delete(key);
+      return null;
+    }
+    if (observation.digest !== digest) this.storage.kv.put(key, { ...observation, digest });
+    return { number, head, delivery };
+  }
+
+  private nextCommentSyncWakeAt = 0;
   private alarmSampleWindowStartedAt = Number.NEGATIVE_INFINITY;
   private alarmSampleCount = 0;
   private alarmSampleLoggedAt = -1;
@@ -1934,7 +1980,33 @@ export class ExactReviewQueue {
             dedupe_reason: "review_request_required",
           };
           this.insertDeliveryReceiptSync(deliveryId, now, authenticatedBodyFingerprint);
+          let observation: CommentSyncObservation | undefined;
+          if (
+            decision.targetRepo.toLowerCase() === "openclaw/openclaw" &&
+            Number.isSafeInteger(decision.itemNumber) &&
+            decision.sourceEvent === "pull_request" &&
+            decision.sourceAction === "synchronize" &&
+            decision.sourceHeadVerified === true &&
+            decision.sourceHeadSha &&
+            deliveryId.length <= 200
+          ) {
+            const key = PENDING_COMMENT_SYNC_PREFIX + decision.itemNumber;
+            const previous = this.storage.kv.get(key) as CommentSyncObservation | undefined;
+            const sequence = decision.sourceAuthoritySeq ?? 0;
+            if (!previous?.sequence || sequence > previous.sequence) {
+              // Keep the observation with its delivery receipt. A failed R2 read can then retry
+              // on a scheduled read; only confirmed mismatches are exposed or wake a workflow.
+              observation = {
+                number: decision.itemNumber,
+                head: decision.sourceHeadSha,
+                delivery: deliveryId,
+                sequence,
+              };
+              this.storage.kv.put(key, observation);
+            }
+          }
           return {
+            observation,
             replayed: true as const,
             disposition,
             dispositionJson:
@@ -2875,6 +2947,36 @@ export class ExactReviewQueue {
       } else if ("replayed" in accepted && accepted.replayed) {
         if (accepted.disposition.queued || accepted.disposition.deduped) {
           await this.scheduleNext(this.readStateSync(), now);
+        }
+        if ("observation" in accepted && accepted.observation) {
+          try {
+            if (
+              (await this.confirmPendingCommentSync(accepted.observation)) &&
+              now >= this.nextCommentSyncWakeAt
+            ) {
+              // Wake the same interchangeable window as the schedule, not one workflow per PR.
+              this.nextCommentSyncWakeAt = now + 15 * 60_000;
+              await githubTokenJson({
+                env: this.env,
+                token: await exactReviewRepositoryToken(this.env, { actions: "write" }),
+                method: "POST",
+                path: `/repos/${CLAWSWEEPER_REVIEW_REPO}/actions/workflows/sweep.yml/dispatches`,
+                body: {
+                  ref: "main",
+                  inputs: {
+                    target_repo: "openclaw/openclaw",
+                    apply_existing: "true",
+                    apply_sync_comments_only: "true",
+                    apply_item_numbers: "__cursor__",
+                    apply_comment_sync_min_age_days: "0",
+                  },
+                },
+                errorLabel: "Comment maintenance wake",
+              });
+            }
+          } catch {
+            console.warn("Comment maintenance wake unavailable; scheduled maintenance will retry");
+          }
         }
         // Fresh policy dedupes reuse this response shape but are not retries.
         disposition = replaysStoredDisposition ? "replayed" : "deduped";
@@ -4870,6 +4972,56 @@ export class ExactReviewQueue {
         console.warn("artifact_cache_prune_failed");
       });
       return json({ ok: true, hit: Boolean(receipt), receipt });
+    }
+
+    if (request.method === "POST" && url.pathname === "/github-read-model/pending-comment-sync") {
+      const body = objectValue(await request.json().catch(() => null));
+      if (body.repository !== "openclaw/openclaw")
+        return json({ error: "invalid_repository" }, 400);
+      if (Object.hasOwn(body, "completed")) {
+        const { completed } = body;
+        if (
+          !Array.isArray(completed) ||
+          completed.length > PENDING_COMMENT_SYNC_LIMIT ||
+          !completed.every(isPendingCommentSync)
+        )
+          return json({ error: "invalid_completed" }, 400);
+        this.storage.transactionSync(() => {
+          for (const { number, head, delivery } of completed) {
+            const key = PENDING_COMMENT_SYNC_PREFIX + number;
+            const mark = this.storage.kv.get(key) as CommentSyncObservation | undefined;
+            if (mark?.head === head && mark.delivery === delivery) this.storage.kv.delete(key);
+          }
+        });
+        return json({ ok: true });
+      }
+      const options = { prefix: PENDING_COMMENT_SYNC_PREFIX, limit: PENDING_COMMENT_SYNC_LIMIT };
+      const startAfter = this.storage.kv.get(PENDING_COMMENT_SYNC_CURSOR);
+      let page: Map<string, CommentSyncObservation> = await this.storage.list({
+        ...options,
+        startAfter,
+      });
+      if (!page.size && startAfter) page = await this.storage.list(options);
+      if (page.size === options.limit)
+        this.storage.kv.put(PENDING_COMMENT_SYNC_CURSOR, Array.from(page.keys()).at(-1));
+      else if (startAfter) this.storage.kv.delete(PENDING_COMMENT_SYNC_CURSOR);
+      const pending: PendingCommentSync[] = [];
+      for (const observation of page.values()) {
+        try {
+          const mark = await this.confirmPendingCommentSync(observation);
+          if (mark) pending.push(mark);
+        } catch (error) {
+          if (
+            !(
+              error instanceof CanonicalBodyUnavailableError ||
+              error instanceof RecordExportConsistencyError
+            )
+          )
+            throw error;
+          console.warn("Comment maintenance report unavailable; retaining observation");
+        }
+      }
+      return json({ ok: true, pending });
     }
 
     if (request.method === "POST" && url.pathname === "/github-read-model/ingest") {

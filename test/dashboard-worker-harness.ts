@@ -948,7 +948,10 @@ function createExactReviewAdmissionHarness(
       batchDispatches += 1;
       return options.batchDispatch?.() ?? new Response(null, { status: 204 });
     }
-    if (url.pathname === "/repos/openclaw/clawsweeper/dispatches") {
+    if (
+      url.pathname === "/repos/openclaw/clawsweeper/dispatches" ||
+      url.pathname === "/repos/openclaw/clawsweeper/actions/workflows/sweep.yml/dispatches"
+    ) {
       dispatched.push(JSON.parse(String(init?.body)));
       return options.dispatch?.() ?? new Response(null, { status: 204 });
     }
