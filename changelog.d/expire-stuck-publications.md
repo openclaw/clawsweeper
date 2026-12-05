@@ -1,1 +1,1 @@
-- Settle stale command publications that never get successor evidence after 5 hours, and expire publication dead letters older than 7 days, so the dashboard no longer stays red on rows nothing can clear.
+- Settle stale command publications whose successor evidence stays unproven for 5 hours, keeping the command with a newer publication that carries it, and expire week-old publication dead letters whose item already has newer queued work, so the dashboard no longer stays red on rows nothing can clear.

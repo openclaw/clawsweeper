@@ -5479,11 +5479,16 @@ test("stale command successor diagnostics match the alarm ownership fence", asyn
   }
 });
 
-test("alarm drops a stale command publication whose successor stays unproven past the wait", async () => {
-  for (const [scenario, ageMs, dropped] of [
-    ["terminal_missing", 6 * 60 * 60 * 1000, true],
-    ["lifecycle_requeued", 6 * 60 * 60 * 1000, true],
-    ["terminal_missing", 60_000, false],
+test("alarm settles a stale command publication whose successor stays unproven past the wait", async () => {
+  const hour = 60 * 60 * 1000;
+  for (const [scenario, ageMs, successorCarriesCommand, disposition] of [
+    // A newer publication carries the same command: it keeps the obligation.
+    ["terminal_missing", 6 * hour, true, "requeue"],
+    // No newer publication carries it: settle the command as superseded.
+    ["terminal_missing", 6 * hour, false, "superseded"],
+    ["lifecycle_requeued", 6 * hour, true, "requeue"],
+    // Before the wait the row keeps waiting for successor evidence.
+    ["terminal_missing", 60_000, true, undefined],
   ] as const) {
     const storage = new MemoryDurableStorage();
     const number = 18060;
@@ -5503,10 +5508,12 @@ test("alarm drops a stale command publication whose successor stays unproven pas
       const successor = leasedExactReviewPublicationItem(number, `${number}${run}`);
       successor.state = "pending";
       successor.decision.publication!.leaseRevision = 2;
-      Object.assign(successor.decision.publication!.producerDecision, {
-        commandStatusMarker: marker,
-        statusCommentId: number * 10,
-      });
+      if (successorCarriesCommand) {
+        Object.assign(successor.decision.publication!.producerDecision, {
+          commandStatusMarker: marker,
+          statusCommentId: number * 10,
+        });
+      }
       items[successor.key] = successor;
     }
     await storage.put("exact-review-queue", { deliveries: {}, items });
@@ -5532,37 +5539,47 @@ test("alarm drops a stale command publication whose successor stays unproven pas
     const state = storage.sql.readNormalizedQueue() as {
       items: Record<string, ExactReviewQueueItem>;
     };
-    assert.equal(state.items[stale.key] === undefined, dropped, `${scenario} ${ageMs}`);
-    // An unsettled command is settled as superseded; a requeued one already
-    // moved its command to a newer revision and keeps that fact.
+    const label = `${scenario} ${ageMs} ${successorCarriesCommand}`;
+    assert.equal(state.items[stale.key] === undefined, disposition !== undefined, label);
     assert.equal(
       lifecycle.read(identity.canonicalTargetKey, identity.fenceKey, identity.revision)
         ?.terminalDisposition?.kind,
-      scenario === "lifecycle_requeued" ? "requeue" : dropped ? "superseded" : undefined,
+      disposition,
+      label,
     );
   }
 });
 
-test("alarm expires dead letters that failed more than seven days ago", async () => {
+test("alarm expires week-old dead letters only when the item has newer queued work", async () => {
   const storage = new MemoryDurableStorage();
+  const day = 24 * 60 * 60 * 1000;
+  const review = leasedExactReviewQueueItem(18071, "180710");
+  const newerPublication = leasedExactReviewPublicationItem(18073, "180731");
+  await storage.put("exact-review-queue", {
+    deliveries: {},
+    items: { [review.key]: review, [newerPublication.key]: newerPublication },
+  });
   const queue = publicPublicationQueue(storage);
   await queue.fetch(new Request("https://queue/stats"));
-  const day = 24 * 60 * 60 * 1000;
-  for (const [id, ageDays] of [
-    ["expired", 8],
-    ["recent", 1],
+  for (const [id, number, ageDays] of [
+    ["replaced-old", 18071, 8],
+    ["unreplaced-old", 18072, 8],
+    ["replaced-recent", 18073, 1],
   ] as const) {
+    const failed = leasedExactReviewPublicationItem(number, `${number}0`);
     const failedAt = Date.now() - ageDays * day;
     storage.sql.exec(
       `INSERT INTO exact_review_queue_dead_letters
          (dead_letter_id, item_key, revision, target_repo, item_number, producer_run_id,
           producer_run_attempt, artifact_name, reason_code, attempts, first_failed_at,
           last_failed_at, item_json, status)
-       VALUES (?, ?, 1, 'openclaw/openclaw', 1, '1', 1, 'artifact', 'retry_exhausted', 6, ?, ?, '{}', 'open')`,
+       VALUES (?, ?, 1, 'openclaw/openclaw', ?, '1', 1, 'artifact', 'retry_exhausted', 6, ?, ?, ?, 'open')`,
       id,
-      `openclaw/openclaw#1@publish:${id}`,
+      failed.key,
+      number,
       failedAt,
       failedAt,
+      JSON.stringify(failed),
     );
   }
   await queue.alarm();
@@ -5571,7 +5588,11 @@ test("alarm expires dead letters that failed more than seven days ago", async ()
       storage.sql.exec("SELECT dead_letter_id, status FROM exact_review_queue_dead_letters"),
     ).map((row) => [String(row.dead_letter_id), String(row.status)]),
   );
-  assert.deepEqual(rows, { expired: "resolved", recent: "open" });
+  assert.deepEqual(rows, {
+    "replaced-old": "resolved",
+    "unreplaced-old": "open",
+    "replaced-recent": "open",
+  });
 });
 
 test("max-items one does not reclaim an unsampled expired lineage lease", async () => {

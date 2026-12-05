@@ -1435,10 +1435,11 @@ the stats-only reason `stale_revision`. The durable row stays pending; retention
 pruning, supersession, the 80-day artifact refresh, and claim fences are unchanged.
 The row leaves the queue through a newer revision's fenced cleanup, the
 closed-target retirement runbook below, or that refresh. A command row whose
-successor evidence is still unproven after 5 hours leaves on the next alarm: a
-missing terminal disposition is settled as `superseded` (its status comment
-reports the superseded result), and a `requeue` row is dropped because the
-requeued revision carries the command. Publication health keeps the age-based
+successor evidence is still unproven after 5 hours leaves on the next alarm. A
+`requeue` row is dropped because the requeued revision carries the command. A
+row with no terminal disposition records `requeue` when a newer queued
+publication of the target carries the same command marker and status comment,
+and otherwise `superseded`, whose status comment reports the superseded result. Publication health keeps the age-based
 severity these rows had as pending work: degraded `stale_revision_over_1h` and
 critical `stale_revision_over_6h`. Real dead letters keep `dead_letter_capacity`.
 Authenticated reconciliation samples report `successor_fence_state` only for
@@ -1485,10 +1486,12 @@ An unattempted credential-circuit member appears as `transition: backoff` and
 does not increment `retried`. A retry-exhausted dead letter preserves the
 underlying completion reason in the cause row while the operator-facing dead
 letter retains its established `retry_exhausted` reason. The queue alarm
-resolves open dead letters whose last failure is more than 7 days old with the
-note `expired: publication failed more than 7 days ago`; a publication that old
-is not worth posting, and the open row would only keep `publication_dlq_open`
-raised. A terminal coverage
+resolves an open dead letter whose last failure is more than 7 days old when
+its item has newer queued work (its review, a hold, or another publication of
+the target), with the note `expired: failed more than 7 days ago and the item
+has newer queued work`. Fresh recovery refuses such a target, so the row could
+only keep `publication_dlq_open` raised. Rows without queued work stay open and
+recoverable. A terminal coverage
 deferral is reported as `transition: deferred`, never as a publication. When a
 batch publishes its owned revision while a newer local revision is already
 queued, the ledger records both the completed publication and the follow-on
