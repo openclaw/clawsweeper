@@ -823,6 +823,10 @@ const EXACT_REVIEW_PUBLICATION_RECONCILE_LIMIT = 100;
 // This is an idempotency policy, not a storage-size control. Receipts live in
 // individual indexed SQLite rows and are pruned in bounded batches.
 const EXACT_REVIEW_QUEUE_DELIVERY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+// Publication health turns critical when a stale revision is 6 hours old. A
+// stale command publication whose successor evidence is still unproven after
+// 5 hours stays unproven (production rows waited 74 days), so it is settled.
+const EXACT_REVIEW_STALE_PUBLICATION_ACK_WAIT_MS = 5 * 60 * 60 * 1000;
 const EXACT_REVIEW_QUEUE_DELIVERY_PRUNE_BATCH = 1_000;
 const EXACT_REVIEW_QUEUE_DELIVERY_PRUNE_MAX_BATCHES = 5;
 const EXACT_REVIEW_QUEUE_SQL_BINDING_ROW_BATCH = 50;
@@ -8529,21 +8533,48 @@ export class ExactReviewQueue {
       const producer = current.decision.publication!.producerDecision;
       if (hasCommand(producer)) {
         const successor = successors.get(currentRevision.targetKey);
-        if (
-          this.publicationSupersedeSafety(current).acknowledgement_unavailable_reason !==
-          "terminal_missing"
-        )
+        const unavailableReason =
+          this.publicationSupersedeSafety(current).acknowledgement_unavailable_reason;
+        const expired = now - current.createdAt >= EXACT_REVIEW_STALE_PUBLICATION_ACK_WAIT_MS;
+        if (unavailableReason === "lifecycle_requeued") {
+          // The requeued revision already carries the command; drop this row.
+          if (!expired) continue;
+          delete state.items[current.key];
+          changed += 1;
           continue;
+        }
+        if (unavailableReason !== "terminal_missing") continue;
         const evidence = this.publicationSuccessorEvidence(
           current,
           successor,
           newestByTarget.get(currentRevision.targetKey)!,
         );
-        if (evidence.state !== "verified" || !evidence.admission) continue;
-        const requeue = exactReviewCommandObligationSurvives(producer, {
-          commandStatusMarker: evidence.admission.statusMarker ?? undefined,
-          statusCommentId: evidence.admission.statusCommentId ?? undefined,
-        });
+        let requeue: boolean;
+        if (evidence.state === "verified" && evidence.admission) {
+          requeue = exactReviewCommandObligationSurvives(producer, {
+            commandStatusMarker: evidence.admission.statusMarker ?? undefined,
+            statusCommentId: evidence.admission.statusCommentId ?? undefined,
+          });
+        } else if (expired) {
+          // Unproven evidence does not resolve later. Leave the command to any
+          // newer queued publication that carries it; otherwise settle it.
+          requeue = Object.values(state.items).some((other) => {
+            const otherRevision =
+              other.key !== current.key && exactReviewQueueIsPublication(other)
+                ? exactReviewPublicationRevision(other.decision)
+                : null;
+            return (
+              otherRevision?.targetKey === currentRevision.targetKey &&
+              otherRevision.sourceRevision > currentRevision.sourceRevision &&
+              exactReviewCommandObligationSurvives(
+                producer,
+                other.decision.publication!.producerDecision,
+              )
+            );
+          });
+        } else {
+          continue;
+        }
         this.recordLifecycleTerminalDispositionSync(
           exactReviewTerminalFinalizationProjection(current, current.revision),
           requeue ? "requeue" : "superseded",

@@ -2643,7 +2643,7 @@ test("historical missing successor evidence is not reconstructed after completio
   assert.equal(result.sample[0].successor_fence_state, "missing");
 });
 
-test("a retained stale command row is reported as parked stale_revision, not ready", async (t) => {
+test("a retained stale command row is parked stale_revision, then settled after the wait", async (t) => {
   const f = await successorGuardFixture(t, 108769);
   // A non-command successor leaves no acknowledgement driver behind.
   const b = await f.enqueue("b", 2, { address: null });
@@ -2662,7 +2662,7 @@ test("a retained stale command row is reported as parked stale_revision, not rea
   await f.h.queue.alarm();
   assert.equal((await publicationLane()).health.reason, "stale_revision_over_1h");
 
-  f.h.now = heldCreatedAt + 7 * 60 * 60_000;
+  f.h.now = heldCreatedAt + 3 * 60 * 60_000;
   await f.h.queue.alarm();
   await f.assertRetained();
   const claim = await f.h.claim({ claim_id: "guard-108769-held", lease_owner: "held-worker" });
@@ -2677,7 +2677,7 @@ test("a retained stale command row is reported as parked stale_revision, not rea
   assert.equal(lane.next_attempt_at, null);
   assert.equal(lane.parked, 1);
   assert.deepEqual(lane.parked_reasons, { stale_revision: 1 });
-  assert.deepEqual(lane.health, { status: "critical", reason: "stale_revision_over_6h" });
+  assert.deepEqual(lane.health, { status: "degraded", reason: "stale_revision_over_1h" });
   // The public lane keeps its closed-reason totals; this fixture's 1970 clock
   // cannot make the whole public projection complete.
   const projected = publicExactReviewQueueProjection(stats).lanes.publication;
@@ -2686,8 +2686,9 @@ test("a retained stale command row is reported as parked stale_revision, not rea
   assert.equal(projected.parked_reasons.unknown, 0);
   assert.equal(projected.pending, projected.ready + projected.backoff);
 
-  // Observation only: a newer revision still owns the fenced cleanup.
-  await f.enqueue("d", 4);
+  // Successor evidence never arrives, so the alarm settles the held command as
+  // superseded before the lane would turn critical.
+  f.h.now = heldCreatedAt + 5 * 60 * 60_000;
   await f.h.queue.alarm();
   assert.equal(f.projectionA()?.terminalDisposition?.kind, "superseded");
   assert.equal((await f.state()).items[f.a.key], undefined);

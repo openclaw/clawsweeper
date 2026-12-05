@@ -1433,8 +1433,13 @@ While batching is enabled, stats classify a pending batchable row that claim and
 departure exclude as superseded, and that no active batch owns, as `parked` with
 the stats-only reason `stale_revision`. The durable row stays pending; retention,
 pruning, supersession, the 80-day artifact refresh, and claim fences are unchanged.
-The row leaves the queue only through a newer revision's fenced cleanup, the
-closed-target retirement runbook below, or that refresh. Publication health keeps the age-based
+The row leaves the queue through a newer revision's fenced cleanup, the
+closed-target retirement runbook below, or that refresh. A command row whose
+successor evidence is still unproven after 5 hours leaves on the next alarm. A
+`requeue` row is dropped because the requeued revision carries the command. A
+row with no terminal disposition records `requeue` when a newer queued
+publication of the target carries the same command marker and status comment,
+and otherwise `superseded`, whose status comment reports the superseded result. Publication health keeps the age-based
 severity these rows had as pending work: degraded `stale_revision_over_1h` and
 critical `stale_revision_over_6h`. Real dead letters keep `dead_letter_capacity`.
 Authenticated reconciliation samples report `successor_fence_state` only for
