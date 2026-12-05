@@ -26,7 +26,11 @@ function uriFinding(value = approvedUri, overrides: Record<string, unknown> = {}
   };
 }
 
-function classify(findings: Record<string, unknown>[], input?: StagedScanInput, complete = true) {
+function classify(
+  findings: Record<string, unknown>[],
+  input?: StagedScanInput | Map<string, StagedScanInput>,
+  complete = true,
+) {
   const verified = findings.filter((finding) => finding.Verified === true).length;
   const log = {
     level: "info-0",
@@ -42,7 +46,11 @@ function classify(findings: Record<string, unknown>[], input?: StagedScanInput, 
     183,
     Buffer.from(findings.map((finding) => JSON.stringify(finding)).join("\n") + "\n"),
     Buffer.from(JSON.stringify(log) + "\n"),
-    new Map([[file, input ?? { kind: "prompt", id: "prompt", bytes: Buffer.from(approvedUri) }]]),
+    input instanceof Map
+      ? input
+      : new Map([
+          [file, input ?? { kind: "prompt", id: "prompt", bytes: Buffer.from(approvedUri) }],
+        ]),
   );
 }
 
@@ -431,4 +439,43 @@ test("migrated approvals have distinct, complete detector and native value ident
     assert.equal(keys.has(key), false);
     keys.add(key);
   }
+});
+
+test("findings admitted only where the base blob already holds their exact bytes", () => {
+  const secret = ["fixture", "base", "token", "7f3a9c"].join("-");
+  const blob = (id: string, text: string, source: string, role: "base" | "head") => ({
+    kind: "blob" as const,
+    id,
+    references: [{ source, mode: "100644", revision: role[0]!.repeat(40), role }],
+    bytes: Buffer.from(text),
+  });
+  const patch = `diff --git a/a.ts b/a.ts\nindex 1..2 100644\n--- a/a.ts\n+++ b/a.ts\n@@ -1,2 +1,2 @@\n+${secret}\n one\n-${secret}\n`;
+  const run = (head: string, extra: StagedScanInput[] = [], overrides = {}) =>
+    classify(
+      ["/s/head", "/s/patch"].map((file) => ({
+        ...uriFinding(),
+        SourceMetadata: { Data: { Filesystem: { file, line: 1 } } },
+        DetectorType: 8,
+        DetectorName: "Github",
+        Raw: secret,
+        RawV2: "",
+        ...overrides,
+      })),
+      new Map<string, StagedScanInput>([
+        ["/s/base", blob("base", `one\n${secret}\n`, "a.ts", "base")],
+        ["/s/head", blob("head", head, "a.ts", "head")],
+        ["/s/patch", { kind: "patch", id: "patch", from: "1", to: "2", bytes: Buffer.from(patch) }],
+        ...extra.map((input) => [`/s/${input.id}`, input] as const),
+      ]),
+    ).kind;
+  const moved = `${secret}\none\n`;
+  assert.equal(run(moved), "classified");
+  assert.equal(run(`${moved}${secret}\n`), "refused");
+  assert.equal(run(moved, [blob("copy", secret, "b.ts", "head")]), "refused");
+  assert.equal(
+    run(moved, [{ kind: "prompt", id: "prompt", bytes: Buffer.from(secret) }]),
+    "refused",
+  );
+  assert.equal(run(`${secret}x\none\n`, [], { Raw: `${secret}x` }), "refused");
+  assert.equal(run(moved, [], { DecoderName: "BASE64" }), "refused");
 });

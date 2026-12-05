@@ -1,8 +1,5 @@
 import { sha256 } from "./content-hash.js";
-import {
-  APPROVED_SYNTHETIC_VALUES,
-  type ApprovedSyntheticValue,
-} from "./agent-input-scan-approved-values.js";
+import { APPROVED_SYNTHETIC_VALUES } from "./agent-input-scan-approved-values.js";
 import { TRUFFLEHOG_VERSION } from "./review-tool-bootstrap.js";
 import { resolveGitObjectMetadata } from "./agent-input-scan-git-metadata.js";
 
@@ -56,7 +53,7 @@ export type ScanRefusalDiagnostic =
     };
 
 export interface ScanClassificationNotice {
-  classification: "git_object_id" | "approved_value";
+  classification: "git_object_id" | "approved_value" | "already_on_base";
   detector: string;
   findings: { blob: string; scannerLine: number; decoder: string; occurrences: number }[];
 }
@@ -153,10 +150,7 @@ function materialDiagnostic(input: StagedScanInput): ScanMaterialDiagnostic {
 // A reserved/local hostname is not evidence that the credential is synthetic:
 // JDBC properties can name a different destination, and loopback can proxy a
 // real database. Admit only complete values already reviewed as synthetic.
-function isApprovedSyntheticValue(
-  finding: Record<string, unknown>,
-  values: readonly ApprovedSyntheticValue[] = APPROVED_SYNTHETIC_VALUES,
-): boolean {
+function isApprovedSyntheticValue(finding: Record<string, unknown>): boolean {
   if (
     finding.SourceType !== 15 ||
     finding.Verified !== false ||
@@ -174,7 +168,7 @@ function isApprovedSyntheticValue(
   const rawDigest = sha256(raw);
   const rawV2Digest = sha256(rawV2);
   if (
-    !values.some(
+    !APPROVED_SYNTHETIC_VALUES.some(
       ([type, name, decoders, expectedRaw, expectedRawV2]) =>
         finding.DetectorType === type &&
         finding.DetectorName === name &&
@@ -237,67 +231,71 @@ function isApprovedSyntheticValue(
   }
 }
 
-// The URI detector stops before the query and deduplicates repeated matches. Only mask
-// its literal prefix on reviewed complete lines; replay the query and every other byte.
-const uriBlobFixtures = [
-  {
-    path: "scripts/test-install-git-ref.sh",
-    value: [
-      17,
-      "URI",
-      ["PLAIN"],
-      "4a1ae7b9aa5356bf4e5e2d43dc956df9c3ae62aa7113808805430d7fb9501b57",
-      "d2429271f1f9ab349f831b8382c9f85636bb4546db98445b2685bbd569cad876",
-    ],
-    lines: [
-      "7719622fa5276a349c909755b4bad4aea872c6009873214ab3cc8d15380f0efe",
-      "df9393e3d46b6a8784b394e072e9939a966bad10bf96b43715eab091cd75f8da",
-      "ea30432591c31c2c4dff00add520aeb462fa0ce7c519f53bf0381f5bfb863053",
-    ],
-  },
-  {
-    path: "worker/test/http.test.ts",
-    value: [
-      17,
-      "URI",
-      ["PLAIN"],
-      "f3b8b03ec0739484ab1636aee02c2db49041d06daf240d7ee2c6759571918c0c",
-      "04fbbd8c160fb8912d66195352a6ee051815c9d6c84bbf2bcdb34ed0d6f18447",
-    ],
-    lines: ["24d70cdb30a89efd38b9d4759522362ee02bf31aad8878e46f632002898184a7"],
-  },
-] satisfies { path: string; value: ApprovedSyntheticValue; lines: string[] }[];
-
-function maskReviewedUriBlob(
+// The base repository already holds these exact bytes, so review may read them. Every
+// staged copy must sit at a path whose base blob holds it at least as often; a copy,
+// a new path, a decoded form, the prompt or a diff header still refuses.
+function isAlreadyOnBase(
   finding: Record<string, unknown>,
-  input: StagedScanInput,
-  previous?: Buffer,
-): Buffer | undefined {
-  if (input.kind !== "blob" || !input.bytes || !input.references.length) return undefined;
-  const fixture = uriBlobFixtures.find(({ path }) =>
-    input.references.every(
-      (ref) =>
-        ref.source === path &&
-        ref.mode === "100644" &&
-        (ref.role === "base" || ref.role === "head"),
-    ),
+  staged: StagedScanInput,
+  inputs: ReadonlyMap<string, StagedScanInput>,
+): boolean {
+  if (
+    finding.SourceType !== 15 ||
+    finding.Verified !== false ||
+    !["PLAIN", "HTML", "ESCAPED_UNICODE"].includes(String(finding.DecoderName))
+  )
+    return false;
+  const literals = [finding.Raw, finding.RawV2].flatMap((value) =>
+    typeof value === "string" && value ? [Buffer.from(value)] : [],
   );
-  if (!fixture || !isApprovedSyntheticValue(finding, [fixture.value])) return undefined;
-  const bytes = input.bytes;
-  const literal = Buffer.from(finding.RawV2 as string);
-  let masked: Buffer | undefined;
-  for (
-    let pos = bytes.indexOf(literal);
-    pos !== -1;
-    pos = bytes.indexOf(literal, pos + literal.length)
-  ) {
-    const start = pos ? bytes.lastIndexOf(10, pos - 1) + 1 : 0;
-    const end = bytes.indexOf(10, pos + literal.length);
-    if (end < 0 || !fixture.lines.includes(sha256(bytes.subarray(start, end)))) return undefined;
-    masked ??= previous ?? Buffer.from(bytes);
-    masked.fill("_", pos, pos + literal.length);
-  }
-  return masked;
+  return (
+    literals.length > 0 &&
+    literals.every((literal) => {
+      if (!staged.bytes?.includes(literal)) return false;
+      const positions = (bytes: Buffer) => {
+        const found: number[] = [];
+        for (
+          let at = bytes.indexOf(literal);
+          at !== -1;
+          at = bytes.indexOf(literal, at + literal.length)
+        )
+          found.push(at);
+        return found;
+      };
+      const base = new Map<string, number>();
+      for (const input of inputs.values())
+        if (input.kind === "blob" && input.bytes)
+          for (const ref of input.references)
+            if (ref.role === "base") base.set(ref.source, positions(input.bytes).length);
+      return [...inputs.values()].every((input) => {
+        const bytes = input.bytes;
+        if (!bytes?.includes(literal)) return true;
+        if (input.kind === "blob" || input.kind === "worktree") {
+          const count = positions(bytes).length;
+          return (
+            input.references.length > 0 &&
+            input.references.every((ref) => count <= (base.get(ref.source) ?? 0))
+          );
+        }
+        if (input.kind !== "patch" && input.kind !== "metadata_proof") return false;
+        const text = Buffer.concat([Buffer.from("\n"), bytes]);
+        return positions(text).every((at) => {
+          const section = text.lastIndexOf("\ndiff --git a/", at);
+          const lineStart = text.lastIndexOf(10, at) + 1;
+          const header = /^diff --git a\/(.+) b\/\1\n/.exec(
+            text.subarray(section + 1, text.indexOf(10, section + 1) + 1).toString(),
+          );
+          return (
+            section >= 0 &&
+            text.lastIndexOf("\n@@ ", at) > section &&
+            " +-".includes(String.fromCharCode(text[lineStart]!)) &&
+            !!header &&
+            (base.get(header[1]!) ?? 0) > 0
+          );
+        });
+      });
+    })
+  );
 }
 
 // The redaction test supplies one synthetic URI and expects its masked form.
@@ -535,15 +533,16 @@ function classifyFindings(
       continue;
     }
 
-    if (finding.DetectorType === 17 || finding.DetectorType === 968) {
-      const previous = proofInputs.get(file);
-      const masked =
-        finding.DetectorType === 17
-          ? maskReviewedUriBlob(finding, staged, previous)
-          : maskPostgresRedactionFixture(finding, staged, inputs, previous);
+    if (isAlreadyOnBase(finding, staged, inputs)) {
+      record("already_on_base", String(finding.DetectorName), staged.id, scannerLine, decoder);
+      continue;
+    }
+
+    if (finding.DetectorType === 968) {
+      const masked = maskPostgresRedactionFixture(finding, staged, inputs, proofInputs.get(file));
       if (!masked) return refuse("finding_not_reviewed");
       proofInputs.set(file, masked);
-      record("approved_value", String(finding.DetectorName), staged.id, scannerLine, decoder);
+      record("approved_value", "Postgres", staged.id, scannerLine, decoder);
       continue;
     }
 

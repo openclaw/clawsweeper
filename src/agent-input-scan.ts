@@ -713,7 +713,7 @@ export function scanAgentInput(options: {
         for (const [file, bytes] of classification.proofInputs) {
           const original = inputs.get(file);
           if (original?.kind === "blob") {
-            // The remainder has no fixture provenance. Source-bound findings cannot qualify again.
+            // The remainder has no fixture provenance. Any residual Postgres finding refuses.
             stage(bytes, { kind: "additional" }, undefined, proofDir);
             continue;
           }
@@ -762,7 +762,9 @@ export function scanAgentInput(options: {
         notice:
           classification.classification === "git_object_id"
             ? "Canonical Git object metadata classified as non-sensitive."
-            : "Previously reviewed synthetic values classified as non-sensitive.",
+            : classification.classification === "already_on_base"
+              ? "Values already at the same paths on the base classified as public."
+              : "Previously reviewed synthetic values classified as non-sensitive.",
         ...classification,
       }),
     );

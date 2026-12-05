@@ -1,1 +1,0 @@
-- Allow reviews that edit unrelated code beside the known installer and diagnostic redaction test URLs while continuing to scan their full files and patches.

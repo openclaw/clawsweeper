@@ -63,8 +63,6 @@ the commands. Exempt only actual Git metadata and the native sync metadata/curre
 private script from the remaining file inventory. Remove the private script and
 fixture and stop the task-owned guest when the consumer exits.
 
-To exercise the installer fixture, export OpenClaw blob `77c714115b0a87d1aa1bb9ec682ca7729ea72112` with `git cat-file blob` and pass its file path as `--installer-source`. Run the harness in a network-disabled guest. It compares an inert neighbor with a never-issued, generated GitHub PAT-format neighbor and requires the latter to block admission as an unverified GitHub finding.
-
 For the OpenClaw trajectory metadata fixture, pass the exact public source blob
 as a private input. The harness verifies its Git identity before exercising the
 complete source, an unrelated surrounding edit, changed captured userinfo, path
