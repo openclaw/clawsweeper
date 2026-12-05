@@ -593,12 +593,13 @@ function classifyFindings(
       // complete patch remains part of the primary native scan.
       const proof = proofInputs.get(file) ?? Buffer.from(staged.bytes!);
       const literal = Buffer.from(raw);
+      // Unlike underscores, spaces cannot themselves match a Cloudflare API token.
       for (
         let offset = proof.indexOf(literal);
         offset !== -1;
         offset = proof.indexOf(literal, offset + literal.length)
       )
-        proof.fill("_", offset, offset + literal.length);
+        proof.fill(" ", offset, offset + literal.length);
       proofInputs.set(file, proof);
       record("git_object_id", detector, staged.id, scannerLine, decoder);
       continue;
