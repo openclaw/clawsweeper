@@ -593,6 +593,31 @@ test("parked command driver survives temporary non-hosted admission and resumes 
   }
 });
 
+test("parked command on a repository non-hosted for 30 days terminalizes without a write", async () => {
+  for (const [ageDays, retained] of [
+    [29, true],
+    [31, false],
+  ] as const) {
+    let nonHosted = false;
+    const h = await fixture("marker", () => jsonResponse(closed), {
+      hostedPublicTargetProbe: async () => (nonHosted ? "terminal" : "public"),
+    });
+    try {
+      nonHosted = true;
+      const state = await stateOf(h);
+      state.items[key].updatedAt = Date.now() - ageDays * 24 * 60 * 60 * 1000;
+      await h.storage.put("exact-review-queue", state);
+      await h.queue.alarm();
+      const after = await stateOf(h);
+      assert.equal(Boolean(after.items[key]), retained, `${ageDays} days`);
+      assert.equal(Object.values(after.items).filter((i) => i.terminalFinalization).length, 0);
+      assert.equal(h.dispatched.length, 0);
+    } finally {
+      h.restore();
+    }
+  }
+});
+
 test("Bay canonical queue card remains exhausted while its acknowledgement driver is pending", async () => {
   const h = await fixture("marker", () => jsonResponse(closed));
   try {

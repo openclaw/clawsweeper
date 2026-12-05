@@ -1674,7 +1674,10 @@ command/source revision retains its separate acknowledgement ownership.
 Losing hosted/public repository eligibility also leaves exhausted command
 obligations parked: it is neither a verified receipt nor a missing/locked
 comment skip, and does not authorize generic deletion or finalizer dispatch.
-An already-planned parked-command driver is deferred with its original fence
+The exception is a parked command row unchanged for 30 days while its
+repository stays non-hosted: it can never be acknowledged, so the alarm
+terminalizes it like other non-hosted target work, without a write token or
+finalizer. An already-planned parked-command driver is deferred with its original fence
 rather than superseded or discarded, so eligibility can recover safely. Such
 auxiliary drivers never replace their exhausted producer in the canonical
 queue projection; actual workflow activity remains a separate live overlay.

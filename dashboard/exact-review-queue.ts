@@ -823,6 +823,10 @@ const EXACT_REVIEW_PUBLICATION_RECONCILE_LIMIT = 100;
 // This is an idempotency policy, not a storage-size control. Receipts live in
 // individual indexed SQLite rows and are pruned in bounded batches.
 const EXACT_REVIEW_QUEUE_DELIVERY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+// An exhausted command on a repository that stays non-hosted cannot be
+// acknowledged. Past this bound it is a permanent row (one private-repository
+// row sat from August to December), so it terminalizes like other target work.
+const EXACT_REVIEW_NON_HOSTED_COMMAND_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 // Publication health turns critical when a stale revision is 6 hours old. A
 // stale command publication whose successor evidence is still unproven after
 // 5 hours stays unproven (production rows waited 74 days), so it is settled.
@@ -6317,10 +6321,15 @@ export class ExactReviewQueue {
           ? dispatchTargetAdmissions.get(item.decision.targetRepo)
           : initialTargetAdmissions.get(item.decision.targetRepo);
       if (targetAdmission?.outcome === "terminal") {
-        if (item.state === "parked" && exactReviewQueueHasCommandContext(item)) {
+        if (
+          item.state === "parked" &&
+          exactReviewQueueHasCommandContext(item) &&
+          checkedAt - item.updatedAt < EXACT_REVIEW_NON_HOSTED_COMMAND_RETENTION_MS
+        ) {
           // Losing hosted/public eligibility is not an acknowledgement receipt
           // or an explicit skip. Preserve the exhausted obligation without
-          // target credentials, finalizer dispatch, or a retry-budget reset.
+          // target credentials, finalizer dispatch, or a retry-budget reset,
+          // for as long as the repository might become eligible again.
           item.parkedTerminalCheckedAt = checkedAt;
           continue;
         }
