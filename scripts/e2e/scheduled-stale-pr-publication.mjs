@@ -855,110 +855,117 @@ export async function proveScheduledStaleClosure(ctx) {
   pulls.get(84).labels = items.get(84).labels;
   // This is the ordinary background apply, without exact-event publication,
   // manual authority, dry-run, or any human-signoff grant.
+  const scenarioFailures = [];
   for (const record of records) {
     const { number, work, closes, name, closeReason } = record;
-    const applyRoot = join(work, "background");
-    const itemsDir = join(applyRoot, "items");
-    const closedDir = join(applyRoot, "closed");
-    mkdirSync(itemsDir, { recursive: true });
-    writeFileSync(join(itemsDir, `${number}.md`), record.canonical.content);
-    const applyReport = join(applyRoot, "apply-report.json");
-    const traceStart = trace.length;
-    const applied = await command(
-      process.execPath,
-      [
-        join(source, "dist/clawsweeper.js"),
-        "apply-decisions",
-        "--target-repo",
-        repo,
-        "--items-dir",
-        itemsDir,
-        "--closed-dir",
-        closedDir,
-        "--plans-dir",
-        join(applyRoot, "plans"),
-        "--report-path",
-        applyReport,
-        "--item-number",
-        String(number),
-        "--apply-kind",
-        "pull_request",
-        "--apply-close-reasons",
-        "abandoned_pr,stalled_unproven_pr",
-        "--limit",
-        "1",
-        "--skip-dashboard",
-        "--close-delay-ms",
-        "0",
-      ],
-      {},
-      work,
-    );
-    const entries = JSON.parse(readFileSync(applyReport, "utf8"));
-    writeFileSync(
-      join(output, `stale-${number}-apply.json`),
-      JSON.stringify({ entries, command: applied }, null, 2),
-    );
-    assert.equal(items.get(number).state, closes ? "closed" : "open", JSON.stringify(entries));
-    assert.equal(pulls.get(number).merged, false);
-    assert.equal(existsSync(join(closedDir, `${number}.md`)), closes, JSON.stringify(entries));
-    const closeouts = comments
-      .get(number)
-      .filter((c) => c.body.includes("clawsweeper-close-applied"));
-    assert.equal(closeouts.length, closes ? 1 : 0);
-    assert.equal(
-      comments.get(number).filter((c) => c.body.includes("clawsweeper-review-version")).length,
-      1,
-    );
-    assert.equal(dispatches.filter((d) => d.item_number === number).length, 1);
-    if (closes) {
-      assert.ok(
-        entries.some((e) => e.action === "closed"),
-        JSON.stringify(entries),
+    try {
+      const applyRoot = join(work, "background");
+      const itemsDir = join(applyRoot, "items");
+      const closedDir = join(applyRoot, "closed");
+      mkdirSync(itemsDir, { recursive: true });
+      writeFileSync(join(itemsDir, `${number}.md`), record.canonical.content);
+      const applyReport = join(applyRoot, "apply-report.json");
+      const traceStart = trace.length;
+      const applied = await command(
+        process.execPath,
+        [
+          join(source, "dist/clawsweeper.js"),
+          "apply-decisions",
+          "--target-repo",
+          repo,
+          "--items-dir",
+          itemsDir,
+          "--closed-dir",
+          closedDir,
+          "--plans-dir",
+          join(applyRoot, "plans"),
+          "--report-path",
+          applyReport,
+          "--item-number",
+          String(number),
+          "--apply-kind",
+          "pull_request",
+          "--apply-close-reasons",
+          "abandoned_pr,stalled_unproven_pr",
+          "--limit",
+          "1",
+          "--skip-dashboard",
+          "--close-delay-ms",
+          "0",
+        ],
+        {},
+        work,
       );
-      assert.equal(existsSync(join(itemsDir, `${number}.md`)), false);
-      const archived = readFileSync(join(closedDir, `${number}.md`), "utf8");
-      writeFileSync(join(output, `stale-${number}-archived.md`), archived);
-      writeFileSync(join(output, `stale-${number}-closeout.md`), closeouts[0].body);
-      assert.match(archived, /^action_taken: closed$/m);
-      assert.match(archived, /^applied_at: /m);
-    } else {
-      const reason = entries.map((e) => e.reason).join("\n");
-      assert.match(
-        reason,
-        number === 83
-          ? /^stale PR close is outside the reviewed scope or has an independent hold$/
-          : number === 84
-            ? /no-stale|protected/i
+      const entries = JSON.parse(readFileSync(applyReport, "utf8"));
+      writeFileSync(
+        join(output, `stale-${number}-apply.json`),
+        JSON.stringify({ entries, command: applied }, null, 2),
+      );
+      assert.equal(items.get(number).state, closes ? "closed" : "open", JSON.stringify(entries));
+      assert.equal(pulls.get(number).merged, false);
+      assert.equal(existsSync(join(closedDir, `${number}.md`)), closes, JSON.stringify(entries));
+      const closeouts = comments
+        .get(number)
+        .filter((c) => c.body.includes("clawsweeper-close-applied"));
+      assert.equal(closeouts.length, closes ? 1 : 0);
+      assert.equal(
+        comments.get(number).filter((c) => c.body.includes("clawsweeper-review-version")).length,
+        1,
+      );
+      assert.equal(dispatches.filter((d) => d.item_number === number).length, 1);
+      if (closes) {
+        assert.ok(
+          entries.some((e) => e.action === "closed"),
+          JSON.stringify(entries),
+        );
+        assert.equal(existsSync(join(itemsDir, `${number}.md`)), false);
+        const archived = readFileSync(join(closedDir, `${number}.md`), "utf8");
+        writeFileSync(join(output, `stale-${number}-archived.md`), archived);
+        writeFileSync(join(output, `stale-${number}-closeout.md`), closeouts[0].body);
+        assert.match(archived, /^action_taken: closed$/m);
+        assert.match(archived, /^applied_at: /m);
+      } else {
+        const reason = entries.map((e) => e.reason).join("\n");
+        assert.match(
+          reason,
+          number === 83 || number === 84
+            ? /^stale PR close is outside the reviewed scope or has an independent hold$/
             : /human|activity/i,
+        );
+      }
+      const reads = trace
+        .slice(traceStart)
+        .filter((entry) => entry.method === "GET" || entry.readOnlyGraphql);
+      assert.ok(
+        reads.some((entry) => entry.path === `/repos/${repo}/issues/${number}`),
+        "background apply must re-read the live item",
       );
+      if (closes) {
+        assert.ok(reads.some((entry) => entry.path === `/repos/${repo}/pulls/${number}`));
+        assert.ok(reads.some((entry) => entry.path === `/repos/${repo}/issues/${number}/comments`));
+        assert.ok(reads.some((entry) => entry.path.endsWith("/actions/runs")));
+        assert.ok(reads.some((entry) => entry.path.endsWith("/check-runs")));
+      }
+      observations.push({
+        scenario: "automatic scheduled stale apply",
+        number,
+        name,
+        closeReason,
+        publicationPolicy: record.decision.publicationPolicy ?? "ordinary",
+        result: entries,
+        state: items.get(number).state,
+        archived: closes,
+        closeoutCommentId: closeouts[0]?.id,
+        freshReadCount: reads.length,
+      });
+    } catch (error) {
+      const failure = { number, name, message: error.message, stack: error.stack };
+      scenarioFailures.push(failure);
+      observations.push({ scenario: "failed scheduled stale apply", ...failure });
+      writeFileSync(join(output, `stale-${number}-failure.json`), JSON.stringify(failure, null, 2));
     }
-    const reads = trace
-      .slice(traceStart)
-      .filter((entry) => entry.method === "GET" || entry.readOnlyGraphql);
-    assert.ok(
-      reads.some((entry) => entry.path === `/repos/${repo}/issues/${number}`),
-      "background apply must re-read the live item",
-    );
-    if (closes) {
-      assert.ok(reads.some((entry) => entry.path === `/repos/${repo}/pulls/${number}`));
-      assert.ok(reads.some((entry) => entry.path === `/repos/${repo}/issues/${number}/comments`));
-      assert.ok(reads.some((entry) => entry.path.endsWith("/actions/runs")));
-      assert.ok(reads.some((entry) => entry.path.endsWith("/check-runs")));
-    }
-    observations.push({
-      scenario: "automatic scheduled stale apply",
-      number,
-      name,
-      closeReason,
-      publicationPolicy: record.decision.publicationPolicy ?? "ordinary",
-      result: entries,
-      state: items.get(number).state,
-      archived: closes,
-      closeoutCommentId: closeouts[0]?.id,
-      freshReadCount: reads.length,
-    });
   }
+  assert.deepEqual(scenarioFailures, [], "all independent apply scenarios must pass");
   assert.deepEqual(
     fixture.effects.map((e) => e.number),
     [81, 82, 86],
@@ -968,13 +975,15 @@ export async function proveScheduledStaleClosure(ctx) {
     Object.fromEntries(fixture.numbers.map((n) => [n, 1])),
   );
   assert.equal(trace.filter((entry) => entry.forbidden).length, 0);
-  // No labels, merge, repair, branch edits, or other upstream mutations.
+  // Restricted items cannot acquire label/repair/merge or branch writes. The
+  // ordinary control's validated metadata writes are recorded separately.
   const unexpected = trace.filter((entry) => {
     if (
       !["POST", "PATCH", "PUT", "DELETE"].includes(entry.method) ||
       "status" in entry ||
       entry.path.startsWith("/queue/") ||
       entry.readOnlyGraphql ||
+      entry.ordinaryMetadata ||
       entry.fixtureClose
     )
       return false;
