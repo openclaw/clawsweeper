@@ -21,6 +21,7 @@ import {
 } from "../dist/manual-publication-policy.js";
 import {
   exactReviewDecisionFrom,
+  exactReviewDecisionWithCommand,
   mergePendingExactReviewDecision,
 } from "../dashboard/exact-review-decision.ts";
 import { enqueueScheduledReviewPlan } from "../dist/repair/scheduled-review-enqueue.js";
@@ -575,4 +576,38 @@ test("only the two OpenClaw PR stale reasons exempt the boundary label, never me
       [label],
     );
   assert.ok((AUTOMERGE_BLOCKING_LABEL_NAMES as readonly string[]).includes(label));
+});
+
+test("explicit command transfer downgrades a scheduled stale-only revision", () => {
+  const current = exactReviewDecisionFrom({
+    targetRepo: repo,
+    targetBranch: "main",
+    itemNumber: 2,
+    itemKind: "pull_request",
+    sourceEvent: "pull_request",
+    sourceAction: "scheduled_normal_backfill",
+    publicationPolicy: "scheduled_stale_pr_only",
+    supersedesInProgress: false,
+  })!;
+  assert.ok(current);
+  for (const action of ["manual_explicit_review", "re_review"]) {
+    const raw = {
+      ...current,
+      sourceAction: action,
+      publicationPolicy: "record_comment_only",
+      sourceCommentVerified: true,
+      sourceCommentId: 12,
+      sourceCommentUpdatedAt: "2026-12-01T00:00:00Z",
+      commandBodyDigest: "a".repeat(64),
+      commandOrigin: "hosted_webhook",
+    };
+    const command = exactReviewDecisionFrom(raw)!;
+    assert.ok(command);
+    const result = exactReviewDecisionWithCommand(current, command);
+    assert.equal(result.sourceAction, action);
+    assert.equal(result.publicationPolicy, "record_comment_only");
+    assert.equal(isExplicitReviewRequest(result), true);
+    assert.ok(exactReviewDecisionFrom(result));
+    assert.equal(result.sourceCommentId, 12);
+  }
 });

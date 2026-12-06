@@ -830,7 +830,14 @@ export function exactReviewDecisionWithCommand(
       command[field],
     ]),
   );
-  return { ...source, ...request, sourceAction: command.sourceAction };
+  return {
+    ...source,
+    ...request,
+    sourceAction: command.sourceAction,
+    ...(source.publicationPolicy === "scheduled_stale_pr_only"
+      ? { publicationPolicy: "record_comment_only" as const }
+      : {}),
+  };
 }
 
 export function exactReviewDecisionHasCommandContext(

@@ -710,7 +710,10 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         if (restrictedPublication) {
           const staleClose = staleApply && options.idempotencyIdentity === `item_close:${number}:pull_request:${scopedReason}`;
           const staleReceipt = staleApply && options.identity.startsWith(`close_applied_comment:${number}:`);
-          if (!staleClose && !staleReceipt && !options.identity.startsWith(`review_comment_upsert:${number}:`) && !(exactEventPublication && options.identity.startsWith("review_lease_"))) {
+          // Background stale apply must acquire and release its normal same-item
+          // mutation lease; the lease implementation still enforces head/owner fences.
+          const staleLease = staleApply && new RegExp(`^review_lease_(?:post|delete|release|reap|supersede):${number}:`).test(options.idempotencyIdentity);
+          if (!staleClose && !staleReceipt && !staleLease && !options.identity.startsWith(`review_comment_upsert:${number}:`) && !(exactEventPublication && options.identity.startsWith("review_lease_"))) {
             throw new Error("manual publication forbids this mutation");
           }
           if (exactEventPublication) assertManualPublicationAuthority(markdown, repo, number);
