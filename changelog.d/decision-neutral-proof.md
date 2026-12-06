@@ -1,0 +1,1 @@
+- Keep proof requests neutral about unresolved maintainer choices, while retaining independent defects and proof requirements.
