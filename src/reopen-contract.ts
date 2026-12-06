@@ -390,7 +390,92 @@ export function publicReopenContractCounts(value: unknown): {
 }
 
 export function appendReopenContractComment(body: string, contract: ReopenContract): string | null {
-  const sealed = `${body.trimEnd()}\n\n${renderReopenContractParagraph(contract)}\n\n${reopenContractMarker(contract)}\n`;
+  const sealed = `${body.trimEnd()}\n\n${renderReopenContractParagraph(contract)}\n\n\`\`\`reopen_contract\n${canonicalReopenContractJson(contract)}\n\`\`\`\n\n${reopenContractMarker(contract)}\n`;
   if (Buffer.byteLength(sealed) > DURABLE_REVIEW_COMMENT_MAX_BYTES) return null;
   return sealed;
+}
+
+const CONTRACT_MARKER = /<!-- clawsweeper-reopen-contract v=1 item=(\d+) sha256=([a-f0-9]{64}) -->/;
+
+export type ReopenThreadComment = {
+  id: number;
+  body: string;
+  login: string;
+  createdAt: string;
+};
+
+export type ReopenPlan =
+  | { action: "ignore"; reason: string }
+  | { action: "unsatisfiable" }
+  | { action: "miss"; missing: string[] }
+  | { action: "needs_model"; predicates: string[] }
+  | { action: "reopen"; review: boolean };
+
+export function contractFromSealedComment(body: string): ReopenContract | null {
+  const marker = body.match(CONTRACT_MARKER);
+  const fence = body.match(/```reopen_contract\n([\s\S]*?)\n```/);
+  if (!marker || !fence) return null;
+  let parsed: ReopenContract;
+  try {
+    parsed = JSON.parse(fence[1] ?? "") as ReopenContract;
+  } catch {
+    return null;
+  }
+  if (!parsed || parsed.version !== 1 || String(parsed.number) !== marker[1]) return null;
+  if (reopenContractDigest(parsed) !== marker[2]) return null;
+  return parsed;
+}
+
+/** A closed-item comment with no bot author is the delivery the webhook may dispatch. */
+export function reopenContractCommentDelivery(input: {
+  event: string;
+  action: string;
+  state: string;
+  author: string;
+  botLogins: readonly string[];
+  evaluateEnabled: boolean;
+}): boolean {
+  if (!input.evaluateEnabled) return false;
+  if (input.event !== "issue_comment") return false;
+  if (input.action !== "created" && input.action !== "edited") return false;
+  if (input.state !== "closed") return false;
+  if (!input.author) return false;
+  const author = input.author.toLowerCase();
+  return !input.botLogins.some((login) => login.toLowerCase() === author);
+}
+
+/** Read the sealed bot comment and decide what a later human reply should do. */
+export function planReopenFromComments(input: {
+  comments: readonly ReopenThreadComment[];
+  replyId: number;
+  botLogins: readonly string[];
+  state: string;
+  merged?: boolean;
+  locked?: boolean;
+}): ReopenPlan {
+  if (input.locked) return { action: "ignore", reason: "locked" };
+  if (input.merged) return { action: "ignore", reason: "merged" };
+  if (input.state !== "closed") return { action: "ignore", reason: "not_closed" };
+  const bots = new Set(input.botLogins.map((login) => login.toLowerCase()));
+  const sealed = input.comments.find((comment) => {
+    if (!bots.has(comment.login.toLowerCase())) return false;
+    return contractFromSealedComment(comment.body) !== null;
+  });
+  if (!sealed) return { action: "ignore", reason: "no_contract" };
+  const contract = contractFromSealedComment(sealed.body);
+  if (!contract) return { action: "ignore", reason: "no_contract" };
+  const reply = input.comments.find((comment) => comment.id === input.replyId);
+  if (!reply) return { action: "ignore", reason: "reply_missing" };
+  if (bots.has(reply.login.toLowerCase())) return { action: "ignore", reason: "bot_reply" };
+  if (Date.parse(reply.createdAt) <= Date.parse(sealed.createdAt)) {
+    return { action: "ignore", reason: "reply_before_contract" };
+  }
+  const evaluation = evaluateReopenContractReply(contract, reply.body);
+  if (evaluation.outcome === "unsatisfiable") return { action: "unsatisfiable" };
+  if (evaluation.outcome === "label_only") return { action: "ignore", reason: "label_only" };
+  if (evaluation.outcome === "miss") return { action: "miss", missing: evaluation.missing };
+  if (evaluation.outcome === "needs_model") {
+    return { action: "needs_model", predicates: [...evaluation.predicates] };
+  }
+  return { action: "reopen", review: evaluation.review };
 }

@@ -1,17 +1,21 @@
 name: Reopen contract
 
-# Evaluates one admitted reopen contract. Both product flags default off.
-# The Worker dispatches this workflow only when evaluation is enabled.
+# Evaluates one reply against the contract sealed on the durable comment.
+# The webhook dispatches this only when evaluation is enabled. The flag defaults off.
 on:
   workflow_dispatch:
     inputs:
-      contract_json:
-        description: "Version 1 reopen contract JSON"
+      target_repo:
+        description: "owner/name of the closed item"
         required: true
         type: string
-      reply:
-        description: "Reply body to evaluate. A label-only contract ignores this."
-        required: false
+      item_number:
+        description: "Issue or pull request number"
+        required: true
+        type: string
+      comment_id:
+        description: "Human reply comment id"
+        required: true
         type: string
 
 permissions:
@@ -31,8 +35,19 @@ jobs:
           node-version: "24.22.1"
           pnpm-version: "12.15.0"
           build-script: build
-      - name: Evaluate the contract
+      - name: Create an installation token
+        id: token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          client-id: Iv23liOECG0slfuhz093
+          private-key: ${{ secrets.CLAWSWEEPER_APP_PRIVATE_KEY }}
+          owner: openclaw
+          permission-issues: write
+          permission-pull-requests: write
+      - name: Read the comment thread and apply the contract
         env:
-          REOPEN_CONTRACT_JSON: ${{ inputs.contract_json }}
-          REOPEN_CONTRACT_REPLY: ${{ inputs.reply }}
-        run: node dist/reopen-contract-cli.js
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          TARGET_REPO: ${{ inputs.target_repo }}
+          ITEM_NUMBER: ${{ inputs.item_number }}
+          COMMENT_ID: ${{ inputs.comment_id }}
+        run: node dist/reopen-contract-cli.js --apply

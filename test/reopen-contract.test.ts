@@ -7,6 +7,8 @@ import {
   canonicalReopenContractJson,
   citedCommitIn,
   evaluateReopenContractReply,
+  planReopenFromComments,
+  reopenContractCommentDelivery,
   reopenContractDigest,
   reopenContractForClose,
   reopenContractSourceRevision,
@@ -114,6 +116,37 @@ test("oversized revival is the label, and a comment is not a miss", () => {
   assert.match(sealed, new RegExp(`sha256=${reopenContractDigest(contract)}`));
 });
 
+test("a cited commit reply plans a reopen and does not ask for a review", () => {
+  const sha = "ab".repeat(20);
+  const contract = contractFor("implemented_on_main", "pull_request", sha);
+  assert.ok(contract);
+  const sealed = appendReopenContractComment("Closed because the fix is on main.", contract);
+  assert.ok(sealed);
+  const plan = planReopenFromComments({
+    comments: [
+      { id: 1, body: sealed, login: "clawsweeper[bot]", createdAt: "2026-12-06T00:00:00.000Z" },
+      { id: 2, body: `The commit is ${sha}.`, login: "ada", createdAt: "2026-12-06T01:00:00.000Z" },
+    ],
+    replyId: 2,
+    botLogins: ["clawsweeper[bot]"],
+    state: "closed",
+  });
+  assert.deepEqual(plan, { action: "reopen", review: false });
+  assert.deepEqual(
+    planReopenFromComments({
+      comments: [
+        { id: 1, body: sealed, login: "clawsweeper[bot]", createdAt: "2026-12-06T00:00:00.000Z" },
+        { id: 2, body: "thanks", login: "ada", createdAt: "2026-12-06T01:00:00.000Z" },
+      ],
+      replyId: 2,
+      botLogins: ["clawsweeper[bot]"],
+      state: "closed",
+      locked: true,
+    }),
+    { action: "ignore", reason: "locked" },
+  );
+});
+
 test("canonical JSON is stable and the flags default off", () => {
   const contract = contractFor("stale_insufficient_info");
   assert.ok(contract);
@@ -127,6 +160,31 @@ test("canonical JSON is stable and the flags default off", () => {
   assert.equal(ACTION_EVENT_TYPES.applyReopenContract, "apply.reopen_contract");
   assert.equal(ACTION_EVENT_TYPES.commandReopenContract, "command.reopen_contract");
   assert.equal(ACTION_EVENT_REASON_CODES.reopenContractMatched, "reopen_contract_matched");
+});
+
+test("evaluation stays off until the flag is on, including for a closed-item reply", () => {
+  assert.equal(
+    reopenContractCommentDelivery({
+      event: "issue_comment",
+      action: "created",
+      state: "closed",
+      author: "ada",
+      botLogins: ["clawsweeper[bot]"],
+      evaluateEnabled: false,
+    }),
+    false,
+  );
+  assert.equal(
+    reopenContractCommentDelivery({
+      event: "issue_comment",
+      action: "created",
+      state: "closed",
+      author: "ada",
+      botLogins: ["clawsweeper[bot]"],
+      evaluateEnabled: true,
+    }),
+    true,
+  );
 });
 
 test("a live item builds source material", () => {

@@ -4,6 +4,8 @@ import { publicTimestamp } from "./public-timestamp.ts";
 import { writeReviewUsage } from "./review-usage.ts";
 import { isReviewUsageRecord } from "../src/review-usage-contract.ts";
 import { requiresMaintainerReviewRequest } from "../src/maintainer-review-policy.ts";
+import { reopenContractEvaluateEnabled } from "../src/policy-flags.ts";
+import { reopenContractCommentDelivery } from "../src/reopen-contract.ts";
 import { requiresVerifiedMaintainerReviewRequest } from "./maintainer-author.ts";
 import {
   publicBayActivityKind,
@@ -3845,6 +3847,44 @@ async function githubWebhook(request, env, ctx) {
   }
 
   if (decision.type === "activity") {
+    const issue = objectValue(payload.issue);
+    const comment = objectValue(payload.comment);
+    if (
+      reopenContractCommentDelivery({
+        event: decision.sourceEvent,
+        action: decision.sourceAction,
+        state: String(issue.state || "").toLowerCase(),
+        author: String(objectValue(comment.user).login || ""),
+        botLogins: [...clawsweeperBotLogins(env)],
+        evaluateEnabled: reopenContractEvaluateEnabled(env),
+      })
+    ) {
+      try {
+        const token = await githubAuthToken(env, {
+          repos: [CLAWSWEEPER_REVIEW_REPO],
+          permissions: { actions: "write" },
+        });
+        if (!token) return json({ error: "reopen_contract_dispatch_unavailable" }, 503);
+        await githubTokenJson({
+          env,
+          token,
+          method: "POST",
+          path: `/repos/${CLAWSWEEPER_REVIEW_REPO}/actions/workflows/reopen-contract.yml/dispatches`,
+          body: {
+            ref: "main",
+            inputs: {
+              target_repo: targetRepo,
+              item_number: String(issue.number || ""),
+              comment_id: String(comment.id || ""),
+            },
+          },
+          errorLabel: "reopen contract dispatch",
+        });
+        return json({ ok: true, accepted: true, reopen_contract: "dispatched" }, 202);
+      } catch {
+        return json({ error: "reopen_contract_dispatch_unavailable" }, 503);
+      }
+    }
     return json(
       {
         ok: true,
