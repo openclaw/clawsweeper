@@ -783,6 +783,7 @@ export interface ReviewPromptTelemetry {
 export interface PromptGitMetadata {
   oids: string[];
   refs: string[];
+  historyOids?: string[];
 }
 
 export interface ReviewPromptBuild {

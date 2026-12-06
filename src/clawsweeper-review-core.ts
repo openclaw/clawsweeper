@@ -359,11 +359,13 @@ export function createReviewCoreRuntime({
           [prEvidence, ...Object.values(prEvidence), prEvidence.testMerge.result],
         )}\n\`\`\`\n`
       : "";
+    const historyOids: string[] = [];
+    if (gitMetadata) gitMetadata.historyOids = historyOids;
     const provenanceEvidence = prEvidence
       ? `\n## Provenance Evidence\n\n\`\`\`json\n${serializeReviewContext(
           runtimeHints.provenanceEvidence ?? PROVENANCE_NOT_RUN,
           [],
-          gitMetadata,
+          gitMetadata ? { oids: historyOids, refs: [] } : undefined,
           runtimeHints.provenanceEvidence?.areas.flatMap((area) => area.commits),
         )}\n\`\`\`\n`
       : "";
