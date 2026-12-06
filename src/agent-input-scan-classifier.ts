@@ -17,7 +17,11 @@ export interface ScanSourceReference {
 }
 
 export type ScanInputOrigin =
-  | { kind: "prompt"; gitMetadata?: PromptGitMetadata }
+  | {
+      kind: "prompt";
+      gitMetadata?: PromptGitMetadata;
+      isTrustedHistoryOid?: (oid: string) => boolean;
+    }
   | { kind: "schema" }
   | {
       kind: "additional";
@@ -567,17 +571,19 @@ export function classifyScan(
   return classifyFindings(findings, inputs, trustBase);
 }
 
-function isRenderedPromptToken(
+function renderedPromptToken(
   prompt: Extract<StagedScanInput, { kind: "prompt" }>,
   raw: string,
   inputs: ReadonlyMap<string, StagedScanInput>,
-): boolean {
-  if (!prompt.bytes || !prompt.gitMetadata) return false;
-  const { oids, refs } = prompt.gitMetadata;
-  const expected =
+): "oid" | "ref" | undefined {
+  if (!prompt.bytes || !prompt.gitMetadata) return undefined;
+  const { oids, refs, historyOids } = prompt.gitMetadata;
+  const historyOccurrences = historyOids?.filter((oid) => oid === raw).length ?? 0;
+  const oidCount =
     oids.filter((oid) => oid === raw).length +
-    refs.reduce((count, ref) => count + ref.split(raw).length - 1, 0);
-  if (!expected) return false;
+    (historyOccurrences && prompt.isTrustedHistoryOid?.(raw) ? historyOccurrences : 0);
+  const expected = oidCount + refs.reduce((count, ref) => count + ref.split(raw).length - 1, 0);
+  if (!expected) return undefined;
   const literal = Buffer.from(raw);
   // Native deduplication may report only the prompt even if PR content contains another copy.
   if (
@@ -585,15 +591,15 @@ function isRenderedPromptToken(
       (input) => !input.bytes || (input !== prompt && input.bytes.includes(literal)),
     )
   )
-    return false;
+    return undefined;
   let observed = 0;
   for (
     let at = prompt.bytes.indexOf(literal);
     at !== -1;
     at = prompt.bytes.indexOf(literal, at + 1)
   )
-    if (++observed > expected) return false;
-  return observed === expected;
+    if (++observed > expected) return undefined;
+  return observed === expected ? (oidCount ? "oid" : "ref") : undefined;
 }
 
 function classifyFindings(
@@ -623,7 +629,7 @@ function classifyFindings(
     group.findings.set(findingKey, { blob, scannerLine, decoder, occurrences });
     groups.set(key, group);
   };
-  const objectWitnesses = new Set<string>();
+  const objectWitnesses = new Map<string, "oid" | "ref">();
   const proofInputs = new Map<string, Buffer>();
   let redactedPrompt: Buffer | undefined;
   for (const [findingIndex, finding] of findings.entries()) {
@@ -725,18 +731,21 @@ function classifyFindings(
       )
         return refuse("metadata_mismatch");
       const witnessKey = `${file}:${raw}`;
-      if (!objectWitnesses.has(witnessKey)) {
-        const proven =
+      let witness = objectWitnesses.get(witnessKey);
+      if (!witness) {
+        witness =
           staged.kind === "prompt"
-            ? isRenderedPromptToken(staged, raw, inputs)
-            : resolveGitObjectMetadata(staged, raw, inputs);
-        if (!proven) return refuse("material_not_reviewed");
-        objectWitnesses.add(witnessKey);
+            ? renderedPromptToken(staged, raw, inputs)
+            : resolveGitObjectMetadata(staged, raw, inputs)
+              ? "oid"
+              : undefined;
+        if (!witness) return refuse("material_not_reviewed");
+        objectWitnesses.set(witnessKey, witness);
       }
       // Mask only proven metadata in the replay; preserve the complete primary input.
       const proof = proofInputs.get(file) ?? Buffer.from(staged.bytes!);
       // A ref is contributor-chosen, not proof that its token is public. Never send it to the model.
-      const redact = staged.kind === "prompt" && !staged.gitMetadata?.oids.includes(raw);
+      const redact = witness === "ref";
       if (redact) redactedPrompt ??= Buffer.from(staged.bytes!);
       const literal = Buffer.from(raw);
       // Unlike underscores, spaces cannot themselves match a Cloudflare API token.

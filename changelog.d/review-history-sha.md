@@ -1,0 +1,1 @@
+- Keep public Git history IDs in generated blame evidence from blocking ClawSweeper reviews, while preserving the secret scan for contributor content.

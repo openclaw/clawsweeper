@@ -292,6 +292,79 @@ test("only rendered ref tokens are removed from model input; pinned IDs stay", (
   assert.equal(classify([token(oid)], inputs).kind, "refused");
 });
 
+test("rendered history needs trusted base ancestry and no untrusted copies", (t) => {
+  if (process.platform === "win32") return t.skip("custom scanner fixture uses a shebang");
+  const root = mkdtempSync(join(tmpdir(), "clawsweeper-history-owner-test-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const cwd = join(root, "target");
+  mkdirSync(cwd);
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  git("init", "-q");
+  git("config", "user.name", "Scanner fixture");
+  git("config", "user.email", "scanner@example.invalid");
+  git("config", "commit.gpgsign", "false");
+  for (const content of ["history", "base", "head"]) {
+    writeFileSync(join(cwd, "source.txt"), content + "\n");
+    git("add", "source.txt");
+    git("commit", "-qm", content);
+  }
+  const history = git("rev-parse", "HEAD~2");
+  const baseSha = git("rev-parse", "HEAD^");
+  const headSha = git("rev-parse", "HEAD");
+  const outside = git("commit-tree", "HEAD^{tree}", "-p", headSha, "-m", "not on base");
+  const calls = join(root, "calls");
+  useFakeScanner(
+    t,
+    `
+const prompt = inputs.find(input => input.name === 'prompt');
+const key = prompt?.bytes.toString().match(/sha: ([0-9a-f]{40})/)?.[1];
+if (key) console.log(JSON.stringify({
+  DetectorType:100, DetectorName:'CloudflareApiToken', DecoderName:'HTML', SourceType:15,
+  Verified:false, Raw:key, RawV2:'', Redacted:'', SecretParts:{key}, ExtraData:null, StructuredData:null,
+  SourceMetadata:{Data:{Filesystem:{file:path.join(inputDir,'prompt'),line:1}}}
+}));
+if (!prompt) {
+  assert.equal(inputs.length, 1);
+  assert.equal(inputs[0].bytes.toString(), 'sha: ' + ' '.repeat(40));
+  fs.appendFileSync(${JSON.stringify(calls)}, 'proof');
+}
+console.error(JSON.stringify({level:'info-0',logger:'trufflehog',msg:'finished scanning',
+  trufflehog_version:'${TRUFFLEHOG_VERSION}',chunks:1,bytes:1,verified_secrets:0,unverified_secrets:key ? 1 : 0}));
+process.exit(key ? 183 : 0);
+`,
+  );
+  t.mock.method(console, "error", () => {});
+  const scan = (oid: string, trustBase: boolean, extra = "") =>
+    scanAgentInput({
+      cwd,
+      prompt: `sha: ${oid}${extra}`,
+      source: {
+        kind: "committed",
+        baseSha,
+        headSha,
+        trustBase,
+        gitMetadata: { oids: [], refs: [], historyOids: [oid] },
+      },
+      timeoutMs: 30_000,
+    });
+  assert.equal(scan(history, true), `sha: ${history}`);
+  for (const [oid, trust, extra] of [
+    [outside, true, ""],
+    [history, false, ""],
+    [history, true, `\nbody: ${history}`],
+  ] as const) {
+    assert.throws(
+      () => scan(oid, trust, extra),
+      (error: unknown) =>
+        error instanceof AgentInputScanError &&
+        error.scanDiagnostic?.kind === "unclassified_finding" &&
+        error.scanDiagnostic.reason === "material_not_reviewed",
+    );
+  }
+  assert.equal(readFileSync(calls, "utf8"), "proof");
+});
+
 test("Git object metadata raw diffs reject ambiguous records and unproven absent endpoints", () => {
   type Fixture = ReturnType<typeof rawMetadataFixture>;
   const cases: Array<[string, (f: Fixture) => void]> = [

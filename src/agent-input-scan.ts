@@ -371,11 +371,25 @@ export function scanAgentInput(options: {
     const source = options.source;
     const prompt: ScanInputOrigin = { kind: "prompt" };
     if (source.kind === "committed" && source.gitMetadata) {
-      const { refs, oids } = source.gitMetadata;
+      const { refs, oids, historyOids } = source.gitMetadata;
       prompt.gitMetadata = {
         refs,
         oids: oids.filter((oid) => oid === source.baseSha || oid === source.headSha),
+        ...(historyOids ? { historyOids } : {}),
       };
+      if (source.trustBase === true && historyOids?.length) {
+        // A rendered blame ID must resolve to itself as a commit on the trusted base.
+        // Compare the returned ID so refs or annotated tags cannot stand in for it.
+        prompt.isTrustedHistoryOid = (oid) =>
+          OBJECT_ID.test(oid) &&
+          readReviewGit(cwd, ["merge-base", oid, source.baseSha], {
+            executable: trustedExecutable("git", cwd, options.cwd),
+            deadlineAt,
+            maxBytes: 65,
+          })
+            ?.toString("utf8")
+            .trim() === oid;
+      }
     }
     stage(Buffer.from(options.prompt), prompt, "prompt");
     if (options.schemaPath) {
@@ -820,7 +834,7 @@ export function scanAgentInput(options: {
             scanAgentInput({
               ...options,
               prompt: admittedPrompt,
-              source: { ...source, gitMetadata: { oids: source.gitMetadata.oids, refs: [] } },
+              source: { ...source, gitMetadata: { ...source.gitMetadata, refs: [] } },
               timeoutMs: remaining(),
             });
           }
