@@ -237,8 +237,8 @@ function isApprovedSyntheticValue(finding: Record<string, unknown>): boolean {
 
 // The base repository already holds these exact bytes, so review may read them. Every
 // staged copy must sit at a path whose base blob holds it at least as often; a copy,
-// a new path, a decoded form, the prompt or a diff header still refuses. A normalized
-// view may repeat only what its own source already holds.
+// a new path, the prompt or a diff header still refuses. A normalized view may repeat
+// only what its own source already holds, so a value visible only after decoding refuses.
 function isAlreadyOnBase(
   finding: Record<string, unknown>,
   staged: StagedScanInput,

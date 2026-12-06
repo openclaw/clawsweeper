@@ -279,7 +279,7 @@ function normalizedScanText(bytes: Buffer): string {
   let text = original;
   for (let pass = 0; pass < 4; pass++) {
     const next = text
-      .replace(/["'](?:[ \t\r\n]*\+[ \t\r\n]*|[ \t]+)["']/g, "")
+      .replace(/["'][ \t\r\n]*\+[ \t\r\n]*["']/g, "")
       .replace(/&[#a-z0-9]+;/gi, unescapeAll)
       .replace(/%([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
     if (next === text) break;
