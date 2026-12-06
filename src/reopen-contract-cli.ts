@@ -47,6 +47,7 @@ export function evaluateReopenContractCli(env: NodeJS.ProcessEnv = process.env):
     closeReason,
     fixedSha: env.REOPEN_CONTRACT_FIXED_SHA,
     headSha: env.REOPEN_CONTRACT_HEAD_SHA,
+    sealedAt: env.REOPEN_CONTRACT_SEALED_AT,
     sourceMaterial: material,
   });
   return JSON.stringify({

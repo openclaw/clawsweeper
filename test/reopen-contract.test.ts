@@ -43,6 +43,7 @@ function contractFor(
     itemKind,
     closeReason,
     fixedSha,
+    sealedAt: "2026-12-06T00:00:00.000Z",
     headSha: itemKind === "pull_request" ? "a".repeat(40) : null,
     sourceMaterial: material,
   });
@@ -171,6 +172,24 @@ test("a cited commit reply plans a reopen and does not ask for a review", () => 
       state: "closed",
     }),
     { action: "ignore", reason: "later_reply" },
+  );
+  assert.deepEqual(
+    planReopenFromComments({
+      comments: [
+        { id: 1, body: sealed, login: "clawsweeper[bot]", createdAt: "2026-12-01T00:00:00.000Z" },
+        { id: 2, body: "earlier discussion", login: "ada", createdAt: "2026-12-02T00:00:00.000Z" },
+        {
+          id: 3,
+          body: `The commit is ${sha}.`,
+          login: "ada",
+          createdAt: "2026-12-06T01:00:00.000Z",
+        },
+      ],
+      replyId: 3,
+      botLogins: ["clawsweeper[bot]"],
+      state: "closed",
+    }),
+    { action: "reopen", review: false },
   );
   assert.deepEqual(
     planReopenFromComments({

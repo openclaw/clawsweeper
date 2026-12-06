@@ -34,6 +34,7 @@ export type ReopenContract = {
   sourceRevision: string;
   headSha: string | null;
   attempts: 1;
+  sealedAt: string;
 };
 
 export type ReopenSourceMaterial = {
@@ -197,6 +198,7 @@ export function reopenContractForClose(input: {
   closeReason: CloseReason;
   fixedSha?: string | null | undefined;
   headSha?: string | null | undefined;
+  sealedAt?: string | null | undefined;
   sourceMaterial: ReopenSourceMaterial | null;
 }): ReopenContract | null {
   if (input.closeReason === "none") return null;
@@ -215,6 +217,8 @@ export function reopenContractForClose(input: {
     input.itemKind === "pull_request" && /^[a-f0-9]{40}$/i.test(rawHead)
       ? rawHead.toLowerCase()
       : null;
+  const sealedAt = input.sealedAt ?? new Date().toISOString();
+  if (!Number.isFinite(Date.parse(sealedAt))) return null;
   return {
     version: 1,
     repository: input.repository,
@@ -226,6 +230,7 @@ export function reopenContractForClose(input: {
     sourceRevision,
     headSha,
     attempts: 1,
+    sealedAt,
   };
 }
 
@@ -392,6 +397,7 @@ export function contractFromSealedComment(body: string): ReopenContract | null {
     return null;
   }
   if (!parsed || parsed.version !== 1 || String(parsed.number) !== marker[1]) return null;
+  if (!Number.isFinite(Date.parse(parsed.sealedAt))) return null;
   if (reopenContractDigest(parsed) !== marker[2]) return null;
   return parsed;
 }
@@ -419,14 +425,15 @@ export function planReopenFromComments(input: {
   const reply = input.comments.find((comment) => comment.id === input.replyId);
   if (!reply) return { action: "ignore", reason: "reply_missing" };
   if (bots.has(reply.login.toLowerCase())) return { action: "ignore", reason: "bot_reply" };
-  if (Date.parse(reply.createdAt) <= Date.parse(sealed.createdAt)) {
+  const boundary = Date.parse(contract.sealedAt);
+  if (!Number.isFinite(boundary)) return { action: "ignore", reason: "bad_seal" };
+  if (Date.parse(reply.createdAt) <= boundary) {
     return { action: "ignore", reason: "reply_before_contract" };
   }
   const firstHuman = input.comments
     .filter(
       (comment) =>
-        !bots.has(comment.login.toLowerCase()) &&
-        Date.parse(comment.createdAt) > Date.parse(sealed.createdAt),
+        !bots.has(comment.login.toLowerCase()) && Date.parse(comment.createdAt) > boundary,
     )
     .sort(
       (left, right) =>
