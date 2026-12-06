@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { parse as parseYaml } from "yaml";
 
 import { ACTION_EVENT_REASON_CODES, ACTION_EVENT_TYPES } from "../dist/action-ledger.js";
 import {
@@ -394,4 +395,12 @@ test("a live item builds source material", () => {
     labels: [{ name: "maintainer" }, { name: "status: ready" }],
   });
   assert.deepEqual(built?.close_guard_labels, ["maintainer"]);
+});
+
+test("the reopen workflow can read the Actions run for the ledger", () => {
+  const workflow = parseYaml(fs.readFileSync(".github/workflows/reopen-contract.yml", "utf8")) as {
+    permissions?: { contents?: string; actions?: string };
+  };
+  assert.equal(workflow.permissions?.contents, "read");
+  assert.equal(workflow.permissions?.actions, "read");
 });
