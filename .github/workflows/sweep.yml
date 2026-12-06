@@ -3965,6 +3965,11 @@ jobs:
             comment_sync_checkpoint_items="$item_numbers"
             complete_comment_sync_batch ".artifacts/apply-reports/apply-report-$checkpoint.json" ".artifacts/comment-sync-trace-$checkpoint.json"
             publish_changes "chore: sync sweep review comments checkpoint $checkpoint" records apply-report.json results/comment-sync-cursors
+            if [ -n "${comment_sync_examined_items:-}" ] && [ -n "${batch_env:-}" ] && grep -q '^pending_pushes=' "$batch_env"; then
+              pnpm run --silent workflow -- ack-comment-sync-pushes --target-repo "$TARGET_REPO" \
+                --batch-path "$batch_env" --examined-items "$comment_sync_examined_items" \
+                --report-path ".artifacts/apply-reports/apply-report-$checkpoint.json"
+            fi
             comment_sync_health_cursor_path=""
             comment_sync_health_cursor_required="false"
             comment_sync_health_processed_limit="$comment_sync_processed_limit"

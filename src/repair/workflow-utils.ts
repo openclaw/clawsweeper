@@ -6,6 +6,12 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "./lib.js";
 import { isJsonObject } from "./json-types.js";
+import {
+  isPendingCommentSync,
+  publishedKeepOpenPullHead,
+  type PendingCommentSync,
+} from "../pr-review-policy.js";
+import { githubReadModelRequestSync } from "../github-webhook-read-model-client.js";
 import { frontMatterValue } from "../report-front-matter.js";
 import { reportReviewDecision } from "../report-review-decision.js";
 import { requireReviewRecord, ReviewRecordFormatError } from "../review-record.js";
@@ -336,9 +342,50 @@ async function runCli(): Promise<void> {
     case "proposed-pr-close-coverage-item-numbers":
       process.stdout.write(proposedPrCloseCoverageItemNumbers(proposedItemOptions()).join(","));
       break;
-    case "comment-sync-batch":
-      printOutput(commentSyncBatchOutput(commentSyncBatchOptions()));
+    case "comment-sync-batch": {
+      const options = commentSyncBatchOptions();
+      const pending =
+        options.targetRepo === "openclaw/openclaw" && automaticCommentSyncCursor(options)
+          ? pendingCommentSyncEntries(
+              githubReadModelRequestSync("pending-comment-sync", { repository: options.targetRepo })
+                ?.pending,
+            )
+          : [];
+      printOutput(commentSyncBatchOutput(options, pending));
       break;
+    }
+    case "ack-comment-sync-pushes": {
+      const selected = fs
+        .readFileSync(requiredString("batch-path"), "utf8")
+        .split("\n")
+        .find((line) => line.startsWith("pending_pushes="));
+      const examined = itemNumberSet(optionalString("examined-items"));
+      if (!selected || !examined?.size) break;
+      const terminal = new Set(
+        readApplyActions(requiredString("report-path"))
+          .filter(
+            (entry) =>
+              reportsReviewCommentSync(entry) ||
+              entry.action === "skipped_stale_review_comment_sync" ||
+              entry.action === "skipped_already_closed",
+          )
+          .map((entry) => entry.number),
+      );
+      const completed = pendingCommentSyncEntries(
+        JSON.parse(selected.slice("pending_pushes=".length)),
+      ).filter((entry) => examined.has(entry.number) && terminal.has(entry.number));
+      if (
+        completed.length &&
+        !githubReadModelRequestSync("pending-comment-sync", {
+          repository: requiredString("target-repo"),
+          completed,
+        })?.ok
+      )
+        console.warn(
+          "Comment maintenance acknowledgements unavailable; pending pushes remain eligible",
+        );
+      break;
+    }
     case "write-comment-sync-cursor":
       writeCommentSyncCursor(
         requiredString("cursor-path"),
@@ -1831,16 +1878,27 @@ export function pullRequestClosePromotionSignalsForTest(markdown: string): {
   };
 }
 
-export function commentSyncBatchOutput(options: CommentSyncBatchOptions): Record<string, string> {
-  const urgentCandidates = new Map<number, number>();
+function pendingCommentSyncEntries(value: unknown): PendingCommentSync[] {
+  return Array.isArray(value) ? value.filter(isPendingCommentSync) : [];
+}
+
+function automaticCommentSyncCursor(options: CommentSyncBatchOptions): boolean {
   const targetSlug = slugForRepo(options.targetRepo.toLowerCase());
-  const automaticAllItemCursor =
-    options.applyKind === "all" && path.basename(options.cursorPath) === `${targetSlug}.json`;
+  return options.applyKind === "all" && path.basename(options.cursorPath) === targetSlug + ".json";
+}
+
+export function commentSyncBatchOutput(
+  options: CommentSyncBatchOptions,
+  pending: readonly PendingCommentSync[] = [],
+): Record<string, string> {
+  const urgentCandidates = new Map<number, number>();
+  const automaticAllItemCursor = automaticCommentSyncCursor(options);
   const candidates = commentSyncCandidates(
     options.targetRepo,
     options.applyKind,
     urgentCandidates,
     automaticAllItemCursor,
+    new Map(pending.map((push) => [push.number, push.head])),
   );
   const cursor = readCommentSyncCursor(options.cursorPath);
   const hasCandidatesAfterCursor = candidates.some((number) => number > cursor);
@@ -1896,7 +1954,9 @@ export function commentSyncBatchOutput(options: CommentSyncBatchOptions): Record
         (number > cursor || !hasCandidatesAfterCursor),
     );
   const nextCursor = regular.at(-1) ?? (urgentCanAdvanceCursor ? highestUrgent : cursor);
+  const pendingInWindow = pending.filter((push) => selected.includes(push.number));
   return {
+    ...(pendingInWindow.length ? { pending_pushes: JSON.stringify(pendingInWindow) } : {}),
     item_numbers: selected.join(","),
     count: String(selected.length),
     cursor: String(cursor),
@@ -2168,6 +2228,7 @@ function commentSyncCandidates(
   applyKind: string,
   urgentCandidates = new Map<number, number>(),
   automaticAllItemCursor = false,
+  pendingHeads = new Map<number, string>(),
 ): number[] {
   const itemsDir = path.join("records", slugForRepo(targetRepo.toLowerCase()), "items");
   if (!fs.existsSync(itemsDir)) return [];
@@ -2273,7 +2334,7 @@ function commentSyncCandidates(
       ) {
         return [];
       }
-      // PR head changes are discoverable only through the executor's live fetch.
+      // Unhinted PRs still get a live head check on ordinary cursor visits.
       if (
         automaticAllItemCursor &&
         type === "issue" &&
@@ -2302,6 +2363,18 @@ function commentSyncCandidates(
         return [];
       }
       const number = numberFor(name);
+      const pushedHead = pendingHeads.get(number);
+      if (pushedHead && hasStoredReviewComment && reviewed.decision === "keep_open") {
+        const reviewedHead = publishedKeepOpenPullHead(markdown);
+        if (
+          reviewedHead &&
+          reviewedHead !== pushedHead &&
+          frontMatterValue(markdown, "current_pull_head_sha") !== pushedHead
+        ) {
+          urgentCandidates.set(number, Number.MAX_SAFE_INTEGER);
+          return [number];
+        }
+      }
       if (
         automaticAllItemCursor &&
         verifiedLocalCheckout &&

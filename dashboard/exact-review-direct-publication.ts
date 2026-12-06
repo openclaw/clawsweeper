@@ -844,6 +844,16 @@ export class ExactReviewDirectPublicationStore {
       : capture.entry;
   }
 
+  activeItemReportDigest(repoSlug: string, number: number): string | null {
+    const [row] = this.storage.sql.exec(
+      `SELECT digest FROM ${EXACT_REVIEW_RECORD_EXPORT_INDEX_TABLE}
+       WHERE repo_slug=? AND section='items' AND record_id=? AND deleted=0`,
+      repoSlug,
+      String(number),
+    );
+    return row ? String(row.digest) : null;
+  }
+
   async readExportRecordAsync(
     repoSlug: string,
     section: RecordSection,

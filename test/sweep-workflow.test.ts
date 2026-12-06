@@ -3734,6 +3734,7 @@ test("uncursored default comment sync preserves the same cross-repository contin
       "  item_numbers=",
       '  cursor_path="results/comment-sync-cursors/${target_slug}.json"',
       "  prepare_comment_sync_batch",
+      '  grep -Fxq "item_numbers=$item_numbers" "$batch_env" || exit 1',
       '  printf "%s initial=%s\\n" "$TARGET_REPO" "$cursor_path"',
       '  jq -n --arg selected "$item_numbers" \'{schema_version:1,examined_item_numbers:($selected|split(",")|map(tonumber))}\' > trace.json',
       "  printf '[]' > report.json",
