@@ -1,0 +1,1 @@
+- Let reviews proceed when a Crabbox pull request removes the exact old PostgreSQL example, while still scanning for other credentials.

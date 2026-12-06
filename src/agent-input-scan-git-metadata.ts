@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { StagedScanInput } from "./agent-input-scan-classifier.js";
 
 export function resolveScannedGitBlob(
-  scope: Extract<StagedScanInput, { kind: "raw_diff" | "patch" }>,
+  scope: { from: string; to: string },
   id: string,
   source: string,
   revision: string,

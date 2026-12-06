@@ -5,7 +5,10 @@ import {
   REVIEWED_WORKFLOW_PAIR,
 } from "./agent-input-scan-approved-values.js";
 import { TRUFFLEHOG_VERSION } from "./review-tool-bootstrap.js";
-import { resolveGitObjectMetadata } from "./agent-input-scan-git-metadata.js";
+import {
+  resolveGitObjectMetadata,
+  resolveScannedGitBlob,
+} from "./agent-input-scan-git-metadata.js";
 
 export type ScanSourceRole = "base" | "head" | "index" | "tree" | "worktree";
 
@@ -453,9 +456,12 @@ function postgresRedactionPatch(
   const base = blobAt("base", range.from);
   const head = blobAt("head", range.to);
   if (!base || !head) return undefined;
-  const path = postgresRedactionPath;
+  return committedPatchSection(bytes, postgresRedactionPath, base.id, head.id);
+}
+
+function committedPatchSection(bytes: Buffer, path: string, baseId: string, headId: string) {
   const header = Buffer.from(
-    `diff --git a/${path} b/${path}\nindex ${base.id}..${head.id} 100644\n--- a/${path}\n+++ b/${path}\n@@ `,
+    `diff --git a/${path} b/${path}\nindex ${baseId}..${headId} 100644\n--- a/${path}\n+++ b/${path}\n@@ `,
   );
   const start = bytes.indexOf(header);
   if (start < 0 || (start > 0 && bytes[start - 1] !== 10)) return undefined;
@@ -464,33 +470,50 @@ function postgresRedactionPatch(
   return { section: bytes.subarray(offset, next === -1 ? undefined : next + 1), offset };
 }
 
+function isPostgresFixtureFinding(
+  finding: Record<string, unknown>,
+  raw: string,
+  details: { database: string; host: string; sslmode: string; username: string },
+): boolean {
+  const parts = object(finding.SecretParts);
+  const extra = object(finding.ExtraData);
+  return (
+    finding.SourceType === 15 &&
+    finding.DetectorName === "Postgres" &&
+    ["PLAIN", "HTML", "ESCAPED_UNICODE"].includes(String(finding.DecoderName)) &&
+    finding.Verified === false &&
+    typeof finding.VerificationError === "string" &&
+    finding.VerificationError.length > 0 &&
+    finding.StructuredData === null &&
+    finding.Redacted === "" &&
+    finding.Raw === raw &&
+    finding.RawV2 === raw &&
+    exactStringRecord(parts, ["connection_string"]) &&
+    parts?.connection_string === raw &&
+    exactStringRecord(extra, ["database", "host", "sslmode", "username"]) &&
+    extra?.database === details.database &&
+    extra.host === details.host &&
+    extra.sslmode === details.sslmode &&
+    extra.username === details.username
+  );
+}
+
 function maskPostgresRedactionFixture(
   finding: Record<string, unknown>,
   input: StagedScanInput,
   inputs: ReadonlyMap<string, StagedScanInput>,
   previous: Buffer | undefined,
 ): Buffer | undefined {
-  const parts = object(finding.SecretParts);
-  const extra = object(finding.ExtraData);
+  const raw = postgresRedactionLines.find(({ raw }) => finding.Raw === raw)?.raw;
   if (
     !input.bytes ||
-    finding.SourceType !== 15 ||
-    finding.DetectorName !== "Postgres" ||
-    !["PLAIN", "HTML", "ESCAPED_UNICODE"].includes(String(finding.DecoderName)) ||
-    finding.Verified !== false ||
-    typeof finding.VerificationError !== "string" ||
-    !finding.VerificationError ||
-    finding.StructuredData !== null ||
-    finding.Redacted !== "" ||
-    !postgresRedactionLines.some(({ raw }) => finding.Raw === raw) ||
-    finding.RawV2 !== finding.Raw ||
-    !exactStringRecord(parts, ["connection_string"]) ||
-    parts?.connection_string !== finding.Raw ||
-    !exactStringRecord(extra, ["database", "host", "sslmode", "username"]) ||
-    extra?.database !== "openclaw" ||
-    extra.host !== "db.example.test:5432" ||
-    extra.sslmode !== "<unset>" ||
-    extra.username !== "secret"
+    !raw ||
+    !isPostgresFixtureFinding(finding, raw, {
+      database: "openclaw",
+      host: "db.example.test:5432",
+      sslmode: "<unset>",
+      username: "secret",
+    })
   )
     return undefined;
   const patch = input.kind === "patch";
@@ -515,6 +538,82 @@ function maskPostgresRedactionFixture(
   return witnessed ? masked : undefined;
 }
 
+const crabboxDocsPath = "docs/operations.md";
+const crabboxDocsAuthority = ["postgresql", "crabbox:password@db.example.com"].join("://");
+const crabboxDocsUri =
+  crabboxDocsAuthority + "/crabbox?sslmode=verify-full&sslrootcert=/run/secrets/postgres-ca.pem";
+const crabboxDocsLine = "DATABASE_URL='" + crabboxDocsUri + "' \\";
+
+function maskCrabboxDocsRemoval(
+  finding: Record<string, unknown>,
+  file: string,
+  inputs: ReadonlyMap<string, StagedScanInput>,
+  proofInputs: Map<string, Buffer>,
+): boolean {
+  if (
+    !isPostgresFixtureFinding(finding, crabboxDocsAuthority + ":5432", {
+      database: "crabbox",
+      host: "db.example.com:5432",
+      sslmode: "verify-full",
+      username: "crabbox",
+    })
+  )
+    return false;
+  const patch = [...inputs].find(([, input]) => input.kind === "patch");
+  if (!patch) return false;
+  const [patchFile, range] = patch;
+  if (range.kind !== "patch" || !range.bytes) return false;
+  const blobAt = (role: "base" | "head", revision: string) => {
+    const entry = [...inputs.values()].find(
+      (input) =>
+        input.kind === "blob" &&
+        input.references.length === 1 &&
+        input.references.some(
+          (ref) => ref.source === crabboxDocsPath && ref.role === role && ref.revision === revision,
+        ),
+    );
+    const blob =
+      entry && resolveScannedGitBlob(range, entry.id, crabboxDocsPath, revision, role, inputs);
+    return entry && blob && { id: entry.id, ...blob };
+  };
+  const base = blobAt("base", range.from);
+  const head = blobAt("head", range.to);
+  if (!base || !head || (file !== patchFile && file !== base.file)) return false;
+  const scope = committedPatchSection(range.bytes, crabboxDocsPath, base.id, head.id);
+  const baseLine = "\n" + crabboxDocsLine + "\n";
+  const deletedLine = "\n-" + crabboxDocsLine + "\n";
+  const baseAt = base.bytes.indexOf(baseLine);
+  const deletedAt = scope?.section.indexOf(deletedLine) ?? -1;
+  if (!scope || baseAt < 0 || deletedAt < 0) return false;
+  const spans = new Map([
+    [base.file, { bytes: base.bytes, offset: baseAt + baseLine.indexOf(crabboxDocsAuthority) }],
+    [
+      patchFile,
+      {
+        bytes: range.bytes,
+        offset: scope.offset + deletedAt + deletedLine.indexOf(crabboxDocsAuthority),
+      },
+    ],
+  ]);
+  // Native results can omit URI options or deduplicate findings. Nothing else
+  // in the staged inputs may contain this authority, even with new options.
+  for (const [name, { bytes }] of inputs) {
+    const offset = spans.get(name)?.offset ?? -1;
+    if (
+      !bytes ||
+      bytes.indexOf(crabboxDocsAuthority) !== offset ||
+      bytes.lastIndexOf(crabboxDocsAuthority) !== offset
+    )
+      return false;
+  }
+  for (const [name, { bytes, offset }] of spans) {
+    const masked = proofInputs.get(name) ?? Buffer.from(bytes);
+    masked.fill(" ", offset, offset + crabboxDocsUri.length);
+    proofInputs.set(name, masked);
+  }
+  return true;
+}
+
 /** Classify a complete native scan. Any finding not explained here refuses. */
 export function classifyScan(
   status: number,
@@ -522,6 +621,7 @@ export function classifyScan(
   stderr: Buffer,
   inputs: ReadonlyMap<string, StagedScanInput>,
   trustBase = false,
+  repository?: string,
 ): ClassifiedScan | RefusedScan {
   const nativeFailure = (
     reason: Extract<ScanRefusalDiagnostic, { kind: "native_contract" }>["reason"],
@@ -568,7 +668,7 @@ export function classifyScan(
     completion.unverified_secrets !== findings.length - verifiedCount
   )
     return nativeFailure("completion_mismatch");
-  return classifyFindings(findings, inputs, trustBase);
+  return classifyFindings(findings, inputs, trustBase, repository);
 }
 
 function renderedPromptToken(
@@ -606,6 +706,7 @@ function classifyFindings(
   findings: Record<string, unknown>[],
   inputs: ReadonlyMap<string, StagedScanInput>,
   trustBase: boolean,
+  repository: string | undefined,
 ): ClassifiedScan | RefusedScan {
   const groups = new Map<
     string,
@@ -684,8 +785,15 @@ function classifyFindings(
 
     if (finding.DetectorType === 968) {
       const masked = maskPostgresRedactionFixture(finding, staged, inputs, proofInputs.get(file));
-      if (!masked) return refuse("finding_not_reviewed");
-      proofInputs.set(file, masked);
+      if (masked) proofInputs.set(file, masked);
+      else if (
+        !(
+          trustBase &&
+          repository === "openclaw/crabbox" &&
+          maskCrabboxDocsRemoval(finding, file, inputs, proofInputs)
+        )
+      )
+        return refuse("finding_not_reviewed");
       record("approved_value", "Postgres", staged.id, scannerLine, decoder);
       continue;
     }
