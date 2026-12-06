@@ -18,6 +18,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import MarkdownIt from "markdown-it/browser";
 import {
   readTruffleHogVersion,
   parseReviewToolBootstrapDiagnostic,
@@ -275,6 +276,47 @@ function trustedScanner(cwd: string, lexicalCwd: string, timeoutMs: number): str
   return actual;
 }
 
+const { unescapeAll } = new MarkdownIt("zero").utils;
+
+function normalizeScanText(text: string): string {
+  for (let pass = 0; pass < 4; pass++) {
+    const next = text
+      .replace(/["'][ \t\r\n]*\+[ \t\r\n]*["']/g, "")
+      .replace(/&[#a-z0-9]+;/gi, unescapeAll)
+      .replace(/%([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+    if (next === text) break;
+    text = next;
+  }
+  return text;
+}
+
+// Only changed lines enter this view: each unchanged source line removes one identical
+// line, so unrelated Git headers keep their original provenance and a decoded copy stays.
+// Each changed source line is kept beside its own normalized form for the base check.
+function normalizedScanView(bytes: Buffer) {
+  if (!bytes.includes("&") && !bytes.includes("%") && !bytes.includes('"') && !bytes.includes("'"))
+    return undefined;
+  const original = bytes.toString("utf8");
+  const lines = original.split(/[\r\n\0]+/);
+  const unchanged = new Map<string, number>();
+  const derivedFrom = lines.flatMap((raw) => {
+    const normalized = normalizeScanText(raw);
+    if (normalized !== raw) return [{ raw, normalized }];
+    unchanged.set(raw, (unchanged.get(raw) ?? 0) + 1);
+    return [];
+  });
+  const text = normalizeScanText(original)
+    .split(/[\r\n\0]+/)
+    .filter((line) => {
+      const left = unchanged.get(line) ?? 0;
+      if (left > 0) unchanged.set(line, left - 1);
+      return left === 0;
+    })
+    .join("\n");
+  if (!text) return undefined;
+  return { text, derivedFrom };
+}
+
 export function scanAgentInput(options: {
   cwd: string;
   prompt: string;
@@ -304,7 +346,7 @@ export function scanAgentInput(options: {
     const inputs = new Map<string, StagedScanInput>();
     let staged = 0;
     let ordinal = 0;
-    const stage = (
+    const writeStaged = (
       bytes: Buffer,
       origin: ScanInputOrigin,
       name = String(ordinal++),
@@ -319,6 +361,12 @@ export function scanAgentInput(options: {
         id: name,
         bytes,
       });
+    };
+    const stage = (bytes: Buffer, origin: ScanInputOrigin, name?: string) => {
+      writeStaged(bytes, origin, name);
+      const view = normalizedScanView(bytes);
+      if (view)
+        writeStaged(Buffer.from(view.text), { kind: "additional", derivedFrom: view.derivedFrom });
     };
     const source = options.source;
     const prompt: ScanInputOrigin = { kind: "prompt" };
@@ -739,12 +787,12 @@ export function scanAgentInput(options: {
           const original = inputs.get(file);
           if (original?.kind === "blob" || original?.kind === "prompt") {
             // The remainder has neither fixture nor host-rendered prompt provenance.
-            stage(bytes, { kind: "additional" }, undefined, proofDir);
+            writeStaged(bytes, { kind: "additional" }, undefined, proofDir);
             continue;
           }
           if (original?.kind !== "patch" && original?.kind !== "raw_diff")
             throw new AgentInputScanError("incomplete_source");
-          stage(
+          writeStaged(
             bytes,
             { kind: "metadata_proof", from: original.from, to: original.to },
             original.id,
