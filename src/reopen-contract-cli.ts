@@ -1,10 +1,11 @@
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
-import { CLAWSWEEPER_BOT_LOGINS } from "./clawsweeper-bot-identity.js";
+import { CLAWSWEEPER_APP_BOT_LOGINS } from "./clawsweeper-bot-identity.js";
 import {
   evaluateReopenContractReply,
   planReopenFromComments,
   reopenContractForClose,
+  reopenMissingFactSentence,
   type ReopenContract,
   type ReopenPlan,
   type ReopenSourceMaterial,
@@ -59,6 +60,12 @@ export function evaluateReopenContractCli(env: NodeJS.ProcessEnv = process.env):
   });
 }
 
+export function flattenGitHubPages(value: unknown): unknown[] {
+  if (!Array.isArray(value)) return [];
+  if (value.every((page) => Array.isArray(page))) return value.flat();
+  return value;
+}
+
 function ghJson(args: string[], token: string): unknown {
   const result = spawnSync("gh", args, {
     encoding: "utf8",
@@ -84,9 +91,8 @@ export function applyReopenContractFromGitHub(env: NodeJS.ProcessEnv = process.e
     locked?: boolean;
     pull_request?: { merged_at?: string | null };
   };
-  const comments = ghJson(
-    ["api", "--paginate", `repos/${repo}/issues/${number}/comments`],
-    token,
+  const comments = flattenGitHubPages(
+    ghJson(["api", "--paginate", "--slurp", `repos/${repo}/issues/${number}/comments`], token),
   ) as Array<{ id?: number; body?: string; created_at?: string; user?: { login?: string } }>;
   const thread: ReopenThreadComment[] = comments.map((comment) => ({
     id: Number(comment.id),
@@ -97,7 +103,7 @@ export function applyReopenContractFromGitHub(env: NodeJS.ProcessEnv = process.e
   const plan = planReopenFromComments({
     comments: thread,
     replyId: commentId,
-    botLogins: [...CLAWSWEEPER_BOT_LOGINS],
+    botLogins: [...CLAWSWEEPER_APP_BOT_LOGINS],
     state: String(item.state || ""),
     merged: Boolean(item.pull_request?.merged_at),
     locked: item.locked === true,
@@ -114,7 +120,7 @@ export function applyReopenContractFromGitHub(env: NodeJS.ProcessEnv = process.e
         "POST",
         `repos/${repo}/issues/${number}/comments`,
         "-f",
-        `body=This item stays closed. The reply is missing ${plan.missing.join(", ")}.`,
+        `body=${reopenMissingFactSentence(plan.missing)}`,
       ],
       token,
     );

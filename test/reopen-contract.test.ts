@@ -9,6 +9,7 @@ import {
   evaluateReopenContractReply,
   planReopenFromComments,
   reopenContractCommentDelivery,
+  reopenMissingFactSentence,
   reopenContractDigest,
   reopenContractForClose,
   reopenContractSourceRevision,
@@ -17,6 +18,7 @@ import {
   versionTokenIn,
   type ReopenSourceMaterial,
 } from "../dist/reopen-contract.js";
+import { flattenGitHubPages } from "../dist/reopen-contract-cli.js";
 import {
   reopenContractEvaluateEnabled,
   reopenContractRenderEnabled,
@@ -85,6 +87,8 @@ test("stale version and cited commit contracts match the host rules", () => {
     outcome: "miss",
     missing: ["version_string"],
   });
+  assert.match(renderReopenContractParagraph(stale), /does not reopen this item/);
+  assert.equal(reopenMissingFactSentence(["version_string"]).includes("version_string"), false);
   const sha = "ab".repeat(20);
   const cited = contractFor("implemented_on_main", "pull_request", sha);
   assert.ok(cited);
@@ -111,6 +115,7 @@ test("oversized revival is the label, and a comment is not a miss", () => {
   assert.ok(contract);
   assert.equal(evaluateReopenContractReply(contract, "please reopen").outcome, "label_only");
   assert.match(renderReopenContractParagraph(contract), /size: accepted-large/);
+  assert.doesNotMatch(renderReopenContractParagraph(contract), /reopens only when/);
   const sealed = appendReopenContractComment("proposal", contract);
   assert.ok(sealed);
   assert.match(sealed, new RegExp(`sha256=${reopenContractDigest(contract)}`));
@@ -132,6 +137,41 @@ test("a cited commit reply plans a reopen and does not ask for a review", () => 
     state: "closed",
   });
   assert.deepEqual(plan, { action: "reopen", review: false });
+  assert.deepEqual(
+    planReopenFromComments({
+      comments: [
+        { id: 1, body: sealed, login: "clawsweeper", createdAt: "2026-12-06T00:00:00.000Z" },
+        {
+          id: 2,
+          body: `The commit is ${sha}.`,
+          login: "ada",
+          createdAt: "2026-12-06T01:00:00.000Z",
+        },
+      ],
+      replyId: 2,
+      botLogins: ["clawsweeper[bot]"],
+      state: "closed",
+    }),
+    { action: "ignore", reason: "no_contract" },
+  );
+  assert.deepEqual(
+    planReopenFromComments({
+      comments: [
+        { id: 1, body: sealed, login: "clawsweeper[bot]", createdAt: "2026-12-06T00:00:00.000Z" },
+        { id: 2, body: "thanks", login: "ada", createdAt: "2026-12-06T01:00:00.000Z" },
+        {
+          id: 3,
+          body: `The commit is ${sha}.`,
+          login: "ada",
+          createdAt: "2026-12-06T02:00:00.000Z",
+        },
+      ],
+      replyId: 3,
+      botLogins: ["clawsweeper[bot]"],
+      state: "closed",
+    }),
+    { action: "ignore", reason: "later_reply" },
+  );
   assert.deepEqual(
     planReopenFromComments({
       comments: [
@@ -185,6 +225,22 @@ test("evaluation stays off until the flag is on, including for a closed-item rep
     }),
     true,
   );
+  assert.equal(
+    reopenContractCommentDelivery({
+      event: "issue_comment",
+      action: "edited",
+      state: "closed",
+      author: "ada",
+      botLogins: ["clawsweeper[bot]"],
+      evaluateEnabled: true,
+    }),
+    false,
+  );
+  assert.deepEqual(flattenGitHubPages([[{ id: 1 }, { id: 2 }], [{ id: 3 }]]), [
+    { id: 1 },
+    { id: 2 },
+    { id: 3 },
+  ]);
 });
 
 test("a live item builds source material", () => {

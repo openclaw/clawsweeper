@@ -74,7 +74,7 @@ export function reopenContractCommentDelivery(input: {
 }): boolean {
   if (!input.evaluateEnabled) return false;
   if (input.event !== "issue_comment") return false;
-  if (input.action !== "created" && input.action !== "edited") return false;
+  if (input.action !== "created") return false;
   if (input.state !== "closed") return false;
   if (!input.author) return false;
   const author = input.author.toLowerCase();

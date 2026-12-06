@@ -2951,6 +2951,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           markdown = updateReviewCommentMetadata(markdown, completedComment, completedBody);
           markdown = replaceSectionValue(markdown, REVIEW_SECTIONS.closeComment, completedBody);
           markdown = replaceFrontMatterValue(markdown, "close_comment_sha256", sha256(completedBody));
+          markedReviewComment = completedBody;
           writeReportMarkdown(join(closedDir, file), markdown);
           } catch (error) {
             // Closing already succeeded; a notice failure must not recreate an open record.

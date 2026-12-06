@@ -328,12 +328,31 @@ export function renderReopenContractParagraph(contract: ReopenContract): string 
     return `A reply here will not reopen this item. ${unsatisfiableSentence(contract.closeReason)}`;
   }
   if (contract.predicates.every((predicate) => predicate.kind === "label_present")) {
-    return "A comment will not reopen this pull request. It reopens only when someone with admin, maintain, or write applies `size: accepted-large`. Any other label leaves it closed.";
+    return "A comment will not reopen this pull request. Applying `size: accepted-large` does not reopen it in this change. A person with access can reopen it on GitHub.";
+  }
+  const semantic = contract.predicates.some(
+    (predicate) =>
+      predicate.kind === "reproduction_present" || predicate.kind === "real_behavior_proof_present",
+  );
+  if (semantic) {
+    return `A reply here does not reopen this item. The close asked for ${factText(contract)}. This change records that request and does not judge it.`;
   }
   const cited = contract.predicates.some((predicate) => predicate.kind === "cited_commit_sha");
   const base = `Reply once on this item. To reopen it, the reply has to include ${factText(contract)}. If a required fact is missing, this item stays closed and ClawSweeper will name that fact. A later reply is not checked. Editing that reply is not checked either.`;
   if (!cited) return base;
   return `${base} Reopening does not start a review. The item author, or someone with admin, maintain, or write on this repository, can comment \`@clawsweeper review\` to request one.`;
+}
+
+export function reopenMissingFactSentence(missing: readonly string[]): string {
+  const facts = missing.map((kind) => {
+    if (kind === "version_string") return "a version such as 1.2.3";
+    if (kind === "cited_commit_sha") return "the commit named in the close";
+    if (kind === "reproduction_present") return "concrete steps that trigger the failure";
+    if (kind === "real_behavior_proof_present")
+      return "a live run, logs, or a validation transcript";
+    return "the fact named in the close";
+  });
+  return `This item stays closed. The reply is missing ${facts.join(" and ")}.`;
 }
 
 export function reopenContractMarker(contract: ReopenContract): string {
@@ -403,6 +422,17 @@ export function planReopenFromComments(input: {
   if (Date.parse(reply.createdAt) <= Date.parse(sealed.createdAt)) {
     return { action: "ignore", reason: "reply_before_contract" };
   }
+  const firstHuman = input.comments
+    .filter(
+      (comment) =>
+        !bots.has(comment.login.toLowerCase()) &&
+        Date.parse(comment.createdAt) > Date.parse(sealed.createdAt),
+    )
+    .sort(
+      (left, right) =>
+        Date.parse(left.createdAt) - Date.parse(right.createdAt) || left.id - right.id,
+    )[0];
+  if (!firstHuman || firstHuman.id !== reply.id) return { action: "ignore", reason: "later_reply" };
   const evaluation = evaluateReopenContractReply(contract, reply.body);
   if (evaluation.outcome === "unsatisfiable") return { action: "unsatisfiable" };
   if (evaluation.outcome === "label_only") return { action: "ignore", reason: "label_only" };
