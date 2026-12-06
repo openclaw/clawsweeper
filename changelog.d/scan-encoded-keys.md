@@ -1,0 +1,1 @@
+- Refuse encoded or split credentials before sending review inputs to an agent.

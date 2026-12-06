@@ -18,6 +18,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import MarkdownIt from "markdown-it/browser";
 import {
   readTruffleHogVersion,
   parseReviewToolBootstrapDiagnostic,
@@ -268,6 +269,41 @@ function trustedScanner(cwd: string, lexicalCwd: string, timeoutMs: number): str
   return actual;
 }
 
+const { unescapeAll } = new MarkdownIt("zero").utils;
+
+// Only changed records enter this view: unrelated Git headers keep their original provenance.
+function normalizedScanText(bytes: Buffer): string {
+  if (!bytes.includes("&") && !bytes.includes("%") && !bytes.includes('"') && !bytes.includes("'"))
+    return "";
+  const changed = new Set<string>();
+  let text = bytes.toString("utf8");
+  for (let pass = 0; pass < 4; pass++) {
+    let start = 0;
+    let joined = false;
+    let record = "";
+    let next = "";
+    // A newline inside a literal join belongs to the same record, even if a prior pass exposed it.
+    for (const match of text.matchAll(/["'](?:[ \t\r\n]*\+[ \t\r\n]*|[ \t]+)["']|[\r\n\0]+|$/g)) {
+      record += text.slice(start, match.index);
+      start = match.index + match[0].length;
+      if (match[0].startsWith('"') || match[0].startsWith("'")) {
+        joined = true;
+        continue;
+      }
+      const decoded = record
+        .replace(/&[#a-z0-9]+;/gi, unescapeAll)
+        .replace(/%([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+      if (joined || decoded !== record) changed.add(decoded);
+      next += decoded + match[0];
+      record = "";
+      joined = false;
+    }
+    if (next === text) break;
+    text = next;
+  }
+  return [...changed].join("\n");
+}
+
 export function scanAgentInput(options: {
   cwd: string;
   prompt: string;
@@ -296,7 +332,7 @@ export function scanAgentInput(options: {
     const inputs = new Map<string, StagedScanInput>();
     let staged = 0;
     let ordinal = 0;
-    const stage = (
+    const writeStaged = (
       bytes: Buffer,
       origin: ScanInputOrigin,
       name = String(ordinal++),
@@ -311,6 +347,11 @@ export function scanAgentInput(options: {
         id: name,
         bytes,
       });
+    };
+    const stage = (bytes: Buffer, origin: ScanInputOrigin, name?: string) => {
+      writeStaged(bytes, origin, name);
+      const text = normalizedScanText(bytes);
+      if (text) writeStaged(Buffer.from(text), { kind: "additional" });
     };
     stage(Buffer.from(options.prompt), { kind: "prompt" }, "prompt");
     if (options.schemaPath) {
@@ -727,12 +768,12 @@ export function scanAgentInput(options: {
           const original = inputs.get(file);
           if (original?.kind === "blob") {
             // The remainder has no fixture provenance. Any residual Postgres finding refuses.
-            stage(bytes, { kind: "additional" }, undefined, proofDir);
+            writeStaged(bytes, { kind: "additional" }, undefined, proofDir);
             continue;
           }
           if (original?.kind !== "patch" && original?.kind !== "raw_diff")
             throw new AgentInputScanError("incomplete_source");
-          stage(
+          writeStaged(
             bytes,
             { kind: "metadata_proof", from: original.from, to: original.to },
             original.id,

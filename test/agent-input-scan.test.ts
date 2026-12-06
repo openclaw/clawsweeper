@@ -102,6 +102,22 @@ function fixture(t: test.TestContext, prompt = "Review the change.") {
   return { root, cwd, git, commit, calls, diagnosticPromptPath, run };
 }
 
+test("scan preserves the raw input and checks nested encoded and split text without copying unrelated Git metadata", (t) => {
+  const f = fixture(t);
+  const prompt = [
+    "commit " + "a".repeat(40),
+    "token = &quot;fake%252D&quot; +\n &quot;only&quot;",
+  ].join("\n");
+  useFakeScanner(
+    t,
+    `assert.equal(inputs.find(i => i.name === "prompt").bytes.toString(), ${JSON.stringify(prompt)});
+const extra = inputs.filter(i => i.name !== "prompt").map(i => i.bytes.toString()).join("\\n");
+assert.ok(extra.includes('token = "fake-only"'));
+assert.ok(!extra.includes("commit "));`,
+  );
+  scanAgentInput({ cwd: f.cwd, source: { kind: "prompt" }, prompt, timeoutMs: 30_000 });
+});
+
 function disableManagedScanner(t: test.TestContext) {
   const previous = process.env.CLAWSWEEPER_REVIEW_TOOLS_DIR;
   // A relative cache root is rejected before download. These tests exercise the
