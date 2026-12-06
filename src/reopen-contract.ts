@@ -3,6 +3,11 @@ import { closeReasonItemKindError } from "./clawsweeper-close-reasons.js";
 import type { CloseReason, ItemKind } from "./clawsweeper-types.js";
 import { reviewSourceRevisionLabels } from "./repair/exact-review-guard-labels.js";
 
+export {
+  publicReopenContractCounts,
+  reopenContractCommentDelivery,
+} from "./reopen-contract-public.js";
+
 export const REOPEN_CONTRACT_VERSION = 1;
 export const DURABLE_REVIEW_COMMENT_MAX_BYTES = 60 * 1024;
 export const ACCEPTED_LARGE_REOPEN_LABEL = "size: accepted-large";
@@ -335,60 +340,6 @@ export function reopenContractMarker(contract: ReopenContract): string {
   return `<!-- clawsweeper-reopen-contract v=1 item=${contract.number} sha256=${reopenContractDigest(contract)} -->`;
 }
 
-/** Append the host paragraph and marker, or return null when the body would exceed the comment cap. */
-const COUNT_KEYS = ["revived", "stayed", "not_revivable"] as const;
-
-function publicCount(value: unknown): number | null {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
-}
-
-/** Observer counts. Absent or malformed input returns null so the caller omits the field. */
-export function publicReopenContractCounts(value: unknown): {
-  revived: number;
-  stayed: number;
-  not_revivable: number;
-  by_reason: Record<string, { revived: number; stayed: number; not_revivable: number }>;
-} | null {
-  if (value === undefined || value === null) return null;
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const source = value as Record<string, unknown>;
-  const revived = publicCount(source.revived);
-  const stayed = publicCount(source.stayed);
-  const notRevivable = publicCount(source.not_revivable);
-  const reasons = source.by_reason;
-  if (revived === null || stayed === null || notRevivable === null) return null;
-  if (!reasons || typeof reasons !== "object" || Array.isArray(reasons)) return null;
-  const byReason: Record<string, { revived: number; stayed: number; not_revivable: number }> = {};
-  for (const [key, row] of Object.entries(reasons)) {
-    if (
-      !isCloseReason(key) ||
-      key === "none" ||
-      !row ||
-      typeof row !== "object" ||
-      Array.isArray(row)
-    ) {
-      return null;
-    }
-    const counts = row as Record<string, unknown>;
-    const parsed = {
-      revived: publicCount(counts.revived),
-      stayed: publicCount(counts.stayed),
-      not_revivable: publicCount(counts.not_revivable),
-    };
-    if (parsed.revived === null || parsed.stayed === null || parsed.not_revivable === null)
-      return null;
-    byReason[key] = {
-      revived: parsed.revived,
-      stayed: parsed.stayed,
-      not_revivable: parsed.not_revivable,
-    };
-  }
-  for (const key of COUNT_KEYS) {
-    if (source[key] === undefined) return null;
-  }
-  return { revived, stayed, not_revivable: notRevivable, by_reason: byReason };
-}
-
 export function appendReopenContractComment(body: string, contract: ReopenContract): string | null {
   const sealed = `${body.trimEnd()}\n\n${renderReopenContractParagraph(contract)}\n\n\`\`\`reopen_contract\n${canonicalReopenContractJson(contract)}\n\`\`\`\n\n${reopenContractMarker(contract)}\n`;
   if (Buffer.byteLength(sealed) > DURABLE_REVIEW_COMMENT_MAX_BYTES) return null;
@@ -424,24 +375,6 @@ export function contractFromSealedComment(body: string): ReopenContract | null {
   if (!parsed || parsed.version !== 1 || String(parsed.number) !== marker[1]) return null;
   if (reopenContractDigest(parsed) !== marker[2]) return null;
   return parsed;
-}
-
-/** A closed-item comment with no bot author is the delivery the webhook may dispatch. */
-export function reopenContractCommentDelivery(input: {
-  event: string;
-  action: string;
-  state: string;
-  author: string;
-  botLogins: readonly string[];
-  evaluateEnabled: boolean;
-}): boolean {
-  if (!input.evaluateEnabled) return false;
-  if (input.event !== "issue_comment") return false;
-  if (input.action !== "created" && input.action !== "edited") return false;
-  if (input.state !== "closed") return false;
-  if (!input.author) return false;
-  const author = input.author.toLowerCase();
-  return !input.botLogins.some((login) => login.toLowerCase() === author);
 }
 
 /** Read the sealed bot comment and decide what a later human reply should do. */

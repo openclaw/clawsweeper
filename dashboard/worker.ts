@@ -4,8 +4,10 @@ import { publicTimestamp } from "./public-timestamp.ts";
 import { writeReviewUsage } from "./review-usage.ts";
 import { isReviewUsageRecord } from "../src/review-usage-contract.ts";
 import { requiresMaintainerReviewRequest } from "../src/maintainer-review-policy.ts";
-import { reopenContractEvaluateEnabled } from "../src/policy-flags.ts";
-import { reopenContractCommentDelivery } from "../src/reopen-contract.ts";
+import {
+  reopenContractCommentDelivery,
+  reopenContractEvaluateEnabled,
+} from "../src/reopen-contract-public.ts";
 import { requiresVerifiedMaintainerReviewRequest } from "./maintainer-author.ts";
 import {
   publicBayActivityKind,

@@ -1,4 +1,4 @@
-import { publicReopenContractCounts } from "../src/reopen-contract.ts";
+import { publicReopenContractCounts } from "../src/reopen-contract-public.ts";
 import { validatedLiveCoverage } from "./public-live-coverage.ts";
 import { PUBLICATION_TELEMETRY_REASONS } from "./exact-review-publication-reasons.ts";
 import { publicTimestamp as timestamp } from "./public-timestamp.ts";
