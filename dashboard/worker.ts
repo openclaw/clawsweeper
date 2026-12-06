@@ -3848,46 +3848,54 @@ async function githubWebhook(request, env, ctx) {
     }
   }
 
-  if (decision.type === "activity") {
-    const issue = objectValue(payload.issue);
-    const comment = objectValue(payload.comment);
-    if (
-      reopenContractCommentDelivery({
-        event: decision.sourceEvent,
-        action: decision.sourceAction,
-        state: String(issue.state || "").toLowerCase(),
-        author: String(objectValue(comment.user).login || ""),
-        authorType: String(objectValue(comment.user).type || ""),
-        botLogins: [...clawsweeperBotLogins(env)],
-        evaluateEnabled: reopenContractEvaluateEnabled(env),
-      })
-    ) {
-      try {
-        const token = await githubAuthToken(env, {
-          repos: [CLAWSWEEPER_REVIEW_REPO],
-          permissions: { actions: "write" },
-        });
-        if (!token) return json({ error: "reopen_contract_dispatch_unavailable" }, 503);
-        await githubTokenJson({
-          env,
-          token,
-          method: "POST",
-          path: `/repos/${CLAWSWEEPER_REVIEW_REPO}/actions/workflows/reopen-contract.yml/dispatches`,
-          body: {
-            ref: "main",
-            inputs: {
-              target_repo: targetRepo,
-              item_number: String(issue.number || ""),
-              comment_id: String(comment.id || ""),
-            },
+  const reopenIssue = objectValue(payload.issue);
+  const reopenComment = objectValue(payload.comment);
+  if (
+    reopenContractCommentDelivery({
+      event,
+      action: String(payload.action || ""),
+      state: String(reopenIssue.state || "").toLowerCase(),
+      author: String(objectValue(reopenComment.user).login || ""),
+      authorType: String(objectValue(reopenComment.user).type || ""),
+      botLogins: [...clawsweeperBotLogins(env)],
+      evaluateEnabled: reopenContractEvaluateEnabled(env),
+    })
+  ) {
+    let reopenDispatched = false;
+    try {
+      const token = await githubAuthToken(env, {
+        repos: [CLAWSWEEPER_REVIEW_REPO],
+        permissions: { actions: "write" },
+      });
+      if (!token) throw new Error("reopen contract dispatch credential unavailable");
+      await githubTokenJson({
+        env,
+        token,
+        method: "POST",
+        path: `/repos/${CLAWSWEEPER_REVIEW_REPO}/actions/workflows/reopen-contract.yml/dispatches`,
+        body: {
+          ref: "main",
+          inputs: {
+            target_repo: targetRepo,
+            item_number: String(reopenIssue.number || ""),
+            comment_id: String(reopenComment.id || ""),
           },
-          errorLabel: "reopen contract dispatch",
-        });
-        return json({ ok: true, accepted: true, reopen_contract: "dispatched" }, 202);
-      } catch {
+        },
+        errorLabel: "reopen contract dispatch",
+      });
+      reopenDispatched = true;
+    } catch {
+      if (decision.type === "activity") {
         return json({ error: "reopen_contract_dispatch_unavailable" }, 503);
       }
+      console.warn("reopen contract dispatch unavailable; command handling continues");
     }
+    if (reopenDispatched && decision.type === "activity") {
+      return json({ ok: true, accepted: true, reopen_contract: "dispatched" }, 202);
+    }
+  }
+
+  if (decision.type === "activity") {
     return json(
       {
         ok: true,

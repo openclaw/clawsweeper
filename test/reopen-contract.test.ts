@@ -145,6 +145,23 @@ test("a cited commit reply plans a reopen and does not ask for a review", () => 
   assert.deepEqual(
     planReopenFromComments({
       comments: [
+        { id: 1, body: sealed, login: "clawsweeper[bot]", createdAt: "2026-12-06T00:00:00.000Z" },
+        {
+          id: 2,
+          body: `The commit is ${sha}.\n\n@clawsweeper review`,
+          login: "ada",
+          createdAt: "2026-12-06T01:00:00.000Z",
+        },
+      ],
+      replyId: 2,
+      botLogins: ["clawsweeper[bot]"],
+      state: "closed",
+    }),
+    { action: "reopen", review: false },
+  );
+  assert.deepEqual(
+    planReopenFromComments({
+      comments: [
         { id: 1, body: sealed, login: "clawsweeper", createdAt: "2026-12-06T00:00:00.000Z" },
         {
           id: 2,
