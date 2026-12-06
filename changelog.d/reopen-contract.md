@@ -1,1 +1,1 @@
-- Reopen a closed issue or pull request when a reply or a permitted label matches the close contract, and say so when a reply cannot reopen it.
+- Seal a close contract on the review comment and reopen a closed item when a reply quotes the cited commit. A missing version stays closed. Reproduction checks and the oversized label are named and not executed yet.
