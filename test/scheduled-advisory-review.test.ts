@@ -5,6 +5,7 @@ import { shouldPlanItem, applyBlockingProtectedLabels } from "../dist/clawsweepe
 import {
   SCHEDULED_ADVISORY_LABELS,
   hasScheduledSecurityHold,
+  isScheduledReadOnlyDecision,
 } from "../dist/scheduled-advisory-policy.js";
 import { AUTOMERGE_BLOCKING_LABEL_NAMES } from "../dist/repair/exact-review-guard-labels.js";
 import { isExplicitReviewRequest } from "../dist/maintainer-review-policy.js";
@@ -225,34 +226,45 @@ test("only trusted matching-head security findings hold automatic review", () =>
   );
 });
 
-test("scheduled publication refuses to replace a trusted current-head security comment", async () => {
-  const { upsertReviewComment } = await import("../dist/clawsweeper-review-comment-publication.js");
-  const previous = process.env.EXACT_REVIEW_DECISION;
-  const head = "a".repeat(40);
-  process.env.EXACT_REVIEW_DECISION = JSON.stringify({
-    targetRepo: repo,
-    sourceAction: "scheduled_normal_backfill",
-    publicationPolicy: "record_comment_only",
-  });
-  try {
-    assert.throws(
-      () =>
-        upsertReviewComment(
-          2,
-          `A new review\n<!-- clawsweeper-review-version item=2 sha=${head} -->`,
-          {
-            id: 20,
-            user: { login: "clawsweeper[bot]" },
-            body: `<!-- clawsweeper-security:security-sensitive item=2 sha=${head} -->`,
-          },
-        ),
-      /cannot replace a security review hold/,
+for (const deferred of [false, true])
+  test(`scheduled ${deferred ? "deferred" : "direct"} publication refuses to replace a trusted current-head security comment`, async () => {
+    const { upsertReviewComment } =
+      await import("../dist/clawsweeper-review-comment-publication.js");
+    const previous = process.env.EXACT_REVIEW_DECISION;
+    const head = "a".repeat(40);
+    const producerDecision = {
+      targetRepo: repo,
+      sourceAction: "scheduled_normal_backfill",
+      publicationPolicy: "record_comment_only",
+    };
+    process.env.EXACT_REVIEW_DECISION = JSON.stringify(
+      deferred
+        ? {
+            ...producerDecision,
+            sourceAction: "exact_review_artifact_publish",
+            publication: { producerDecision },
+          }
+        : producerDecision,
     );
-  } finally {
-    if (previous === undefined) delete process.env.EXACT_REVIEW_DECISION;
-    else process.env.EXACT_REVIEW_DECISION = previous;
-  }
-});
+    try {
+      assert.throws(
+        () =>
+          upsertReviewComment(
+            2,
+            `A new review\n<!-- clawsweeper-review-version item=2 sha=${head} -->`,
+            {
+              id: 20,
+              user: { login: "clawsweeper[bot]" },
+              body: `<!-- clawsweeper-security:security-sensitive item=2 sha=${head} -->`,
+            },
+          ),
+        /cannot replace a security review hold/,
+      );
+    } finally {
+      if (previous === undefined) delete process.env.EXACT_REVIEW_DECISION;
+      else process.env.EXACT_REVIEW_DECISION = previous;
+    }
+  });
 
 test("a genuine explicit successor keeps its classification without widening a restricted offer", () => {
   const current = exactReviewDecisionFrom({
@@ -287,5 +299,34 @@ test("a genuine explicit successor keeps its classification without widening a r
     assert.equal(merged.publicationPolicy, "record_comment_only");
     assert.equal(isExplicitReviewRequest(merged), true);
     assert.ok(exactReviewDecisionFrom(merged));
+  }
+});
+
+test("deferred publication retains the scheduled producer's independent holds", () => {
+  for (const sourceAction of ["scheduled_hot_intake", "scheduled_normal_backfill"]) {
+    const producerDecision = {
+      targetRepo: repo,
+      sourceAction,
+      publicationPolicy: "record_comment_only",
+    };
+    const publication = {
+      targetRepo: repo,
+      sourceAction: "exact_review_artifact_publish",
+      publicationPolicy: "record_comment_only",
+      publication: { producerDecision },
+    };
+    assert.equal(isScheduledReadOnlyDecision(publication), true);
+    assert.equal(decisionPublicationPolicy(publication), "record_comment_only");
+    assert.equal(isBackgroundReviewDecision(publication), false);
+    assert.equal(isExplicitReviewRequest(publication), false);
+    assert.equal(
+      isScheduledReadOnlyDecision({ ...publication, publicationPolicy: undefined }),
+      false,
+    );
+    assert.equal(
+      isScheduledReadOnlyDecision({ ...publication, targetRepo: "openclaw/clawhub" }),
+      false,
+    );
+    assert.equal(isScheduledReadOnlyDecision({ ...publication, publication: {} }), false);
   }
 });

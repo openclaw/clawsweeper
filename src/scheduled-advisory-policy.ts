@@ -17,10 +17,21 @@ export function hasScheduledAdvisoryLabel(repo: string, labels: readonly string[
 export function isScheduledReadOnlyDecision(value: unknown): boolean {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const decision = value as Record<string, unknown>;
+  // Deferred publication carries the immutable reviewed decision inside its
+  // envelope. It must keep the scheduled holds as well as the report policy.
+  const publication = decision.publication as { producerDecision?: unknown } | undefined;
+  const source =
+    decision.sourceAction === "exact_review_artifact_publish"
+      ? publication?.producerDecision
+      : decision;
+  if (!source || typeof source !== "object" || Array.isArray(source)) return false;
+  const producer = source as Record<string, unknown>;
   return (
     decision.targetRepo === "openclaw/openclaw" &&
-    ["scheduled_hot_intake", "scheduled_normal_backfill"].includes(String(decision.sourceAction)) &&
-    decision.publicationPolicy === "record_comment_only"
+    decision.publicationPolicy === "record_comment_only" &&
+    producer.targetRepo === decision.targetRepo &&
+    producer.publicationPolicy === "record_comment_only" &&
+    ["scheduled_hot_intake", "scheduled_normal_backfill"].includes(String(producer.sourceAction))
   );
 }
 
