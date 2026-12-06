@@ -1,5 +1,8 @@
 import { sha256 } from "./content-hash.js";
-import { APPROVED_SYNTHETIC_VALUES } from "./agent-input-scan-approved-values.js";
+import {
+  APPROVED_SYNTHETIC_VALUES,
+  REVIEWED_WORKFLOW_PAIR,
+} from "./agent-input-scan-approved-values.js";
 import { TRUFFLEHOG_VERSION } from "./review-tool-bootstrap.js";
 import { resolveGitObjectMetadata } from "./agent-input-scan-git-metadata.js";
 
@@ -245,7 +248,43 @@ function isAlreadyOnBase(
     !["PLAIN", "HTML", "ESCAPED_UNICODE"].includes(String(finding.DecoderName))
   )
     return false;
-  const literals = [finding.Raw, finding.RawV2].flatMap((value) =>
+  const parts = finding.DetectorType === 924 ? object(finding.SecretParts) : undefined;
+  const pin = parts?.secret;
+  // This detector concatenates two source values in RawV2; only translate the reviewed pair.
+  const workflow =
+    finding.DetectorType === 924 &&
+    finding.DetectorName === "GitHubOauth2" &&
+    finding.DecoderName === "PLAIN" &&
+    finding.VerificationError === undefined &&
+    finding.StructuredData === null &&
+    exactStringRecord(parts, ["id", "secret"]) &&
+    parts?.id === finding.Raw &&
+    exactStringRecord(finding.ExtraData, ["rotation_guide"]) &&
+    object(finding.ExtraData)?.rotation_guide ===
+      "https://howtorotate.com/docs/tutorials/github/" &&
+    typeof pin === "string" &&
+    pin.length === 40 &&
+    finding.RawV2 === String(finding.Raw) + pin &&
+    sha256(finding.RawV2) === REVIEWED_WORKFLOW_PAIR.rawV2Sha256;
+  const path = workflow && staged.kind === "blob" && staged.references[0]?.source;
+  const inputsAtRange = [...inputs.values()];
+  const range =
+    workflow &&
+    path &&
+    inputsAtRange.find(
+      (input) =>
+        input.kind === "patch" && input.bytes?.includes(`\n--- a/${path}\n+++ b/${path}\n@@ `),
+    );
+  if (workflow && (!range || range.kind !== "patch")) return false;
+  const values = workflow
+    ? [
+        finding.Raw,
+        pin,
+        '"' + REVIEWED_WORKFLOW_PAIR.referencePrefix + pin + '"',
+        REVIEWED_WORKFLOW_PAIR.declaration,
+      ]
+    : [finding.Raw, finding.RawV2];
+  const literals = values.flatMap((value) =>
     typeof value === "string" && value ? [Buffer.from(value)] : [],
   );
   return (
@@ -263,21 +302,40 @@ function isAlreadyOnBase(
         return found;
       };
       const base = new Map<string, number>();
-      for (const input of inputs.values())
+      for (const input of inputsAtRange)
         if (input.kind === "blob" && input.bytes)
           for (const ref of input.references)
             if (ref.role === "base") base.set(ref.source, positions(input.bytes).length);
-      return [...inputs.values()].every((input) => {
+      const roles = workflow ? new Set<ScanSourceRole>() : undefined;
+      const covered = inputsAtRange.every((input) => {
         const bytes = input.bytes;
-        if (!bytes?.includes(literal)) return true;
+        if (!bytes?.includes(literal)) return !workflow || !!bytes;
         if (input.kind === "blob" || input.kind === "worktree") {
           const count = positions(bytes).length;
+          if (roles && range && range.kind === "patch") {
+            const ref = input.references[0];
+            if (
+              input.kind !== "blob" ||
+              input.references.length !== 1 ||
+              !ref ||
+              ref.source !== path ||
+              ref.mode !== "100644" ||
+              (ref.role !== "base" && ref.role !== "head") ||
+              ref.revision !== (ref.role === "base" ? range.from : range.to) ||
+              roles.has(ref.role) ||
+              count !== base.get(ref.source) ||
+              (literal !== literals[0] && count !== 1)
+            )
+              return false;
+            roles.add(ref.role);
+            return true;
+          }
           return (
             input.references.length > 0 &&
             input.references.every((ref) => count <= (base.get(ref.source) ?? 0))
           );
         }
-        if (input.kind !== "patch" && input.kind !== "metadata_proof") return false;
+        if (workflow || (input.kind !== "patch" && input.kind !== "metadata_proof")) return false;
         const text = Buffer.concat([Buffer.from("\n"), bytes]);
         return positions(text).every((at) => {
           const section = text.lastIndexOf("\ndiff --git a/", at);
@@ -294,6 +352,7 @@ function isAlreadyOnBase(
           );
         });
       });
+      return covered && (!roles || roles.size === 2);
     })
   );
 }

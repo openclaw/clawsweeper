@@ -482,4 +482,40 @@ test("findings admitted only where the base blob already holds their exact bytes
   );
   assert.equal(run(`${secret}x\none\n`, [], { Raw: `${secret}x` }), "refused");
   assert.equal(run(moved, [], { DecoderName: "BASE64" }), "refused");
+
+  // GitHub OAuth reports id + secret, but the reviewed identifier and pin are separate literals.
+  const id = "publishOrchestration",
+    pin = ["11f935929080ad9ff2fc", "539154b6521c1b85c123"].join("");
+  const content = `
+    const ${id} = releasePublishOrchestration(releasePublishJob);
+"openclaw/clawhub/.github/workflows/package-publish.yml@${pin}";
+`;
+  const inputs = new Map<string, StagedScanInput>([
+    [file, blob("head", "new\n" + content, "a.ts", "head")],
+    ["base", blob("base", "old\n" + content, "a.ts", "base")],
+    [
+      "patch",
+      {
+        kind: "patch",
+        id: "patch",
+        from: "b".repeat(40),
+        to: "h".repeat(40),
+        bytes: Buffer.from(patch.replaceAll(secret, "unrelated")),
+      },
+    ],
+  ]);
+  const f = {
+    ...uriFinding(),
+    DetectorName: "GitHubOauth2",
+    DetectorType: 924,
+    Raw: id,
+    RawV2: id + pin,
+    SecretParts: { id, secret: pin },
+    VerificationError: undefined,
+    ExtraData: { rotation_guide: "https://howtorotate.com/docs/tutorials/github/" },
+  };
+  const reviewed = () => classify([f], inputs, true, true).kind;
+  assert.equal(reviewed(), "classified");
+  inputs.delete("base");
+  assert.equal(reviewed(), "refused");
 });
