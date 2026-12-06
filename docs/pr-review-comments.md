@@ -380,7 +380,10 @@ guides three typed assessments: `productReview`
 (kind, user problem, fix scope, `worthIt`), `provenance` (the introducing commit
 or PR and stated reason for each changed behavior), and `testingReview` (proof
 path, low-value tests, missing end-to-end scenario). `worthIt: no` and
-`worthIt: needs_maintainer` add blocked Before-merge items; each
+`worthIt: needs_maintainer` add blocked Before-merge items. A PR judged not
+worth merging does not assign contributor proof or rank-up work, whether the
+review recommends keeping it open or closing it. Evidence, findings, maintainer
+decisions, and automation checks remain intact. Each
 `overrides_without_reason` provenance entry adds a needs-changes item asking the
 author to explain or restore the original intent. Low-value tests never block.
 The rating is the reviewer's judgement: the rules rubric tells the model how

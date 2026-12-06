@@ -10,7 +10,7 @@ import { parseIsoMs } from "./iso-time.js";
 import { frontMatterValue } from "./report-front-matter.js";
 import { pullHeadShaFromReport } from "./clawsweeper-record-metadata.js";
 import { pullRequestReviewReadinessFromReport } from "./clawsweeper-report-comment-helpers.js";
-import { realBehaviorProofBlocksMerge } from "./clawsweeper-orchestration-foundation.js";
+import { reportRealBehaviorProofPolicy } from "./clawsweeper-proof-policy.js";
 
 function canonicalReviewTimestamp(value: string | undefined): string | null {
   const parsed = parseIsoMs(value);
@@ -142,7 +142,6 @@ export function reviewAutomationMarkersFromReport(
   if (!hasDurableReviewIdentity) return humanReviewMarkers("review_identity");
   // A maintainer opt-in can waive a hold only when that hold is the one Before-merge item.
   // Security attention is never waivable.
-  const onlyBlocker = reviewReadiness.items.length === 1;
   if (reviewed.maintainerDecision?.required) {
     // The decision is not a Before-merge item, so it is the only hold when the
     // checklist is empty.
@@ -154,10 +153,11 @@ export function reviewAutomationMarkersFromReport(
   if (frontMatterValue(markdown, "review_status") === "failed") {
     return humanReviewMarkers("review_failed");
   }
-  const hasRealBehaviorProofBlocker = realBehaviorProofBlocksMerge(markdown);
   if (securityNeedsAttention) return humanReviewMarkers("security");
-  if (hasRealBehaviorProofBlocker) {
-    return withReviewState(needsHumanVerdict(onlyBlocker ? "proof" : "blocked"));
+  const proof = reportRealBehaviorProofPolicy(markdown);
+  if (proof.blocksMerge) {
+    const onlyProofBlocker = proof.proofBlocksMerge && reviewReadiness.items.length === 1;
+    return withReviewState(needsHumanVerdict(onlyProofBlocker ? "proof" : "blocked"));
   }
   if (decision === "keep_open") {
     if (reviewReadiness.state === "ready") {

@@ -76,7 +76,7 @@ Authority chain, inside the existing outputs, only when the diff adds or changes
 Assess proof before any pass. Judge it at the affected boundary: a red/green test can establish a local invariant, but testing a helper alone cannot show that its caller uses it correctly. Require shipped-entry-point evidence when narrower proof cannot demonstrate the change or policy requires it. Runtime evidence need not become a committed E2E test.
 <!-- review-section: external_author -->
 
-For this external PR, real-behavior proof gates merge unless every changed file is under `docs/`.
+For this external PR, real-behavior proof gates merge unless every changed file is under `docs/`. When `worthIt` is `no`, assess the existing evidence without assigning proof work, including in rating steps and reopen advice. This applies to keep-open and close recommendations alike. Report security findings, close-coverage checks and maintainer decisions separately.
 <!-- /review-section -->
 <!-- review-section: proof_exempt_author -->
 

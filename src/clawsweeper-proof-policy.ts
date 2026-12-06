@@ -13,18 +13,24 @@ export interface RealBehaviorProofPolicy {
 }
 
 export function reportRealBehaviorProofPolicy(markdown: string): RealBehaviorProofPolicy {
-  const { hostProof: assessment, authorityChainProofRequired } = reportReviewDecision(markdown);
-  const required =
+  const {
+    hostProof: assessment,
+    authorityChainProofRequired,
+    productReview,
+  } = reportReviewDecision(markdown);
+  const applies =
     frontMatterValue(markdown, "review_status") !== "failed" &&
     !frontMatterStringArray(markdown, "labels").includes(PROOF_OVERRIDE_LABEL) &&
-    (isExternalPullRequestReport(markdown) || authorityChainProofRequired);
+    (authorityChainProofRequired || isExternalPullRequestReport(markdown));
+  const required = applies && productReview.worthIt !== "no";
   // The reviewer model decides when proof does not apply, for example for a docs-only PR.
   // A not-applicable status cannot clear the authority-chain proof that the model itself requires.
   const proofSatisfied =
     assessment.status === "sufficient" ||
     assessment.status === "override" ||
     (assessment.status === "not_applicable" && !authorityChainProofRequired);
-  const proofBlocksMerge = required && (assessment.needsContributorAction || !proofSatisfied);
+  const blocksMerge = applies && (assessment.needsContributorAction || !proofSatisfied);
+  const proofBlocksMerge = required && blocksMerge;
   return {
     assessment,
     required,
@@ -32,6 +38,7 @@ export function reportRealBehaviorProofPolicy(markdown: string): RealBehaviorPro
     needsContributorAction:
       proofBlocksMerge &&
       (assessment.needsContributorAction || assessment.status === "not_applicable"),
-    blocksMerge: proofBlocksMerge,
+    // Hiding a contributor task never authorizes a close or pass marker.
+    blocksMerge,
   };
 }

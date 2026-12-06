@@ -1,0 +1,1 @@
+- Stop asking contributors for runtime proof when the review already recommends against merging their pull request.
