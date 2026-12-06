@@ -35,13 +35,31 @@ jobs:
           node-version: "24.22.1"
           pnpm-version: "12.15.0"
           build-script: build
+      - name: Resolve target scope
+        id: target
+        env:
+          TARGET_REPO: ${{ inputs.target_repo }}
+          ITEM_NUMBER: ${{ inputs.item_number }}
+          COMMENT_ID: ${{ inputs.comment_id }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { appendFileSync } from "node:fs";
+          const repo = process.env.TARGET_REPO || "";
+          const item = process.env.ITEM_NUMBER || "";
+          const comment = process.env.COMMENT_ID || "";
+          if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !/^[1-9][0-9]*$/.test(item) || !/^[1-9][0-9]*$/.test(comment))
+            throw new Error("Invalid reopen contract target");
+          const [owner, name] = repo.split("/");
+          appendFileSync(process.env.GITHUB_OUTPUT, `owner=${owner}\nname=${name}\n`);
+          NODE
       - name: Create an installation token
         id: token
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
           client-id: Iv23liOECG0slfuhz093
           private-key: ${{ secrets.CLAWSWEEPER_APP_PRIVATE_KEY }}
-          owner: openclaw
+          owner: ${{ steps.target.outputs.owner }}
+          repositories: ${{ steps.target.outputs.name }}
           permission-issues: write
           permission-pull-requests: write
       - name: Read the comment thread and apply the contract
