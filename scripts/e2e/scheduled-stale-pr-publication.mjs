@@ -926,7 +926,11 @@ export async function proveScheduledStaleClosure(ctx) {
       const reason = entries.map((e) => e.reason).join("\n");
       assert.match(
         reason,
-        number === 83 ? /security/i : number === 84 ? /no-stale|protected/i : /human|activity/i,
+        number === 83
+          ? /^stale PR close is outside the reviewed scope or has an independent hold$/
+          : number === 84
+            ? /no-stale|protected/i
+            : /human|activity/i,
       );
     }
     const reads = trace
