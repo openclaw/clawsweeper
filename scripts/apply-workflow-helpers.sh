@@ -168,7 +168,6 @@ prepare_comment_sync_batch() {
   fi
   if [ -z "${item_numbers:-}" ] && [ "${sync_open_pr_batch:-false}" != "true" ]; then
     mkdir -p .artifacts
-    local batch_env
     batch_env="$(mktemp .artifacts/comment-sync-all.XXXXXX)"
     cursor_path="${cursor_path:-results/comment-sync-cursors/${target_slug}.json}"
     pnpm run --silent workflow -- comment-sync-batch \
