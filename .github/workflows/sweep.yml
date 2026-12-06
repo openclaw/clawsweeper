@@ -1448,6 +1448,7 @@ jobs:
           jq -e '.kind == "eligible" and .disposition != null' "$DIRECT_OUTCOME" >/dev/null
           test -n "$CLAWSWEEPER_WEBHOOK_SECRET"
           source_action="$(node src/repair/exact-review-queue-response.ts sourceAction)"
+          publication_policy="$(jq -r '.publicationPolicy // ""' <<<"$CLAIM_DECISION")"
           lifecycle_terminal=""
           lifecycle_router_outcome=""
           lifecycle_deferred_coverage="false"
@@ -1467,7 +1468,7 @@ jobs:
               lifecycle_terminal="guarded_open"
             elif jq -e '.disposition.policyNoopExpected == true' "$DIRECT_OUTCOME" >/dev/null; then
               lifecycle_terminal="policy_noop"
-            elif [ "$source_action" = "failed_review_shard_recovery" ] || [ "$source_action" = "manual_explicit_review" ]; then
+            elif [ "$source_action" = "failed_review_shard_recovery" ] || [ "$publication_policy" = "record_comment_only" ]; then
               lifecycle_router_outcome="not_required"
             elif jq -e '.disposition.routableSyncExpected == true' "$DIRECT_OUTCOME" >/dev/null; then
               gh workflow run repair-comment-router.yml \

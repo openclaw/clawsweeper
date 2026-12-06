@@ -1,3 +1,8 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import YAML from "yaml";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createReviewPlanning } from "../dist/clawsweeper-review-planning.js";
@@ -328,5 +333,66 @@ test("deferred publication retains the scheduled producer's independent holds", 
       false,
     );
     assert.equal(isScheduledReadOnlyDecision({ ...publication, publication: {} }), false);
+  }
+});
+
+test("the checked-in direct lifecycle shell suppresses only restricted routing", () => {
+  const workflow = YAML.parse(readFileSync(".github/workflows/sweep.yml", "utf8"));
+  const step = workflow.jobs["event-review-apply"].steps.find(
+    (value: { id?: string }) => value.id === "finalize-direct-exact-review-lifecycle",
+  );
+  const script: string = step.run;
+  const selection = script.slice(
+    script.indexOf("source_action="),
+    script.indexOf('if [ -n "$lifecycle_router_outcome" ]'),
+  );
+  assert.ok(selection.includes("routableSyncExpected"));
+  const root = mkdtempSync(join(tmpdir(), "advisory-lifecycle-"));
+  const outcome = join(root, "outcome.json");
+  writeFileSync(
+    outcome,
+    JSON.stringify({ kind: "eligible", disposition: { routableSyncExpected: true } }),
+  );
+  try {
+    for (const sourceAction of [
+      "scheduled_hot_intake",
+      "scheduled_normal_backfill",
+      "manual_explicit_review",
+      "re_review",
+      "opened",
+    ]) {
+      const restricted = sourceAction !== "opened";
+      const result = execFileSync(
+        "bash",
+        [
+          "-c",
+          "set -euo pipefail; gh() { router_called=true; }; " +
+            selection +
+            '\nprintf "%s:%s" "$lifecycle_router_outcome" "${router_called:-false}"',
+        ],
+        {
+          encoding: "utf8",
+          env: {
+            PATH: process.env.PATH,
+            CLAIM_DECISION: JSON.stringify({
+              sourceAction,
+              ...(restricted ? { publicationPolicy: "record_comment_only" } : {}),
+            }),
+            QUEUE_URL: "https://queue.invalid",
+            DIRECT_OUTCOME: outcome,
+            DIRECT_PUBLICATION_SUPERSEDED: "false",
+            GITHUB_REPOSITORY: "fixture/producer",
+            TARGET_REPO: repo,
+            TARGET_BRANCH: "main",
+            ITEM_NUMBER: "2",
+            CLAWSWEEPER_COMMENT_LOOKBACK_MINUTES: "180",
+            CLAWSWEEPER_COMMENT_MAX_COMMENTS: "1000",
+          },
+        },
+      );
+      assert.equal(result, restricted ? "not_required:false" : "durable:true", sourceAction);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

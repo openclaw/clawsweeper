@@ -1487,6 +1487,8 @@ exec '${process.execPath}' '${transport}' curl "\${args[@]}"
       FENCE_KEY: currentPr.tuple.item_key,
       REVISION: String(currentPr.tuple.lease_revision),
       CLAIM_DECISION: JSON.stringify(currentPr.claimDecision),
+      CLAWSWEEPER_COMMENT_LOOKBACK_MINUTES: "180",
+      CLAWSWEEPER_COMMENT_MAX_COMMENTS: "1000",
       DIRECT_PUBLICATION_SUPERSEDED: "false",
       DIRECT_OUTCOME: currentPr.env.EXACT_REVIEW_BATCH_MUTATION_OUTPUT,
       GITHUB_OUTPUT: join(currentPr.work, "lifecycle-output"),
