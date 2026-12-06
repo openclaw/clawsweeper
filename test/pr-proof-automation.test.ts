@@ -332,6 +332,34 @@ test("model N/A proof clears the gate for any scope, author, or label, but not a
   }
 });
 
+test("a negative product verdict keeps the PR blocked without requesting contributor proof", () => {
+  const report = pullRequestProofReport({
+    author: "contributor",
+    association: "CONTRIBUTOR",
+    status: "mock_only",
+    decision: {
+      productReview: {
+        kind: "bug_fix",
+        userProblem: "Dropped update",
+        fixScope: "complete",
+        worthIt: "no",
+        reason: "Already fixed on main.",
+      },
+      prRating: { overallTier: "D", proofTier: "D", patchTier: "B", summary: "", nextSteps: [] },
+      nextStep: { kind: "maintainer", text: "Complete the security review." },
+    },
+  });
+  const comment = renderReviewCommentFromReport(report, "none");
+  assert.match(comment, /Product: not worth merging/);
+  assert.match(comment, /Complete the security review/);
+  assert.match(comment, /mock only/);
+  assert.doesNotMatch(
+    comment,
+    /Add real behavior proof|status: 📣 needs proof|needs real behavior proof before merge/i,
+  );
+  assert.match(reviewAutomationMarkersFromReport(report), /clawsweeper-review-state:blocked/);
+});
+
 test("external PRs without a recorded proof summary fail closed to missing proof", () => {
   for (const summary of ["", "   "]) {
     const report = typedProofReport(notApplicableProofReport(), {

@@ -13,11 +13,18 @@ export interface RealBehaviorProofPolicy {
 }
 
 export function reportRealBehaviorProofPolicy(markdown: string): RealBehaviorProofPolicy {
-  const { hostProof: assessment, authorityChainProofRequired } = reportReviewDecision(markdown);
+  const {
+    hostProof: assessment,
+    authorityChainProofRequired,
+    productReview,
+    decision,
+  } = reportReviewDecision(markdown);
   const required =
     frontMatterValue(markdown, "review_status") !== "failed" &&
     !frontMatterStringArray(markdown, "labels").includes(PROOF_OVERRIDE_LABEL) &&
-    (isExternalPullRequestReport(markdown) || authorityChainProofRequired);
+    (authorityChainProofRequired ||
+      (isExternalPullRequestReport(markdown) &&
+        !(decision === "keep_open" && productReview.worthIt === "no")));
   // The reviewer model decides when proof does not apply, for example for a docs-only PR.
   // A not-applicable status cannot clear the authority-chain proof that the model itself requires.
   const proofSatisfied =
