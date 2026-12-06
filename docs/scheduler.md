@@ -317,7 +317,9 @@ check releases a `maintainer_request_required` hold once the live item no
 longer requires a request. A verified request stays open while the queue
 finishes answering it. When a PR source event supersedes a requested review,
 the successor reviews the latest source under the same request, including when
-the event arrives during the acknowledgement write. When the item changes
+the event arrives during the acknowledgement write. Converting a PR to draft
+keeps the running lease and carries the request to the successor revision, so
+marking the PR ready again can finish the same request. When the item changes
 before the request's review fully applies, including a close check that drifts
 after the durable review comment synced, the queue requeues that generation in place instead of
 finalizing the command, keeping the command status and verification, and the
