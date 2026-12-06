@@ -16,7 +16,11 @@ export interface ScanSourceReference {
 }
 
 export type ScanInputOrigin =
-  | { kind: "prompt" | "schema" | "additional" }
+  | { kind: "prompt" | "schema" }
+  | {
+      kind: "additional";
+      derivedFrom?: readonly { raw: string; normalized: string }[];
+    }
   | { kind: "raw_diff"; from: string; to: string }
   | { kind: "patch" | "metadata_proof"; from: string; to: string }
   | { kind: "worktree" | "blob"; references: readonly ScanSourceReference[] };
@@ -236,7 +240,8 @@ function isApprovedSyntheticValue(finding: Record<string, unknown>): boolean {
 
 // The base repository already holds these exact bytes, so review may read them. Every
 // staged copy must sit at a path whose base blob holds it at least as often; a copy,
-// a new path, a decoded form, the prompt or a diff header still refuses.
+// a new path, the prompt or a diff header still refuses. Each normalized line holding the
+// value must come from its own source line that already held it, so a decoded copy refuses.
 function isAlreadyOnBase(
   finding: Record<string, unknown>,
   staged: StagedScanInput,
@@ -334,6 +339,23 @@ function isAlreadyOnBase(
             input.references.length > 0 &&
             input.references.every((ref) => count <= (base.get(ref.source) ?? 0))
           );
+        }
+        if (input.kind === "additional" && input.derivedFrom) {
+          const value = literal.toString();
+          const count = (text: string) => text.split(value).length - 1;
+          const sources = input.derivedFrom
+            .filter((line) => count(line.raw) >= count(line.normalized))
+            .map((line) => line.normalized);
+          return bytes
+            .toString()
+            .split("\n")
+            .every((line) => {
+              if (!line.includes(value)) return true;
+              const at = sources.indexOf(line);
+              if (at === -1) return false;
+              sources.splice(at, 1);
+              return true;
+            });
         }
         if (workflow || (input.kind !== "patch" && input.kind !== "metadata_proof")) return false;
         const text = Buffer.concat([Buffer.from("\n"), bytes]);
