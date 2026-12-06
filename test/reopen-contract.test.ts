@@ -100,10 +100,15 @@ test("stale version and cited commit contracts match the host rules", () => {
   assert.ok(cited);
   assert.equal(citedCommitIn(`landed in ${sha}`, sha), true);
   assert.deepEqual(evaluateReopenContractReply(cited, `see ${sha}`), {
-    outcome: "match",
-    review: false,
+    outcome: "needs_model",
+    predicates: ["fix_challenge_present"],
   });
-  assert.equal(renderReopenContractParagraph(cited).includes("@clawsweeper review"), true);
+  assert.deepEqual(evaluateReopenContractReply(cited, "the bug is still there"), {
+    outcome: "miss",
+    missing: ["cited_commit_sha"],
+  });
+  assert.match(renderReopenContractParagraph(cited), /does not reopen this item/);
+  assert.equal(renderReopenContractParagraph(cited).includes("To reopen it"), false);
 });
 
 test("unsatisfiable closes say a reply will not reopen them", () => {
@@ -127,7 +132,7 @@ test("oversized revival is the label, and a comment is not a miss", () => {
   assert.match(sealed, new RegExp(`sha256=${reopenContractDigest(contract)}`));
 });
 
-test("a cited commit reply plans a reopen and does not ask for a review", () => {
+test("quoting the cited commit does not reopen the item", () => {
   const sha = "ab".repeat(20);
   const contract = contractFor("implemented_on_main", "pull_request", sha);
   assert.ok(contract);
@@ -142,7 +147,7 @@ test("a cited commit reply plans a reopen and does not ask for a review", () => 
     botLogins: ["clawsweeper[bot]"],
     state: "closed",
   });
-  assert.deepEqual(plan, { action: "reopen", review: false });
+  assert.deepEqual(plan, { action: "needs_model", predicates: ["fix_challenge_present"] });
   assert.deepEqual(
     planReopenFromComments({
       comments: [
@@ -158,7 +163,7 @@ test("a cited commit reply plans a reopen and does not ask for a review", () => 
       botLogins: ["clawsweeper[bot]"],
       state: "closed",
     }),
-    { action: "reopen", review: false },
+    { action: "needs_model", predicates: ["fix_challenge_present"] },
   );
   assert.deepEqual(
     planReopenFromComments({
@@ -211,7 +216,7 @@ test("a cited commit reply plans a reopen and does not ask for a review", () => 
       botLogins: ["clawsweeper[bot]"],
       state: "closed",
     }),
-    { action: "reopen", review: false },
+    { action: "needs_model", predicates: ["fix_challenge_present"] },
   );
   assert.deepEqual(
     planReopenFromComments({
@@ -235,7 +240,7 @@ test("a cited commit reply plans a reopen and does not ask for a review", () => 
       botLogins: ["clawsweeper[bot]"],
       state: "closed",
     }),
-    { action: "reopen", review: false },
+    { action: "needs_model", predicates: ["fix_challenge_present"] },
   );
   assert.deepEqual(
     planReopenFromComments({

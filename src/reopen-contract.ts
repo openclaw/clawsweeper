@@ -21,6 +21,7 @@ export type ReopenPredicate =
   | { kind: "version_string" }
   | { kind: "reproduction_present" }
   | { kind: "cited_commit_sha"; sha: string }
+  | { kind: "fix_challenge_present" }
   | { kind: "label_present"; label: "size: accepted-large" }
   | { kind: "real_behavior_proof_present" };
 
@@ -168,7 +169,13 @@ function predicatesFor(
     case "implemented_on_main":
     case "mostly_implemented_on_main":
       return fixedSha
-        ? { mode: "satisfiable", predicates: [{ kind: "cited_commit_sha", sha: fixedSha }] }
+        ? {
+            mode: "satisfiable",
+            predicates: [
+              { kind: "cited_commit_sha", sha: fixedSha },
+              { kind: "fix_challenge_present" },
+            ],
+          }
         : { mode: "unsatisfiable", predicates: [] };
     case "oversized_pull_request":
       return {
@@ -251,7 +258,9 @@ export type ReopenCommentEvaluation =
   | { outcome: "miss"; missing: string[] }
   | {
       outcome: "needs_model";
-      predicates: Array<"reproduction_present" | "real_behavior_proof_present">;
+      predicates: Array<
+        "reproduction_present" | "real_behavior_proof_present" | "fix_challenge_present"
+      >;
     }
   | { outcome: "match"; review: boolean };
 
@@ -266,7 +275,9 @@ export function evaluateReopenContractReply(
   );
   if (commentPredicates.length === 0) return { outcome: "label_only" };
   const missing: string[] = [];
-  const semantic: Array<"reproduction_present" | "real_behavior_proof_present"> = [];
+  const semantic: Array<
+    "reproduction_present" | "real_behavior_proof_present" | "fix_challenge_present"
+  > = [];
   for (const predicate of commentPredicates) {
     if (predicate.kind === "version_string") {
       if (!versionTokenIn(reply)) missing.push(predicate.kind);
@@ -278,7 +289,8 @@ export function evaluateReopenContractReply(
     }
     if (
       predicate.kind === "reproduction_present" ||
-      predicate.kind === "real_behavior_proof_present"
+      predicate.kind === "real_behavior_proof_present" ||
+      predicate.kind === "fix_challenge_present"
     ) {
       semantic.push(predicate.kind);
     }
@@ -290,6 +302,10 @@ export function evaluateReopenContractReply(
 }
 
 function factText(contract: ReopenContract): string {
+  const cited = contract.predicates.find((predicate) => predicate.kind === "cited_commit_sha");
+  if (cited?.kind === "cited_commit_sha") {
+    return `the commit \`${cited.sha}\`, and an explanation of why that fix does not resolve the report`;
+  }
   if (
     contract.predicates.some((predicate) => predicate.kind === "version_string") &&
     contract.predicates.some((predicate) => predicate.kind === "reproduction_present")
@@ -305,6 +321,8 @@ function factText(contract: ReopenContract): string {
           return "concrete steps that trigger the failure";
         case "cited_commit_sha":
           return `the commit \`${predicate.sha}\``;
+        case "fix_challenge_present":
+          return "an explanation of why that fix does not resolve the report";
         case "real_behavior_proof_present":
           return "real-behavior proof (a live run, logs, or a validation transcript)";
         case "label_present":
@@ -338,7 +356,9 @@ export function renderReopenContractParagraph(contract: ReopenContract): string 
   }
   const semantic = contract.predicates.some(
     (predicate) =>
-      predicate.kind === "reproduction_present" || predicate.kind === "real_behavior_proof_present",
+      predicate.kind === "reproduction_present" ||
+      predicate.kind === "real_behavior_proof_present" ||
+      predicate.kind === "fix_challenge_present",
   );
   if (semantic) {
     return `A reply here does not reopen this item. The close asked for ${factText(contract)}. This change records that request and does not judge it.`;
@@ -358,6 +378,8 @@ export function reopenMissingFactSentence(missing: readonly string[]): string {
   const facts = missing.map((kind) => {
     if (kind === "version_string") return "a version such as 1.2.3";
     if (kind === "cited_commit_sha") return "the commit named in the close";
+    if (kind === "fix_challenge_present")
+      return "an explanation of why that fix does not resolve the report";
     if (kind === "reproduction_present") return "concrete steps that trigger the failure";
     if (kind === "real_behavior_proof_present")
       return "a live run, logs, or a validation transcript";
