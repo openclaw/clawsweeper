@@ -18,7 +18,12 @@ import {
 import { withGitHubRun } from "./clawsweeper-github-runtime.js";
 import { ghJson, ghPaged } from "./repair/github-cli.js";
 import { CLAWSWEEPER_APP_BOT_LOGINS } from "./clawsweeper-bot-identity.js";
-import { ISSUE_ADVISORY_LABEL_NAMES } from "./clawsweeper-policy.js";
+import {
+  IMPACT_LABEL_NAMES,
+  ISSUE_ADVISORY_LABEL_NAMES,
+  MATURITY_LABEL_NAMES,
+  PRIORITY_LABEL_NAMES,
+} from "./clawsweeper-policy.js";
 import { repoRoot } from "./repair/paths.js";
 import { exactReviewQueueAuthorityFence } from "./repair/update-command-status.js";
 import {
@@ -164,13 +169,16 @@ export async function runIntakeWorkflow(
         ],
         { timeoutMs: 10_000 },
       ).flat();
-    // Issue review can publish its final rating before its durable comment appears.
-    const issueRatings =
+    // Issue review can publish its classification before its durable comment appears.
+    const finalIssueLabels =
       snapshot.kind === "issue"
         ? snapshot.labels.filter(
             (name) =>
-              name.startsWith("issue-rating:") &&
-              ISSUE_ADVISORY_LABEL_NAMES.has(name.toLowerCase()),
+              PRIORITY_LABEL_NAMES.has(name) ||
+              IMPACT_LABEL_NAMES.has(name) ||
+              MATURITY_LABEL_NAMES.has(name) ||
+              (name.startsWith("issue-rating:") &&
+                ISSUE_ADVISORY_LABEL_NAMES.has(name.toLowerCase())),
           )
         : [];
     if (
@@ -183,7 +191,7 @@ export async function runIntakeWorkflow(
             (comment.body.includes(reviewCommentMarker(snapshot.number)) &&
               parseReviewHistory(comment.body).totalCompletedCycles > 0)),
       ) ||
-      (issueRatings.length > 0 &&
+      (finalIssueLabels.length > 0 &&
         ghPaged<unknown>(`repos/${options.repository}/issues/${snapshot.number}/events`, {
           timeoutMs: 10_000,
         }).some(
@@ -193,7 +201,7 @@ export async function runIntakeWorkflow(
             CLAWSWEEPER_APP_BOT_LOGINS.has(login(event.actor) ?? "") &&
             isRecord(event.label) &&
             typeof event.label.name === "string" &&
-            issueRatings.includes(event.label.name),
+            finalIssueLabels.includes(event.label.name),
         ))
     ) {
       options.admissionUnchanged?.(true);
