@@ -283,23 +283,30 @@ function normalizeScanText(text: string): string {
   return text;
 }
 
-// Only changed lines enter this view: unrelated Git headers keep their original provenance.
+// Only changed lines enter this view: each unchanged source line removes one identical
+// line, so unrelated Git headers keep their original provenance and a decoded copy stays.
 // Each changed source line is kept beside its own normalized form for the base check.
 function normalizedScanView(bytes: Buffer) {
   if (!bytes.includes("&") && !bytes.includes("%") && !bytes.includes('"') && !bytes.includes("'"))
     return undefined;
   const original = bytes.toString("utf8");
   const lines = original.split(/[\r\n\0]+/);
-  const unchanged = new Set(lines);
-  const text = normalizeScanText(original)
-    .split(/[\r\n\0]+/)
-    .filter((line) => !unchanged.has(line))
-    .join("\n");
-  if (!text) return undefined;
+  const unchanged = new Map<string, number>();
   const derivedFrom = lines.flatMap((raw) => {
     const normalized = normalizeScanText(raw);
-    return normalized === raw ? [] : [{ raw, normalized }];
+    if (normalized !== raw) return [{ raw, normalized }];
+    unchanged.set(raw, (unchanged.get(raw) ?? 0) + 1);
+    return [];
   });
+  const text = normalizeScanText(original)
+    .split(/[\r\n\0]+/)
+    .filter((line) => {
+      const left = unchanged.get(line) ?? 0;
+      if (left > 0) unchanged.set(line, left - 1);
+      return left === 0;
+    })
+    .join("\n");
+  if (!text) return undefined;
   return { text, derivedFrom };
 }
 

@@ -106,6 +106,7 @@ test("scan preserves the raw input and checks nested encoded and split text with
   const f = fixture(t);
   const prompt = [
     "commit " + "a".repeat(40),
+    'token = "fake-only"',
     "token = &quot;fake%252D&quot; +\n &quot;only&quot;",
   ].join("\n");
   useFakeScanner(
