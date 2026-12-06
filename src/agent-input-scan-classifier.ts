@@ -16,7 +16,8 @@ export interface ScanSourceReference {
 }
 
 export type ScanInputOrigin =
-  | { kind: "prompt" | "schema" | "additional" }
+  | { kind: "prompt" | "schema" }
+  | { kind: "additional"; derivedFrom?: Buffer }
   | { kind: "raw_diff"; from: string; to: string }
   | { kind: "patch" | "metadata_proof"; from: string; to: string }
   | { kind: "worktree" | "blob"; references: readonly ScanSourceReference[] };
@@ -236,7 +237,8 @@ function isApprovedSyntheticValue(finding: Record<string, unknown>): boolean {
 
 // The base repository already holds these exact bytes, so review may read them. Every
 // staged copy must sit at a path whose base blob holds it at least as often; a copy,
-// a new path, a decoded form, the prompt or a diff header still refuses.
+// a new path, a decoded form, the prompt or a diff header still refuses. A normalized
+// view may repeat only what its own source already holds.
 function isAlreadyOnBase(
   finding: Record<string, unknown>,
   staged: StagedScanInput,
@@ -335,6 +337,8 @@ function isAlreadyOnBase(
             input.references.every((ref) => count <= (base.get(ref.source) ?? 0))
           );
         }
+        if (input.kind === "additional" && input.derivedFrom)
+          return positions(bytes).length <= positions(input.derivedFrom).length;
         if (workflow || (input.kind !== "patch" && input.kind !== "metadata_proof")) return false;
         const text = Buffer.concat([Buffer.from("\n"), bytes]);
         return positions(text).every((at) => {

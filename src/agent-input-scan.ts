@@ -271,37 +271,25 @@ function trustedScanner(cwd: string, lexicalCwd: string, timeoutMs: number): str
 
 const { unescapeAll } = new MarkdownIt("zero").utils;
 
-// Only changed records enter this view: unrelated Git headers keep their original provenance.
+// Only changed lines enter this view: unrelated Git headers keep their original provenance.
 function normalizedScanText(bytes: Buffer): string {
   if (!bytes.includes("&") && !bytes.includes("%") && !bytes.includes('"') && !bytes.includes("'"))
     return "";
-  const changed = new Set<string>();
-  let text = bytes.toString("utf8");
+  const original = bytes.toString("utf8");
+  let text = original;
   for (let pass = 0; pass < 4; pass++) {
-    let start = 0;
-    let joined = false;
-    let record = "";
-    let next = "";
-    // A newline inside a literal join belongs to the same record, even if a prior pass exposed it.
-    for (const match of text.matchAll(/["'](?:[ \t\r\n]*\+[ \t\r\n]*|[ \t]+)["']|[\r\n\0]+|$/g)) {
-      record += text.slice(start, match.index);
-      start = match.index + match[0].length;
-      if (match[0].startsWith('"') || match[0].startsWith("'")) {
-        joined = true;
-        continue;
-      }
-      const decoded = record
-        .replace(/&[#a-z0-9]+;/gi, unescapeAll)
-        .replace(/%([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
-      if (joined || decoded !== record) changed.add(decoded);
-      next += decoded + match[0];
-      record = "";
-      joined = false;
-    }
+    const next = text
+      .replace(/["'](?:[ \t\r\n]*\+[ \t\r\n]*|[ \t]+)["']/g, "")
+      .replace(/&[#a-z0-9]+;/gi, unescapeAll)
+      .replace(/%([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
     if (next === text) break;
     text = next;
   }
-  return [...changed].join("\n");
+  const lines = new Set(original.split(/[\r\n\0]+/));
+  return text
+    .split(/[\r\n\0]+/)
+    .filter((line) => !lines.has(line))
+    .join("\n");
 }
 
 export function scanAgentInput(options: {
@@ -351,7 +339,7 @@ export function scanAgentInput(options: {
     const stage = (bytes: Buffer, origin: ScanInputOrigin, name?: string) => {
       writeStaged(bytes, origin, name);
       const text = normalizedScanText(bytes);
-      if (text) writeStaged(Buffer.from(text), { kind: "additional" });
+      if (text) writeStaged(Buffer.from(text), { kind: "additional", derivedFrom: bytes });
     };
     stage(Buffer.from(options.prompt), { kind: "prompt" }, "prompt");
     if (options.schemaPath) {

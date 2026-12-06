@@ -482,6 +482,14 @@ test("findings admitted only where the base blob already holds their exact bytes
   );
   assert.equal(run(`${secret}x\none\n`, [], { Raw: `${secret}x` }), "refused");
   assert.equal(run(moved, [], { DecoderName: "BASE64" }), "refused");
+  const view = (source: string) => ({
+    kind: "additional" as const,
+    id: "view",
+    derivedFrom: Buffer.from(source),
+    bytes: Buffer.from(`q= &t=${secret}`),
+  });
+  assert.equal(run(moved, [view(moved)]), "classified");
+  assert.equal(run(moved, [view("one\n")]), "refused");
 
   // GitHub OAuth reports id + secret, but the reviewed identifier and pin are separate literals.
   const id = "publishOrchestration",
