@@ -479,7 +479,10 @@ those bytes no more often than the base blob at its path, and in a patch they ma
 appear only on hunk lines of such a path. A copy to another path or a second copy
 in the same file, a changed or decoded value, and the same bytes in the prompt or
 a diff header still refuse. Verified findings and incomplete
-scans still refuse. If a Deepgram or Cloudflare token detector, or the Cloudflare
+scans still refuse. For the individually reviewed GitHub OAuth false positive, the base check
+uses the identifier, its declaration, the complete quoted public workflow reference, and
+the bare commit rather than their native concatenation. No network lookup is needed.
+If a Deepgram or Cloudflare token detector, or the Cloudflare
 global-key detector, flags a Git object ID in a full-index patch header or raw
 diff record, the host proves the ID matches the committed blob and occurs only
 in object-ID fields. A masked re-scan must still clear the remaining bytes. See
