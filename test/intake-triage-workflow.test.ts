@@ -253,6 +253,25 @@ test("an item with a published review keeps its labels and spends no inference",
   assert.equal(forged.outcome, "published");
 });
 
+for (const label of ["P2", "issue-rating: 🦞 diamond lobster"]) {
+  githubTest(
+    `intake leaves a bot-classified issue alone before its review comment (${label})`,
+    async (t) => {
+      const f = fixture(t);
+      f.live.labels.push(label);
+      installGhFixture(
+        t,
+        `const login = state.reads ? "maintainer" : "clawsweeper[bot]";
+       state.reads = 1;
+       console.log(JSON.stringify([[{ event: "labeled", actor: { login }, label: { name: ${JSON.stringify(label)} } }]]));`,
+      );
+      assert.equal((await runIntakeWorkflow(f.options)).outcome, "already_reviewed");
+      assert.deepEqual(f.writes, []);
+      assert.equal((await runIntakeWorkflow(f.options)).outcome, "published");
+    },
+  );
+}
+
 test("a stale PR review with a completed cycle keeps intake labels retired", async (t) => {
   const f = fixture(t);
   f.live = { ...f.live, kind: "pull_request", headSha: process.env.EXACT_REVIEW_SOURCE_HEAD_SHA! };
