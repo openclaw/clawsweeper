@@ -271,12 +271,7 @@ function trustedScanner(cwd: string, lexicalCwd: string, timeoutMs: number): str
 
 const { unescapeAll } = new MarkdownIt("zero").utils;
 
-// Only changed lines enter this view: unrelated Git headers keep their original provenance.
-function normalizedScanText(bytes: Buffer): string {
-  if (!bytes.includes("&") && !bytes.includes("%") && !bytes.includes('"') && !bytes.includes("'"))
-    return "";
-  const original = bytes.toString("utf8");
-  let text = original;
+function normalizeScanText(text: string): string {
   for (let pass = 0; pass < 4; pass++) {
     const next = text
       .replace(/["'][ \t\r\n]*\+[ \t\r\n]*["']/g, "")
@@ -285,11 +280,27 @@ function normalizedScanText(bytes: Buffer): string {
     if (next === text) break;
     text = next;
   }
-  const lines = new Set(original.split(/[\r\n\0]+/));
-  return text
+  return text;
+}
+
+// Only changed lines enter this view: unrelated Git headers keep their original provenance.
+// Each changed source line is kept beside its own normalized form for the base check.
+function normalizedScanView(bytes: Buffer) {
+  if (!bytes.includes("&") && !bytes.includes("%") && !bytes.includes('"') && !bytes.includes("'"))
+    return undefined;
+  const original = bytes.toString("utf8");
+  const lines = original.split(/[\r\n\0]+/);
+  const unchanged = new Set(lines);
+  const text = normalizeScanText(original)
     .split(/[\r\n\0]+/)
-    .filter((line) => !lines.has(line))
+    .filter((line) => !unchanged.has(line))
     .join("\n");
+  if (!text) return undefined;
+  const derivedFrom = lines.flatMap((raw) => {
+    const normalized = normalizeScanText(raw);
+    return normalized === raw ? [] : [{ raw, normalized }];
+  });
+  return { text, derivedFrom };
 }
 
 export function scanAgentInput(options: {
@@ -338,8 +349,9 @@ export function scanAgentInput(options: {
     };
     const stage = (bytes: Buffer, origin: ScanInputOrigin, name?: string) => {
       writeStaged(bytes, origin, name);
-      const text = normalizedScanText(bytes);
-      if (text) writeStaged(Buffer.from(text), { kind: "additional", derivedFrom: bytes });
+      const view = normalizedScanView(bytes);
+      if (view)
+        writeStaged(Buffer.from(view.text), { kind: "additional", derivedFrom: view.derivedFrom });
     };
     stage(Buffer.from(options.prompt), { kind: "prompt" }, "prompt");
     if (options.schemaPath) {
