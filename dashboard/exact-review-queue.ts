@@ -1189,7 +1189,6 @@ export class ExactReviewQueue {
     return { number, head, delivery };
   }
 
-  private nextCommentSyncWakeAt = 0;
   private alarmSampleWindowStartedAt = Number.NEGATIVE_INFINITY;
   private alarmSampleCount = 0;
   private alarmSampleLoggedAt = -1;
@@ -1980,7 +1979,6 @@ export class ExactReviewQueue {
             dedupe_reason: "review_request_required",
           };
           this.insertDeliveryReceiptSync(deliveryId, now, authenticatedBodyFingerprint);
-          let observation: CommentSyncObservation | undefined;
           if (
             decision.targetRepo.toLowerCase() === "openclaw/openclaw" &&
             Number.isSafeInteger(decision.itemNumber) &&
@@ -1994,19 +1992,15 @@ export class ExactReviewQueue {
             const previous = this.storage.kv.get(key) as CommentSyncObservation | undefined;
             const sequence = decision.sourceAuthoritySeq ?? 0;
             if (!previous?.sequence || sequence > previous.sequence) {
-              // Keep the observation with its delivery receipt. A failed R2 read can then retry
-              // on a scheduled read; only confirmed mismatches are exposed or wake a workflow.
-              observation = {
+              this.storage.kv.put(key, {
                 number: decision.itemNumber,
                 head: decision.sourceHeadSha,
                 delivery: deliveryId,
                 sequence,
-              };
-              this.storage.kv.put(key, observation);
+              } satisfies CommentSyncObservation);
             }
           }
           return {
-            observation,
             replayed: true as const,
             disposition,
             dispositionJson:
@@ -2947,36 +2941,6 @@ export class ExactReviewQueue {
       } else if ("replayed" in accepted && accepted.replayed) {
         if (accepted.disposition.queued || accepted.disposition.deduped) {
           await this.scheduleNext(this.readStateSync(), now);
-        }
-        if ("observation" in accepted && accepted.observation) {
-          try {
-            if (
-              (await this.confirmPendingCommentSync(accepted.observation)) &&
-              now >= this.nextCommentSyncWakeAt
-            ) {
-              // Wake the same interchangeable window as the schedule, not one workflow per PR.
-              this.nextCommentSyncWakeAt = now + 15 * 60_000;
-              await githubTokenJson({
-                env: this.env,
-                token: await exactReviewRepositoryToken(this.env, { actions: "write" }),
-                method: "POST",
-                path: `/repos/${CLAWSWEEPER_REVIEW_REPO}/actions/workflows/sweep.yml/dispatches`,
-                body: {
-                  ref: "main",
-                  inputs: {
-                    target_repo: "openclaw/openclaw",
-                    apply_existing: "true",
-                    apply_sync_comments_only: "true",
-                    apply_item_numbers: "__cursor__",
-                    apply_comment_sync_min_age_days: "0",
-                  },
-                },
-                errorLabel: "Comment maintenance wake",
-              });
-            }
-          } catch {
-            console.warn("Comment maintenance wake unavailable; scheduled maintenance will retry");
-          }
         }
         // Fresh policy dedupes reuse this response shape but are not retries.
         disposition = replaysStoredDisposition ? "replayed" : "deduped";

@@ -337,7 +337,7 @@ test("completed PR rejects webhook and scheduled repeats, even with automation l
   }
 });
 
-test("two answered PR pushes survive a shared comment wake until their exact deliveries finish", async () => {
+test("two answered PR pushes remain pending for scheduled maintenance without dispatching work", async () => {
   const target = "openclaw/openclaw",
     original = "a".repeat(40),
     pushed = "b".repeat(40);
@@ -397,18 +397,7 @@ test("two answered PR pushes survive a shared comment wake until their exact del
       ((await h.storage.get("exact-review-queue")) as ExactReviewQueueState).items,
       {},
     );
-    assert.deepEqual(h.dispatched, [
-      {
-        ref: "main",
-        inputs: {
-          target_repo: target,
-          apply_existing: "true",
-          apply_sync_comments_only: "true",
-          apply_item_numbers: "__cursor__",
-          apply_comment_sync_min_age_days: "0",
-        },
-      },
-    ]);
+    assert.deepEqual(h.dispatched, []);
   });
 });
 
