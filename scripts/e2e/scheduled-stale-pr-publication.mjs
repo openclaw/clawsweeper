@@ -885,8 +885,6 @@ export async function proveScheduledStaleClosure(ctx) {
         "pull_request",
         "--apply-close-reasons",
         "abandoned_pr,stalled_unproven_pr",
-        "--processed-limit",
-        "1",
         "--limit",
         "1",
         "--skip-dashboard",
