@@ -1,0 +1,1 @@
+- Stop asking contributors to request another review when a blocked scanner needs a maintainer to investigate. Thanks @daniel-lxs.

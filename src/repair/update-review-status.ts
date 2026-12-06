@@ -40,7 +40,7 @@ export function terminalReviewStatusCopy(reason: TerminalReviewFailureReason) {
       return {
         reason:
           "The input-safety check rejected material in this revision. No detected value, path, or scanner output is reproduced here.",
-        next: "If this is a genuine credential, remove and rotate it. If it is an intentional test fixture, a maintainer must review and qualify it.",
+        next: "If this is a genuine credential, remove and rotate it. If it is an intentional test fixture, a maintainer must review and qualify it. Once resolved, request a fresh review.",
       };
     case "source_incompatible":
       return {
@@ -92,7 +92,7 @@ export function renderReviewProgressSection(
     "",
     options.failureReason === "source_incompatible"
       ? "ClawSweeper will not retry this unchanged revision."
-      : "Automatic review is on hold, including after source changes. Request a fresh re-review after resolving the failure; maintainers can also release the hold through an intentional scanner-policy update.",
+      : "Automatic review is on hold, including after source changes.",
     "",
     `**Next step:** ${copy.next}`,
     ...(options.runUrl ? ["", `[View the workflow run](${options.runUrl}).`] : []),

@@ -70,7 +70,10 @@ test("all scanner refusals accept and render terminal review status", () => {
     assert.equal(options.failureReason, reason);
     const rendered = renderReviewProgressSection(options);
     assert.match(rendered, /Automatic review is on hold, including after source changes/);
-    if (reason !== "findings") assert.match(rendered, /Maintainers should inspect/);
+    if (reason !== "findings") {
+      assert.match(rendered, /Maintainers should inspect/);
+      assert.doesNotMatch(rendered, /request a fresh (?:re-)?review/i);
+    }
   }
 });
 
@@ -84,6 +87,7 @@ test("terminal review status renders bounded reason-specific guidance", () => {
   assert.match(findings, /Automatic review is on hold, including after source changes/i);
   assert.match(findings, /remove and rotate/i);
   assert.match(findings, /intentional test fixture/i);
+  assert.match(findings, /request a fresh review/i);
   assert.doesNotMatch(findings, /secret-[A-Za-z0-9]+|filename|scanner output:/i);
 
   assert.match(terminalReviewStatusCopy("incomplete_source").next, /No contributor action/i);
