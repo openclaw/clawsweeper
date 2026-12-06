@@ -16,7 +16,14 @@ import {
   withMutationReceiptRunner,
 } from "./clawsweeper-github-execution.js";
 import { withGitHubRun } from "./clawsweeper-github-runtime.js";
-import { ghJson } from "./repair/github-cli.js";
+import { ghJson, ghPaged } from "./repair/github-cli.js";
+import { CLAWSWEEPER_APP_BOT_LOGINS } from "./clawsweeper-bot-identity.js";
+import {
+  IMPACT_LABEL_NAMES,
+  ISSUE_ADVISORY_LABEL_NAMES,
+  MATURITY_LABEL_NAMES,
+  PRIORITY_LABEL_NAMES,
+} from "./clawsweeper-policy.js";
 import { repoRoot } from "./repair/paths.js";
 import { exactReviewQueueAuthorityFence } from "./repair/update-command-status.js";
 import {
@@ -30,7 +37,7 @@ import {
 } from "./intake-triage-contract.js";
 import { runResponsesIntake, type IntakeApiOptions } from "./intake-triage-api.js";
 import { runDecisionsIntake } from "./intake-triage-decisions.js";
-import { isRecord } from "./value-coerce.js";
+import { isRecord, login } from "./value-coerce.js";
 import { reviewCommentMarker } from "./clawsweeper-review-comment-identity.js";
 import { parseReviewHistory } from "./review-history.js";
 import { isClawSweeperComment } from "./clawsweeper-review-comments.js";
@@ -162,6 +169,18 @@ export async function runIntakeWorkflow(
         ],
         { timeoutMs: 10_000 },
       ).flat();
+    // Issue review can publish its classification before its durable comment appears.
+    const finalIssueLabels =
+      snapshot.kind === "issue"
+        ? snapshot.labels.filter(
+            (name) =>
+              PRIORITY_LABEL_NAMES.has(name) ||
+              IMPACT_LABEL_NAMES.has(name) ||
+              MATURITY_LABEL_NAMES.has(name) ||
+              (name.startsWith("issue-rating:") &&
+                ISSUE_ADVISORY_LABEL_NAMES.has(name.toLowerCase())),
+          )
+        : [];
     if (
       comments.some(
         (comment) =>
@@ -171,7 +190,19 @@ export async function runIntakeWorkflow(
           (comment.body.includes("<!-- clawsweeper-review-version ") ||
             (comment.body.includes(reviewCommentMarker(snapshot.number)) &&
               parseReviewHistory(comment.body).totalCompletedCycles > 0)),
-      )
+      ) ||
+      (finalIssueLabels.length > 0 &&
+        ghPaged<unknown>(`repos/${options.repository}/issues/${snapshot.number}/events`, {
+          timeoutMs: 10_000,
+        }).some(
+          (event) =>
+            isRecord(event) &&
+            event.event === "labeled" &&
+            CLAWSWEEPER_APP_BOT_LOGINS.has(login(event.actor) ?? "") &&
+            isRecord(event.label) &&
+            typeof event.label.name === "string" &&
+            finalIssueLabels.includes(event.label.name),
+        ))
     ) {
       options.admissionUnchanged?.(true);
       return { outcome: "already_reviewed", labels: [] };

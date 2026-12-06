@@ -276,7 +276,9 @@ export function pullRequestReviewReadinessFromReport(markdown: string): PullRequ
     const reviewStatus = frontMatterValue(markdown, "review_status");
     const decisionPending = Boolean(decision.maintainerDecision?.required);
     const rating = decision.prRating;
-    const patchQualityBlocked = rating.patchTier === "F" || rating.patchTier === "D";
+    const patchQualityBlocked =
+      decision.productReview.worthIt !== "no" &&
+      (rating.patchTier === "F" || rating.patchTier === "D");
     const { items, upgradeProof } = publicBeforeMergeItems({
       reviewFailed: reviewStatus !== "complete",
       proofPolicy: reportRealBehaviorProofPolicy(markdown),
@@ -335,7 +337,7 @@ export function pullRequestReviewReadinessFromReport(markdown: string): PullRequ
       "maintainer",
     );
     // The model owns the stored-data judgement; the host only shows its verdict.
-    if (upgradeProof) items.push(upgradeProof);
+    if (upgradeProof && product.worthIt !== "no") items.push(upgradeProof);
     // The close path failed, not the patch. A maintainer decides between close and land.
     block(
       frontMatterValue(markdown, "action_taken") === "skipped_pr_close_coverage_proof",
@@ -426,7 +428,11 @@ export function pullRequestReviewReadinessFromReport(markdown: string): PullRequ
   }
 }
 
-function closeIntro(reason: CloseReason, profile: RepositoryProfile): string {
+function closeIntro(
+  reason: CloseReason,
+  profile: RepositoryProfile,
+  notWorthMerging: boolean,
+): string {
   switch (reason) {
     case "oversized_pull_request":
       return "Pull request exceeds the review size limit.";
@@ -443,6 +449,8 @@ function closeIntro(reason: CloseReason, profile: RepositoryProfile): string {
     case "low_signal_unmergeable_pr":
       return "Thanks for the contribution. I reviewed the branch, and this PR is not a good landing base for OpenClaw.";
     case "stalled_unproven_pr":
+      if (notWorthMerging)
+        return "Thanks for the contribution. The review recommends against merging this PR.";
       return "Thanks for the contribution. This PR still needs the requested real-behavior proof, and the branch has been idle since that ask.";
     case "abandoned_pr":
       return "Thanks for the contribution. This PR has been inactive for a while and still is not in a landable state.";
@@ -480,6 +488,7 @@ function closeOutro(
   canonicalLinks: readonly string[],
   profile: RepositoryProfile,
   proposeDuplicateClose: boolean,
+  notWorthMerging: boolean,
   actionTaken?: string,
 ): string {
   const outcome =
@@ -505,6 +514,7 @@ function closeOutro(
     case "low_signal_unmergeable_pr":
       return `${outcome} A new narrow PR that carries only the useful part is welcome.`;
     case "stalled_unproven_pr":
+      if (notWorthMerging) return outcome;
       return reopenContractRendered()
         ? `${outcome} Real-behavior proof is a live run, logs, or a validation transcript.`
         : `${outcome} If this PR is closed, reopen it or open a fresh PR with real-behavior proof (a live run, logs, or a reproducible validation transcript) for another review.`;
@@ -524,6 +534,9 @@ function closeOutro(
       return `${archiveOutcome} When the idea fits an extension, ${markdownLink("ClawHub.com", profile.communityUrl ?? "https://clawhub.ai/")} remains the self-serve path.`;
     }
     case "author_pr_budget_exceeded":
+      if (notWorthMerging) {
+        return `${outcome} Finishing or closing other open PRs frees review budget.`;
+      }
       return reopenContractRendered()
         ? `${outcome} Finishing or closing other open PRs frees review budget. If this PR is closed, a person can reopen it once the author is under budget or when real behavior proof is added. ClawSweeper will not reopen it from a comment.`
         : `${outcome} Finishing or closing other open PRs frees review budget. If this PR is closed, it can be reopened once the author is under budget or when real behavior proof is added.`;
@@ -619,6 +632,7 @@ function renderCloseComment(
     reason: CloseReason;
     summary: string;
     bestSolution?: string;
+    notWorthMerging: boolean;
     reproductionAssessment?: string;
     solutionAssessment?: string;
     agentsPolicyStatus?: AgentsPolicyStatus | undefined;
@@ -639,7 +653,7 @@ function renderCloseComment(
   const evidence = options.evidence.slice(0, 6).map((entry) => closeEvidenceLine(entry, profile));
   const likelyOwners = likelyOwnerLines(options.likelyOwners ?? [], profile);
   const summaryLine = sentence(options.summary);
-  const lines = [closeIntro(options.reason, profile)];
+  const lines = [closeIntro(options.reason, profile, options.notWorthMerging)];
   const leadWithReproduction = options.reason === "cannot_reproduce";
   if (leadWithReproduction && options.reproductionAssessment) {
     lines.push("", sentence(options.reproductionAssessment));
@@ -680,10 +694,16 @@ function renderCloseComment(
   const canonicalLinks = canonicalRef
     ? [canonicalRef]
     : duplicateCanonicalLinks(candidates, itemPublicUrl(options.currentItem, profile));
-  const canonicalPathLine = duplicateCanonicalPathLine(candidates, summaryLine);
+  const canonicalPathLine = options.notWorthMerging
+    ? ""
+    : duplicateCanonicalPathLine(candidates, summaryLine);
   if (canonicalPathLine) lines.push("", canonicalPathLine);
   const details: string[] = [];
-  if (bestSolutionLine && publicReviewTextDiffers(bestSolutionLine, summaryLine)) {
+  if (
+    !options.notWorthMerging &&
+    bestSolutionLine &&
+    publicReviewTextDiffers(bestSolutionLine, summaryLine)
+  ) {
     details.push("Best possible solution:", "", bestSolutionLine);
   }
   appendReviewQuestionDetails(
@@ -709,6 +729,7 @@ function renderCloseComment(
     canonicalLinks,
     profile,
     options.proposeDuplicateClose === true,
+    options.notWorthMerging,
     options.actionTaken,
   );
   if (outro) lines.push("", outro);
@@ -740,6 +761,7 @@ export function renderCloseCommentFromReport(
         reason,
         summary: decision.summary,
         bestSolution: decision.bestSolution,
+        notWorthMerging: decision.productReview.worthIt === "no",
         reproductionAssessment: decision.reproductionAssessment,
         solutionAssessment: decision.solutionAssessment,
         agentsPolicyStatus: decision.agentsPolicyStatus,
@@ -780,6 +802,7 @@ export function normalizeComment(
       reason: decision.closeReason,
       summary: decision.summary,
       bestSolution: decision.bestSolution,
+      notWorthMerging: decision.productReview.worthIt === "no",
       reproductionAssessment: decision.reproductionAssessment,
       solutionAssessment: decision.solutionAssessment,
       agentsPolicyStatus: decision.agentsPolicyStatus,

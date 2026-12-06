@@ -268,7 +268,8 @@ function renderKeepOpenCommentFromReport(
   const changeSummary = reviewDecision.changeSummary;
   const systemContext = neutralizeOwnedSectionSpoofing(reviewDecision.systemContext);
   const architectureDiagram = sanitizeArchitectureDiagram(reviewDecision.architectureDiagram);
-  const bestSolution = reviewDecision.bestSolution;
+  const rejected = isPullRequest && reviewDecision.productReview.worthIt === "no";
+  const bestSolution = rejected ? "" : reviewDecision.bestSolution;
   const reproductionAssessment = reviewDecision.reproductionAssessment;
   const solutionAssessment = reviewDecision.solutionAssessment;
   const risks = reviewDecision.risks;
@@ -532,7 +533,7 @@ function renderKeepOpenCommentFromReport(
     const rankUpMoves = prRating.nextSteps
       .map((step) => sentence(step))
       .filter((step) => step && !isReportNoneList(step) && !/^none[.!]?$/i.test(step));
-    if (!reviewFailed && !patchQualityBlocked && rankUpMoves.length) {
+    if (!reviewFailed && !rejected && !patchQualityBlocked && rankUpMoves.length) {
       appendDetails(
         "Rating guidance",
         rankUpMoves.map((step) => `- ${publicChecklistText(step)}`).join("\n"),

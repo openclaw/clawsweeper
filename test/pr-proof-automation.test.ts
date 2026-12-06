@@ -332,6 +332,64 @@ test("model N/A proof clears the gate for any scope, author, or label, but not a
   }
 });
 
+test("negative product verdicts preserve holds without assigning proof or rating work", () => {
+  for (const disposition of ["keep_open", "close"]) {
+    const report = pullRequestProofReport({
+      author: "contributor",
+      association: "CONTRIBUTOR",
+      status: "mock_only",
+      frontMatter: {
+        action_taken: disposition === "close" ? "skipped_pr_close_coverage_proof" : "kept_open",
+      },
+      decision: {
+        decision: disposition,
+        closeReason: disposition === "close" ? "stalled_unproven_pr" : "none",
+        productReview: {
+          kind: "bug_fix",
+          userProblem: "Dropped update",
+          fixScope: "complete",
+          worthIt: "no",
+          reason: "Already fixed on main.",
+        },
+        prRating: {
+          overallTier: "D",
+          proofTier: "D",
+          patchTier: "F",
+          summary: "",
+          nextSteps: ["Capture a Gateway trace."],
+        },
+        bestSolution: "Reopen with a Gateway trace.",
+        nextStep:
+          disposition === "close"
+            ? { kind: "maintainer", text: "Complete the security review." }
+            : { kind: "none", text: "" },
+      },
+    });
+    const comment = renderReviewCommentFromReport(report, "none");
+    assert.match(comment, /Product: not worth merging/);
+    assert.match(comment, /mock only/);
+    assert.doesNotMatch(
+      comment,
+      /Add real behavior proof|status: 📣 needs proof|needs real behavior proof before merge|Gateway trace/i,
+    );
+    const markers = reviewAutomationMarkersFromReport(report);
+    assert.match(markers, /clawsweeper-review-state:blocked/);
+    assert.match(markers, /clawsweeper-verdict:needs-human [^>]* hold=blocked findings=0 -->/);
+    if (disposition === "keep_open") {
+      assert.match(comment, /Blocked before merge - 1 item remains/);
+    } else {
+      assert.match(comment, /Maintainer: close or keep this PR/);
+      assert.match(comment, /Complete the security review/);
+      const close = renderReviewCommentFromReport(report, "stalled_unproven_pr");
+      assert.match(close, /recommends closure/);
+      assert.doesNotMatch(
+        close,
+        /Gateway trace|still needs the requested real-behavior proof|reopen it or open a fresh PR with real-behavior proof/,
+      );
+    }
+  }
+});
+
 test("external PRs without a recorded proof summary fail closed to missing proof", () => {
   for (const summary of ["", "   "]) {
     const report = typedProofReport(notApplicableProofReport(), {

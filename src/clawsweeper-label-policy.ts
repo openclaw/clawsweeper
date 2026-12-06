@@ -214,9 +214,13 @@ export function prStatusLabelKindFromReport(
   if (frontMatterValue(markdown, "type") !== "pull_request") return null;
   const decision = reportReviewDecision(markdown);
   const readiness = pullRequestReviewReadinessFromReport(markdown);
+  const proof = reportRealBehaviorProofPolicy(markdown);
   return prStatusLabelKind({
     reviewFailed: frontMatterValue(markdown, "review_status") === "failed",
-    proofPolicy: reportRealBehaviorProofPolicy(markdown),
+    proofPolicy: {
+      blocksMerge: proof.proofBlocksMerge,
+      needsContributorAction: proof.needsContributorAction,
+    },
     beforeMergeItems: readiness.items,
     maintainerDecisionPending: readiness.maintainerDecisionPending,
     securityReview: decision.securityReview,
