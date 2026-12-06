@@ -1,1 +1,1 @@
-- Stop asking contributors to request another review when a blocked scanner needs a maintainer to investigate. Thanks @daniel-lxs.
+- Tell maintainers how to resolve a blocked scanner review without asking contributors to act. Thanks @daniel-lxs.

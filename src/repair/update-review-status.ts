@@ -48,15 +48,13 @@ export function terminalReviewStatusCopy(reason: TerminalReviewFailureReason) {
           "ClawSweeper cannot prepare this revision for review: it has no valid exact Codex version pin, or its tracked files exceed the review checkout size limit.",
         next: "Fix the pin or shrink the tracked files, then update or rebase the revision and request a fresh review.",
       };
-    case "incomplete_source":
-      return {
-        reason: "ClawSweeper could not verify the complete source for this revision.",
-        next: "No contributor action is requested. Maintainers should inspect the linked workflow run.",
-      };
     default:
       return {
-        reason: "The input-safety check could not safely complete for this revision.",
-        next: "No contributor action is requested. Maintainers should inspect the linked workflow run.",
+        reason:
+          reason === "incomplete_source"
+            ? "ClawSweeper could not verify the complete source for this revision."
+            : "The input-safety check could not safely complete for this revision.",
+        next: "Maintainers: inspect the linked workflow run and fix the failure, then request a fresh review or update the scanner policy as appropriate.",
       };
   }
 }
