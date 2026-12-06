@@ -40,7 +40,7 @@ Direct exact publication uses the shared fenced apply path to update the durable
 the proposal and, when all close gates pass, the close notice. First reviews
 create the durable proposal through that writer; existing reviews update the
 canonical comment. Both carry the reserved lease identity. Ordinary admitted PRs reuse the payload during hydration.
-Each head or label change is evaluated again. This policy never reopens a PR.
+Each head or label change is evaluated again. With reopen contracts off, this policy does not reopen a pull request. When `CLAWSWEEPER_REOPEN_CONTRACT_RENDER_ENABLED` and `CLAWSWEEPER_REOPEN_CONTRACT_EVALUATE_ENABLED` are on, a closed oversized pull request reopens only when someone with admin, maintain, or write applies `size: accepted-large`. A comment does not reopen it. Both flags default off.
 
 Known gap: when direct publication is not accepted and the proposal falls back
 to the durable queue, the queued lease-expiry write advances PR activity after

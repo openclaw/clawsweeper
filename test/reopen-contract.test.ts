@@ -1,0 +1,140 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { ACTION_EVENT_REASON_CODES, ACTION_EVENT_TYPES } from "../dist/action-ledger.js";
+import {
+  appendReopenContractComment,
+  canonicalReopenContractJson,
+  citedCommitIn,
+  evaluateReopenContractReply,
+  reopenContractDigest,
+  reopenContractForClose,
+  reopenContractSourceRevision,
+  reopenSourceMaterialFromItem,
+  renderReopenContractParagraph,
+  versionTokenIn,
+  type ReopenSourceMaterial,
+} from "../dist/reopen-contract.js";
+import {
+  reopenContractEvaluateEnabled,
+  reopenContractRenderEnabled,
+} from "../dist/policy-flags.js";
+
+const material: ReopenSourceMaterial = {
+  version: 2,
+  title: "Bug",
+  body: "steps",
+  locked: false,
+  close_guard_labels: ["size: accepted-large", "maintainer"],
+};
+
+function contractFor(
+  closeReason: Parameters<typeof reopenContractForClose>[0]["closeReason"],
+  itemKind: "issue" | "pull_request" = "issue",
+  fixedSha?: string,
+) {
+  return reopenContractForClose({
+    repository: "openclaw/openclaw",
+    number: 123,
+    itemKind,
+    closeReason,
+    fixedSha,
+    headSha: itemKind === "pull_request" ? "a".repeat(40) : null,
+    sourceMaterial: material,
+  });
+}
+
+test("none and a kind mismatch return no contract", () => {
+  assert.equal(contractFor("none"), null);
+  assert.equal(contractFor("stale_version_bug", "pull_request"), null);
+  assert.equal(contractFor("oversized_pull_request", "issue"), null);
+});
+
+test("version token matches a sentence and rejects a fourth component", () => {
+  assert.equal(versionTokenIn("on 1.2.3."), "1.2.3");
+  assert.equal(versionTokenIn("v2026.4.9."), "v2026.4.9");
+  assert.equal(versionTokenIn("1.2.3-beta.1"), "1.2.3-beta.1");
+  assert.equal(versionTokenIn("1.2.3-rc1"), "1.2.3-rc1");
+  assert.equal(versionTokenIn("12"), null);
+  assert.equal(versionTokenIn("1.2.3.4"), null);
+  assert.equal(versionTokenIn("1.2.3+build"), null);
+});
+
+test("source hash drops the accepted-large label and keeps maintainer", () => {
+  const kept = reopenContractSourceRevision(material, ["size: accepted-large"]);
+  const withLabel = reopenContractSourceRevision(material, []);
+  const withoutMaintainer = reopenContractSourceRevision(
+    { ...material, close_guard_labels: ["size: accepted-large"] },
+    ["size: accepted-large"],
+  );
+  assert.notEqual(kept, withLabel);
+  assert.notEqual(kept, withoutMaintainer);
+});
+
+test("stale version and cited commit contracts match the host rules", () => {
+  const stale = contractFor("stale_version_bug");
+  assert.ok(stale);
+  assert.equal(stale.mode, "satisfiable");
+  assert.deepEqual(
+    evaluateReopenContractReply(stale, "Still happens on 1.2.3. Steps: open the page."),
+    { outcome: "needs_model", predicates: ["reproduction_present"] },
+  );
+  assert.deepEqual(evaluateReopenContractReply(stale, "no version here"), {
+    outcome: "miss",
+    missing: ["version_string"],
+  });
+  const sha = "ab".repeat(20);
+  const cited = contractFor("implemented_on_main", "pull_request", sha);
+  assert.ok(cited);
+  assert.equal(citedCommitIn(`landed in ${sha}`, sha), true);
+  assert.deepEqual(evaluateReopenContractReply(cited, `see ${sha}`), {
+    outcome: "match",
+    review: false,
+  });
+  assert.equal(renderReopenContractParagraph(cited).includes("@clawsweeper review"), true);
+});
+
+test("unsatisfiable closes say a reply will not reopen them", () => {
+  for (const reason of ["cannot_reproduce", "abandoned_pr", "author_pr_budget_exceeded"] as const) {
+    const contract = contractFor(reason, reason === "cannot_reproduce" ? "issue" : "pull_request");
+    assert.ok(contract);
+    assert.equal(contract.mode, "unsatisfiable");
+    assert.equal(evaluateReopenContractReply(contract, "1.2.3 and steps").outcome, "unsatisfiable");
+    assert.match(renderReopenContractParagraph(contract), /will not reopen/i);
+  }
+});
+
+test("oversized revival is the label, and a comment is not a miss", () => {
+  const contract = contractFor("oversized_pull_request", "pull_request");
+  assert.ok(contract);
+  assert.equal(evaluateReopenContractReply(contract, "please reopen").outcome, "label_only");
+  assert.match(renderReopenContractParagraph(contract), /size: accepted-large/);
+  const sealed = appendReopenContractComment("proposal", contract);
+  assert.ok(sealed);
+  assert.match(sealed, new RegExp(`sha256=${reopenContractDigest(contract)}`));
+});
+
+test("canonical JSON is stable and the flags default off", () => {
+  const contract = contractFor("stale_insufficient_info");
+  assert.ok(contract);
+  assert.equal(canonicalReopenContractJson(contract), canonicalReopenContractJson(contract));
+  assert.equal(reopenContractRenderEnabled({}), false);
+  assert.equal(reopenContractEvaluateEnabled({}), false);
+  assert.equal(
+    reopenContractRenderEnabled({ CLAWSWEEPER_REOPEN_CONTRACT_RENDER_ENABLED: "true" }),
+    true,
+  );
+  assert.equal(ACTION_EVENT_TYPES.applyReopenContract, "apply.reopen_contract");
+  assert.equal(ACTION_EVENT_TYPES.commandReopenContract, "command.reopen_contract");
+  assert.equal(ACTION_EVENT_REASON_CODES.reopenContractMatched, "reopen_contract_matched");
+});
+
+test("a live item builds source material", () => {
+  const built = reopenSourceMaterialFromItem({
+    title: "Bug",
+    body: null,
+    locked: false,
+    labels: [{ name: "maintainer" }, { name: "status: ready" }],
+  });
+  assert.deepEqual(built?.close_guard_labels, ["maintainer"]);
+});

@@ -467,6 +467,14 @@ function closeIntro(reason: CloseReason, profile: RepositoryProfile): string {
   }
 }
 
+function reopenContractRendered(): boolean {
+  return ["1", "true", "yes", "on"].includes(
+    String(process.env.CLAWSWEEPER_REOPEN_CONTRACT_RENDER_ENABLED ?? "")
+      .trim()
+      .toLowerCase(),
+  );
+}
+
 function closeOutro(
   reason: CloseReason,
   canonicalLinks: readonly string[],
@@ -497,9 +505,13 @@ function closeOutro(
     case "low_signal_unmergeable_pr":
       return `${outcome} A new narrow PR that carries only the useful part is welcome.`;
     case "stalled_unproven_pr":
-      return `${outcome} If this PR is closed, reopen it or open a fresh PR with real-behavior proof (a live run, logs, or a reproducible validation transcript) for another review.`;
+      return reopenContractRendered()
+        ? `${outcome} Real-behavior proof is a live run, logs, or a validation transcript.`
+        : `${outcome} If this PR is closed, reopen it or open a fresh PR with real-behavior proof (a live run, logs, or a reproducible validation transcript) for another review.`;
     case "abandoned_pr":
-      return `${outcome} If you pick the work back up, push a rebased branch with green checks. You can reopen a closed PR or open a fresh one for review.`;
+      return reopenContractRendered()
+        ? `${outcome} If you pick the work back up, push a rebased branch with green checks. You can reopen a closed PR or open a fresh one for review. ClawSweeper will not reopen it from a reply.`
+        : `${outcome} If you pick the work back up, push a rebased branch with green checks. You can reopen a closed PR or open a fresh one for review.`;
     case "unconfirmed_product_direction":
       return "This is a proposal only until the separate default-off apply policy is enabled and all live maintainer-signal checks pass. A maintainer can sponsor the direction, request a narrower version, or apply `clawsweeper:human-review` to keep it open.";
     case "unsponsored_feature_request": {
@@ -512,9 +524,13 @@ function closeOutro(
       return `${archiveOutcome} When the idea fits an extension, ${markdownLink("ClawHub.com", profile.communityUrl ?? "https://clawhub.ai/")} remains the self-serve path.`;
     }
     case "author_pr_budget_exceeded":
-      return `${outcome} Finishing or closing other open PRs frees review budget. If this PR is closed, it can be reopened once the author is under budget or when real behavior proof is added.`;
+      return reopenContractRendered()
+        ? `${outcome} Finishing or closing other open PRs frees review budget. If this PR is closed, a person can reopen it once the author is under budget or when real behavior proof is added. ClawSweeper will not reopen it from a comment.`
+        : `${outcome} Finishing or closing other open PRs frees review budget. If this PR is closed, it can be reopened once the author is under budget or when real behavior proof is added.`;
     case "stale_version_bug":
-      return "Please retest on the current release. If the problem still reproduces, add a fresh reproduction with the current version and this issue will be reopened.";
+      return reopenContractRendered()
+        ? "Please retest on the current release. If the problem still reproduces, add a fresh reproduction with the current version."
+        : "Please retest on the current release. If the problem still reproduces, add a fresh reproduction with the current version and this issue will be reopened.";
     case "obsolete_fix_pr":
       return "If the original problem still reproduces on current `main`, a fresh PR against the current code is very welcome.";
     default:

@@ -1,6 +1,11 @@
 import { withGitHubRuntimeBudget } from "./clawsweeper-github-runtime.js";
 import { configuredGitcrawlClusterService } from "./gitcrawl-cluster-service.js";
 import { sha256 } from "./content-hash.js";
+import {
+  appendReopenContractComment,
+  canonicalReopenContractJson,
+  reopenContractDigest,
+} from "./reopen-contract.js";
 import { GitHubItemMovedError } from "./github-item-identity.js";
 import {
   isExplicitReviewRequest,
@@ -2901,6 +2906,40 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           return processedCount >= processedLimit;
         },
         oversizedActivityBlock: () => oversizedActivityGuard ? oversizedActivityGuard.check(liveReadGeneration.id, true) : "missing metadata activity receipt",
+        onCloseSealed: (contract) => {
+          try {
+            const liveComment = withGuardReadOptions({ bypassGenerationCache: true }, () =>
+              issueReviewComment(number),
+            );
+            if (!liveComment || !commentBodyMatches(liveComment, markedReviewComment)) return;
+            const sealed = appendReopenContractComment(markedReviewComment, contract);
+            if (!sealed) return;
+            const completedComment = upsertReviewComment(
+              number,
+              sealed,
+              liveComment,
+              undefined,
+              {
+                suppressAutomationMarkers,
+                preserveReviewStartLease: currentPublicationLease(),
+              },
+            );
+            markdown = updateReviewCommentMetadata(markdown, completedComment, sealed);
+            markdown = replaceFrontMatterValue(
+              markdown,
+              "reopen_contract_sha256",
+              reopenContractDigest(contract),
+            );
+            if (!markdown.includes("```reopen_contract")) {
+              markdown += `\n\n\`\`\`reopen_contract\n${canonicalReopenContractJson(contract)}\n\`\`\`\n`;
+            }
+            writeReportMarkdown(join(closedDir, file), markdown);
+          } catch (error) {
+            console.error(
+              `[apply] #${number} closed; reopen contract comment update failed: ${error instanceof Error ? error.message : String(error)}`,
+            );
+          }
+        },
         onOversizedClosed: () => {
           oversizedActivityGuard?.markClosed();
           try {

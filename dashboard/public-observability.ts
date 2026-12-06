@@ -1,3 +1,4 @@
+import { publicReopenContractCounts } from "../src/reopen-contract.ts";
 import { validatedLiveCoverage } from "./public-live-coverage.ts";
 import { PUBLICATION_TELEMETRY_REASONS } from "./exact-review-publication-reasons.ts";
 import { publicTimestamp as timestamp } from "./public-timestamp.ts";
@@ -412,6 +413,10 @@ export function publicApplyObservabilityProjection(value: unknown) {
   }
   failures.last_failure_kind = lastFailureKind;
   failures.last_failure_at = lastFailureAt;
+  const reopenContracts =
+    source.reopen_contracts === undefined
+      ? undefined
+      : publicReopenContractCounts(source.reopen_contracts);
   return {
     schema_version: 1,
     range: source.range,
@@ -425,6 +430,7 @@ export function publicApplyObservabilityProjection(value: unknown) {
     retry_amplification: expectedRetryAmplification,
     lease,
     failures,
+    ...(reopenContracts ? { reopen_contracts: reopenContracts } : {}),
   };
 }
 

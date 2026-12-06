@@ -1,0 +1,38 @@
+name: Reopen contract
+
+# Evaluates one admitted reopen contract. Both product flags default off.
+# The Worker dispatches this workflow only when evaluation is enabled.
+on:
+  workflow_dispatch:
+    inputs:
+      contract_json:
+        description: "Version 1 reopen contract JSON"
+        required: true
+        type: string
+      reply:
+        description: "Reply body to evaluate. A label-only contract ignores this."
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  evaluate:
+    if: vars.CLAWSWEEPER_REOPEN_CONTRACT_EVALUATE_ENABLED == 'true' || vars.CLAWSWEEPER_REOPEN_CONTRACT_EVALUATE_ENABLED == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-pnpm
+        with:
+          node-version: "24.22.1"
+          pnpm-version: "12.15.0"
+          build-script: build
+      - name: Evaluate the contract
+        env:
+          REOPEN_CONTRACT_JSON: ${{ inputs.contract_json }}
+          REOPEN_CONTRACT_REPLY: ${{ inputs.reply }}
+        run: node dist/reopen-contract-cli.js

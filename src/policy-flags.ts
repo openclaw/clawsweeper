@@ -30,6 +30,14 @@ export function staleVersionBugCloseEnabled(env: PolicyEnv = process.env): boole
   return envFlagEnabled(env.CLAWSWEEPER_STALE_VERSION_BUG_CLOSE_ENABLED);
 }
 
+export function reopenContractRenderEnabled(env: PolicyEnv = process.env): boolean {
+  return envFlagEnabled(env.CLAWSWEEPER_REOPEN_CONTRACT_RENDER_ENABLED);
+}
+
+export function reopenContractEvaluateEnabled(env: PolicyEnv = process.env): boolean {
+  return envFlagEnabled(env.CLAWSWEEPER_REOPEN_CONTRACT_EVALUATE_ENABLED);
+}
+
 export function obsoleteFixPrCloseEnabled(env: PolicyEnv = process.env): boolean {
   return envFlagEnabled(env.CLAWSWEEPER_OBSOLETE_FIX_PR_CLOSE_ENABLED);
 }

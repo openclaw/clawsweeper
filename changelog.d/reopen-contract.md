@@ -1,0 +1,1 @@
+- Reopen a closed issue or pull request when a reply or a permitted label matches the close contract, and say so when a reply cannot reopen it.
