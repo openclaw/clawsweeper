@@ -1,3 +1,5 @@
+import { isExplicitReviewRequest } from "./maintainer-review-policy.ts";
+import { isScheduledReadOnlyDecision } from "./scheduled-advisory-policy.ts";
 import { readReportFrontMatterField } from "./report-front-matter.ts";
 
 export const MANUAL_REVIEW_SOURCE_ACTION = "manual_explicit_review";
@@ -58,6 +60,8 @@ export function decisionPublicationPolicy(value: unknown): PublicationPolicy | u
   }
   if (
     present &&
+    !isScheduledReadOnlyDecision(decision) &&
+    !(decision.sourceAction === "re_review" && isExplicitReviewRequest(decision)) &&
     ![MANUAL_REVIEW_SOURCE_ACTION, "exact_review_artifact_publish"].includes(
       String(decision.sourceAction),
     )

@@ -1,3 +1,4 @@
+import { isScheduledReadOnlyDecision } from "./scheduled-advisory-policy.js";
 import { numberArg, stringArg, type Args } from "./clawsweeper-args.js";
 import type {
   AcquiredReviewStartLease,
@@ -12,7 +13,7 @@ export function isBackgroundReviewDecision(value: unknown): boolean {
     decision.commandStatusMarker ||
     decision.statusCommentId ||
     decision.sourceCommentId ||
-    decision.publicationPolicy
+    (decision.publicationPolicy && !isScheduledReadOnlyDecision(decision))
   )
     return false;
   return new Set([

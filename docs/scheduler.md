@@ -1032,7 +1032,37 @@ active status is paginated so fleets above 100 runs remain fully counted.
 
 The planner considers only open issues and PRs that pass `shouldPlanItem`.
 Protected labels and other non-reviewable items are skipped before Codex work is
-allocated. Scheduled scans also skip open-but-locked conversations; an
+allocated, with one hosted scheduled-feed exception on `openclaw/openclaw`:
+`impact:security`, `security-sensitive-changed`, and
+`merge-risk: 🚨 security-boundary` may enter read-only review. The workflow opts
+into this exception with `plan --scheduled-read-only-advisory`; ordinary
+`plan`, standalone `review`, explicit requests, other repositories, and shared
+close/merge label sets are unchanged.
+
+These candidates still pass the normal due calculation, rate limits, live
+ownership/lock checks, older-maintainer request gate, initial PR quiet window,
+and one automatic completed review per PR. The audit's 233/450 newly visible
+items are not a due-review count or a request to re-review them. Completed PRs
+still need a fresh explicit request. Issue cadence remains unchanged.
+
+The scheduled enqueuer stamps `publicationPolicy=record_comment_only` on this
+cohort without changing its scheduled source action or making it an explicit
+request. It requires the Worker's signed
+`scheduled_feed.advisory_publication=record_comment_only_v1` capability before
+offering the batch; older Workers fail closed. Deploying the matching Worker
+and workflow is a separate operator action, not performed by this change.
+Existing report, owner, retry, direct/batch publication and background-consumer
+fences permit only the selected record and review comment, never labels,
+closure, repair, automerge, or actionable automation markers.
+
+Independent security labels, `P0`, `no-stale`, manual-only/human-review holds,
+generated-PR ownership, assignments, and locks still exclude this exception.
+The live workflow checks these holds before reservation or model work and
+refuses current-head trusted App security markers (including unresolved marker
+identity). The final comment writer rechecks live item holds and refuses to
+replace an existing matching security marker. Read failures are not permission.
+The review remains an ordinary read-only assessment, not a new security
+investigation or permission to resolve an existing security hold. Scheduled scans also skip open-but-locked conversations; an
 `unlocked` webhook event admits the item again.
 
 Review cadence:

@@ -142,7 +142,7 @@ export function createReviewPlanningInventory(dependencies: ReviewPlanningDepend
       "api",
       `repos/${targetRepo()}/issues?state=open&sort=${sort}&direction=${direction}&per_page=100&page=${page}`,
       "--jq",
-      ".[] | {number,title,html_url,created_at,updated_at,author_association,user:{login:.user.login},labels:[.labels[].name],pull_request:(.pull_request // null),locked}",
+      ".[] | {number,title,html_url,created_at,updated_at,author_association,user:{login:.user.login},labels:[.labels[].name],pull_request:(.pull_request // null),assignees,locked}",
     ]);
     return items
       .map((item) => ({
@@ -156,6 +156,7 @@ export function createReviewPlanningInventory(dependencies: ReviewPlanningDepend
         author: item.user?.login ?? "unknown",
         authorAssociation: normalizeAuthorAssociation(item.author_association),
         labels: item.labels ?? [],
+        assignees: (item.assignees ?? []).map((assignee) => assignee.login ?? "unknown"),
         locked: item.locked === true,
       }))
       .sort((a, b) => a.number - b.number);
@@ -290,6 +291,7 @@ export function createReviewPlanningInventory(dependencies: ReviewPlanningDepend
         author: issue.user?.login ?? "unknown",
         authorAssociation: normalizeAuthorAssociation(issue.author_association),
         labels,
+        assignees: (issue.assignees ?? []).map((assignee) => assignee.login ?? "unknown"),
         locked: issue.locked === true,
         activeLockReason: issue.active_lock_reason ?? null,
       },

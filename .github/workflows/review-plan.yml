@@ -338,6 +338,7 @@ jobs:
             --codex-model internal \
             --codex-sandbox clawsweeper-review \
             --min-active-shards 0 \
+            --scheduled-read-only-advisory \
             --min-backfill-review-age-minutes 360 \
             --coverage-tracked-items-manifest .artifacts/worker-records-manifest.json \
             "${hot_intake_arg[@]}" \

@@ -1,0 +1,1 @@
+- Allow otherwise-due OpenClaw items with the three descriptive security labels into scheduled record/comment-only review while retaining independent holds, one-review PR admission, and close/repair/merge protections.

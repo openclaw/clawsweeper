@@ -1,7 +1,10 @@
 #!/usr/bin/env node
+import { scheduledAdvisoryLabelHold } from "../clawsweeper-item-policy.js";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { ExactReviewBatchQueueClient } from "./exact-review-batch-queue-client.js";
+import { hasScheduledAdvisoryLabel } from "../scheduled-advisory-policy.js";
+import { RECORD_COMMENT_ONLY } from "../manual-publication-policy.js";
 import { parseArgs } from "./lib.js";
 
 type ScheduledReviewLane = "hot_intake" | "normal_backfill";
@@ -11,6 +14,7 @@ type PlanCandidate = {
   number: number;
   kind: "issue" | "pull_request";
   updatedAt: string;
+  labels?: string[];
 };
 
 type ScheduledReviewPlan = {
@@ -66,7 +70,9 @@ export async function enqueueScheduledReviewPlan(
     webhookSecret: options.secret,
     fetch: fetchImpl,
   });
-  await queueClient.requireScheduledReviewAdmission();
+  const restricted = (candidate: PlanCandidate) =>
+    hasScheduledAdvisoryLabel(candidate.repo, candidate.labels ?? []);
+  await queueClient.requireScheduledReviewAdmission(options.plan.candidates.some(restricted));
   const ages = (options.plan.selection ?? [])
     .map((selection) => Number(selection.ageMs))
     .filter((age) => Number.isFinite(age) && age >= 0)
@@ -105,6 +111,7 @@ export async function enqueueScheduledReviewPlan(
         sourceEvent: candidate.kind === "pull_request" ? "pull_request" : "issues",
         sourceAction:
           options.lane === "hot_intake" ? "scheduled_hot_intake" : "scheduled_normal_backfill",
+        ...(restricted(candidate) ? { publicationPolicy: RECORD_COMMENT_ONLY } : {}),
         supersedesInProgress: false,
         sourceUpdatedAt: candidate.updatedAt,
         ...(options.codexTimeoutMs === undefined ? {} : { codexTimeoutMs: options.codexTimeoutMs }),
@@ -150,6 +157,17 @@ function validateCandidate(candidate: PlanCandidate, targetRepo: string): void {
   if (candidate.kind !== "issue" && candidate.kind !== "pull_request") {
     throw new Error("scheduled review candidate kind is invalid");
   }
+  if (
+    candidate.labels !== undefined &&
+    (!Array.isArray(candidate.labels) ||
+      candidate.labels.some((label) => typeof label !== "string"))
+  )
+    throw new Error("scheduled review candidate labels are invalid");
+  if (
+    hasScheduledAdvisoryLabel(candidate.repo, candidate.labels ?? []) &&
+    scheduledAdvisoryLabelHold(candidate.labels ?? [])
+  )
+    throw new Error("scheduled advisory review has an independent label hold");
   if (!Number.isFinite(Date.parse(candidate.updatedAt))) {
     throw new Error("scheduled review candidate updatedAt is invalid");
   }

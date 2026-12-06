@@ -1,3 +1,9 @@
+import { ghPaged } from "./clawsweeper-github-context.js";
+import {
+  isScheduledReadOnlyDecision,
+  hasScheduledSecurityHold,
+} from "./scheduled-advisory-policy.js";
+import { scheduledAdvisoryLabelHold } from "./clawsweeper-item-policy.js";
 import { withGitHubRuntimeBudget } from "./clawsweeper-github-runtime.js";
 import { configuredGitcrawlClusterService } from "./gitcrawl-cluster-service.js";
 import { sha256 } from "./content-hash.js";
@@ -698,6 +704,17 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
             throw new Error("manual publication forbids this mutation");
           }
           assertManualPublicationAuthority(markdown, repo, number);
+          if (!options.identity.startsWith("review_lease_") && process.env.EXACT_REVIEW_DECISION &&
+              isScheduledReadOnlyDecision(JSON.parse(process.env.EXACT_REVIEW_DECISION))) {
+            const live = fetchApplyItem(number, { bypassGenerationCache: true });
+            if (live.state !== "open" || live.item.locked ||
+                (live.item.assignees?.length ?? 0) > 0 ||
+                scheduledAdvisoryLabelHold(live.item.labels) ||
+                hasScheduledSecurityHold(ghPaged<unknown>(`repos/${repo}/issues/${number}/comments`),
+                  number, frontMatterValue(markdown, "pull_head_sha"))) {
+              throw new ApplyMutationReviewGuardError("scheduled read-only review acquired an independent hold");
+            }
+          }
         }
         if (dryRun) return options.operation();
         const attempt = startApplyMutationAttempt(

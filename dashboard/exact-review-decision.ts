@@ -1,3 +1,5 @@
+import { isScheduledReadOnlyDecision } from "../src/scheduled-advisory-policy.ts";
+import { isExplicitReviewRequest } from "../src/maintainer-review-policy.ts";
 import { stableJson } from "../src/stable-json.ts";
 import {
   decisionPublicationPolicy,
@@ -744,7 +746,12 @@ export function mergePendingExactReviewDecision(
   const retainedPolicy = decisionPublicationPolicy(current);
   if (retainedPolicy) {
     merged.publicationPolicy = retainedPolicy;
-    merged.sourceAction = current.sourceAction;
+    // A real request may follow an automatic offer without inheriting its
+    // automatic classification. Its revision still cannot widen publication.
+    merged.sourceAction =
+      isScheduledReadOnlyDecision(current) && isExplicitReviewRequest(next)
+        ? next.sourceAction
+        : current.sourceAction;
     // Only another explicit manual request may replace the operator's options.
     if (next.sourceAction !== MANUAL_REVIEW_SOURCE_ACTION || !decisionPublicationPolicy(next)) {
       merged.targetBranch = current.targetBranch;
