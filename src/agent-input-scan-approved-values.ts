@@ -11,6 +11,14 @@ export type ApprovedSyntheticValue = readonly [
   rawV2Sha256: string,
 ];
 
+// Verified public ClawHub package-publish workflow; this is base-bound, not a value-only approval.
+export const REVIEWED_WORKFLOW_PAIR = {
+  rawV2Sha256: "92bed1ca5003b01b1ff0b9c0b39abf981b1bf3df18d322f249ca50fba0d51e8f",
+  referencePrefix: "openclaw/clawhub/.github/workflows/package-publish.yml@",
+  declaration:
+    "\n    const publishOrchestration = releasePublishOrchestration(releasePublishJob);\n",
+};
+
 // oxfmt-ignore
 export const APPROVED_SYNTHETIC_VALUES: readonly ApprovedSyntheticValue[] = [
   // OpenClaw scripts/perf/trajectory-skills-metadata-measure.ts; blob 121ac30b9bfae120aac724ec972a25f42c0a45c8

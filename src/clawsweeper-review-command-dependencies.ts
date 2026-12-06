@@ -307,7 +307,6 @@ export interface CreateReviewCommandWorkflowDependencies {
     timeoutMs: number;
   }) => CodexProcessResult;
   runCodex: (options: {
-    publicWorkflowPins?: ReadonlySet<string> | undefined;
     item: Item;
     context: ItemContext;
     git: GitInfo;

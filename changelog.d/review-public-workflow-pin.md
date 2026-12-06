@@ -1,1 +1,1 @@
-- Let reviews proceed when the GitHub OAuth scanner pairs an unchanged code identifier with a proven public workflow commit, without overlooking new credentials.
+- Keep unchanged, individually reviewed public workflow references from blocking PR review as GitHub OAuth credentials.

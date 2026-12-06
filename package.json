@@ -86,8 +86,6 @@
     "crabbox:warmup": "crabbox warmup"
   },
   "dependencies": {
-    "acorn": "^8.19.0",
-    "acorn-walk": "^8.3.5",
     "markdown-it": "^15.0.3",
     "pako": "3.0.2",
     "yaml": "^2.9.1",

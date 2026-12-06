@@ -1,0 +1,1 @@
+- ClawSweeper PR reviews check whether changes fit documented product decisions and existing ownership before judging the implementation.

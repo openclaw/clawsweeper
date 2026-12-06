@@ -1,8 +1,8 @@
-import { stripTypeScriptTypes } from "node:module";
-import { parse, type Node, type AnyNode } from "acorn";
-import { ancestor } from "acorn-walk";
 import { sha256 } from "./content-hash.js";
-import { APPROVED_SYNTHETIC_VALUES } from "./agent-input-scan-approved-values.js";
+import {
+  APPROVED_SYNTHETIC_VALUES,
+  REVIEWED_WORKFLOW_PAIR,
+} from "./agent-input-scan-approved-values.js";
 import { TRUFFLEHOG_VERSION } from "./review-tool-bootstrap.js";
 import { resolveGitObjectMetadata } from "./agent-input-scan-git-metadata.js";
 
@@ -248,7 +248,43 @@ function isAlreadyOnBase(
     !["PLAIN", "HTML", "ESCAPED_UNICODE"].includes(String(finding.DecoderName))
   )
     return false;
-  const literals = [finding.Raw, finding.RawV2].flatMap((value) =>
+  const parts = finding.DetectorType === 924 ? object(finding.SecretParts) : undefined;
+  const pin = parts?.secret;
+  // This detector concatenates two source values in RawV2; only translate the reviewed pair.
+  const workflow =
+    finding.DetectorType === 924 &&
+    finding.DetectorName === "GitHubOauth2" &&
+    finding.DecoderName === "PLAIN" &&
+    finding.VerificationError === undefined &&
+    finding.StructuredData === null &&
+    exactStringRecord(parts, ["id", "secret"]) &&
+    parts?.id === finding.Raw &&
+    exactStringRecord(finding.ExtraData, ["rotation_guide"]) &&
+    object(finding.ExtraData)?.rotation_guide ===
+      "https://howtorotate.com/docs/tutorials/github/" &&
+    typeof pin === "string" &&
+    pin.length === 40 &&
+    finding.RawV2 === String(finding.Raw) + pin &&
+    sha256(finding.RawV2) === REVIEWED_WORKFLOW_PAIR.rawV2Sha256;
+  const path = workflow && staged.kind === "blob" && staged.references[0]?.source;
+  const inputsAtRange = [...inputs.values()];
+  const range =
+    workflow &&
+    path &&
+    inputsAtRange.find(
+      (input) =>
+        input.kind === "patch" && input.bytes?.includes(`\n--- a/${path}\n+++ b/${path}\n@@ `),
+    );
+  if (workflow && (!range || range.kind !== "patch")) return false;
+  const values = workflow
+    ? [
+        finding.Raw,
+        pin,
+        '"' + REVIEWED_WORKFLOW_PAIR.referencePrefix + pin + '"',
+        REVIEWED_WORKFLOW_PAIR.declaration,
+      ]
+    : [finding.Raw, finding.RawV2];
+  const literals = values.flatMap((value) =>
     typeof value === "string" && value ? [Buffer.from(value)] : [],
   );
   return (
@@ -266,21 +302,40 @@ function isAlreadyOnBase(
         return found;
       };
       const base = new Map<string, number>();
-      for (const input of inputs.values())
+      for (const input of inputsAtRange)
         if (input.kind === "blob" && input.bytes)
           for (const ref of input.references)
             if (ref.role === "base") base.set(ref.source, positions(input.bytes).length);
-      return [...inputs.values()].every((input) => {
+      const roles = workflow ? new Set<ScanSourceRole>() : undefined;
+      const covered = inputsAtRange.every((input) => {
         const bytes = input.bytes;
-        if (!bytes?.includes(literal)) return true;
+        if (!bytes?.includes(literal)) return !workflow || !!bytes;
         if (input.kind === "blob" || input.kind === "worktree") {
           const count = positions(bytes).length;
+          if (roles && range && range.kind === "patch") {
+            const ref = input.references[0];
+            if (
+              input.kind !== "blob" ||
+              input.references.length !== 1 ||
+              !ref ||
+              ref.source !== path ||
+              ref.mode !== "100644" ||
+              (ref.role !== "base" && ref.role !== "head") ||
+              ref.revision !== (ref.role === "base" ? range.from : range.to) ||
+              roles.has(ref.role) ||
+              count !== base.get(ref.source) ||
+              (literal !== literals[0] && count !== 1)
+            )
+              return false;
+            roles.add(ref.role);
+            return true;
+          }
           return (
             input.references.length > 0 &&
             input.references.every((ref) => count <= (base.get(ref.source) ?? 0))
           );
         }
-        if (input.kind !== "patch" && input.kind !== "metadata_proof") return false;
+        if (workflow || (input.kind !== "patch" && input.kind !== "metadata_proof")) return false;
         const text = Buffer.concat([Buffer.from("\n"), bytes]);
         return positions(text).every((at) => {
           const section = text.lastIndexOf("\ndiff --git a/", at);
@@ -297,136 +352,9 @@ function isAlreadyOnBase(
           );
         });
       });
+      return covered && (!roles || roles.size === 2);
     })
   );
-}
-
-// Bind the declaration and string literal in the same code block, not a comment,
-// template, or an unrelated function containing spelling that looks like code.
-function publicPairDeclaration(bytes: Buffer, path: string, reference: string, id: string) {
-  if (bytes.length > 2 * 1024 * 1024 || !/\.[cm]?[jt]s$/.test(path)) return;
-  try {
-    const source = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    const js = path.endsWith("ts") ? stripTypeScriptTypes(source) : source;
-    let pinScope: Node | undefined;
-    const declarations: { scope: Node; line: number; text: string }[] = [];
-    const scope = (parents: AnyNode[]) =>
-      parents.findLast((parent) => parent.type === "BlockStatement" || parent.type === "Program");
-    ancestor(parse(js, { ecmaVersion: "latest", sourceType: "module", locations: true }), {
-      Literal(node, _, parents) {
-        if (
-          node.value === reference &&
-          (node.raw === JSON.stringify(reference) || node.raw === "'" + reference + "'")
-        )
-          pinScope = scope(parents);
-      },
-      VariableDeclarator(node, _, parents) {
-        const block = scope(parents);
-        if (
-          block &&
-          parents.at(-3) === block &&
-          node.id.type === "Identifier" &&
-          node.id.name === id &&
-          node.id.loc &&
-          node.init?.type === "CallExpression"
-        ) {
-          declarations.push({
-            scope: block,
-            line: node.id.loc.start.line,
-            text: source.slice(node.start, node.end),
-          });
-        }
-      },
-    });
-    const matches = declarations.filter((decl) => decl.scope === pinScope);
-    return matches.length === 1 ? matches[0] : undefined;
-  } catch {
-    return;
-  }
-}
-
-// The native detector pairs every candidate ID and secret in its chunk. Its RawV2
-// is their concatenation, not a literal in the source. Never look up candidate secrets.
-function maskPublicWorkflowPin(
-  finding: Record<string, unknown>,
-  staged: StagedScanInput,
-  inputs: ReadonlyMap<string, StagedScanInput>,
-  scannerLine: number,
-  publicPins: ReadonlySet<string>,
-  previous: Buffer | undefined,
-): Buffer | undefined {
-  const id = finding.Raw;
-  const parts = object(finding.SecretParts);
-  if (
-    finding.DetectorName !== "GitHubOauth2" ||
-    finding.SourceType !== 15 ||
-    finding.DecoderName !== "PLAIN" ||
-    finding.Verified !== false ||
-    finding.VerificationError !== undefined ||
-    finding.StructuredData !== null ||
-    !exactStringRecord(parts, ["id", "secret"]) ||
-    typeof id !== "string" ||
-    !/^[A-Za-z][A-Za-z0-9]{19}$/.test(id) ||
-    parts?.id !== id ||
-    typeof parts.secret !== "string" ||
-    !/^[a-f0-9]{40}$/.test(parts.secret) ||
-    finding.RawV2 !== id + parts.secret ||
-    !exactStringRecord(finding.ExtraData, ["rotation_guide"]) ||
-    object(finding.ExtraData)?.rotation_guide !== "https://howtorotate.com/docs/tutorials/github/"
-  )
-    return undefined;
-  const pin = parts.secret;
-  const references = [...publicPins].filter(
-    (ref) => ref.endsWith("@" + pin) && staged.bytes?.includes(ref),
-  );
-  if (references.length !== 1) return;
-  const reference = references[0]!;
-  let originalDeclaration: string | undefined;
-  const witnesses = [...inputs.values()].filter(
-    (input) => input.bytes?.includes(id) || input.bytes?.includes(pin),
-  );
-  // A patch mentioning either part (including copies, moves and edits), another
-  // input, or ambiguous blob ownership is not an unchanged pair at this path.
-  if (witnesses.length !== 2 || !witnesses.includes(staged)) return undefined;
-  const refs: (ScanSourceReference & { blob: string })[] = [];
-  for (const input of witnesses) {
-    const bytes = input.bytes!;
-    const ref = input.kind === "blob" && input.references.length === 1 && input.references[0];
-    if (
-      !ref ||
-      ref.mode !== "100644" ||
-      bytes.indexOf(pin) < 0 ||
-      bytes.indexOf(pin) !== bytes.lastIndexOf(pin)
-    )
-      return;
-    const decl = publicPairDeclaration(bytes, ref.source, reference, id);
-    if (
-      !decl ||
-      (input === staged && decl.line !== scannerLine) ||
-      (originalDeclaration !== undefined && originalDeclaration !== decl.text)
-    )
-      return;
-    originalDeclaration = decl.text;
-    refs.push({ ...ref, blob: input.id });
-  }
-  const base = refs.find((ref) => ref.role === "base");
-  const head = refs.find((ref) => ref.role === "head");
-  if (!base || !head || base.source !== head.source) return undefined;
-  if (
-    ![...inputs.values()].some(
-      (input) =>
-        input.kind === "patch" &&
-        input.bytes &&
-        input.from === base.revision &&
-        input.to === head.revision &&
-        textPatchSection(input.bytes, base.source, base.blob, head.blob),
-    )
-  )
-    return undefined;
-  const masked = previous ?? Buffer.from(staged.bytes!);
-  const offset = staged.bytes!.indexOf(pin);
-  masked.fill(" ", offset, offset + pin.length);
-  return masked;
 }
 
 // The redaction test supplies one synthetic URI and expects its masked form.
@@ -474,12 +402,9 @@ function postgresRedactionPatch(
   const base = blobAt("base", range.from);
   const head = blobAt("head", range.to);
   if (!base || !head) return undefined;
-  return textPatchSection(bytes, postgresRedactionPath, base.id, head.id);
-}
-
-function textPatchSection(bytes: Buffer, path: string, baseId: string, headId: string) {
+  const path = postgresRedactionPath;
   const header = Buffer.from(
-    `diff --git a/${path} b/${path}\nindex ${baseId}..${headId} 100644\n--- a/${path}\n+++ b/${path}\n@@ `,
+    `diff --git a/${path} b/${path}\nindex ${base.id}..${head.id} 100644\n--- a/${path}\n+++ b/${path}\n@@ `,
   );
   const start = bytes.indexOf(header);
   if (start < 0 || (start > 0 && bytes[start - 1] !== 10)) return undefined;
@@ -546,7 +471,6 @@ export function classifyScan(
   stderr: Buffer,
   inputs: ReadonlyMap<string, StagedScanInput>,
   trustBase = false,
-  publicPins?: ReadonlySet<string>,
 ): ClassifiedScan | RefusedScan {
   const nativeFailure = (
     reason: Extract<ScanRefusalDiagnostic, { kind: "native_contract" }>["reason"],
@@ -593,14 +517,13 @@ export function classifyScan(
     completion.unverified_secrets !== findings.length - verifiedCount
   )
     return nativeFailure("completion_mismatch");
-  return classifyFindings(findings, inputs, trustBase, publicPins);
+  return classifyFindings(findings, inputs, trustBase);
 }
 
 function classifyFindings(
   findings: Record<string, unknown>[],
   inputs: ReadonlyMap<string, StagedScanInput>,
   trustBase: boolean,
-  publicPins?: ReadonlySet<string>,
 ): ClassifiedScan | RefusedScan {
   const groups = new Map<
     string,
@@ -668,21 +591,6 @@ function classifyFindings(
 
     if (isApprovedSyntheticValue(finding)) {
       record("approved_value", String(finding.DetectorName), staged.id, scannerLine, decoder);
-      continue;
-    }
-
-    if (trustBase && publicPins?.size && finding.DetectorType === 924) {
-      const masked = maskPublicWorkflowPin(
-        finding,
-        staged,
-        inputs,
-        scannerLine,
-        publicPins,
-        proofInputs.get(file),
-      );
-      if (!masked) return refuse("finding_not_reviewed");
-      proofInputs.set(file, masked);
-      record("already_on_base", "GitHubOauth2", staged.id, scannerLine, decoder);
       continue;
     }
 
