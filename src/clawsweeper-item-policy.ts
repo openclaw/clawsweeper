@@ -1,3 +1,4 @@
+import { SECURITY_BOUNDARY_MERGE_RISK_LABEL } from "./repair/exact-review-guard-labels.js";
 import { SCHEDULED_ADVISORY_LABELS } from "./scheduled-advisory-policy.js";
 import { stringArg } from "./clawsweeper-args.js";
 import {
@@ -115,15 +116,28 @@ export function isProtectedItem(item: Pick<Item, "labels">): boolean {
   return protectedLabels(item.labels).length > 0;
 }
 
+export function isOpenClawStalePr(
+  item: Pick<Item, "kind" | "repo"> | undefined,
+  reason: unknown,
+): boolean {
+  return (
+    item?.repo === "openclaw/openclaw" &&
+    item.kind === "pull_request" &&
+    (reason === "abandoned_pr" || reason === "stalled_unproven_pr")
+  );
+}
+
 export function applyBlockingProtectedLabels(
   labels: readonly string[],
   closeReason: unknown,
+  item?: Pick<Item, "kind" | "repo">,
 ): string[] {
   const blocked = labels
     .map((label) => normalizeLabelName(label))
     .filter(
       (label, index, normalized) =>
         (APPLY_PROTECTED_LABELS.has(label) || isSecurityLabel(label)) &&
+        !(label === SECURITY_BOUNDARY_MERGE_RISK_LABEL && isOpenClawStalePr(item, closeReason)) &&
         normalized.indexOf(label) === index,
     );
   if (!isVerifiedFixedCloseReason(closeReason) && closeReason !== "oversized_pull_request")
@@ -131,8 +145,12 @@ export function applyBlockingProtectedLabels(
   return blocked.filter((label) => label !== "maintainer");
 }
 
-export function applyProtectedLabelReason(labels: readonly string[], closeReason: unknown): string {
-  return `protected label: ${applyBlockingProtectedLabels(labels, closeReason).join(", ")}`;
+export function applyProtectedLabelReason(
+  labels: readonly string[],
+  closeReason: unknown,
+  item?: Pick<Item, "kind" | "repo">,
+): string {
+  return `protected label: ${applyBlockingProtectedLabels(labels, closeReason, item).join(", ")}`;
 }
 
 export function shouldPlanItem(

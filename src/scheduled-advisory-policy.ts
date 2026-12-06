@@ -1,6 +1,9 @@
 import { CLAWSWEEPER_APP_BOT_LOGINS } from "./clawsweeper-bot-identity.ts";
 
-// This is a review-admission exception, never a close/repair/merge exemption.
+export const STALE_PR_ONLY = "scheduled_stale_pr_only";
+
+// Descriptive labels may admit a scheduled review. Only the boundary label on its own
+// can issue a scoped stale-PR report; the other advisory labels remain comment-only.
 export const SCHEDULED_ADVISORY_LABELS = new Set<string>([
   "impact:security",
   "security-sensitive-changed",
@@ -11,6 +14,22 @@ export function hasScheduledAdvisoryLabel(repo: string, labels: readonly string[
   return (
     repo === "openclaw/openclaw" &&
     labels.some((label) => SCHEDULED_ADVISORY_LABELS.has(label.trim().toLowerCase()))
+  );
+}
+
+export function scheduledStalePrScope(
+  repo: string,
+  kind: string,
+  labels: readonly string[],
+): boolean {
+  const normalized = labels.map((label) => label.trim().toLowerCase());
+  return (
+    repo === "openclaw/openclaw" &&
+    kind === "pull_request" &&
+    normalized.includes("merge-risk: 🚨 security-boundary") &&
+    !normalized.some(
+      (label) => label === "impact:security" || label === "security-sensitive-changed",
+    )
   );
 }
 
@@ -28,9 +47,12 @@ export function isScheduledReadOnlyDecision(value: unknown): boolean {
   const producer = source as Record<string, unknown>;
   return (
     decision.targetRepo === "openclaw/openclaw" &&
-    decision.publicationPolicy === "record_comment_only" &&
+    (decision.publicationPolicy === "record_comment_only" ||
+      (decision.publicationPolicy === STALE_PR_ONLY &&
+        decision.itemKind === "pull_request" &&
+        producer.itemKind === "pull_request")) &&
     producer.targetRepo === decision.targetRepo &&
-    producer.publicationPolicy === "record_comment_only" &&
+    producer.publicationPolicy === decision.publicationPolicy &&
     ["scheduled_hot_intake", "scheduled_normal_backfill"].includes(String(producer.sourceAction))
   );
 }

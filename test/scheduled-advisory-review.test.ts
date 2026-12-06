@@ -120,7 +120,7 @@ for (const hotIntake of [false, true]) {
     );
   });
 }
-test("advisory admission changes neither close protection nor automation permission", () => {
+test("advisory admission preserves unrelated close protection and general automation restrictions", () => {
   for (const label of labels) {
     for (const reason of [
       "stale_insufficient_info",
@@ -395,4 +395,184 @@ test("the checked-in direct lifecycle shell suppresses only restricted routing",
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+for (const lane of ["hot_intake", "normal_backfill"] as const) {
+  test(`${lane} grants stale-only publication only to a boundary-only OpenClaw PR`, async () => {
+    const candidates = [
+      { kind: "pull_request", labels: ["merge-risk: 🚨 security-boundary"] },
+      { kind: "pull_request", labels },
+      { kind: "pull_request", labels: ["impact:security"] },
+      { kind: "issue", labels: ["merge-risk: 🚨 security-boundary"] },
+      { kind: "pull_request", labels: [] },
+    ].map((value, index) => ({
+      ...value,
+      repo,
+      number: index + 1,
+      updatedAt: "2026-11-12T00:00:00Z",
+    }));
+    const sent: Array<Record<string, unknown>> = [];
+    let capable = false;
+    const options = {
+      plan: { candidates },
+      lane,
+      targetRepo: repo,
+      targetBranch: "main",
+      queueUrl: "https://queue.example",
+      secret: "synthetic",
+      deliveryPrefix: "stale-policy-proof",
+      fetchImpl: (async (url, init) => {
+        if (String(url).endsWith("admission-capabilities"))
+          return Response.json({
+            scheduled_feed: {
+              target_rate_per_hour: 2,
+              enqueue_replay: "scheduled_disposition_v1",
+              advisory_publication: "record_comment_only_v1",
+              ...(capable ? { stale_pr_publication: "stale_pr_only_v1" } : {}),
+            },
+          });
+        sent.push(JSON.parse(String(init?.body)).decision);
+        return Response.json({ ok: true, queued: true });
+      }) as typeof fetch,
+    };
+    await assert.rejects(
+      enqueueScheduledReviewPlan(options as never),
+      /does not support scheduled stale PR/,
+    );
+    assert.deepEqual(sent, []);
+    capable = true;
+    assert.equal((await enqueueScheduledReviewPlan(options as never)).queued, 5);
+    assert.deepEqual(
+      sent.map((d) => d.publicationPolicy),
+      [
+        "scheduled_stale_pr_only",
+        "record_comment_only",
+        "record_comment_only",
+        "record_comment_only",
+        undefined,
+      ],
+    );
+    for (const d of sent) {
+      assert.equal(isExplicitReviewRequest(d), false);
+      assert.ok(exactReviewDecisionFrom(d));
+    }
+  });
+}
+
+test("stale-only policy stays scoped through parsing, coalescing and deferred publication", () => {
+  const stale = {
+    targetRepo: repo,
+    targetBranch: "main",
+    itemNumber: 2,
+    itemKind: "pull_request",
+    sourceEvent: "pull_request",
+    sourceAction: "scheduled_normal_backfill",
+    publicationPolicy: "scheduled_stale_pr_only",
+    supersedesInProgress: false,
+  };
+  const current = exactReviewDecisionFrom(stale)!;
+  assert.ok(current);
+  assert.equal(decisionPublicationPolicy(stale), stale.publicationPolicy);
+  assert.equal(isBackgroundReviewDecision(stale), true);
+  assert.equal(
+    reportAllowsAutomation("---\npublication_policy: scheduled_stale_pr_only\n---\n"),
+    false,
+  );
+  for (const override of [
+    { targetRepo: "openclaw/clawhub" },
+    { itemKind: "issue" },
+    { sourceAction: "manual_explicit_review" },
+    { sourceAction: "opened" },
+  ]) {
+    assert.equal(exactReviewDecisionFrom({ ...stale, ...override }), null);
+  }
+  const ordinary = exactReviewDecisionFrom({
+    ...stale,
+    sourceAction: "synchronize",
+    publicationPolicy: undefined,
+  });
+  // An absent field is different from an unknown explicit value.
+  const rawOrdinary = { ...stale, sourceAction: "synchronize" };
+  delete (rawOrdinary as Partial<typeof stale>).publicationPolicy;
+  assert.equal(ordinary, null);
+  const merged = mergePendingExactReviewDecision(current, exactReviewDecisionFrom(rawOrdinary)!);
+  assert.equal(merged.publicationPolicy, stale.publicationPolicy);
+  assert.equal(merged.sourceAction, stale.sourceAction);
+  for (const sourceAction of ["manual_explicit_review", "scheduled_hot_intake"]) {
+    const restricted = exactReviewDecisionFrom({
+      ...stale,
+      sourceAction,
+      publicationPolicy: "record_comment_only",
+    })!;
+    assert.ok(restricted);
+    const result = mergePendingExactReviewDecision(current, restricted);
+    assert.equal(result.publicationPolicy, "record_comment_only");
+    assert.ok(exactReviewDecisionFrom(result));
+    assert.equal(
+      mergePendingExactReviewDecision(restricted, current).publicationPolicy,
+      "record_comment_only",
+    );
+  }
+  const deferred = {
+    ...stale,
+    sourceAction: "exact_review_artifact_publish",
+    publication: { producerDecision: stale },
+  };
+  assert.equal(isScheduledReadOnlyDecision(deferred), true);
+  assert.equal(decisionPublicationPolicy(deferred), stale.publicationPolicy);
+  assert.throws(
+    () =>
+      decisionPublicationPolicy({
+        ...deferred,
+        publication: { producerDecision: { ...stale, publicationPolicy: "record_comment_only" } },
+      }),
+    /publication policy/,
+  );
+});
+
+test("only the two OpenClaw PR stale reasons exempt the boundary label, never merge protection", () => {
+  const label = "merge-risk: 🚨 security-boundary";
+  for (const reason of ["abandoned_pr", "stalled_unproven_pr"]) {
+    assert.deepEqual(
+      applyBlockingProtectedLabels([label], reason, { repo, kind: "pull_request" }),
+      [],
+    );
+    assert.deepEqual(applyBlockingProtectedLabels([label], reason, { repo, kind: "issue" }), [
+      label,
+    ]);
+    assert.deepEqual(
+      applyBlockingProtectedLabels([label], reason, {
+        repo: "openclaw/clawhub",
+        kind: "pull_request",
+      }),
+      [label],
+    );
+    for (const hold of [...holds, "impact:security", "security-sensitive-changed"].filter(
+      (v) =>
+        ![
+          "P0",
+          "no-stale",
+          "clawsweeper:manual-only",
+          "clawsweeper:human-review",
+          "clawsweeper:autogenerated",
+        ].includes(v),
+    )) {
+      assert.deepEqual(
+        applyBlockingProtectedLabels([label, hold], reason, { repo, kind: "pull_request" }),
+        [hold.toLowerCase()],
+      );
+    }
+  }
+  for (const reason of [
+    "implemented_on_main",
+    "low_signal_unmergeable_pr",
+    "obsolete_fix_pr",
+    "oversized_pull_request",
+    "duplicate_or_superseded",
+  ])
+    assert.deepEqual(
+      applyBlockingProtectedLabels([label], reason, { repo, kind: "pull_request" }),
+      [label],
+    );
+  assert.ok((AUTOMERGE_BLOCKING_LABEL_NAMES as readonly string[]).includes(label));
 });

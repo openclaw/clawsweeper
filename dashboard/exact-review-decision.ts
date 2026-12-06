@@ -745,7 +745,11 @@ export function mergePendingExactReviewDecision(
   // successor may review normally; it cannot lend authority to these bytes.
   const retainedPolicy = decisionPublicationPolicy(current);
   if (retainedPolicy) {
-    merged.publicationPolicy = retainedPolicy;
+    merged.publicationPolicy =
+      retainedPolicy === "scheduled_stale_pr_only" &&
+      (isExplicitReviewRequest(next) || decisionPublicationPolicy(next) === "record_comment_only")
+        ? "record_comment_only"
+        : retainedPolicy;
     // A real request may follow an automatic offer without inheriting its
     // automatic classification. Its revision still cannot widen publication.
     merged.sourceAction =

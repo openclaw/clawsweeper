@@ -18,10 +18,17 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import {
+  scheduledStaleFixture,
+  proveScheduledStaleClosure,
+} from "./scheduled-stale-pr-publication.mjs";
 
 const source = process.cwd();
 const [mode, base, expected] = process.argv.slice(2);
 const scheduledAdvisory = mode === "run-scheduled-advisory";
+const scheduledStale = mode === "run-scheduled-stale";
+// A successful alternate mode exits through the same process/server cleanup.
+const proofComplete = Symbol("proof complete");
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
 function sourceIdentity() {
@@ -70,7 +77,7 @@ if (mode === "verify-source") {
   console.log(JSON.stringify(identity));
   process.exit(0);
 }
-assert.ok(mode === "run" || scheduledAdvisory);
+assert.ok(mode === "run" || scheduledAdvisory || scheduledStale);
 assert.ok(Number(process.versions.node.split(".")[0]) >= 24);
 const wrangler = process.env.MANUAL_PUBLICATION_WRANGLER;
 const githubCli = process.env.MANUAL_PUBLICATION_GH;
@@ -180,6 +187,9 @@ if (scheduledAdvisory) {
   ].map((name) => ({ name }));
   pulls.get(76).labels = items.get(76).labels;
 }
+const staleFixture = scheduledStale
+  ? scheduledStaleFixture({ repo, items, pulls, comments })
+  : null;
 const pull = pulls.get(73);
 const commentWrites = () =>
   trace.filter(
@@ -211,7 +221,7 @@ let canonicalFailure = false;
 let canonicalReadFailure = false;
 let preparationItem = null;
 let authorityOutage = null;
-let initialDispatchOutage = true;
+let initialDispatchOutage = !scheduledStale;
 let initialDispatchFailures = 0;
 const server = createServer(async (req, res) => {
   try {
@@ -291,6 +301,7 @@ const server = createServer(async (req, res) => {
       res.end(responseBytes);
       return;
     }
+    if (staleFixture?.handle({ req, path, url, body, send, entry: trace.at(-1) })) return;
     const target = path.match(/\/(?:issues|pulls)\/(\d+)(?:\/|$)/);
     if (path === "/api/graphql" && req.method === "POST") {
       const query = String(body.query).replace(/\s+/g, " ").trim();
@@ -345,7 +356,11 @@ const server = createServer(async (req, res) => {
     if (target && Number(target[1]) === 99) throw new Error("unselected sibling was accessed");
     if (path === `/repos/${producerRepo}/dispatches` && req.method === "POST") {
       assert.equal(body.event_type, "clawsweeper_item");
-      assert.ok([71, 72, 73, 74, 75, 76, 77].includes(body.client_payload.item_number));
+      assert.ok(
+        [71, 72, 73, 74, 75, 76, 77, ...(staleFixture?.numbers ?? [])].includes(
+          body.client_payload.item_number,
+        ),
+      );
       if (initialDispatchOutage) {
         initialDispatchFailures++;
         return send({ message: "synthetic dispatch outage" }, 503);
@@ -454,6 +469,9 @@ const server = createServer(async (req, res) => {
       if (!entry) {
         entry = {
           id: nextComment++,
+          ...(scheduledStale
+            ? { node_id: `IC_fixture_${nextComment - 1}`, author_association: "NONE" }
+            : {}),
           user: { login: "clawsweeper[bot]", type: "Bot" },
           created_at: new Date().toISOString(),
           issue_url: `https://api.github.com/repos/${repo}/issues/${number}`,
@@ -752,6 +770,35 @@ exec '${process.execPath}' '${transport}' curl "\${args[@]}"
   });
   assert.ok(activation.checkpoint);
   observations.push({ scenario: "canonical format 2 active", checkpoint: activation.checkpoint });
+  if (scheduledStale) {
+    await proveScheduledStaleClosure({
+      source,
+      root,
+      output,
+      repo,
+      producerRepo,
+      base,
+      identity,
+      expected,
+      classification,
+      sourceIdentity,
+      command,
+      post,
+      wait,
+      trace,
+      observations,
+      dispatches,
+      items,
+      pulls,
+      comments,
+      reviewCounts,
+      requestReviewCounts,
+      fixture: staleFixture,
+      baseUrl,
+      secret,
+    });
+    throw proofComplete;
+  }
   const { default: YAML } = await import("yaml");
   const { withReviewRecord } = await import(pathToFileURL(join(source, "test/helpers.ts")));
   const sweep = YAML.parse(readFileSync(join(source, ".github/workflows/sweep.yml"), "utf8"));
@@ -2265,9 +2312,11 @@ exec '${process.execPath}' '${transport}' curl "\${args[@]}"
     ),
   );
 } catch (error) {
-  failure = { message: error.message, stack: error.stack };
-  process.exitCode = 1;
-  console.error(redact(error.stack));
+  if (error !== proofComplete) {
+    failure = { message: error.message, stack: error.stack };
+    process.exitCode = 1;
+    console.error(redact(error.stack));
+  }
 } finally {
   for (const child of children) {
     try {

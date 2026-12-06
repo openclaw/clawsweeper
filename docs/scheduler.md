@@ -1034,10 +1034,11 @@ The planner considers only open issues and PRs that pass `shouldPlanItem`.
 Protected labels and other non-reviewable items are skipped before Codex work is
 allocated, with one hosted scheduled-feed exception on `openclaw/openclaw`:
 `impact:security`, `security-sensitive-changed`, and
-`merge-risk: 🚨 security-boundary` may enter read-only review. The workflow opts
+`merge-risk: 🚨 security-boundary` may enter scheduled review with restricted publication. The workflow opts
 into this exception with `plan --scheduled-read-only-advisory`; ordinary
-`plan`, standalone `review`, explicit requests, other repositories, and shared
-close/merge label sets are unchanged.
+`plan`, standalone `review`, explicit requests, and other repositories retain
+their existing admission rules. The stale-close exception below changes only
+PR close evaluation; merge protection is unchanged.
 
 These candidates still pass the normal due calculation, rate limits, live
 ownership/lock checks, older-maintainer request gate, initial PR quiet window,
@@ -1045,8 +1046,8 @@ and one automatic completed review per PR. The audit's 233/450 newly visible
 items are not a due-review count or a request to re-review them. Completed PRs
 still need a fresh explicit request. Issue cadence remains unchanged.
 
-The scheduled enqueuer stamps `publicationPolicy=record_comment_only` on this
-cohort without changing its scheduled source action or making it an explicit
+Except for the stale-PR policy below, the scheduled enqueuer stamps
+`publicationPolicy=record_comment_only` on this cohort without changing its scheduled source action or making it an explicit
 request. It requires the Worker's signed
 `scheduled_feed.advisory_publication=record_comment_only_v1` capability before
 offering the batch; older Workers fail closed. Deploying the matching Worker
@@ -1054,6 +1055,15 @@ and workflow is a separate operator action, not performed by this change.
 Existing report, owner, retry, direct/batch publication and background-consumer
 fences permit only the selected record and review comment, never labels,
 closure, repair, automerge, or actionable automation markers.
+
+A newly scheduled `openclaw/openclaw` PR with only the boundary label among
+these three instead gets `scheduled_stale_pr_only`. The Worker must advertise
+`scheduled_feed.stale_pr_publication=stale_pr_only_v1` before admission. The exact publisher can still only write the review;
+the ordinary background apply job can act on an unchanged, high-confidence
+`abandoned_pr` or `stalled_unproven_pr` proposal. It uses the ordinary stale
+checks and closeout comment, then closes the PR without maintainer sign-off.
+It cannot label, merge, or repair. Existing `record_comment_only` decisions
+and records never acquire this permission retroactively.
 
 Independent security labels, `P0`, `no-stale`, manual-only/human-review holds,
 generated-PR ownership, assignments, and locks still exclude this exception.

@@ -269,11 +269,11 @@ export function validateCloseDecision(
       reason: "security review requires human moderation before automatic close",
     };
   }
-  if (applyBlockingProtectedLabels(item.labels, decision.closeReason).length > 0) {
+  if (applyBlockingProtectedLabels(item.labels, decision.closeReason, item).length > 0) {
     return {
       ok: false,
       actionTaken: "skipped_protected_label",
-      reason: applyProtectedLabelReason(item.labels, decision.closeReason),
+      reason: applyProtectedLabelReason(item.labels, decision.closeReason, item),
     };
   }
   if (!canClose(decision)) {

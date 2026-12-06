@@ -8,7 +8,12 @@ and apply re-checks live GitHub state immediately before any mutation.
 Both reasons are for non-maintainer pull requests only. Maintainer-authored
 PRs, protected labels, and the standard exemption labels
 (`clawsweeper:human-review`, `clawsweeper:manual-only`, `clawsweeper:autofix`,
-`clawsweeper:automerge`) always block them.
+`clawsweeper:automerge`) block them. On `openclaw/openclaw`, the descriptive
+`merge-risk: 🚨 security-boundary` label alone does not block either reason.
+If the same PR would be closed without that label, apply closes it automatically;
+there is no additional maintainer approval. A current-head security finding,
+independent protected label, or ordinary stale-policy hold still keeps it open.
+This exception grants no merge or repair permission.
 
 ## `stalled_unproven_pr`
 

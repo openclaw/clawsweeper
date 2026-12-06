@@ -3,7 +3,11 @@ import { scheduledAdvisoryLabelHold } from "../clawsweeper-item-policy.js";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { ExactReviewBatchQueueClient } from "./exact-review-batch-queue-client.js";
-import { hasScheduledAdvisoryLabel } from "../scheduled-advisory-policy.js";
+import {
+  hasScheduledAdvisoryLabel,
+  scheduledStalePrScope,
+  STALE_PR_ONLY,
+} from "../scheduled-advisory-policy.js";
 import { RECORD_COMMENT_ONLY } from "../manual-publication-policy.js";
 import { parseArgs } from "./lib.js";
 
@@ -72,7 +76,12 @@ export async function enqueueScheduledReviewPlan(
   });
   const restricted = (candidate: PlanCandidate) =>
     hasScheduledAdvisoryLabel(candidate.repo, candidate.labels ?? []);
-  await queueClient.requireScheduledReviewAdmission(options.plan.candidates.some(restricted));
+  const stale = (candidate: PlanCandidate) =>
+    scheduledStalePrScope(candidate.repo, candidate.kind, candidate.labels ?? []);
+  await queueClient.requireScheduledReviewAdmission(
+    options.plan.candidates.some(restricted),
+    options.plan.candidates.some(stale),
+  );
   const ages = (options.plan.selection ?? [])
     .map((selection) => Number(selection.ageMs))
     .filter((age) => Number.isFinite(age) && age >= 0)
@@ -111,7 +120,9 @@ export async function enqueueScheduledReviewPlan(
         sourceEvent: candidate.kind === "pull_request" ? "pull_request" : "issues",
         sourceAction:
           options.lane === "hot_intake" ? "scheduled_hot_intake" : "scheduled_normal_backfill",
-        ...(restricted(candidate) ? { publicationPolicy: RECORD_COMMENT_ONLY } : {}),
+        ...(restricted(candidate)
+          ? { publicationPolicy: stale(candidate) ? STALE_PR_ONLY : RECORD_COMMENT_ONLY }
+          : {}),
         supersedesInProgress: false,
         sourceUpdatedAt: candidate.updatedAt,
         ...(options.codexTimeoutMs === undefined ? {} : { codexTimeoutMs: options.codexTimeoutMs }),

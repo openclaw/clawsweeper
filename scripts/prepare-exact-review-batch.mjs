@@ -458,7 +458,7 @@ async function worker(itemPath, root, workspace) {
         EXACT_REVIEW_DECISION: JSON.stringify(producer),
         MIN_AGE_MINUTES: "0",
         REVIEW_ONLY: String(
-          producer.publicationPolicy === "record_comment_only" ||
+          Boolean(producer.publicationPolicy) ||
             producer.sourceAction === "failed_review_shard_recovery",
         ),
         EXACT_EVENT_PUBLICATION: "true",

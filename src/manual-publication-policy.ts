@@ -1,10 +1,10 @@
 import { isExplicitReviewRequest } from "./maintainer-review-policy.ts";
-import { isScheduledReadOnlyDecision } from "./scheduled-advisory-policy.ts";
+import { isScheduledReadOnlyDecision, STALE_PR_ONLY } from "./scheduled-advisory-policy.ts";
 import { readReportFrontMatterField } from "./report-front-matter.ts";
 
 export const MANUAL_REVIEW_SOURCE_ACTION = "manual_explicit_review";
 export const RECORD_COMMENT_ONLY = "record_comment_only";
-export type PublicationPolicy = typeof RECORD_COMMENT_ONLY;
+export type PublicationPolicy = typeof RECORD_COMMENT_ONLY | typeof STALE_PR_ONLY;
 
 // Authenticated request metadata only. Receipts and reports are not ownership.
 export type ManualPublicationOwner =
@@ -52,7 +52,11 @@ export function decisionPublicationPolicy(value: unknown): PublicationPolicy | u
     throw new Error("decision publication policy uses publicationPolicy");
   }
   const present = Object.hasOwn(decision, "publicationPolicy");
-  if (present && decision.publicationPolicy !== RECORD_COMMENT_ONLY) {
+  if (
+    present &&
+    decision.publicationPolicy !== RECORD_COMMENT_ONLY &&
+    !(decision.publicationPolicy === STALE_PR_ONLY && isScheduledReadOnlyDecision(decision))
+  ) {
     throw new Error("unknown decision publication policy");
   }
   if (decision.sourceAction === MANUAL_REVIEW_SOURCE_ACTION && !present) {
@@ -68,7 +72,7 @@ export function decisionPublicationPolicy(value: unknown): PublicationPolicy | u
   ) {
     throw new Error("publication policy source action mismatch");
   }
-  const policy = present ? RECORD_COMMENT_ONLY : undefined;
+  const policy = present ? (decision.publicationPolicy as PublicationPolicy) : undefined;
   if (Object.hasOwn(decision, "publication")) {
     const publication = decision.publication as Record<string, unknown> | null;
     if (!publication || decisionPublicationPolicy(publication.producerDecision) !== policy) {
@@ -85,6 +89,7 @@ export function reportPublicationPolicy(markdown: string): PublicationPolicy | u
   if (field.status === "absent") return undefined;
   if (field.status === "value" && field.value.trim() === RECORD_COMMENT_ONLY)
     return RECORD_COMMENT_ONLY;
+  if (field.status === "value" && field.value.trim() === STALE_PR_ONLY) return STALE_PR_ONLY;
   throw new Error("unknown or ambiguous report publication policy");
 }
 

@@ -3,7 +3,7 @@ import { createHmac } from "node:crypto";
 import {
   assertReportPublicationPolicy,
   decisionPublicationPolicy,
-  RECORD_COMMENT_ONLY,
+  reportPublicationPolicy,
   manualPublicationOwnerFrom,
 } from "./manual-publication-policy.js";
 import { ExactReviewBatchQueueTransportError } from "./repair/exact-review-queue-transport-error.js";
@@ -122,15 +122,17 @@ export function assertManualPublicationAuthority(
   } catch {
     throw new Error("manual publication authority response is invalid");
   }
+  const policy = reportPublicationPolicy(markdown);
   if (
+    !policy ||
     !isJsonObject(response) ||
     response.ok !== true ||
     !isJsonObject(response.decision) ||
     response.decision.targetRepo !== targetRepo ||
     response.decision.itemNumber !== number ||
-    decisionPublicationPolicy(response.decision) !== RECORD_COMMENT_ONLY
+    decisionPublicationPolicy(response.decision) !== policy
   ) {
     throw new Error("manual publication decision differs from queue authority");
   }
-  assertReportPublicationPolicy(markdown, RECORD_COMMENT_ONLY);
+  assertReportPublicationPolicy(markdown, policy);
 }

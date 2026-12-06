@@ -1,1 +1,1 @@
-- Allow otherwise-due OpenClaw items with the three descriptive security labels into scheduled record/comment-only review while retaining independent holds, one-review PR admission, and close/repair/merge protections.
+- Review otherwise-due OpenClaw items with descriptive security labels; the merge-risk security-boundary label alone no longer exempts an otherwise eligible PR from normal abandoned or stalled-unproven closure. Independent security holds and merge protections are unchanged.

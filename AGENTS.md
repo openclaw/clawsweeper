@@ -100,7 +100,9 @@ not split reports into issue/PR subtrees.
   the maintainer-approved metadata-only `oversized_pull_request` policy:
   drafts, maintainer authorship, and the `maintainer` label do not exempt that
   reason. Its explicit PR exemption labels, `size: accepted-large`, other
-  protected labels, live freshness checks, and apply gates still apply.
+  protected labels, live freshness checks, and apply gates still apply. The separate
+  scoped stale-PR exception is documented in
+  `docs/stalled-pr-close-policies.md`.
 - Leave canonical OpenClaw Mantis locale PRs open; their generated-PR publisher
   owns freshness and auto-merge. See `docs/target-repositories.md` for identity scope.
 - Snapshot or `updated_at` drift blocks apply unless the only change is the

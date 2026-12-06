@@ -349,9 +349,11 @@ export class ExactReviewBatchQueueClient implements ExactReviewBatchQueue {
     return this.postUrl("/internal/exact-review/admission-capabilities", {});
   }
 
-  async requireScheduledReviewAdmission(readOnlyAdvisory = false) {
+  async requireScheduledReviewAdmission(readOnlyAdvisory = false, stalePr = false) {
     const response = await this.admissionCapabilities();
     const feed = objectValue(response.scheduled_feed);
+    if (stalePr && feed.stale_pr_publication !== "stale_pr_only_v1")
+      throw new Error("exact-review queue does not support scheduled stale PR publication");
     if (readOnlyAdvisory && feed.advisory_publication !== "record_comment_only_v1")
       throw new Error(
         "exact-review queue does not support scheduled advisory read-only publication",

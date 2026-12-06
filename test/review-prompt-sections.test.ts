@@ -274,7 +274,7 @@ function oversizedPull(additions = maxPrChangedLines() + 1) {
   return { additions, deletions: 0, changedFiles: 1, head: { sha: "a".repeat(40) } };
 }
 
-test("maintainer and protected close guards preserve only evaluator-authorized oversized exceptions", () => {
+test("maintainer and protected close guards preserve only authorized oversized and stale exceptions", () => {
   const guarded = [
     ...["OWNER", "MEMBER", "COLLABORATOR"].map((authorAssociation) =>
       target({ authorAssociation }),
@@ -284,7 +284,11 @@ test("maintainer and protected close guards preserve only evaluator-authorized o
     typeof candidate === "string" ? target({ labels: [candidate] }) : candidate,
   );
   for (const item of guarded) {
-    assert.deepEqual(applicableCloseReasons(item, context(), reasons, now), []);
+    const expectedStale =
+      item.labels.length === 1 && item.labels[0] === "merge-risk: 🚨 security-boundary"
+        ? ["stalled_unproven_pr", "abandoned_pr"]
+        : [];
+    assert.deepEqual(applicableCloseReasons(item, context(), reasons, now), expectedStale);
     const pull = oversizedPull();
     assert.deepEqual(
       applicableCloseReasons(
@@ -304,7 +308,7 @@ test("maintainer and protected close guards preserve only evaluator-authorized o
     assert.deepEqual(
       applicableCloseReasons(item, context({ pullRequest: pull }), reasons, now),
       admitted || applyBlockingProtectedLabels(item.labels, "oversized_pull_request").length > 0
-        ? []
+        ? expectedStale
         : ["oversized_pull_request"],
     );
   }
@@ -354,4 +358,25 @@ test("oversized close reason requires complete metadata above the configured own
       [],
     );
   }
+});
+
+test("boundary-only stale prompt exception preserves repo, author, age and independent-label holds", () => {
+  const boundary = "merge-risk: 🚨 security-boundary";
+  const stale: RepositoryCloseReason[] = ["stalled_unproven_pr", "abandoned_pr"];
+  const eligible = target({ labels: [boundary] });
+  assert.deepEqual(applicableCloseReasons(eligible, context(), stale, now), stale);
+  for (const item of [
+    { ...eligible, repo: "openclaw/clawhub" },
+    { ...eligible, kind: "issue" as const },
+    { ...eligible, createdAt: new Date(now - DAY_MS).toISOString() },
+    ...["OWNER", "MEMBER", "COLLABORATOR"].map((authorAssociation) => ({
+      ...eligible,
+      authorAssociation,
+    })),
+    ...["security", "impact:security", "security-sensitive-changed", "maintainer"].map((label) => ({
+      ...eligible,
+      labels: [boundary, label],
+    })),
+  ])
+    assert.deepEqual(applicableCloseReasons(item, context(), stale, now), []);
 });

@@ -1,4 +1,15 @@
 import { sha256 } from "./content-hash.js";
+import {
+  applyBlockingProtectedLabels,
+  isOpenClawStalePr,
+  scheduledAdvisoryLabelHold,
+} from "./clawsweeper-item-policy.js";
+import {
+  hasScheduledSecurityHold,
+  scheduledStalePrScope,
+  STALE_PR_ONLY,
+} from "./scheduled-advisory-policy.js";
+import { reportPublicationPolicy } from "./manual-publication-policy.js";
 import { hiddenPayloadSecurityReview } from "./repair/security-signals.js";
 import { ghPaged } from "./clawsweeper-github-context.js";
 import {
@@ -480,6 +491,39 @@ export function executeApplyClose(
   ): PrCloseCoverageProofGateBlock | null => {
     const source = asRecord(ghJson(["api", `repos/${repo}/issues/${mutationNumber}`]));
     const comments = fetchIssueReviewComments(mutationNumber);
+    if (mutationNumber === number && isOpenClawStalePr(item, closeReason)) {
+      const scoped = reportPublicationPolicy(getMarkdown()) === STALE_PR_ONLY;
+      // Revalidate at the write boundary; labels and security findings can change
+      // after the review or even after we wrote the normal closeout comment.
+      if (
+        !Array.isArray(source.labels) ||
+        !source.labels.every((l) => typeof l === "string" || typeof asRecord(l).name === "string")
+      ) {
+        return { actionTaken: "kept_open", reason: "cannot verify current PR labels" };
+      }
+      const labels = source.labels.map((l) =>
+        typeof l === "string" ? l : String(asRecord(l).name),
+      );
+      const boundary = scheduledStalePrScope(repo, item.kind, labels);
+      if (
+        applyBlockingProtectedLabels(labels, closeReason, item).length ||
+        (scoped && !boundary) ||
+        ((scoped || boundary || scheduledStalePrScope(repo, item.kind, item.labels)) &&
+          (scheduledAdvisoryLabelHold(labels) ||
+            !Array.isArray(source.assignees) ||
+            source.assignees.length > 0 ||
+            hasScheduledSecurityHold(
+              comments,
+              number,
+              frontMatterValue(getMarkdown(), "pull_head_sha"),
+            )))
+      ) {
+        return {
+          actionTaken: "kept_open",
+          reason: "stale PR close acquired a protected label, ownership, or security hold",
+        };
+      }
+    }
     if (source.pull_request)
       comments.push(
         ...ghPaged<Record<string, unknown>>(`repos/${repo}/pulls/${mutationNumber}/comments`),
