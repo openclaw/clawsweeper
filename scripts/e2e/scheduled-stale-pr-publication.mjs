@@ -415,7 +415,7 @@ export async function proveScheduledStaleClosure(ctx) {
   } = ctx;
   const { default: YAML } = await import("yaml");
   const { withReviewRecord } = await import(pathToFileURL(join(source, "test/helpers.ts")));
-  const { itemSourceRevisionSha256 } = await import(
+  const { itemSourceRevisionSha256, itemSnapshotHash } = await import(
     pathToFileURL(join(source, "dist/clawsweeper-source-revision.js"))
   );
   const { reviewedPrActivityCursorV2Query, reviewedPrActivityCursorsV2FromGraphql } = await import(
@@ -650,6 +650,22 @@ export async function proveScheduledStaleClosure(ctx) {
       author_association: issue.author_association,
       labels: JSON.stringify(issue.labels.map((l) => l.name)),
       item_source_revision: revision,
+      // Derive the synthetic model report's snapshot from the captured reads;
+      // the real publisher still requires and validates its ordinary evidence.
+      item_snapshot_hash: itemSnapshotHash(
+        {
+          repo,
+          number,
+          kind: "pull_request",
+          title: issue.title,
+          url: issue.html_url,
+          createdAt: issue.created_at,
+          updatedAt: issue.updated_at,
+          author: issue.user.login,
+          labels: issue.labels.map((label) => label.name),
+        },
+        { issue, pull, comments: issueComments, timeline, activity },
+      ),
       review_activity_cursor: cursor,
       pull_head_sha: pull.head.sha,
       review_lease_owner: lease.owner,
