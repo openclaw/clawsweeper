@@ -117,7 +117,7 @@ test("a reviewed Crabbox docs deletion requires its default-branch range and a m
   for (const [name, masked] of result.proofInputs) {
     assert.equal(
       masked.toString(),
-      exact.get(name)?.bytes?.toString().replace(uri, " ".repeat(uri.length)),
+      exact.get(name)?.bytes?.toString().replace(line, "_".repeat(line.length)),
     );
   }
   assert.equal(classify([finding], exact, true, true, "other/crabbox").kind, "refused");

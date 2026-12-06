@@ -471,8 +471,8 @@ IDs for that file. The scanner masks the exact fixture lines in the affected
 blob or patch section and scans the remaining bytes again. The old PostgreSQL
 example in Crabbox's operations guide qualifies only when a default-branch PR
 deletes the exact sample from that file. The scanner checks both committed
-blobs and the deleted line, then rescans the affected materials with only that
-URL masked. An added or retained copy does not qualify. Reserved domains and
+blobs and the deleted line, then reuses the same fixture mask and native rescan.
+An added or retained copy does not qualify. Reserved domains and
 loopback addresses never establish that a password is synthetic: private DNS,
 local proxies, and database connection options can lead to real systems. An unverified plain-text finding
 whose exact `Raw` and `RawV2` bytes are already in the base blob at the same path
