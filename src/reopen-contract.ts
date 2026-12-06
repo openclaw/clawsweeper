@@ -1,4 +1,5 @@
 import { sha256 } from "./content-hash.js";
+import { REVIEW_COMMENT_MARKER_PREFIX } from "./clawsweeper-policy.js";
 import { closeReasonItemKindError } from "./clawsweeper-close-reasons.js";
 import type { CloseReason, ItemKind } from "./clawsweeper-types.js";
 import { reviewSourceRevisionLabels } from "./repair/exact-review-guard-labels.js";
@@ -369,8 +370,26 @@ export function reopenContractMarker(contract: ReopenContract): string {
   return `<!-- clawsweeper-reopen-contract v=1 item=${contract.number} sha256=${reopenContractDigest(contract)} -->`;
 }
 
+function trailingReviewTail(body: string, number: number): { prose: string; tail: string } | null {
+  const identity = `${REVIEW_COMMENT_MARKER_PREFIX} item=${number} -->`;
+  let rest = body.trimEnd();
+  const comments: string[] = [];
+  while (true) {
+    const match = rest.match(/<!--(?:(?!-->)[\s\S])*-->$/);
+    if (!match || match.index === undefined) break;
+    comments.unshift(match[0]);
+    rest = rest.slice(0, match.index).trimEnd();
+  }
+  if (comments.at(-1) !== identity) return null;
+  return { prose: rest, tail: comments.join("\n") };
+}
+
 export function appendReopenContractComment(body: string, contract: ReopenContract): string | null {
-  const sealed = `${body.trimEnd()}\n\n${renderReopenContractParagraph(contract)}\n\n\`\`\`reopen_contract\n${canonicalReopenContractJson(contract)}\n\`\`\`\n\n${reopenContractMarker(contract)}\n`;
+  const addition = `${renderReopenContractParagraph(contract)}\n\n\`\`\`reopen_contract\n${canonicalReopenContractJson(contract)}\n\`\`\`\n\n${reopenContractMarker(contract)}`;
+  const split = trailingReviewTail(body, contract.number);
+  const sealed = split
+    ? `${split.prose}\n\n${addition}\n\n${split.tail}\n`
+    : `${body.trimEnd()}\n\n${addition}\n`;
   if (Buffer.byteLength(sealed) > DURABLE_REVIEW_COMMENT_MAX_BYTES) return null;
   return sealed;
 }

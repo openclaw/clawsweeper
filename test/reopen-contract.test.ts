@@ -9,6 +9,7 @@ import {
   appendReopenContractComment,
   canonicalReopenContractJson,
   citedCommitIn,
+  contractFromSealedComment,
   evaluateReopenContractReply,
   planReopenFromComments,
   reopenContractCommentDelivery,
@@ -299,6 +300,26 @@ test("evaluation stays off until the flag is on, including for a closed-item rep
     { id: 2 },
     { id: 3 },
   ]);
+});
+
+test("sealing keeps the durable review marker at the end", () => {
+  const contract = contractFor("implemented_on_main", "pull_request", "a".repeat(40));
+  assert.ok(contract);
+  const body = [
+    "Codex review: blocked.",
+    "",
+    "<!-- clawsweeper-review-version item=123 v=1 reviewed_at=2026-12-06T00:00:00.000Z sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -->",
+    "<!-- clawsweeper-review item=123 -->",
+    "",
+  ].join("\n");
+  const sealed = appendReopenContractComment(body, contract);
+  assert.ok(sealed);
+  assert.equal(sealed.trimEnd().endsWith("<!-- clawsweeper-review item=123 -->"), true);
+  assert.ok(
+    sealed.indexOf("```reopen_contract") <
+      sealed.lastIndexOf("<!-- clawsweeper-review item=123 -->"),
+  );
+  assert.equal(contractFromSealedComment(sealed)?.closeReason, "implemented_on_main");
 });
 
 test("a forced ledger records the reopen attempt before the write", () => {
