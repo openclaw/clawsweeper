@@ -26,6 +26,7 @@ import {
   reviewToolCacheRoot,
   TRUFFLEHOG_VERSION,
 } from "./review-tool-bootstrap.js";
+import type { PromptGitMetadata } from "./clawsweeper-types.js";
 import type { AgentInputScanFailureReason } from "./exact-review-failure-reason.js";
 import { readReviewGit, reviewMergeBase, type ReviewGitReadOptions } from "./pr-review-evidence.js";
 import {
@@ -40,7 +41,13 @@ import {
 
 export type AgentScanSource =
   | { kind: "prompt" }
-  | { kind: "committed"; baseSha: string; headSha: string; trustBase?: boolean }
+  | {
+      kind: "committed";
+      baseSha: string;
+      headSha: string;
+      trustBase?: boolean;
+      gitMetadata?: PromptGitMetadata;
+    }
   | {
       kind: "snapshot";
       baseSha: string;
@@ -317,7 +324,8 @@ export function scanAgentInput(options: {
   timeoutMs: number;
   schemaPath?: string;
   additionalBytes?: readonly Buffer[];
-}): void {
+}): string {
+  let admittedPrompt = options.prompt;
   const deadlineAt = Date.now() + options.timeoutMs;
   const remaining = () => {
     const ms = deadlineAt - Date.now();
@@ -360,14 +368,22 @@ export function scanAgentInput(options: {
       if (view)
         writeStaged(Buffer.from(view.text), { kind: "additional", derivedFrom: view.derivedFrom });
     };
-    stage(Buffer.from(options.prompt), { kind: "prompt" }, "prompt");
+    const source = options.source;
+    const prompt: ScanInputOrigin = { kind: "prompt" };
+    if (source.kind === "committed" && source.gitMetadata) {
+      const { refs, oids } = source.gitMetadata;
+      prompt.gitMetadata = {
+        refs,
+        oids: oids.filter((oid) => oid === source.baseSha || oid === source.headSha),
+      };
+    }
+    stage(Buffer.from(options.prompt), prompt, "prompt");
     if (options.schemaPath) {
       if (statSync(options.schemaPath).size > MAX_SCAN_BYTES - staged)
         throw new AgentInputScanError("staging_limit");
       stage(readFileSync(options.schemaPath), { kind: "schema" }, "schema");
     }
     for (const bytes of options.additionalBytes ?? []) stage(bytes, { kind: "additional" });
-    const source = options.source;
     let assertCurrent = () => {};
     if (source.kind !== "prompt") {
       const readOptions: ReviewGitReadOptions = {
@@ -759,13 +775,9 @@ export function scanAgentInput(options: {
     const result = scan(inputDir);
     if (result.status === 183 || result.stdout?.length) {
       const trustBase = options.source.kind === "committed" && options.source.trustBase === true;
-      const classification = classifyScan(
-        result.status!,
-        result.stdout,
-        result.stderr,
-        inputs,
-        trustBase,
-      );
+      const classify = (scanResult: typeof result) =>
+        classifyScan(scanResult.status!, scanResult.stdout, scanResult.stderr, inputs, trustBase);
+      const classification = classify(result);
       if (classification.kind === "refused")
         throw new AgentInputScanError(classification.reason, classification.diagnostic);
       if (classification.kind === "masked_proof_required") {
@@ -773,8 +785,8 @@ export function scanAgentInput(options: {
         mkdirSync(proofDir, { mode: 0o700 });
         for (const [file, bytes] of classification.proofInputs) {
           const original = inputs.get(file);
-          if (original?.kind === "blob") {
-            // The remainder has no fixture provenance. Any residual Postgres finding refuses.
+          if (original?.kind === "blob" || original?.kind === "prompt") {
+            // The remainder has neither fixture nor host-rendered prompt provenance.
             writeStaged(bytes, { kind: "additional" }, undefined, proofDir);
             continue;
           }
@@ -790,16 +802,29 @@ export function scanAgentInput(options: {
         // Decoder coordinates do not identify original bytes. The complete native
         // replay must independently clear everything outside the masked spans.
         const proof = scan(proofDir);
-        const confirmation = classifyScan(
-          proof.status!,
-          proof.stdout,
-          proof.stderr,
-          inputs,
-          trustBase,
-        );
+        const confirmation = classify(proof);
         if (confirmation.kind === "refused")
           throw new AgentInputScanError(confirmation.reason, confirmation.diagnostic);
         if (confirmation.kind !== "classified") throw new AgentInputScanError("findings");
+        if (classification.redactedPrompt) {
+          admittedPrompt = classification.redactedPrompt.toString("utf8");
+          // Mixed OID/ref findings: the fully masked proof isn't the model payload.
+          // Re-admit the exact ref-redacted text once, without any ref exemption.
+          if (
+            !classification.proofInputs
+              .get(join(inputDir, "prompt"))
+              ?.equals(classification.redactedPrompt)
+          ) {
+            if (source.kind !== "committed" || !source.gitMetadata)
+              throw new AgentInputScanError("incomplete_source");
+            scanAgentInput({
+              ...options,
+              prompt: admittedPrompt,
+              source: { ...source, gitMetadata: { oids: source.gitMetadata.oids, refs: [] } },
+              timeoutMs: remaining(),
+            });
+          }
+        }
       }
       classified = classification.notices;
     }
@@ -826,13 +851,14 @@ export function scanAgentInput(options: {
     console.error(
       JSON.stringify({
         event: "agent_input_scan_classified",
-        notice:
-          classification.classification === "git_object_id"
-            ? "Canonical Git object metadata classified as non-sensitive."
-            : classification.classification === "already_on_base"
-              ? "Values already at the same paths on the base classified as public."
-              : "Previously reviewed synthetic values classified as non-sensitive.",
+        notice: {
+          git_object_id: "Canonical Git object metadata classified as non-sensitive.",
+          redacted_git_ref: "Credential-shaped bytes in a Git ref redacted from the review prompt.",
+          already_on_base: "Values already at the same paths on the base classified as public.",
+          approved_value: "Previously reviewed synthetic values classified as non-sensitive.",
+        }[classification.classification],
         ...classification,
       }),
     );
+  return admittedPrompt;
 }

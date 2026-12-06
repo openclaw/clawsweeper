@@ -779,8 +779,15 @@ export interface ReviewPromptTelemetry {
   additionalPromptChars: number;
 }
 
+/** One entry per rendered Git field, never values inferred from prompt text. */
+export interface PromptGitMetadata {
+  oids: string[];
+  refs: string[];
+}
+
 export interface ReviewPromptBuild {
   text: string;
+  gitMetadata?: PromptGitMetadata;
   telemetry: ReviewPromptTelemetry;
 }
 

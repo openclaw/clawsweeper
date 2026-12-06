@@ -42,6 +42,7 @@ import type {
   GitInfo,
   Item,
   ItemContext,
+  PromptGitMetadata,
   ReviewPromptBuild,
   ReviewPromptRuntimeHints,
   ReviewPromptTelemetry,
@@ -296,17 +297,6 @@ export function createReviewCoreRuntime({
     return JSON.stringify(schema, null, 2);
   }
 
-  function contextJsonForPrompt(
-    context: ItemContext,
-    kind: Item["kind"],
-    networkCapability: ReviewPromptRuntimeHints["networkCapability"],
-  ): string {
-    const promptContext = reviewPromptContext(context, {
-      agentCanReadGitHub: networkCapability !== undefined && networkCapability !== "none",
-    });
-    return serializeReviewContext(promptContext, kind === "pull_request" ? context.pullFiles : []);
-  }
-
   function buildReviewPrompt(
     item: Item,
     context: ItemContext,
@@ -338,7 +328,21 @@ export function createReviewCoreRuntime({
     );
     const kindPolicy = profile.kindPromptNotes?.[item.kind];
     const repositoryPolicy = `\n## Repository Policy\n\n${renderReviewSections(profile.promptNote, sections)}${kindPolicy ? `\n\n${renderReviewSections(kindPolicy, sections)}` : ""}\n`;
-    const contextJson = contextJsonForPrompt(context, item.kind, runtimeHints.networkCapability);
+    const gitMetadata: PromptGitMetadata | undefined =
+      item.kind === "pull_request"
+        ? {
+            oids: git.latestRelease?.sha ? [git.mainSha, git.latestRelease.sha] : [git.mainSha],
+            refs: [],
+          }
+        : undefined;
+    const contextJson = serializeReviewContext(
+      reviewPromptContext(context, {
+        agentCanReadGitHub:
+          runtimeHints.networkCapability !== undefined && runtimeHints.networkCapability !== "none",
+      }),
+      item.kind === "pull_request" ? context.pullFiles : [],
+      gitMetadata,
+    );
     const prEvidence =
       item.kind === "pull_request"
         ? buildPullRequestReviewEvidence({
@@ -348,13 +352,19 @@ export function createReviewCoreRuntime({
           })
         : null;
     const introductionEvidence = prEvidence
-      ? `\n\n## PR Introduction Evidence\n\n\`\`\`json\n${serializeReviewContext(prEvidence, [
-          prEvidence.introduced,
-        ])}\n\`\`\`\n`
+      ? `\n\n## PR Introduction Evidence\n\n\`\`\`json\n${serializeReviewContext(
+          prEvidence,
+          [prEvidence.introduced],
+          gitMetadata,
+          [prEvidence, ...Object.values(prEvidence), prEvidence.testMerge.result],
+        )}\n\`\`\`\n`
       : "";
     const provenanceEvidence = prEvidence
       ? `\n## Provenance Evidence\n\n\`\`\`json\n${serializeReviewContext(
           runtimeHints.provenanceEvidence ?? PROVENANCE_NOT_RUN,
+          [],
+          gitMetadata,
+          runtimeHints.provenanceEvidence?.areas.flatMap((area) => area.commits),
         )}\n\`\`\`\n`
       : "";
     const schema = reviewDecisionSchemaText(item.kind, Boolean(context.linkedDocsPages?.length));
@@ -414,6 +424,7 @@ ${extra}
 `;
     return {
       text,
+      ...(gitMetadata ? { gitMetadata } : {}),
       telemetry: {
         promptChars: text.length,
         staticPromptChars: prompt.length + repositoryPolicy.length,
@@ -862,7 +873,7 @@ ${extra}
     workDir: string;
     additionalPrompt?: string;
     proofScratchDir?: string;
-    prompt?: string;
+    prompt?: string | ReviewPromptBuild;
     reviewEnv?: NodeJS.ProcessEnv;
     promptFileBytes?: number;
     resultFileBytes: number;
@@ -899,13 +910,14 @@ ${extra}
     if (existsSync(outputPath)) unlinkSync(outputPath);
     const codexEnv =
       options.reviewEnv ?? reviewEnvironment(options.sandboxMode, options.preserveCodexAuth);
-    const prompt =
+    const built =
       options.prompt ??
       buildReviewPrompt(options.item, options.context, options.git, options.additionalPrompt, {
         ...mediaProofRuntimeHints(proofScratchDir, preparedMediaProof),
         targetDir: options.openclawDir,
         ...reviewNetworkCapability(options.sandboxMode, codexEnv),
-      }).text;
+      });
+    const prompt = typeof built === "string" ? built : built.text;
     if (
       options.promptFileBytes !== undefined &&
       options.promptFileBytes > 0 &&
@@ -920,6 +932,9 @@ ${extra}
       options.item.kind === "pull_request"
         ? {
             kind: "committed",
+            ...(typeof built !== "string" && built.gitMetadata
+              ? { gitMetadata: built.gitMetadata }
+              : {}),
             baseSha: nonBlankStringOrUndefined(asRecord(pull.base).sha) ?? "",
             headSha: nonBlankStringOrUndefined(asRecord(pull.head).sha) ?? "",
             trustBase: targetsDefaultBranch(

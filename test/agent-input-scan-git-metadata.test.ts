@@ -5,7 +5,11 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { classifyScan, type StagedScanInput } from "../dist/agent-input-scan-classifier.js";
+import {
+  classifyScan,
+  serializeReviewContext,
+  type StagedScanInput,
+} from "../dist/agent-input-scan-classifier.js";
 import { TRUFFLEHOG_VERSION } from "../dist/review-tool-bootstrap.js";
 import { AgentInputScanError, scanAgentInput } from "../dist/agent-input-scan.js";
 import { useFakeScanner } from "./agent-input-scan-helpers.ts";
@@ -243,6 +247,49 @@ test("Deepgram and Cloudflare tokens need proven Git fields, not just 40 hex cha
     ]);
     assert.equal(classify(findings, f.inputs).kind, "refused");
   }
+});
+
+test("only rendered ref tokens are removed from model input; pinned IDs stay", () => {
+  const { inputs, finding, to: oid } = fixture();
+  const file = "/private/scanner/prompt";
+  const key = "aB_9".repeat(10);
+  const ref = "cloudflare/" + key;
+  const gitMetadata = { oids: [], refs: [] };
+  const text = serializeReviewContext(
+    { pullRequest: { head: { ref, sha: oid } } },
+    [],
+    gitMetadata,
+  );
+  inputs.set(file, { kind: "prompt", id: "prompt", bytes: Buffer.from(text), gitMetadata });
+  const token = (raw: string) => ({
+    ...finding,
+    DetectorType: 100,
+    DetectorName: "CloudflareApiToken",
+    DecoderName: "HTML",
+    Raw: raw,
+    RawV2: "",
+    Redacted: "",
+    SecretParts: { key: raw },
+    SourceMetadata: { Data: { Filesystem: { file, line: 1 } } },
+  });
+  const result = classify([token(oid), token(key)], inputs);
+  assert.ok(result.kind === "masked_proof_required");
+  const model = text.replace(key, " ".repeat(key.length));
+  assert.equal(result.redactedPrompt?.toString(), model);
+  assert.equal(
+    result.proofInputs.get(file)?.toString(),
+    model.replace(oid, " ".repeat(oid.length)),
+  );
+  assert.deepEqual(
+    result.notices.map((n) => n.classification),
+    ["git_object_id", "redacted_git_ref"],
+  );
+  assert.equal(classify([{ ...token(key), Verified: true }], inputs).kind, "refused");
+  inputs.set("copy", { kind: "additional", id: "copy", bytes: Buffer.from(key) });
+  assert.equal(classify([token(key)], inputs).kind, "refused");
+  inputs.delete("copy");
+  inputs.get(file)!.bytes = Buffer.from(text + " body: " + oid);
+  assert.equal(classify([token(oid)], inputs).kind, "refused");
 });
 
 test("Git object metadata raw diffs reject ambiguous records and unproven absent endpoints", () => {

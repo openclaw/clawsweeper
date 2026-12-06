@@ -322,7 +322,7 @@ export interface CreateReviewCommandWorkflowDependencies {
     workDir: string;
     additionalPrompt?: string;
     proofScratchDir?: string;
-    prompt?: string;
+    prompt?: ReviewPromptBuild;
     reviewEnv?: NodeJS.ProcessEnv;
     promptFileBytes?: number;
     resultFileBytes: number;

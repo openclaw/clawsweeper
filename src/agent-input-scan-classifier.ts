@@ -1,3 +1,4 @@
+import type { PromptGitMetadata } from "./clawsweeper-types.js";
 import { sha256 } from "./content-hash.js";
 import {
   APPROVED_SYNTHETIC_VALUES,
@@ -16,7 +17,8 @@ export interface ScanSourceReference {
 }
 
 export type ScanInputOrigin =
-  | { kind: "prompt" | "schema" }
+  | { kind: "prompt"; gitMetadata?: PromptGitMetadata }
+  | { kind: "schema" }
   | {
       kind: "additional";
       derivedFrom?: readonly { raw: string; normalized: string }[];
@@ -60,7 +62,7 @@ export type ScanRefusalDiagnostic =
     };
 
 export interface ScanClassificationNotice {
-  classification: "git_object_id" | "approved_value" | "already_on_base";
+  classification: "git_object_id" | "redacted_git_ref" | "approved_value" | "already_on_base";
   detector: string;
   findings: { blob: string; scannerLine: number; decoder: string; occurrences: number }[];
 }
@@ -77,6 +79,7 @@ type ClassifiedScan =
       kind: "masked_proof_required";
       notices: ScanClassificationNotice[];
       proofInputs: ReadonlyMap<string, Buffer>;
+      redactedPrompt: Buffer | undefined;
     };
 
 /**
@@ -87,12 +90,34 @@ type ClassifiedScan =
 export function serializeReviewContext(
   context: object,
   sourcePatchRecords: readonly unknown[] = [],
+  gitMetadata?: PromptGitMetadata,
+  evidenceRecords: readonly unknown[] = [],
 ): string {
   const sourceRecords = new Set(sourcePatchRecords);
+  const pull = object("pullRequest" in context ? context.pullRequest : null);
+  const endpoints = new Set([pull?.head, pull?.base]);
+  const oidRecords = new Set([
+    ...endpoints,
+    pull,
+    ...evidenceRecords,
+    ...("pullCommits" in context && Array.isArray(context.pullCommits) ? context.pullCommits : []),
+    ...("timeline" in context && Array.isArray(context.timeline) ? context.timeline : []),
+  ]);
+  const parents = new Set(evidenceRecords.map((record) => object(record)?.parents));
   return JSON.stringify(
     context,
     function (this: unknown, key: string, value: unknown) {
       if (sourceRecords.has(this) && (key === "patch" || key === "patchComplete")) return undefined;
+      if (gitMetadata && typeof value === "string") {
+        if (endpoints.has(this) && (key === "ref" || key === "defaultBranch"))
+          gitMetadata.refs.push(JSON.stringify(value).slice(1, -1));
+        else if (
+          parents.has(this) ||
+          (oidRecords.has(this) &&
+            /^(sha|fromSha|toSha|fetchedMainSha|baseSha|mergeCommitSha|commitId)$/.test(key))
+        )
+          gitMetadata.oids.push(value);
+      }
       return value;
     },
     2,
@@ -542,6 +567,35 @@ export function classifyScan(
   return classifyFindings(findings, inputs, trustBase);
 }
 
+function isRenderedPromptToken(
+  prompt: Extract<StagedScanInput, { kind: "prompt" }>,
+  raw: string,
+  inputs: ReadonlyMap<string, StagedScanInput>,
+): boolean {
+  if (!prompt.bytes || !prompt.gitMetadata) return false;
+  const { oids, refs } = prompt.gitMetadata;
+  const expected =
+    oids.filter((oid) => oid === raw).length +
+    refs.reduce((count, ref) => count + ref.split(raw).length - 1, 0);
+  if (!expected) return false;
+  const literal = Buffer.from(raw);
+  // Native deduplication may report only the prompt even if PR content contains another copy.
+  if (
+    [...inputs.values()].some(
+      (input) => !input.bytes || (input !== prompt && input.bytes.includes(literal)),
+    )
+  )
+    return false;
+  let observed = 0;
+  for (
+    let at = prompt.bytes.indexOf(literal);
+    at !== -1;
+    at = prompt.bytes.indexOf(literal, at + 1)
+  )
+    if (++observed > expected) return false;
+  return observed === expected;
+}
+
 function classifyFindings(
   findings: Record<string, unknown>[],
   inputs: ReadonlyMap<string, StagedScanInput>,
@@ -571,6 +625,7 @@ function classifyFindings(
   };
   const objectWitnesses = new Set<string>();
   const proofInputs = new Map<string, Buffer>();
+  let redactedPrompt: Buffer | undefined;
   for (const [findingIndex, finding] of findings.entries()) {
     const source = object(object(object(finding.SourceMetadata)?.Data)?.Filesystem);
     const file = source?.file;
@@ -634,7 +689,10 @@ function classifyFindings(
     const token =
       (type === 418 && detector === "Deepgram") ||
       (type === 100 && detector === "CloudflareApiToken");
-    if ((globalKey || token) && (staged.kind === "patch" || staged.kind === "raw_diff")) {
+    if (
+      ((globalKey || token) && (staged.kind === "patch" || staged.kind === "raw_diff")) ||
+      (token && staged.kind === "prompt")
+    ) {
       const raw = finding.Raw;
       const parts = object(finding.SecretParts);
       if (
@@ -659,7 +717,8 @@ function classifyFindings(
         )
           return refuse("metadata_mismatch");
       } else if (
-        decoder !== "PLAIN" ||
+        (decoder !== "PLAIN" && !(staged.kind === "prompt" && decoder === "HTML")) ||
+        !(type === 418 ? /^[a-z0-9]{40}$/ : /^[A-Za-z0-9_-]{40}$/).test(raw) ||
         !exactStringRecord(parts, ["key"]) ||
         finding.RawV2 !== "" ||
         finding.Redacted !== ""
@@ -667,22 +726,36 @@ function classifyFindings(
         return refuse("metadata_mismatch");
       const witnessKey = `${file}:${raw}`;
       if (!objectWitnesses.has(witnessKey)) {
-        if (!resolveGitObjectMetadata(staged, raw, inputs)) return refuse("material_not_reviewed");
+        const proven =
+          staged.kind === "prompt"
+            ? isRenderedPromptToken(staged, raw, inputs)
+            : resolveGitObjectMetadata(staged, raw, inputs);
+        if (!proven) return refuse("material_not_reviewed");
         objectWitnesses.add(witnessKey);
       }
-      // Only proven metadata fields change in the re-scan input; the original
-      // complete patch remains part of the primary native scan.
+      // Mask only proven metadata in the replay; preserve the complete primary input.
       const proof = proofInputs.get(file) ?? Buffer.from(staged.bytes!);
+      // A ref is contributor-chosen, not proof that its token is public. Never send it to the model.
+      const redact = staged.kind === "prompt" && !staged.gitMetadata?.oids.includes(raw);
+      if (redact) redactedPrompt ??= Buffer.from(staged.bytes!);
       const literal = Buffer.from(raw);
       // Unlike underscores, spaces cannot themselves match a Cloudflare API token.
       for (
-        let offset = proof.indexOf(literal);
+        let offset = staged.bytes!.indexOf(literal);
         offset !== -1;
-        offset = proof.indexOf(literal, offset + literal.length)
-      )
+        offset = staged.bytes!.indexOf(literal, offset + literal.length)
+      ) {
         proof.fill(" ", offset, offset + literal.length);
+        if (redact) redactedPrompt!.fill(" ", offset, offset + literal.length);
+      }
       proofInputs.set(file, proof);
-      record("git_object_id", detector, staged.id, scannerLine, decoder);
+      record(
+        redact ? "redacted_git_ref" : "git_object_id",
+        detector,
+        staged.id,
+        scannerLine,
+        decoder,
+      );
       continue;
     }
 
@@ -698,6 +771,6 @@ function classifyFindings(
         .map(([, value]) => value),
     }));
   return proofInputs.size
-    ? { kind: "masked_proof_required", notices, proofInputs }
+    ? { kind: "masked_proof_required", notices, proofInputs, redactedPrompt }
     : { kind: "classified", notices };
 }

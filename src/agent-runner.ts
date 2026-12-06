@@ -79,7 +79,7 @@ export function runAgentProcess(options: RunAgentProcessOptions): CodexProcessRe
   if (outputPath) rmSync(outputPath, { force: true });
   const schemaIndex = options.codexExtraArgs?.lastIndexOf("--output-schema") ?? -1;
   const schemaPath = schemaIndex >= 0 ? options.codexExtraArgs?.[schemaIndex + 1] : undefined;
-  scanAgentInput({
+  const admittedPrompt = scanAgentInput({
     cwd: options.cwd,
     prompt: options.prompt,
     source: options.scanSource,
@@ -90,8 +90,8 @@ export function runAgentProcess(options: RunAgentProcessOptions): CodexProcessRe
   // receives through --output-schema as a prompt section.
   const prompt =
     runner === "openclaw" && schemaPath
-      ? `${options.prompt.trimEnd()}\n\n## Output schema\n\nReturn one JSON object that matches this JSON Schema. The field descriptions are part of the review contract.\n\n\`\`\`json\n${readFileSync(schemaPath, "utf8").trim()}\n\`\`\`\n`
-      : options.prompt;
+      ? `${admittedPrompt.trimEnd()}\n\n## Output schema\n\nReturn one JSON object that matches this JSON Schema. The field descriptions are part of the review contract.\n\n\`\`\`json\n${readFileSync(schemaPath, "utf8").trim()}\n\`\`\`\n`
+      : admittedPrompt;
   if (options.diagnosticPromptPath) {
     writeFileSync(options.diagnosticPromptPath, prompt, { mode: 0o600, flag: "wx" });
   }
@@ -107,7 +107,7 @@ export function runAgentProcess(options: RunAgentProcessOptions): CodexProcessRe
       args: managedOutput ? managedCodexStdoutArgs(args) : args,
       cwd: options.cwd,
       env: options.env,
-      input: options.prompt,
+      input: prompt,
       timeoutMs: options.timeoutMs,
       ...(options.tailBytes === undefined ? {} : { tailBytes: options.tailBytes }),
       ...(options.outputFileBytes === undefined
