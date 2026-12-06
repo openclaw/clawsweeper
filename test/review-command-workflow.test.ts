@@ -833,7 +833,7 @@ process.exitCode = 1;
         serviceTier,
       }) => {
         assert.equal(
-          prompt,
+          prompt?.text,
           "Review the current item.",
           "workflow supplies the runtime prompt; media fallback is unreachable",
         );

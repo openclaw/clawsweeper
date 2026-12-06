@@ -417,6 +417,12 @@ Native reviews require host-owned TruffleHog admission before any model-backed
 checkout inspection or review. The host scans the explicit initial prompt and
 schema plus complete raw before/after blobs and the full introduced diff. Scan
 coverage is independent of the 80-path/24K-character display evidence limits.
+PR prompts retain branch names: a provider name there can help detect a nearby
+credential. If an unverified Deepgram or Cloudflare API token matches only host-rendered
+head/base IDs or branch fields, the scanner masks those occurrences and scans the
+remaining prompt again. The model keeps the pinned commit IDs; a credential-shaped
+value contributed through a branch name stays redacted. Copies in PR text are not
+Git metadata.
 Clean text-converted checkouts retain both canonical Git and raw working bytes
 in scan coverage. The host never starts a target-bundled autoreview helper or
 second reviewer.

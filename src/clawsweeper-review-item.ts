@@ -191,7 +191,7 @@ export function runPreparedReviewItem(
           workDir: codexWorkDir,
           additionalPrompt,
           proofScratchDir,
-          prompt: prompt.text,
+          prompt,
           reviewEnv,
           promptFileBytes: itemOutputBudget.promptFileBytes,
           resultFileBytes: itemOutputBudget.resultFileBytes,

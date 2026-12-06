@@ -531,6 +531,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
             const trustBase = context
               ? targetsDefaultBranch(base.ref, base.defaultBranch)
               : identity?.trustBase === true;
+            const gitMetadata = { oids: [], refs: [] };
             const inspection = runReviewCheckoutInspection({
               // Structural reuse has no model payload. Hydrated reuse scans the
               // current context too, including source comments.
@@ -542,9 +543,10 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
                       ...(context?.pullFilesRaw ?? []),
                     ]
                   : [],
+                gitMetadata,
               ),
               scanSource: item.kind === "pull_request"
-                ? { kind: "committed", baseSha: typeof baseSha === "string" ? baseSha : "", headSha: headSha ?? "", trustBase }
+                ? { kind: "committed", baseSha: typeof baseSha === "string" ? baseSha : "", headSha: headSha ?? "", trustBase, gitMetadata }
                 : { kind: "prompt" },
               itemNumber: item.number,
               openclawDir: reviewOpenclawDir,
