@@ -1,0 +1,1 @@
+- Surface documented product tradeoffs as separate evidence without changing the ordinary PR review’s findings or verdict.

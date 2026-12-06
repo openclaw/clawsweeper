@@ -10,6 +10,7 @@ import { mediaProofRuntimeHints } from "./clawsweeper-media-proof.js";
 import { PUBLIC_CODEX_MODEL } from "./codex-env.js";
 import { LOCAL_REVIEW_WEB_SEARCH_CONFIG } from "./commit-sweeper.js";
 import { pullRequestHistoryCoverage } from "./pr-review-history.js";
+import { appendPriorProductConflict } from "./pr-product-conflict.js";
 import { pullRequestProvenanceEvidence, type CommitPullResolver } from "./pr-review-provenance.js";
 import { produceReviewOutput, type configureReviewOutputItems } from "./review-output-policy.js";
 import type { CreateReviewCommandWorkflowDependencies } from "./clawsweeper-review-command-dependencies.js";
@@ -209,6 +210,22 @@ export function runPreparedReviewItem(
     codexFailure = { error, logKind: failure.logKind };
   } finally {
     codexElapsedMs = Date.now() - codexStartedAt;
+  }
+  if (!codexFailure && provenanceEvidence && reviewStatusForDecision(decision) === "complete") {
+    decision = appendPriorProductConflict({
+      item,
+      context,
+      decision,
+      provenance: provenanceEvidence,
+      cwd: reviewOpenclawDir,
+      workDir: codexWorkDir,
+      env: reviewEnv,
+      model,
+      serviceTier: itemCodexProfile.serviceTier,
+      forcedLoginMethod,
+      preserveCodexAuth: localOnly,
+      timeoutMs: timeoutMs - codexElapsedMs,
+    });
   }
   decision = attachFixedPullRequest(decision, item, context, existingPriorReview?.markdown);
   decision = verifyRegressionProvenance(decision, item, context, reviewOpenclawDir, git);
