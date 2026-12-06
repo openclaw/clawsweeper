@@ -30,6 +30,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - uses: ./.github/actions/setup-action-ledger
       - uses: ./.github/actions/setup-pnpm
         with:
           node-version: "24.22.1"
@@ -63,11 +64,33 @@ jobs:
           permission-issues: write
           permission-pull-requests: write
       - name: Read the comment thread and apply the contract
+        id: apply
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           TARGET_REPO: ${{ inputs.target_repo }}
           ITEM_NUMBER: ${{ inputs.item_number }}
           COMMENT_ID: ${{ inputs.comment_id }}
-          CLAWSWEEPER_ACTION_LEDGER_FORCE: "1"
-          CLAWSWEEPER_ACTION_LEDGER_ROOT: ${{ github.workspace }}/action-ledger
         run: node dist/reopen-contract-cli.js --apply
+      - name: Finalize reopen receipts
+        if: always()
+        env:
+          OUTCOME: ${{ steps.apply.outcome }}
+        run: |
+          args=()
+          if [ "$OUTCOME" != success ]; then args=(--interrupt-open-attempts --reason workflow_failed); fi
+          pnpm run --silent finalize-action-events -- "${args[@]}"
+      - name: Publish reopen receipts
+        if: always()
+        env:
+          CLAWSWEEPER_WEBHOOK_SECRET: ${{ secrets.CLAWSWEEPER_WEBHOOK_SECRET }}
+          QUEUE_URL: ${{ vars.CLAWSWEEPER_EXACT_REVIEW_QUEUE_URL || 'https://clawsweeper.openclaw.ai' }}
+        run: |
+          set -euo pipefail
+          source_root="$CLAWSWEEPER_ACTION_LEDGER_OUTPUT_ROOT"
+          if [ ! -d "$source_root/ledger" ]; then exit 0; fi
+          mkdir -p .artifacts
+          pnpm run --silent publish-action-events -- --source-root "$source_root" --state-root . --expected-producer-job "$GITHUB_JOB" |
+            jq -r '.paths[]?' | sort -u > .artifacts/reopen-contract-ledger-paths.txt
+          if [ -s .artifacts/reopen-contract-ledger-paths.txt ]; then
+            node dist/clawsweeper.js publish-action-event-paths --paths-file .artifacts/reopen-contract-ledger-paths.txt
+          fi

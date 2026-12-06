@@ -3,7 +3,6 @@ import { pathToFileURL } from "node:url";
 import { ACTION_EVENT_PHASE_TYPES } from "./action-ledger.js";
 import {
   finishWorkflowMutationAttempt,
-  flushWorkflowActionEvents,
   startWorkflowMutationAttempt,
   workflowActionEventsEnabled,
 } from "./action-ledger-runtime.js";
@@ -181,12 +180,18 @@ export function applyReopenContractFromGitHub(env: NodeJS.ProcessEnv = process.e
   };
   const comments = flattenGitHubPages(
     ghJson(["api", "--paginate", "--slurp", `repos/${repo}/issues/${number}/comments`], token),
-  ) as Array<{ id?: number; body?: string; created_at?: string; user?: { login?: string } }>;
+  ) as Array<{
+    id?: number;
+    body?: string;
+    created_at?: string;
+    user?: { login?: string; type?: string };
+  }>;
   const thread: ReopenThreadComment[] = comments.map((comment) => ({
     id: Number(comment.id),
     body: String(comment.body || ""),
     login: String(comment.user?.login || ""),
     createdAt: String(comment.created_at || ""),
+    authorType: typeof comment.user?.type === "string" ? comment.user.type : null,
   }));
   const plan = planReopenFromComments({
     comments: thread,
@@ -245,15 +250,5 @@ export function applyReopenContractFromGitHub(env: NodeJS.ProcessEnv = process.e
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const apply = process.argv.includes("--apply");
   const plan = apply ? applyReopenContractFromGitHub() : evaluateReopenContractCli();
-  const finish = async () => {
-    if (apply && workflowActionEventsEnabled()) {
-      const root = process.env.CLAWSWEEPER_ACTION_LEDGER_ROOT?.trim() || process.cwd();
-      await flushWorkflowActionEvents(root, { outputRoot: root });
-    }
-    process.stdout.write(`${typeof plan === "string" ? plan : JSON.stringify(plan)}\n`);
-  };
-  finish().catch((error: unknown) => {
-    console.error(error instanceof Error ? error.message : String(error));
-    process.exitCode = 1;
-  });
+  process.stdout.write(`${typeof plan === "string" ? plan : JSON.stringify(plan)}\n`);
 }

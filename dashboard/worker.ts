@@ -3857,6 +3857,7 @@ async function githubWebhook(request, env, ctx) {
         action: decision.sourceAction,
         state: String(issue.state || "").toLowerCase(),
         author: String(objectValue(comment.user).login || ""),
+        authorType: String(objectValue(comment.user).type || ""),
         botLogins: [...clawsweeperBotLogins(env)],
         evaluateEnabled: reopenContractEvaluateEnabled(env),
       })

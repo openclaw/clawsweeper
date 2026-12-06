@@ -197,6 +197,30 @@ test("a cited commit reply plans a reopen and does not ask for a review", () => 
   assert.deepEqual(
     planReopenFromComments({
       comments: [
+        { id: 1, body: sealed, login: "clawsweeper[bot]", createdAt: "2026-12-01T00:00:00.000Z" },
+        {
+          id: 2,
+          body: "workflow note",
+          login: "github-actions[bot]",
+          authorType: "Bot",
+          createdAt: "2026-12-06T00:30:00.000Z",
+        },
+        {
+          id: 3,
+          body: `The commit is ${sha}.`,
+          login: "ada",
+          createdAt: "2026-12-06T01:00:00.000Z",
+        },
+      ],
+      replyId: 3,
+      botLogins: ["clawsweeper[bot]"],
+      state: "closed",
+    }),
+    { action: "reopen", review: false },
+  );
+  assert.deepEqual(
+    planReopenFromComments({
+      comments: [
         { id: 1, body: sealed, login: "clawsweeper[bot]", createdAt: "2026-12-06T00:00:00.000Z" },
         { id: 2, body: "thanks", login: "ada", createdAt: "2026-12-06T01:00:00.000Z" },
       ],
@@ -253,6 +277,18 @@ test("evaluation stays off until the flag is on, including for a closed-item rep
       action: "edited",
       state: "closed",
       author: "ada",
+      botLogins: ["clawsweeper[bot]"],
+      evaluateEnabled: true,
+    }),
+    false,
+  );
+  assert.equal(
+    reopenContractCommentDelivery({
+      event: "issue_comment",
+      action: "created",
+      state: "closed",
+      author: "github-actions[bot]",
+      authorType: "Bot",
       botLogins: ["clawsweeper[bot]"],
       evaluateEnabled: true,
     }),

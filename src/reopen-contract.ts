@@ -348,6 +348,11 @@ export function renderReopenContractParagraph(contract: ReopenContract): string 
   return `${base} Reopening does not start a review. The item author, or someone with admin, maintain, or write on this repository, can comment \`@clawsweeper review\` to request one.`;
 }
 
+function reopenReplyIsBot(comment: ReopenThreadComment, bots: Set<string>): boolean {
+  if (bots.has(comment.login.toLowerCase())) return true;
+  return comment.authorType?.toLowerCase() === "bot";
+}
+
 export function reopenMissingFactSentence(missing: readonly string[]): string {
   const facts = missing.map((kind) => {
     if (kind === "version_string") return "a version such as 1.2.3";
@@ -377,6 +382,7 @@ export type ReopenThreadComment = {
   body: string;
   login: string;
   createdAt: string;
+  authorType?: string | null;
 };
 
 export type ReopenPlan =
@@ -424,7 +430,7 @@ export function planReopenFromComments(input: {
   if (!contract) return { action: "ignore", reason: "no_contract" };
   const reply = input.comments.find((comment) => comment.id === input.replyId);
   if (!reply) return { action: "ignore", reason: "reply_missing" };
-  if (bots.has(reply.login.toLowerCase())) return { action: "ignore", reason: "bot_reply" };
+  if (reopenReplyIsBot(reply, bots)) return { action: "ignore", reason: "bot_reply" };
   const boundary = Date.parse(contract.sealedAt);
   if (!Number.isFinite(boundary)) return { action: "ignore", reason: "bad_seal" };
   if (Date.parse(reply.createdAt) <= boundary) {
@@ -432,8 +438,7 @@ export function planReopenFromComments(input: {
   }
   const firstHuman = input.comments
     .filter(
-      (comment) =>
-        !bots.has(comment.login.toLowerCase()) && Date.parse(comment.createdAt) > boundary,
+      (comment) => !reopenReplyIsBot(comment, bots) && Date.parse(comment.createdAt) > boundary,
     )
     .sort(
       (left, right) =>

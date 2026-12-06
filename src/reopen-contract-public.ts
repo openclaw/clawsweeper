@@ -69,6 +69,7 @@ export function reopenContractCommentDelivery(input: {
   action: string;
   state: string;
   author: string;
+  authorType?: string | null;
   botLogins: readonly string[];
   evaluateEnabled: boolean;
 }): boolean {
@@ -77,6 +78,7 @@ export function reopenContractCommentDelivery(input: {
   if (input.action !== "created") return false;
   if (input.state !== "closed") return false;
   if (!input.author) return false;
+  if (input.authorType?.toLowerCase() === "bot") return false;
   const author = input.author.toLowerCase();
   return !input.botLogins.some((login) => login.toLowerCase() === author);
 }
