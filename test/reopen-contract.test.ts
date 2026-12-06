@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 
 import { ACTION_EVENT_REASON_CODES, ACTION_EVENT_TYPES } from "../dist/action-ledger.js";
@@ -18,7 +21,7 @@ import {
   versionTokenIn,
   type ReopenSourceMaterial,
 } from "../dist/reopen-contract.js";
-import { flattenGitHubPages } from "../dist/reopen-contract-cli.js";
+import { flattenGitHubPages, withReopenReceipt } from "../dist/reopen-contract-cli.js";
 import {
   reopenContractEvaluateEnabled,
   reopenContractRenderEnabled,
@@ -260,6 +263,53 @@ test("evaluation stays off until the flag is on, including for a closed-item rep
     { id: 2 },
     { id: 3 },
   ]);
+});
+
+test("a forced ledger records the reopen attempt before the write", () => {
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "reopen-ledger-")));
+  try {
+    let wrote = false;
+    const output = withReopenReceipt(
+      {
+        root,
+        env: {
+          CLAWSWEEPER_ACTION_LEDGER_FORCE: "1",
+          CLAWSWEEPER_ACTION_LEDGER_INVOCATION: "reopen-0",
+          CLAWSWEEPER_ACTION_LEDGER_PARTITION_DATE: "2026-12-06",
+          GITHUB_ACTION: "apply",
+          GITHUB_JOB: "reopen-contract",
+          GITHUB_REPOSITORY: "openclaw/clawsweeper",
+          GITHUB_RUN_ATTEMPT: "1",
+          GITHUB_RUN_ID: "100",
+          GITHUB_SHA: "abc123",
+          GITHUB_WORKFLOW: "Reopen contract",
+          GITHUB_WORKFLOW_REF:
+            "openclaw/clawsweeper/.github/workflows/reopen-contract.yml@refs/heads/main",
+        },
+        repository: "openclaw/openclaw",
+        number: 7,
+        commentId: 9,
+        kind: "issue",
+        slot: "reopen",
+      },
+      () => {
+        wrote = true;
+        return "patched";
+      },
+    );
+    assert.equal(output, "patched");
+    assert.equal(wrote, true);
+    const receipts = fs
+      .readdirSync(root, { recursive: true })
+      .map((name) => String(name))
+      .filter((name) => name.endsWith(".json"));
+    const text = receipts.map((name) => fs.readFileSync(path.join(root, name), "utf8")).join("\n");
+    assert.match(text, /command\.reopen_contract/);
+    assert.match(text, /mutation_attempted/);
+    assert.match(text, /mutation_accepted/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("a live item builds source material", () => {

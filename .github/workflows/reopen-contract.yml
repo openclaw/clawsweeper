@@ -68,4 +68,6 @@ jobs:
           TARGET_REPO: ${{ inputs.target_repo }}
           ITEM_NUMBER: ${{ inputs.item_number }}
           COMMENT_ID: ${{ inputs.comment_id }}
+          CLAWSWEEPER_ACTION_LEDGER_FORCE: "1"
+          CLAWSWEEPER_ACTION_LEDGER_ROOT: ${{ github.workspace }}/action-ledger
         run: node dist/reopen-contract-cli.js --apply
