@@ -1,0 +1,1 @@
+- Keep preliminary intake labels off issues that ClawSweeper has already rated, even before its review comment appears.

@@ -70,7 +70,8 @@ Held or superseded reservations skip runner and target-source preparation.
 Its preliminary labels remain visible during target-source preparation and the
 full review. This is a bounded serial intake phase, not a second background
 writer. Oversized metadata-only reviews skip it, and so does an item that
-already carries a published ClawSweeper review comment: its labels would only
+already carries a published ClawSweeper review comment or an issue rating that
+the ClawSweeper App applied before posting its comment: its intake labels would only
 be removed again by that review's publisher, and each removal looked like new
 source activity. A failed optional phase does not block full review. The automatic acknowledgement changes to reviewing only
 after source preparation succeeds.
