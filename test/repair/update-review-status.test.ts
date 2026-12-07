@@ -16,7 +16,7 @@ import {
 const runUrl = "https://github.com/openclaw/clawsweeper/actions/runs/12345";
 
 githubTest(
-  "generation finishing after closure recovers a transient receipt write failure",
+  "generation finishing after the pull request closes explains the missing verdict",
   (t) => {
     const fixture = installGhFixture(
       t,
