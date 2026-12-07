@@ -219,27 +219,40 @@ test("the same deadline aborts a body stalled after headers", async (t) => {
   const f = await reviewUsageExportFixture();
   t.after(f.cleanup);
   t.mock.timers.enable({ apis: ["setTimeout"] });
+  const stalledRead = Promise.withResolvers<void>();
+  let sentChunk = false;
   let aborted = false;
   const fetchImpl: typeof fetch = async (_input, init) =>
     new Response(
-      new ReadableStream({
-        start(controller) {
-          controller.enqueue(new TextEncoder().encode("{"));
-          init!.signal!.addEventListener(
-            "abort",
-            () => {
-              aborted = true;
-              controller.error(new Error("fixture body aborted"));
-            },
-            { once: true },
-          );
+      new ReadableStream(
+        {
+          start(controller) {
+            init!.signal!.addEventListener(
+              "abort",
+              () => {
+                aborted = true;
+                controller.error(new Error("fixture body aborted"));
+              },
+              { once: true },
+            );
+          },
+          pull(controller) {
+            if (!sentChunk) {
+              sentChunk = true;
+              controller.enqueue(new TextEncoder().encode("{"));
+            } else {
+              stalledRead.resolve();
+            }
+          },
         },
-      }),
+        { highWaterMark: 0 },
+      ),
     );
   const pending = exportReviewUsage({ ...f.source, fetchImpl, limits: { deadlineMs: 30_000 } });
+  await stalledRead.promise;
   t.mock.timers.tick(30_000);
-  await assert.rejects(pending, /deadline/);
   assert.equal(aborted, true);
+  await assert.rejects(pending, /deadline/);
   assert.equal(existsSync(f.source.output), false);
 });
 
