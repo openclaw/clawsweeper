@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { appendFileSync } from "node:fs";
-import { ghJsonWithRetry, ghText } from "./github-cli.js";
+import { ghJsonWithRetry, ghTextWithRetry } from "./github-cli.js";
 import type { LooseRecord } from "./json-types.js";
 import {
   terminalReviewFailureReason,
@@ -130,7 +130,7 @@ async function runReviewStatusUpdate(options: Options) {
     body === comment.body
       ? comment
       : JSON.parse(
-          ghText([
+          ghTextWithRetry([
             "api",
             `repos/${options.repo}/issues/comments/${options.statusCommentId}`,
             "--method",

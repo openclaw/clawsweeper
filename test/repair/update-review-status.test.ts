@@ -16,7 +16,7 @@ import {
 const runUrl = "https://github.com/openclaw/clawsweeper/actions/runs/12345";
 
 githubTest(
-  "generation finishing after the pull request closes explains the missing verdict",
+  "generation finishing after closure recovers a transient receipt write failure",
   (t) => {
     const fixture = installGhFixture(
       t,
@@ -25,6 +25,10 @@ githubTest(
           console.log(JSON.stringify({ state: "closed" }));
         } else if (args[1] === "repos/example/repo/issues/comments/4200") {
           if (args.includes("PATCH")) {
+            if (!state.failedOnce) {
+              state.failedOnce = true;
+              throw new Error("gh: Server Error (HTTP 502)");
+            }
             state.body = JSON.parse(readFileSync(args[args.indexOf("--input") + 1], "utf8")).body;
           }
           console.log(JSON.stringify({
