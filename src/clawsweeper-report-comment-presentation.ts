@@ -538,7 +538,13 @@ function renderKeepOpenCommentFromReport(
     const rankUpMoves = prRating.nextSteps
       .map((step) => sentence(step))
       .filter((step) => step && !isReportNoneList(step) && !/^none[.!]?$/i.test(step));
-    if (!reviewFailed && !rejected && !patchQualityBlocked && rankUpMoves.length) {
+    if (
+      !reviewFailed &&
+      !rejected &&
+      reviewDecision.decision === "keep_open" &&
+      !patchQualityBlocked &&
+      rankUpMoves.length
+    ) {
       appendDetails(
         "Rating guidance",
         rankUpMoves.map((step) => `- ${publicChecklistText(step)}`).join("\n"),

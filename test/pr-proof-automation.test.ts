@@ -25,6 +25,8 @@ import {
 import { requireReviewRecord } from "../dist/review-record.js";
 import { reportReviewDecision } from "../dist/report-review-decision.js";
 import { pullRequestReviewReadinessFromReport } from "../dist/clawsweeper-report-comment-helpers.js";
+import { prStatusLabelKindFromReport } from "../dist/clawsweeper-label-policy.js";
+import { reportRealBehaviorProofPolicy } from "../dist/clawsweeper-proof-policy.js";
 
 function typedProofReport(report: string, decision: Record<string, unknown> = {}): string {
   return withReviewRecord(report.replace(/^review_record:.*\n/gm, ""), {
@@ -463,6 +465,32 @@ test("negative product verdicts preserve holds without assigning proof or rating
         close,
         /Gateway trace|still needs the requested real-behavior proof|reopen it or open a fresh PR with real-behavior proof/,
       );
+    }
+  }
+});
+
+test("duplicate close recommendations do not assign proof while closure is pending", () => {
+  for (const duplicate of [true, false]) {
+    const report = pullRequestProofReport({
+      author: "contributor",
+      association: "CONTRIBUTOR",
+      status: "mock_only",
+      decision: {
+        decision: duplicate ? "close" : "keep_open",
+        closeReason: duplicate ? "duplicate_or_superseded" : "none",
+        nextStep: { kind: "none", text: "" },
+      },
+    });
+    const policy = reportRealBehaviorProofPolicy(report);
+    const status = prStatusLabelKindFromReport(report, { comments: [], timeline: [] }, []);
+    assert.equal(status === "needs_proof", !duplicate);
+    assert.equal(policy.needsContributorAction, !duplicate);
+    assert.equal(policy.blocksMerge, true);
+    if (duplicate) {
+      assert.match(reviewAutomationMarkersFromReport(report), /hold=blocked/);
+      assert.doesNotMatch(renderReviewCommentFromReport(report, "none"), /Add real behavior proof/);
+    } else {
+      assert.match(renderReviewCommentFromReport(report, "none"), /Add real behavior proof/);
     }
   }
 });
