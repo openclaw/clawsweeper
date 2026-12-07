@@ -27,7 +27,7 @@ const repo = "openclaw/reservation-fixture";
 const number = 357;
 const head = "a".repeat(40);
 // Golden revision of the fixture's issue and its human comment, excluding the bot lease.
-const issueRevision = "0baba6b2acbc281654c5a537f3e07a608b57d65976e4eedf0d47bd23d43600a5";
+const issueRevision = "6b1655b2843f4d96767ef6ede2f600f45d148639c3da927b2594dc73adc2770e";
 const workflow = parse(readFileSync(".github/workflows/sweep.yml", "utf8"));
 const steps = Object.values(workflow.jobs).flatMap((job) => job.steps || []);
 const reservation = steps.find((step) => step.name === "Reserve exact review lease").run;
