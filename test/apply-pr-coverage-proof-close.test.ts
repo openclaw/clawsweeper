@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import { frontMatterValue } from "../dist/report-front-matter.js";
 
 import {
   canonicalPullRequestClusterForTest,
@@ -280,8 +281,13 @@ test("apply-decisions closes existing duplicate PR close proposals when coverage
       },
     );
 
-    const afterClose = readFileSync(mutationLog, "utf8").split("pr close 349\n")[1] ?? "";
-    assert.match(afterClose, /^issue edit 349 --remove-label status: 📣 needs proof$/m);
+    assert.match(
+      readFileSync(mutationLog, "utf8"),
+      /^issue edit 349 --remove-label status: 📣 needs proof$/m,
+    );
+    const labels = frontMatterValue(readFileSync(join(closedDir, "349.md"), "utf8"), "labels");
+    assert.ok(labels);
+    assert.ok(!JSON.parse(labels).includes("status: 📣 needs proof"));
     const report = JSON.parse(readFileSync(reportPath, "utf8")) as Array<{
       action: string;
       reason: string;

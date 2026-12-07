@@ -195,6 +195,7 @@ test("error response bodies consume the same metadata byte budget", async (t) =>
 test("one overall deadline aborts an outstanding request", async (t) => {
   const f = await reviewUsageExportFixture();
   t.after(f.cleanup);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   let aborted = false;
   const fetchImpl: typeof fetch = async (_input, init) =>
     new Promise((_resolve, reject) => {
@@ -207,10 +208,9 @@ test("one overall deadline aborts an outstanding request", async (t) => {
         { once: true },
       );
     });
-  await assert.rejects(
-    exportReviewUsage({ ...f.source, fetchImpl, limits: { deadlineMs: 30 } }),
-    /deadline/,
-  );
+  const pending = exportReviewUsage({ ...f.source, fetchImpl, limits: { deadlineMs: 30_000 } });
+  t.mock.timers.tick(30_000);
+  await assert.rejects(pending, /deadline/);
   assert.equal(aborted, true);
   assert.equal(existsSync(f.source.output), false);
 });
@@ -218,6 +218,7 @@ test("one overall deadline aborts an outstanding request", async (t) => {
 test("the same deadline aborts a body stalled after headers", async (t) => {
   const f = await reviewUsageExportFixture();
   t.after(f.cleanup);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   let aborted = false;
   const fetchImpl: typeof fetch = async (_input, init) =>
     new Response(
@@ -235,10 +236,9 @@ test("the same deadline aborts a body stalled after headers", async (t) => {
         },
       }),
     );
-  await assert.rejects(
-    exportReviewUsage({ ...f.source, fetchImpl, limits: { deadlineMs: 30 } }),
-    /deadline/,
-  );
+  const pending = exportReviewUsage({ ...f.source, fetchImpl, limits: { deadlineMs: 30_000 } });
+  t.mock.timers.tick(30_000);
+  await assert.rejects(pending, /deadline/);
   assert.equal(aborted, true);
   assert.equal(existsSync(f.source.output), false);
 });
