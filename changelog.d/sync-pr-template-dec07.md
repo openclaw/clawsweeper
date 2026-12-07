@@ -1,0 +1,1 @@
+- Align pull request author guidance with the December 7 OpenClaw template while retaining maintainer-edit requirements. Thanks @hannesrudolph.
