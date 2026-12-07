@@ -79,6 +79,9 @@ gate runs it again through the static-check path.
 
 ## Create or Update a Pull Request
 
+Keep **Allow edits from maintainers** enabled for the PR so maintainers can
+help update the branch when needed.
+
 Use the [pull request template](.github/pull_request_template.md). Keep these
 main-body sections current:
 
