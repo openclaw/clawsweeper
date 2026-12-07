@@ -939,6 +939,7 @@ ${extra}
               : {}),
             baseSha: nonBlankStringOrUndefined(asRecord(pull.base).sha) ?? "",
             headSha: nonBlankStringOrUndefined(asRecord(pull.head).sha) ?? "",
+            repository: options.item.repo,
             trustBase: targetsDefaultBranch(
               asRecord(pull.base).ref,
               asRecord(pull.base).defaultBranch,

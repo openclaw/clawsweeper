@@ -468,9 +468,13 @@ qualify a Postgres credential on its own. For
 the scanner checks the committed file path, mode, and exact lines for the
 synthetic input and its masked output. A patch must match both committed blob
 IDs for that file. The scanner masks the exact fixture lines in the affected
-blob or patch section and scans the remaining bytes again. Reserved domains and loopback addresses never
-establish that a password is synthetic: private DNS, local proxies, and database
-connection options can lead to real systems. An unverified plain-text finding
+blob or patch section and scans the remaining bytes again. The old PostgreSQL
+example in Crabbox's operations guide qualifies only when a default-branch PR
+deletes the exact sample from that file. The scanner checks both committed
+blobs and the deleted line, then reuses the same fixture mask and native rescan.
+An added or retained copy does not qualify. Reserved domains and
+loopback addresses never establish that a password is synthetic: private DNS,
+local proxies, and database connection options can lead to real systems. An unverified plain-text finding
 whose exact `Raw` and `RawV2` bytes are already in the base blob at the same path
 is public already, so review reads the real checkout. This applies only when
 the pull request targets the repository's default branch; an author can push
