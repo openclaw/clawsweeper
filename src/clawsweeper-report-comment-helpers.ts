@@ -284,7 +284,10 @@ export function pullRequestReviewReadinessFromReport(markdown: string): PullRequ
     const reviewStatus = frontMatterValue(markdown, "review_status");
     const decisionPending = Boolean(decision.maintainerDecision?.required);
     const rating = decision.prRating;
+    const duplicateClose =
+      decision.decision === "close" && decision.closeReason === "duplicate_or_superseded";
     const patchQualityBlocked =
+      !duplicateClose &&
       decision.productReview.worthIt !== "no" &&
       (rating.patchTier === "F" || rating.patchTier === "D");
     const { items, upgradeProof } = publicBeforeMergeItems({
@@ -346,7 +349,7 @@ export function pullRequestReviewReadinessFromReport(markdown: string): PullRequ
       "maintainer",
     );
     // The model owns the stored-data judgement; the host only shows its verdict.
-    if (upgradeProof && product.worthIt !== "no") items.push(upgradeProof);
+    if (upgradeProof && product.worthIt !== "no" && !duplicateClose) items.push(upgradeProof);
     // The close path failed, not the patch. A maintainer decides between close and land.
     block(
       frontMatterValue(markdown, "action_taken") === "skipped_pr_close_coverage_proof",

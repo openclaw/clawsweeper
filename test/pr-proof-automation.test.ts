@@ -478,6 +478,20 @@ test("duplicate close recommendations do not assign proof while closure is pendi
       decision: {
         decision: duplicate ? "close" : "keep_open",
         closeReason: duplicate ? "duplicate_or_superseded" : "none",
+        prRating: {
+          overallTier: "F",
+          proofTier: "F",
+          patchTier: "F",
+          summary: "Add real behavior proof.",
+          nextSteps: ["Add real behavior proof."],
+        },
+        realBehaviorProof: {
+          status: "mock_only",
+          evidenceKind: "none",
+          needsContributorAction: true,
+          summary: "Runtime and upgrade proof are missing.",
+          dataModelCompatibility: "insufficient",
+        },
         nextStep: { kind: "none", text: "" },
       },
     });
@@ -488,7 +502,10 @@ test("duplicate close recommendations do not assign proof while closure is pendi
     assert.equal(policy.blocksMerge, true);
     if (duplicate) {
       assert.match(reviewAutomationMarkersFromReport(report), /hold=blocked/);
-      assert.doesNotMatch(renderReviewCommentFromReport(report, "none"), /Add real behavior proof/);
+      assert.doesNotMatch(
+        renderReviewCommentFromReport(report, "none"),
+        /Add real behavior proof|Add data-model compatibility proof/,
+      );
     } else {
       assert.match(renderReviewCommentFromReport(report, "none"), /Add real behavior proof/);
     }
