@@ -1888,7 +1888,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         preserveGuardReadCacheAfterMutation = true;
         resetMutationGuardBoundary();
       }
-      if (!oversizedMetadataDecision && !restrictedPublication && state === "open" && item.kind === "pull_request") {
+      if (!oversizedMetadataDecision && !restrictedPublication && state === "open") {
         if (exactEventPublication && !isCloseProposal && decision === "keep_open" &&
             frontMatterValue(markdown, "review_status") === "complete" &&
             reviewHasCompleteActivityIdentity && hasHumanActivityReceipt) {
@@ -1897,10 +1897,12 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           // Only a complete read can prove drift and request a fresh review.
           if ((context[completeActivityContextSymbol] || context[labelOnlyActivityContextSymbol]) &&
               context.humanActivityRevision && context.humanActivityRevision !== reviewedHumanActivityRevision) {
-            if (markApplySkipped("skipped_changed_since_review", "reviewed PR source or timeline changed before label publication")) break;
+            if (markApplySkipped("skipped_changed_since_review", `reviewed ${item.kind === "issue" ? "issue" : "PR"} source or timeline changed before label publication`)) break;
             continue;
           }
         }
+      }
+      if (!oversizedMetadataDecision && !restrictedPublication && state === "open" && item.kind === "pull_request") {
         const pullRequestLabels = syncApplyPullRequestLabels(dependencies, {
           currentItemContext,
           dryRun,
