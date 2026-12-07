@@ -46,6 +46,7 @@ export type AgentScanSource =
       baseSha: string;
       headSha: string;
       trustBase?: boolean;
+      repository?: string;
       gitMetadata?: PromptGitMetadata;
     }
   | {
@@ -788,9 +789,16 @@ export function scanAgentInput(options: {
     };
     const result = scan(inputDir);
     if (result.status === 183 || result.stdout?.length) {
-      const trustBase = options.source.kind === "committed" && options.source.trustBase === true;
+      const committed = options.source.kind === "committed" ? options.source : undefined;
       const classify = (scanResult: typeof result) =>
-        classifyScan(scanResult.status!, scanResult.stdout, scanResult.stderr, inputs, trustBase);
+        classifyScan(
+          scanResult.status!,
+          scanResult.stdout,
+          scanResult.stderr,
+          inputs,
+          committed?.trustBase === true,
+          committed?.repository,
+        );
       const classification = classify(result);
       if (classification.kind === "refused")
         throw new AgentInputScanError(classification.reason, classification.diagnostic);

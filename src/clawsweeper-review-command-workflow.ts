@@ -546,7 +546,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
                 gitMetadata,
               ),
               scanSource: item.kind === "pull_request"
-                ? { kind: "committed", baseSha: typeof baseSha === "string" ? baseSha : "", headSha: headSha ?? "", trustBase, gitMetadata }
+                ? { kind: "committed", baseSha: typeof baseSha === "string" ? baseSha : "", headSha: headSha ?? "", trustBase, repository: item.repo, gitMetadata }
                 : { kind: "prompt" },
               itemNumber: item.number,
               openclawDir: reviewOpenclawDir,

@@ -420,8 +420,19 @@ const postgresRedactionLines = [
   return { raw: `${uri}:5432`, line: Buffer.from(`\n${indent}"${uri}/openclaw",\n`) };
 });
 
+const crabboxDocsAuthority = ["postgresql", "crabbox:password@db.example.com"].join("://");
+const crabboxDocsExample = {
+  raw: crabboxDocsAuthority + ":5432",
+  line: Buffer.from(
+    "\nDATABASE_URL='" +
+      crabboxDocsAuthority +
+      "/crabbox?sslmode=verify-full&sslrootcert=/run/secrets/postgres-ca.pem' \\\n",
+  ),
+};
+
 function isPostgresRedactionBlob(
   input: StagedScanInput,
+  removed = false,
 ): input is StagedScanInput & { kind: "blob"; bytes: Buffer } {
   const bytes = input.bytes;
   return (
@@ -430,11 +441,11 @@ function isPostgresRedactionBlob(
     input.references.length > 0 &&
     input.references.every(
       (ref) =>
-        ref.source === postgresRedactionPath &&
+        ref.source === (removed ? "docs/operations.md" : postgresRedactionPath) &&
         ref.mode === "100644" &&
         (ref.role === "base" || ref.role === "head"),
     ) &&
-    postgresRedactionLines.every(({ line }) => bytes.includes(line))
+    (removed || postgresRedactionLines.every(({ line }) => bytes.includes(line)))
   );
 }
 
@@ -444,8 +455,9 @@ function postgresRedactionPatch(
   bytes: Buffer,
   range: { from: string; to: string },
   inputs: ReadonlyMap<string, StagedScanInput>,
-): { section: Buffer; offset: number } | undefined {
-  const blobs = [...inputs.values()].filter(isPostgresRedactionBlob);
+  removed = false,
+) {
+  const blobs = [...inputs.values()].filter((input) => isPostgresRedactionBlob(input, removed));
   const blobAt = (role: "base" | "head", revision: string) =>
     blobs.find((blob) =>
       blob.references.some((ref) => ref.role === role && ref.revision === revision),
@@ -453,7 +465,8 @@ function postgresRedactionPatch(
   const base = blobAt("base", range.from);
   const head = blobAt("head", range.to);
   if (!base || !head) return undefined;
-  const path = postgresRedactionPath;
+  if (removed && head.bytes.includes(crabboxDocsAuthority)) return undefined;
+  const path = removed ? "docs/operations.md" : postgresRedactionPath;
   const header = Buffer.from(
     `diff --git a/${path} b/${path}\nindex ${base.id}..${head.id} 100644\n--- a/${path}\n+++ b/${path}\n@@ `,
   );
@@ -461,15 +474,21 @@ function postgresRedactionPatch(
   if (start < 0 || (start > 0 && bytes[start - 1] !== 10)) return undefined;
   const offset = start + header.length;
   const next = bytes.indexOf("\ndiff --git ", offset);
-  return { section: bytes.subarray(offset, next === -1 ? undefined : next + 1), offset };
+  const section = bytes.subarray(offset, next === -1 ? undefined : next + 1);
+  return { bytes, section, offset, base };
 }
 
-function maskPostgresRedactionFixture(
+type PostgresFixtureScope = { bytes: Buffer; section: Buffer; offset: number };
+
+function maskPostgresFixture(
   finding: Record<string, unknown>,
+  file: string,
   input: StagedScanInput,
   inputs: ReadonlyMap<string, StagedScanInput>,
-  previous: Buffer | undefined,
-): Buffer | undefined {
+  proofInputs: Map<string, Buffer>,
+  crabboxRemoval: boolean,
+): boolean {
+  const removed = crabboxRemoval && finding.Raw === crabboxDocsExample.raw;
   const parts = object(finding.SecretParts);
   const extra = object(finding.ExtraData);
   if (
@@ -482,34 +501,70 @@ function maskPostgresRedactionFixture(
     !finding.VerificationError ||
     finding.StructuredData !== null ||
     finding.Redacted !== "" ||
-    !postgresRedactionLines.some(({ raw }) => finding.Raw === raw) ||
+    (!removed && !postgresRedactionLines.some(({ raw }) => finding.Raw === raw)) ||
     finding.RawV2 !== finding.Raw ||
     !exactStringRecord(parts, ["connection_string"]) ||
     parts?.connection_string !== finding.Raw ||
     !exactStringRecord(extra, ["database", "host", "sslmode", "username"]) ||
-    extra?.database !== "openclaw" ||
-    extra.host !== "db.example.test:5432" ||
-    extra.sslmode !== "<unset>" ||
-    extra.username !== "secret"
+    extra?.database !== (removed ? "crabbox" : "openclaw") ||
+    extra.host !== (removed ? "db.example.com:5432" : "db.example.test:5432") ||
+    extra.sslmode !== (removed ? "verify-full" : "<unset>") ||
+    extra.username !== (removed ? "crabbox" : "secret")
   )
-    return undefined;
+    return false;
+  const lines = removed ? [crabboxDocsExample] : postgresRedactionLines;
+  const mask = (name: string, scope: PostgresFixtureScope, prefixes: string[]) =>
+    maskPostgresFixtureLines(scope, lines, prefixes, finding.Raw, proofInputs.get(name));
+  if (removed) {
+    const patch = [...inputs].find(([, staged]) => staged.kind === "patch");
+    if (patch?.[1].kind !== "patch" || !patch[1].bytes) return false;
+    const [patchFile, range] = patch;
+    const scope = postgresRedactionPatch(patch[1].bytes, range, inputs, true);
+    if (!scope) return false;
+    const baseFile = [...inputs].find(([, staged]) => staged === scope.base)?.[0];
+    if (!baseFile || (file !== patchFile && file !== baseFile)) return false;
+    // Replay both witnesses even if native finding deduplication reports only one.
+    const bytes = scope.base.bytes;
+    const base = mask(baseFile, { bytes, section: bytes, offset: 0 }, [""]);
+    const diff = mask(patchFile, scope, ["-"]);
+    if (!base || !diff) return false;
+    proofInputs.set(baseFile, base);
+    proofInputs.set(patchFile, diff);
+    return [...inputs].every(([name, staged]) => {
+      const remaining = proofInputs.get(name) ?? staged.bytes;
+      return remaining && !remaining.includes(crabboxDocsAuthority);
+    });
+  }
   const patch = input.kind === "patch";
   const scope = patch
     ? postgresRedactionPatch(input.bytes, input, inputs)
-    : isPostgresRedactionBlob(input) && { section: input.bytes, offset: 0 };
-  if (!scope) return undefined;
-  const masked = previous ?? Buffer.from(input.bytes);
+    : isPostgresRedactionBlob(input) && { bytes: input.bytes, section: input.bytes, offset: 0 };
+  if (!scope) return false;
+  const masked = mask(file, scope, patch ? [" ", "+", "-"] : [""]);
+  if (!masked) return false;
+  proofInputs.set(file, masked);
+  return true;
+}
+
+function maskPostgresFixtureLines(
+  { bytes, section, offset }: PostgresFixtureScope,
+  lines: typeof postgresRedactionLines,
+  prefixes: string[],
+  match: unknown,
+  previous: Buffer | undefined,
+): Buffer | undefined {
+  const masked = previous ?? Buffer.from(bytes);
   let witnessed = false;
-  for (const { raw, line } of postgresRedactionLines) {
-    for (const prefix of patch ? [" ", "+", "-"] : [""]) {
+  for (const { raw, line } of lines) {
+    for (const prefix of prefixes) {
       const completeLine = prefix
         ? Buffer.concat([Buffer.from("\n" + prefix), line.subarray(1)])
         : line;
-      const index = scope.section.indexOf(completeLine);
+      const index = section.indexOf(completeLine);
       if (index < 0) continue;
-      const start = scope.offset + index;
+      const start = offset + index;
       masked.fill("_", start + 1 + prefix.length, start + completeLine.length - 1);
-      if (finding.Raw === raw) witnessed = true;
+      if (match === raw) witnessed = true;
     }
   }
   return witnessed ? masked : undefined;
@@ -522,6 +577,7 @@ export function classifyScan(
   stderr: Buffer,
   inputs: ReadonlyMap<string, StagedScanInput>,
   trustBase = false,
+  repository?: string,
 ): ClassifiedScan | RefusedScan {
   const nativeFailure = (
     reason: Extract<ScanRefusalDiagnostic, { kind: "native_contract" }>["reason"],
@@ -568,7 +624,7 @@ export function classifyScan(
     completion.unverified_secrets !== findings.length - verifiedCount
   )
     return nativeFailure("completion_mismatch");
-  return classifyFindings(findings, inputs, trustBase);
+  return classifyFindings(findings, inputs, trustBase, repository);
 }
 
 function renderedPromptToken(
@@ -606,6 +662,7 @@ function classifyFindings(
   findings: Record<string, unknown>[],
   inputs: ReadonlyMap<string, StagedScanInput>,
   trustBase: boolean,
+  repository: string | undefined,
 ): ClassifiedScan | RefusedScan {
   const groups = new Map<
     string,
@@ -683,9 +740,17 @@ function classifyFindings(
     }
 
     if (finding.DetectorType === 968) {
-      const masked = maskPostgresRedactionFixture(finding, staged, inputs, proofInputs.get(file));
-      if (!masked) return refuse("finding_not_reviewed");
-      proofInputs.set(file, masked);
+      if (
+        !maskPostgresFixture(
+          finding,
+          file,
+          staged,
+          inputs,
+          proofInputs,
+          trustBase && repository === "openclaw/crabbox",
+        )
+      )
+        return refuse("finding_not_reviewed");
       record("approved_value", "Postgres", staged.id, scannerLine, decoder);
       continue;
     }

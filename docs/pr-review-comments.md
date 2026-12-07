@@ -945,8 +945,8 @@ which leaves out bot and app comments and events: another bot posting or editing
 its comment while the review runs no longer skips every review label. Closes
 still compare the full source and timeline receipts.
 If a complete read proves this receipt changed, ordinary exact publication of
-a completed keep-open PR review requests a fresh review before publishing the
-verdict. This lets the retry publish readiness and retire intake labels together.
+a completed keep-open issue or PR review requests a fresh review before publishing
+the verdict. This lets the retry publish final labels and retire intake labels together.
 Captured activity before review completion can be reconciled; human activity in or after
 the completion timestamp's whole second blocks label updates. This preserves
 GitHub's timestamp precision even when `reviewed_at` includes milliseconds.
