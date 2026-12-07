@@ -385,8 +385,9 @@ worth merging does not assign contributor proof or rank-up work, whether the
 review recommends keeping it open or closing it. Evidence, findings, maintainer
 decisions, and automation checks remain intact. While a maintainer choice is
 open, proof requests describe the outcome without selecting an option, or make
-option-specific evidence conditional on that decision. Independent defects and
-proof obligations remain actionable. Each
+option-specific evidence conditional on that decision. Only proof-request wording
+changes; evidence assessments, ratings, findings, and provenance keep their existing
+criteria. Each
 `overrides_without_reason` provenance entry adds a needs-changes item asking the
 author to explain or restore the original intent. Low-value tests never block.
 The rating is the reviewer's judgement: the rules rubric tells the model how
