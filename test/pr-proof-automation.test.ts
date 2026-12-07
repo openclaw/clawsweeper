@@ -24,6 +24,7 @@ import {
 } from "./helpers.ts";
 import { requireReviewRecord } from "../dist/review-record.js";
 import { reportReviewDecision } from "../dist/report-review-decision.js";
+import { pullRequestReviewReadinessFromReport } from "../dist/clawsweeper-report-comment-helpers.js";
 
 function typedProofReport(report: string, decision: Record<string, unknown> = {}): string {
   return withReviewRecord(report.replace(/^review_record:.*\n/gm, ""), {
@@ -103,6 +104,82 @@ Full review comments:
     },
   );
 }
+
+test("an open choice conditions proof text without changing other review work", () => {
+  const makeReport = (maintainerDecision?: Record<string, unknown>) =>
+    pullRequestProofReport({
+      author: "contributor",
+      association: "CONTRIBUTOR",
+      status: "insufficient",
+      decision: {
+        testingReview: {
+          proofPath: "in_process_harness",
+          missingE2e: "Show a text-only send reaching its destination.",
+          lowValueTests: [],
+        },
+        reviewFindings: [
+          reviewFinding({
+            title: "Retain the consumer contract",
+            body: "The consumer still requires the canonical argument.",
+            priority: 2,
+          }),
+        ],
+        provenance: [
+          {
+            area: "Canonical argument",
+            introducedBy: "a".repeat(40),
+            originalReason: "Require one canonical input.",
+            verdict: "overrides_without_reason",
+          },
+        ],
+        ...(maintainerDecision ? { maintainerDecision } : {}),
+      },
+    });
+  const resolved = makeReport();
+  const pending = makeReport({
+    required: true,
+    kind: "product_direction",
+    question: "Should the alias be restored?",
+    rationale: "The existing contract deliberately excludes it.",
+    options: [
+      {
+        title: "Keep the canonical argument",
+        body: "Retain the existing contract.",
+        recommended: true,
+      },
+      { title: "Restore the alias", body: "Approve the broader contract.", recommended: false },
+    ],
+    likelyOwner: { person: "maintainer", reason: "Owns the product choice.", confidence: "low" },
+  });
+  const recorded = structuredClone(reportReviewDecision(pending));
+  const comment = renderReviewCommentFromReport(pending, "none");
+  const control = renderReviewCommentFromReport(resolved, "none");
+  const work = pullRequestReviewReadinessFromReport(pending).items;
+  const controlWork = pullRequestReviewReadinessFromReport(resolved).items;
+  const proof = work.find((item) => item.label === "Add real behavior proof");
+  const controlProof = controlWork.find((item) => item.label === "Add real behavior proof");
+  assert.ok(proof && controlProof);
+  const qualifier =
+    "After the maintainer chooses an approach, prove that choice. If the current proposal is chosen: ";
+  assert.equal(proof.detail, qualifier + controlProof.detail);
+  assert.ok(comment.includes("Missing end-to-end proof: " + qualifier + "Show a text-only send"));
+  assert.doesNotMatch(control, /If the current proposal is chosen/);
+  assert.deepEqual(
+    work.filter((item) => item !== proof),
+    controlWork.filter((item) => item !== controlProof),
+  );
+  assert.ok(work.some((item) => item.label.includes("Retain the consumer contract")));
+  assert.ok(
+    work.some((item) =>
+      item.label.includes("Explain or restore the original intent of Canonical argument"),
+    ),
+  );
+  const scores = sectionValue(comment, "Review scores");
+  assert.ok(scores.trim());
+  assert.equal(scores, sectionValue(control, "Review scores"));
+  assert.deepEqual(reportReviewDecision(pending), recorded);
+  assert.match(reviewAutomationMarkersFromReport(pending), /hold=blocked/);
+});
 
 test("valid recorded N/A proof fields and summary survive decision parsing", () => {
   const decision = parseDecision(

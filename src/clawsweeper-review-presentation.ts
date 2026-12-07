@@ -133,6 +133,15 @@ function realBehaviorProofBlockerSummary(summary: string, fallback: string): str
   return `${body} ${realBehaviorProofReReviewGuidance()}`;
 }
 
+export function publicConditionalProofRequest(
+  request: string,
+  maintainerDecisionPending: boolean,
+): string {
+  return maintainerDecisionPending
+    ? `After the maintainer chooses an approach, prove that choice. If the current proposal is chosen: ${request}`
+    : request;
+}
+
 // The Before merge item owns the proof ask. Other sections point to it.
 export function publicRealBehaviorProofLine(policy: RealBehaviorProofPolicy): string {
   const proof = policy.assessment;

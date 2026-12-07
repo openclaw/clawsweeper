@@ -1,1 +1,1 @@
-- Keep proof requests neutral about unresolved maintainer choices, while retaining independent defects and proof requirements.
+- Make displayed proof scenarios conditional on unresolved maintainer choices without changing the reviewer's assessments or findings.

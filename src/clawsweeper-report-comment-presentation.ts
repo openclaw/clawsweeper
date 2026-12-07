@@ -63,6 +63,7 @@ import {
   confidenceText,
   isReportNoneList,
   likelyOwnerLines,
+  publicConditionalProofRequest,
   publicFailedReviewReadinessBlock,
   publicMergeReadinessBlock,
   publicRankScaleLine,
@@ -177,6 +178,7 @@ function publicFindingsBlock(
   provenance: readonly ProvenanceEntry[],
   testingReview: TestingReview,
   proofBlocksMerge: boolean,
+  maintainerDecisionPending: boolean,
 ): string {
   const findingLines = [
     ...reviewFindings.slice(0, 3).map(reviewFindingSummaryLine),
@@ -209,7 +211,9 @@ function publicFindingsBlock(
       return `${line}\n  ${evidence}`;
     }),
     ...(proofBlocksMerge && testingReview.missingE2e.trim()
-      ? [`- Missing end-to-end proof: ${publicInlineText(testingReview.missingE2e)}`]
+      ? [
+          `- Missing end-to-end proof: ${publicConditionalProofRequest(publicInlineText(testingReview.missingE2e), maintainerDecisionPending)}`,
+        ]
       : []),
   ];
   if (testLines.length) blocks.push("### Tests", testLines.join("\n"));
@@ -490,6 +494,7 @@ function renderKeepOpenCommentFromReport(
           provenance,
           testingReview,
           proofPolicy.proofBlocksMerge,
+          reviewReadiness.maintainerDecisionPending,
         ),
       );
     }
