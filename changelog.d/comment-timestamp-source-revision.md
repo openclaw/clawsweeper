@@ -1,0 +1,1 @@
+- Keep unchanged reviews current when only a discussion comment timestamp changes, while still invalidating reviews for new or changed content. Thanks @daniel-lxs.

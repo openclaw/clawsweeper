@@ -54,13 +54,8 @@ export function itemSourceRevisionSha256(
         id: sourceRevisionScalar(comment.id),
         author: sourceRevisionScalar(login(comment.user) ?? comment.author),
         body: sourceRevisionScalar(comment.body),
-        updated_at: sourceRevisionScalar(
-          comment.updated_at ?? comment.updatedAt ?? comment.created_at,
-        ),
       }))
-      .sort((left, right) =>
-        `${left.id}:${left.updated_at}`.localeCompare(`${right.id}:${right.updated_at}`),
-      ),
+      .sort((left, right) => left.id.localeCompare(right.id)),
   };
   return sha256(JSON.stringify(snapshot));
 }

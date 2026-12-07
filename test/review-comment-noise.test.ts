@@ -3,6 +3,28 @@ import test from "node:test";
 import { filterReviewComments } from "../dist/clawsweeper-review-comments.js";
 import { renderReviewStartStatusComment } from "../dist/clawsweeper.js";
 import { itemSourceRevisionSha256 } from "../dist/clawsweeper-source-revision.js";
+import { issueSourceRevisionSha256 } from "../dist/repair/issue-source-guard.js";
+
+test("comment revisions ignore timestamps but preserve new discussion", () => {
+  for (const login of ["contributor", "github-actions[bot]"]) {
+    const comment = {
+      id: 1,
+      user: { login },
+      body: "The checks passed.",
+      created_at: "2026-12-07T10:00:00Z",
+      updated_at: "2026-12-07T10:01:00Z",
+    };
+    for (const revision of [itemSourceRevisionSha256, issueSourceRevisionSha256]) {
+      const reviewed = revision({}, [comment]);
+      assert.equal(revision({}, [{ ...comment, updated_at: "2026-12-07T10:10:00Z" }]), reviewed);
+      assert.notEqual(revision({}, [{ ...comment, body: "The checks failed." }]), reviewed);
+      assert.notEqual(revision({}, [comment, { ...comment, id: 2 }]), reviewed);
+      assert.notEqual(revision({}, []), reviewed);
+      assert.notEqual(revision({}, [{ ...comment, user: { login: "other" } }]), reviewed);
+      assert.equal(reviewed, itemSourceRevisionSha256({}, [comment]));
+    }
+  }
+});
 
 const context = {
   isClawSweeperComment(value: unknown): boolean {

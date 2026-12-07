@@ -20,11 +20,8 @@ export function issueSourceRevisionSha256(issue: LooseRecord, comments: JsonValu
         id: String(comment.id ?? ""),
         author: String(comment.user?.login ?? ""),
         body: String(comment.body ?? ""),
-        updated_at: String(comment.updated_at ?? comment.created_at ?? ""),
       }))
-      .sort((left, right) =>
-        `${left.id}:${left.updated_at}`.localeCompare(`${right.id}:${right.updated_at}`),
-      ),
+      .sort((left, right) => left.id.localeCompare(right.id)),
   };
   return sha256(JSON.stringify(snapshot));
 }

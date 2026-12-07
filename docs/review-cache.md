@@ -65,6 +65,11 @@ When the structural stage misses, the exact content digest
 may still reuse an unchanged keep-open verdict after the full context is
 proven.
 
+Comment source revisions compare comment IDs, authors, and complete bodies,
+not API timestamps. A timestamp-only edit can trigger metadata hydration but
+does not change the content digest. New, removed, or edited discussion still
+changes the source revision.
+
 Issue digests include the target branch head. When an issue digest differs
 only because the target branch moved, the current content is digested again
 against the target SHA recorded by the last full review. If that matches, the
