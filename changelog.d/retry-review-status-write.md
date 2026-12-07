@@ -1,0 +1,1 @@
+- Finish review status updates after a temporary GitHub write failure instead of leaving the review-started notice behind. Thanks @daniel-lxs.

@@ -225,8 +225,9 @@ Its start event remains searchable for orphan recovery. Successful generation
 updates the receipt, not the lease or verdict. The receipt writer checks the pull
 request's live state even when generation produced a report. If the pull
 request closed during review, the receipt explains that no verdict was published.
-Failure to persist either terminal state leaves the workflow durably failed while queue completion
-still prevents a review loop. Scheduled PR claims recover the same trusted receipt and bind its
+Receipt edits use the shared bounded retry policy for transient GitHub failures.
+After retries are exhausted, failure to persist either terminal state leaves the
+workflow durably failed while queue completion still prevents a review loop. Scheduled PR claims recover the same trusted receipt and bind its
 ID to the active queue lease before editing it. Source-authority fallback waits for the acknowledgement
 lookup to resolve, with a bounded crash-recovery deadline, so it cannot normally
 enqueue a routed review before the receipt identity is durable. Webhook
