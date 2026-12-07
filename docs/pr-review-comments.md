@@ -383,7 +383,11 @@ path, low-value tests, missing end-to-end scenario). `worthIt: no` and
 `worthIt: needs_maintainer` add blocked Before-merge items. A PR judged not
 worth merging does not assign contributor proof or rank-up work, whether the
 review recommends keeping it open or closing it. Evidence, findings, maintainer
-decisions, and automation checks remain intact. Each
+decisions, and automation checks remain intact. While a maintainer decision is
+open, the public proof checklist and missing end-to-end scenario explain that
+the requested scenario applies if the current proposal is chosen; otherwise,
+proof must cover the selected approach. This presentation does not change the
+review prompt, stored assessments, ratings, findings, provenance, or proof gates. Each
 `overrides_without_reason` provenance entry adds a needs-changes item asking the
 author to explain or restore the original intent. Low-value tests never block.
 The rating is the reviewer's judgement: the rules rubric tells the model how

@@ -31,6 +31,7 @@ import {
   likelyOwnerLines,
   normalizePublicReviewText,
   priorityLabel,
+  publicConditionalProofRequest,
   publicRealBehaviorProofLine,
   publicReviewTextDiffers,
   publicReviewTextIsSame,
@@ -76,6 +77,7 @@ export function beforeMergeItemNeedsAuthor(item: Pick<PublicBeforeMergeItem, "st
 
 function publicBeforeMergeItems(options: {
   reviewFailed: boolean;
+  maintainerDecisionPending: boolean;
   proofPolicy: RealBehaviorProofPolicy;
   findings: readonly ReviewFinding[];
   securityReview: SecurityReview;
@@ -199,7 +201,7 @@ function publicBeforeMergeItems(options: {
       "blocked",
     );
   }
-  const upgradeProof: PublicBeforeMergeItem | undefined =
+  let upgradeProof: PublicBeforeMergeItem | undefined =
     options.proofPolicy.assessment.dataModelCompatibility === "insufficient"
       ? {
           state: "blocked",
@@ -254,7 +256,13 @@ function publicBeforeMergeItems(options: {
     runtimeProof.label = "Show runtime behavior and upgrade compatibility";
     runtimeProof.detail = `Show that existing data still loads and works after upgrade. If the runtime evidence shows that too, use it for both checks. ${runtimeProof.detail}`;
     if (upgradeProof.owner) runtimeProof.owner = upgradeProof.owner;
-    return { items, upgradeProof: undefined };
+    upgradeProof = undefined;
+  }
+  if (runtimeProof) {
+    runtimeProof.detail = publicConditionalProofRequest(
+      runtimeProof.detail,
+      options.maintainerDecisionPending,
+    );
   }
   return { items, upgradeProof };
 }
@@ -281,6 +289,7 @@ export function pullRequestReviewReadinessFromReport(markdown: string): PullRequ
       (rating.patchTier === "F" || rating.patchTier === "D");
     const { items, upgradeProof } = publicBeforeMergeItems({
       reviewFailed: reviewStatus !== "complete",
+      maintainerDecisionPending: decisionPending,
       proofPolicy: reportRealBehaviorProofPolicy(markdown),
       findings: decision.reviewFindings,
       securityReview: decision.securityReview,

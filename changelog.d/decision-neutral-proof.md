@@ -1,0 +1,1 @@
+- Make displayed proof scenarios conditional on unresolved maintainer choices without changing the reviewer's assessments or findings.
