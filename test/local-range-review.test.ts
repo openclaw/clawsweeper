@@ -1013,7 +1013,7 @@ const captures = fs.existsSync(process.env.LOCAL_REVIEW_CAPTURE)
 captures.push({
   hasPreviousReview: prompt.includes('"previousClawSweeperReview"'),
   hasPriorFinding: prompt.includes(${JSON.stringify(priorFindingTitle)}),
-  previousReviewedSha: prompt.match(/"reviewedSha":\\s*"([0-9a-f]{40})"/)?.[1] ?? null,
+  previousReviewedSha: prompt.match(/"reviewedSha":\\s*"([^"]+)"/)?.[1] ?? null,
 });
 fs.writeFileSync(process.env.LOCAL_REVIEW_CAPTURE, JSON.stringify(captures));
 if (process.env.LOCAL_REVIEW_FAIL === "1") {
@@ -1535,12 +1535,20 @@ test("--local-range preserves native history and exports current preflight summa
     }>;
     assert.deepEqual(captures, [
       { hasPreviousReview: false, hasPriorFinding: false, previousReviewedSha: null },
-      { hasPreviousReview: true, hasPriorFinding: true, previousReviewedSha: firstHead },
-      { hasPreviousReview: true, hasPriorFinding: true, previousReviewedSha: firstHead },
+      {
+        hasPreviousReview: true,
+        hasPriorFinding: true,
+        previousReviewedSha: firstHead.slice(0, 12),
+      },
+      {
+        hasPreviousReview: true,
+        hasPriorFinding: true,
+        previousReviewedSha: firstHead.slice(0, 12),
+      },
       { hasPreviousReview: false, hasPriorFinding: false, previousReviewedSha: null },
       { hasPreviousReview: false, hasPriorFinding: false, previousReviewedSha: null },
     ]);
-    assert.doesNotMatch(JSON.stringify(captures[2]), new RegExp(failedHead));
+    assert.doesNotMatch(JSON.stringify(captures[2]), new RegExp(failedHead.slice(0, 12)));
     assert.doesNotMatch(readFileSync(historyPath, "utf8"), /Review history \(/);
     assert.equal(git(dir, "status", "--porcelain"), "");
   } finally {

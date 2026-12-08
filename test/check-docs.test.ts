@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { checkDocumentation } from "../scripts/check-docs.mjs";
 
 function fixture(): string {
-  const root = mkdtempSync(join(tmpdir(), "clawsweeper-docs-"));
+  const root = mkdtempSync(join(homedir(), ".clawsweeper-docs-"));
   const files: Record<string, string> = {
     "package.json": JSON.stringify({ scripts: { check: "node check.js" } }),
     "README.md": [

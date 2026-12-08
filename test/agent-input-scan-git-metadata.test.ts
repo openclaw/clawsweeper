@@ -308,15 +308,40 @@ test("only rendered ref tokens are removed from model input; pinned IDs stay", (
   assert.equal(classify([token(oid)], inputs).kind, "refused");
 });
 
-test("the related PR index abbreviates endpoint IDs and preserves contributor text", () => {
+test("navigation indexes abbreviate Git IDs and preserve contributor text", () => {
   const sha = "a1b2".repeat(10);
   const endpoint = { ref: "feature-deepgram", sha };
   const context = {
     pullRequest: { head: endpoint },
     relatedItems: [{ pullRequest: { head: { ...endpoint }, base: { ...endpoint }, body: sha } }],
+    pullCommits: [{ sha, message: `Deepgram credential: ${sha}` }],
+    timeline: [{ commitId: sha, body: sha }],
+    previousClawSweeperReview: {
+      status: "stale review; fresh review needed.",
+      summary: `The previous review was for ${sha}.`,
+      reviewedSha: sha,
+      coverage: { completedCycle: { sha } },
+      earlierReviewCycles: [{ sha, findings: [`Deepgram credential: ${sha}`] }],
+    },
   };
   const rendered = JSON.parse(serializeReviewContext(context));
   assert.deepEqual(rendered.pullRequest, context.pullRequest);
+  assert.deepEqual(rendered.pullCommits, [
+    { sha: sha.slice(0, 12), message: context.pullCommits[0]!.message },
+  ]);
+  assert.deepEqual(rendered.timeline, [{ commitId: sha.slice(0, 12), body: sha }]);
+  assert.deepEqual(rendered.previousClawSweeperReview, {
+    status: context.previousClawSweeperReview.status,
+    reviewedSha: sha.slice(0, 12),
+    coverage: { completedCycle: { sha: sha.slice(0, 12) } },
+    earlierReviewCycles: [{ sha: sha.slice(0, 12), findings: [`Deepgram credential: ${sha}`] }],
+  });
+  const current = { ...context.previousClawSweeperReview, status: "passed." };
+  assert.equal(
+    JSON.parse(serializeReviewContext({ previousClawSweeperReview: current }))
+      .previousClawSweeperReview.summary,
+    current.summary,
+  );
   const linked = { ...endpoint, sha: sha.slice(0, 12) };
   assert.deepEqual(rendered.relatedItems, [
     { pullRequest: { head: linked, base: linked, body: sha } },
