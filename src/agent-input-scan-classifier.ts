@@ -102,6 +102,11 @@ export function serializeReviewContext(
   const headSha = object(pull?.head)?.sha;
   const comments = "comments" in context && Array.isArray(context.comments) ? context.comments : [];
   const endpoints = new Set([pull?.head, pull?.base]);
+  const linkedEndpoints = new Set(
+    ("relatedItems" in context && Array.isArray(context.relatedItems) ? context.relatedItems : [])
+      .map((item) => object(object(item)?.pullRequest))
+      .flatMap((linked) => [linked?.head, linked?.base]),
+  );
   const oidRecords = new Set([
     ...endpoints,
     pull,
@@ -114,6 +119,14 @@ export function serializeReviewContext(
     context,
     function (this: unknown, key: string, value: unknown) {
       if (sourceRecords.has(this) && (key === "patch" || key === "patchComplete")) return undefined;
+      // Linked PRs are navigation references, outside the reviewed checkout's pinned range.
+      if (
+        key === "sha" &&
+        linkedEndpoints.has(this) &&
+        typeof value === "string" &&
+        /^[a-f0-9]{40}$/.test(value)
+      )
+        return value.slice(0, 12);
       if (gitMetadata && typeof value === "string") {
         if (endpoints.has(this) && (key === "ref" || key === "defaultBranch"))
           gitMetadata.refs.push(JSON.stringify(value).slice(1, -1));

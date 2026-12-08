@@ -421,8 +421,9 @@ PR prompts retain branch names: a provider name there can help detect a nearby
 credential. If an unverified Deepgram or Cloudflare API token matches only host-rendered
 head/base IDs or branch fields, the scanner masks those occurrences and scans the
 remaining prompt again. It also recognizes the current head in the revision line
-of the GitHub Actions security guard's comment. Copies in contributor text still
-block review. The model receives the pinned IDs. Credential-shaped values in
+of the GitHub Actions security guard's comment and in the URLs generated for a local
+committed-range review. The linked PR index abbreviates head and base commit IDs.
+Copies in contributor text still block review. The model receives the pinned IDs. Credential-shaped values in
 branch names reach the model redacted.
 Clean text-converted checkouts retain both canonical Git and raw working bytes
 in scan coverage. The host never starts a target-bundled autoreview helper or
