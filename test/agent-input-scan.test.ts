@@ -68,6 +68,7 @@ test("managed scanner bootstrap forwards only required proxy and CA configuratio
 function fixture(t: test.TestContext, prompt = "Review the change.") {
   const root = mkdtempSync(join(tmpdir(), "clawsweeper-input-test-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(join(root, "package.json"), JSON.stringify({ type: "commonjs" }));
   const cwd = join(root, "target");
   mkdirSync(cwd);
   const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -806,6 +807,49 @@ ${failure === "signal" ? "process.kill(process.pid, 'SIGTERM');" : failure === "
     if (existsSync(receipt)) assert.equal(existsSync(readFileSync(receipt, "utf8")), false);
   });
 }
+
+test("workspace temporary roots use private external scan staging and clean it", (t) => {
+  const f = fixture(t);
+  const receipt = join(f.root, "scan-root");
+  const scratch = join(f.cwd, "scratch");
+  const cache = join(f.root, "tools");
+  mkdirSync(scratch);
+  useFakeScanner(t, `fs.writeFileSync(${JSON.stringify(receipt)}, path.dirname(inputDir));`);
+  const previous = {
+    TMPDIR: process.env.TMPDIR,
+    TMP: process.env.TMP,
+    TEMP: process.env.TEMP,
+    CLAWSWEEPER_REVIEW_TOOLS_DIR: process.env.CLAWSWEEPER_REVIEW_TOOLS_DIR,
+  };
+  Object.assign(process.env, {
+    TMPDIR: scratch,
+    TMP: scratch,
+    TEMP: scratch,
+    CLAWSWEEPER_REVIEW_TOOLS_DIR: cache,
+  });
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  scanAgentInput({ cwd: f.cwd, source: { kind: "prompt" }, prompt: "Review.", timeoutMs: 30_000 });
+  const staging = readFileSync(receipt, "utf8");
+  assert.equal(staging.startsWith(cache), true);
+  assert.equal(existsSync(staging), false);
+  assert.equal(process.env.TMPDIR, scratch);
+  process.env.CLAWSWEEPER_REVIEW_TOOLS_DIR = scratch;
+  assert.throws(
+    () =>
+      scanAgentInput({
+        cwd: f.cwd,
+        source: { kind: "prompt" },
+        prompt: "Review.",
+        timeoutMs: 30_000,
+      }),
+    /unsafe_path/,
+  );
+});
 
 test("unsafe Git paths refuse before a scanner or provider can consume them", (t) => {
   const f = fixture(t);

@@ -8,6 +8,7 @@ import { TRUFFLEHOG_VERSION } from "../dist/review-tool-bootstrap.js";
 
 export function writeFakeScanner(bin: string, body = ""): void {
   mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "package.json"), JSON.stringify({ type: "commonjs" }));
   if (process.platform === "win32") {
     if (body) throw new Error("The native Windows scanner fixture supports only the empty body");
     const source = join(bin, "scanner.cs");

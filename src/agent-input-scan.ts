@@ -24,6 +24,7 @@ import {
   parseReviewToolBootstrapDiagnostic,
   formatReviewToolBootstrapDiagnostic,
   reviewToolCacheRoot,
+  ensurePrivateCacheRoot,
   TRUFFLEHOG_VERSION,
 } from "./review-tool-bootstrap.js";
 import type { PromptGitMetadata } from "./clawsweeper-types.js";
@@ -339,7 +340,12 @@ export function scanAgentInput(options: {
   try {
     const cwd = realpathSync(options.cwd);
     const scanner = trustedScanner(cwd, options.cwd, remaining());
-    root = mkdtempSync(join(realpathSync(tmpdir()), "clawsweeper-input-scan-"));
+    let stagingParent = realpathSync(tmpdir());
+    if (within(cwd, stagingParent) || within(realpathSync(hostRoot), stagingParent))
+      stagingParent = ensurePrivateCacheRoot(
+        managedScannerCacheRoot(process.env, cwd, options.cwd),
+      );
+    root = mkdtempSync(join(stagingParent, "clawsweeper-input-scan-"));
     if (within(cwd, root) || within(realpathSync(hostRoot), root))
       throw new AgentInputScanError("unsafe_path");
     const inputDir = join(root, "input");
