@@ -3694,7 +3694,7 @@ test("background and scheduled maintenance advance the same immediate all-item c
   }
 });
 
-test("uncursored default comment sync preserves the same cross-repository continuation cursor", () => {
+test("uncursored default comment sync preserves urgency and cross-repository continuation", () => {
   const root = mkdtempSync(tmpPrefix);
   try {
     for (const targetRepo of ["openclaw/openclaw", "openclaw/clawhub"]) {
@@ -3705,7 +3705,7 @@ test("uncursored default comment sync preserves the same cross-repository contin
         writeFileSync(
           join(records, `${targetSlug}-${number}.md`),
           withReviewRecord(
-            `---\nnumber: ${number}\nrepository: ${targetRepo}\ntype: pull_request\nreview_status: complete\nitem_snapshot_hash: abc123\naction_taken: kept_open\n---\n`,
+            `---\nnumber: ${number}\nrepository: ${targetRepo}\ntype: pull_request\nreview_status: complete\nitem_snapshot_hash: abc123\naction_taken: kept_open\n${number === 41 ? "local_checkout_access: verified\nlocal_checkout_access_source: runner_preflight_v1\nreviewed_at: 2026-12-07T00:00:00Z\n" : ""}---\n`,
             { decision: "keep_open", closeReason: "none" },
           ),
         );
@@ -3755,15 +3755,15 @@ test("uncursored default comment sync preserves the same cross-repository contin
       output,
       /^openclaw\/openclaw initial=results\/comment-sync-cursors\/openclaw-openclaw\.json$/m,
     );
-    assert.match(output, /^openclaw\/openclaw continue=false cursor=40$/m);
+    assert.match(output, /^openclaw\/openclaw continue=false cursor=39$/m);
     assert.match(
       output,
       /^openclaw\/clawhub initial=results\/comment-sync-cursors\/openclaw-clawhub\.json$/m,
     );
-    assert.match(output, /^openclaw\/clawhub continue=true cursor=40$/m);
+    assert.match(output, /^openclaw\/clawhub continue=true cursor=39$/m);
     assert.match(
       output,
-      /^openclaw\/clawhub resumed=results\/comment-sync-cursors\/openclaw-clawhub\.json initial-cursor=40 next=41$/m,
+      /^openclaw\/clawhub resumed=results\/comment-sync-cursors\/openclaw-clawhub\.json initial-cursor=39 next=40,41$/m,
     );
   } finally {
     rmSync(root, { recursive: true, force: true });

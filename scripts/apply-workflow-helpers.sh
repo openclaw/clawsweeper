@@ -179,8 +179,7 @@ prepare_comment_sync_batch() {
     next_cursor="$(awk -F= '$1 == "next_cursor" { print $2 }' "$batch_env")"
     sync_open_pr_batch=true
     sync_batch_size="$comment_sync_processed_limit"
-  fi
-  if [ -n "${item_numbers:-}" ]; then
+  elif [ -n "${item_numbers:-}" ]; then
     local requested_item_numbers="$item_numbers"
     item_numbers="$(jq -nr --arg selected "$item_numbers" '
       reduce (
