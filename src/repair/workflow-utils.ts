@@ -1898,7 +1898,7 @@ export function commentSyncBatchOutput(
     options.applyKind,
     urgentCandidates,
     automaticAllItemCursor,
-    new Map(pending.map((push) => [push.number, push.head])),
+    new Map(pending.map((push, index) => [push.number, { head: push.head, index }])),
   );
   const cursor = readCommentSyncCursor(options.cursorPath);
   const hasCandidatesAfterCursor = candidates.some((number) => number > cursor);
@@ -2228,7 +2228,7 @@ function commentSyncCandidates(
   applyKind: string,
   urgentCandidates = new Map<number, number>(),
   automaticAllItemCursor = false,
-  pendingHeads = new Map<number, string>(),
+  pendingHeads = new Map<number, { head: string; index: number }>(),
 ): number[] {
   const itemsDir = path.join("records", slugForRepo(targetRepo.toLowerCase()), "items");
   if (!fs.existsSync(itemsDir)) return [];
@@ -2363,15 +2363,15 @@ function commentSyncCandidates(
         return [];
       }
       const number = numberFor(name);
-      const pushedHead = pendingHeads.get(number);
-      if (pushedHead && hasStoredReviewComment && reviewed.decision === "keep_open") {
+      const pushed = pendingHeads.get(number);
+      if (pushed && hasStoredReviewComment && reviewed.decision === "keep_open") {
         const reviewedHead = publishedKeepOpenPullHead(markdown);
         if (
           reviewedHead &&
-          reviewedHead !== pushedHead &&
-          frontMatterValue(markdown, "current_pull_head_sha") !== pushedHead
+          reviewedHead !== pushed.head &&
+          frontMatterValue(markdown, "current_pull_head_sha") !== pushed.head
         ) {
-          urgentCandidates.set(number, Number.MAX_SAFE_INTEGER);
+          urgentCandidates.set(number, Number.MAX_SAFE_INTEGER - pushed.index);
           return [number];
         }
       }

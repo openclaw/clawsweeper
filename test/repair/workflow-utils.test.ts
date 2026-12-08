@@ -3113,14 +3113,14 @@ test("two pending pushes behind the cursor share a window without promoting a ma
         reviewCommentSyncedAt: "2026-05-01T01:00:00Z",
       });
     writeCommentSyncCursor(cursorPath, 10, targetRepo);
-    const pushes = [1, 2, 3].map((number) => ({
+    const pushes = [2, 1, 3].map((number) => ({
       number,
       head: (number === 3 ? "a" : "b").repeat(40),
       delivery: "push-" + number,
     }));
     const opts = { targetRepo, applyKind: "all", batchSize: 3, cursorPath };
     const batch = withCwd(root, () => commentSyncBatchOutput(opts, pushes));
-    assert.equal(batch.item_numbers, "11,1,2");
+    assert.equal(batch.item_numbers, "11,2,1");
     assert.deepEqual(JSON.parse(batch.pending_pushes), pushes.slice(0, 2));
     assert.equal(withCwd(root, () => commentSyncBatchOutput(opts, [])).item_numbers, "11,12,13");
   } finally {

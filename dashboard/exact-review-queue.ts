@@ -4970,7 +4970,7 @@ export class ExactReviewQueue {
         this.storage.kv.put(PENDING_COMMENT_SYNC_CURSOR, Array.from(page.keys()).at(-1));
       else if (startAfter) this.storage.kv.delete(PENDING_COMMENT_SYNC_CURSOR);
       const pending: PendingCommentSync[] = [];
-      for (const observation of page.values()) {
+      for (const observation of [...page.values()].sort((a, b) => a.sequence - b.sequence)) {
         try {
           const mark = await this.confirmPendingCommentSync(observation);
           if (mark) pending.push(mark);

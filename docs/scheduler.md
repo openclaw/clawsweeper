@@ -1179,7 +1179,9 @@ existing quarter-hour comment-maintenance job reads a bounded page of pending
 PRs and checks their canonical reports, without querying a GitHub inventory.
 Cleanup can begin on the next scheduled pass, subject to queue and run budgets.
 Its first ordinary slot still advances. Multiple moved heads can share the
-remaining slots, including PRs already behind the cursor. Reading a page
+remaining slots, including PRs already behind the cursor. Within each bounded
+page, older verified push receipts take precedence over newer pushes, regardless
+of PR number. Reading a page
 or exhausting the writer's time budget does not consume unexamined pushes.
 After the checkpoint, only terminal results acknowledge their matching
 pending deliveries; a newer push survives an old acknowledgement. The

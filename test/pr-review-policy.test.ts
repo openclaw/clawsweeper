@@ -371,9 +371,9 @@ test("two answered PR pushes remain pending for scheduled maintenance without di
     const first = { number: 41, head: pushed, delivery: "push-a" };
     const second = { number: 42, head: pushed, delivery: "push-b" };
     for (const { number, head, delivery } of [first, first, second]) {
-      assert.equal((await synchronize(number, head, delivery, 2)).status, 202);
+      assert.equal((await synchronize(number, head, delivery, number === 41 ? 3 : 2)).status, 202);
     }
-    const page = { ok: true, pending: [first, second] };
+    const page = { ok: true, pending: [second, first] };
     assert.deepEqual(await pending(), page);
     assert.deepEqual(await pending(), page);
     const next = { ...first, delivery: "new-push-a" };
