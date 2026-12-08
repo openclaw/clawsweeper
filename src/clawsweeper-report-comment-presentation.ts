@@ -18,6 +18,7 @@ import {
   regressionProvenancePublicLine,
 } from "./clawsweeper-regression-provenance.js";
 import { renderDecisionPacketPublicBlock } from "./decision-packets.js";
+import { reportAllowsAutomation } from "./manual-publication-policy.js";
 import { reportReviewDecision } from "./report-review-decision.js";
 import { neutralizeReviewControlMarkers, renderReviewHistorySection } from "./review-history.js";
 import {
@@ -586,6 +587,20 @@ export function renderReviewCommentFromReport(
   options: ReviewCommentRenderOptions = {},
 ): string {
   const reviewDecision = reportReviewDecision(markdown);
+  // Restricted reviews may post a comment but not act on it. The same finding
+  // can occur in summaries, evidence, history and close prose, not just Security.
+  if (
+    !reportAllowsAutomation(markdown) &&
+    (reviewDecision.securityReview.status === "needs_attention" ||
+      reviewDecision.securityReview.concerns.length > 0)
+  ) {
+    return [
+      "Codex review: a maintainer should review a possible security concern. Please discuss the details privately.",
+      reviewVersionMarkerFromReport(markdown),
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+  }
   if (reason === "oversized_pull_request") {
     return [
       renderCloseCommentFromReport(markdown, reason, targetProfile()),

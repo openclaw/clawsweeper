@@ -2021,7 +2021,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           ? stalePullRequestReviewComment({
               number,
               stale: stalePrReviewHead,
-              ...(renderOptions.previousReviewCommentBody
+              ...(!suppressAutomationMarkers && renderOptions.previousReviewCommentBody
                 ? { previousReviewCommentBody: renderOptions.previousReviewCommentBody }
                 : {}),
             })

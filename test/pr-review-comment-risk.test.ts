@@ -44,6 +44,57 @@ const securityDecision = {
   },
 };
 
+test("restricted security reviews publish only the notice and review identity", () => {
+  const canary = "synthetic-private-detail";
+  for (const [type, policy] of [
+    ["issue", "record_comment_only"],
+    ["pull_request", "record_comment_only"],
+    ["pull_request", "scheduled_stale_pr_only"],
+  ]) {
+    const head = "b".repeat(40);
+    const fields = {
+      type,
+      publication_policy: policy,
+      pull_head_sha: type === "pull_request" ? head : "unknown",
+      reviewed_at: "2026-12-01T00:00:00Z",
+      item_source_revision: "c".repeat(64),
+    };
+    for (const securityReview of [
+      { ...securityDecision.securityReview, summary: canary, concerns: [] },
+      {
+        ...securityDecision.securityReview,
+        summary: canary,
+        concerns: [{ ...securityDecision.securityReview.concerns[0], file: canary, body: canary }],
+      },
+    ]) {
+      const report = reportFrontMatter(fields, {
+        ...securityDecision,
+        securityReview,
+        summary: canary,
+        changeSummary: canary,
+        bestSolution: canary,
+        risks: [canary],
+      });
+      for (const reason of ["none", "abandoned_pr", "oversized_pull_request"] as const) {
+        const body = renderReviewCommentFromReport(report, reason, {
+          previousReviewCommentBody: canary,
+        });
+        const [notice, marker, ...rest] = body.split("\n\n");
+        assert.equal(
+          notice,
+          "Codex review: a maintainer should review a possible security concern. Please discuss the details privately.",
+        );
+        assert.match(marker, /^<!-- clawsweeper-review-version item=12345 /);
+        assert.deepEqual(rest, []);
+        assert.doesNotMatch(
+          body,
+          /synthetic-private-detail|clawsweeper-(?:verdict|action|repair):/,
+        );
+      }
+    }
+  }
+});
+
 test("support-only surface moves +57 to Tests while the reviewer production metric stays intact", () => {
   const metric = {
     label: "Production vs test LOC",
