@@ -335,6 +335,13 @@ export function createReviewCoreRuntime({
             refs: [],
           }
         : undefined;
+    if (runtimeHints.localRange && gitMetadata) {
+      const head = asRecord(asRecord(context.pullRequest).head).sha;
+      // Local review renders the synthetic item URL in Repository State and GitHub Context.
+      for (const url of [item.url, asRecord(context.issue).html_url]) {
+        if (typeof head === "string" && url === `local:${head}`) gitMetadata.oids.push(head);
+      }
+    }
     const contextJson = serializeReviewContext(
       reviewPromptContext(context, {
         agentCanReadGitHub:

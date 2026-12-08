@@ -12,6 +12,12 @@ import {
 } from "../dist/agent-input-scan-classifier.js";
 import { TRUFFLEHOG_VERSION } from "../dist/review-tool-bootstrap.js";
 import { AgentInputScanError, scanAgentInput } from "../dist/agent-input-scan.js";
+import { createReviewCoreRuntime } from "../dist/clawsweeper-review-core.js";
+import {
+  CLAWSWEEPER_DECISION_SCHEMA_PATH,
+  REVIEW_ITEM_PROMPT_PATHS,
+} from "../dist/clawsweeper-repository-paths.js";
+import { git, item } from "./helpers.ts";
 import { useFakeScanner } from "./agent-input-scan-helpers.ts";
 
 const reviewedUri = "https://fixture-user:fixture-password@example.invalid";
@@ -300,6 +306,44 @@ test("only rendered ref tokens are removed from model input; pinned IDs stay", (
   inputs.delete("copy");
   inputs.get(file)!.bytes = Buffer.from(text + " body: " + oid);
   assert.equal(classify([token(oid)], inputs).kind, "refused");
+});
+
+test("the related PR index abbreviates endpoint IDs and preserves contributor text", () => {
+  const sha = "a1b2".repeat(10);
+  const endpoint = { ref: "feature-deepgram", sha };
+  const context = {
+    pullRequest: { head: endpoint },
+    relatedItems: [{ pullRequest: { head: { ...endpoint }, base: { ...endpoint }, body: sha } }],
+  };
+  const rendered = JSON.parse(serializeReviewContext(context));
+  assert.deepEqual(rendered.pullRequest, context.pullRequest);
+  const linked = { ...endpoint, sha: sha.slice(0, 12) };
+  assert.deepEqual(rendered.relatedItems, [
+    { pullRequest: { head: linked, base: linked, body: sha } },
+  ]);
+});
+
+test("local review accounts for its generated URLs and leaves a copy in prose unclassified", () => {
+  const sha = "d1e2".repeat(10);
+  const url = `local:${sha}`;
+  const runtime = createReviewCoreRuntime({
+    reviewItemPromptPaths: REVIEW_ITEM_PROMPT_PATHS,
+    decisionSchemaPath: CLAWSWEEPER_DECISION_SCHEMA_PATH,
+  } as Parameters<typeof createReviewCoreRuntime>[0]);
+  const { text, gitMetadata } = runtime.buildReviewPrompt(
+    item({ kind: "pull_request", url }),
+    {
+      issue: { html_url: url, body: sha },
+      pullRequest: { head: { sha } },
+      comments: [],
+      timeline: [],
+    },
+    git,
+    "",
+    { localRange: true },
+  );
+  const rendered = text.split(sha).length - 1;
+  assert.equal(rendered - gitMetadata!.oids.filter((oid) => oid === sha).length, 1);
 });
 
 test("only the Actions guard's current revision counts as a second rendered head SHA", () => {

@@ -1,0 +1,1 @@
+- Keep Deepgram changes reviewable when a linked pull request or a local review URL contains a commit ID that resembles a key.
