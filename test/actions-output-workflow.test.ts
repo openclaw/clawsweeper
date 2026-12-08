@@ -426,6 +426,10 @@ case "$1" in
   dist/clawsweeper.js)
     if [ "$2" = assist-target ]; then exec "$REAL_NODE" "$SOURCE_ROOT/$1" "\${@:2}"; fi
     case "$2" in assist-generate|assist-validate|assist-publish|expire-review-lease) exit 0 ;; *) echo "Unexpected CLI invocation: $*" >&2; exit 97 ;; esac ;;
+  dist/repair/exact-review-bundle-cli.js)
+    [ "$#" -eq 2 ] && [ "$2" = public-recovery ] || exit 97
+    [ "$FIXTURE_RECOVERY_CHECK_FAIL" != true ] || exit 1
+    echo false ;;
   dist/repair/exact-review-queue-request.js) shift; exec "$REAL_NODE" "$RUNNER_TEMP/exact-review-queue-request.mts" "$@" ;;
   "$RUNNER_TEMP/"*.mts|"$FIXTURE_ROOT/action/validate-pin.mjs"|src/repair/exact-review-queue-response.ts|src/repair/exact-review-queue-context.ts|src/workflow-bot-comments.ts) exec "$REAL_NODE" "$@" ;;
   "$FIXTURE_ROOT/action/validate-install.mjs"|"$FIXTURE_ROOT/action/configure-api-context.mjs"|dist/intake-triage-workflow.js|dist/pr-classification-workflow.js|dist/github-egress-observer-cli.js|dist/review-placeholder-recovery.js|dist/repair/release-terminal-review-leases.js|dist/repair/confirm-terminal-item-closed.js|dist/repair/state-repo-size.js|dist/repair/manual-review-enqueue.js) exit 0 ;;
@@ -663,6 +667,12 @@ test("workflow shell boundaries", { concurrency: 4 }, async (t) => {
         }
         if (step.id === "target" && normalOutput.includes("target_branch=")) {
           assert.match(normalOutput, /^target_branch=release\/1\.2$/m);
+        }
+        if (step.id === "create-exact-review-bundle") {
+          assert.match(normalOutput, /^public_recovery=false$/m);
+          const failed = await run({ ...base, FIXTURE_RECOVERY_CHECK_FAIL: "true" });
+          assert.equal(failed.status, 1, failed.stderr);
+          assert.equal(readFileSync(base.GITHUB_OUTPUT, "utf8"), "");
         }
         if (step.name === "Export state configuration") {
           assert.ok(normalEnv.includes(`CLAWSWEEPER_STATE_DIR=${root}/state with spaces\n`));
