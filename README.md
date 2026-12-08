@@ -422,7 +422,10 @@ credential. If an unverified Deepgram or Cloudflare API token matches only host-
 head/base IDs or branch fields, the scanner masks those occurrences and scans the
 remaining prompt again. It also recognizes the current head in the revision line
 of the GitHub Actions security guard's comment and in the URLs generated for a local
-committed-range review. Navigation indexes abbreviate linked PR endpoints, PR commit IDs, and timeline commit IDs.
+committed-range review. Navigation indexes abbreviate linked PR endpoints, PR commit IDs, timeline commit IDs,
+and previous-review commit IDs. The previous review's stale-state summary is omitted
+because its status and commit fields already carry that information; completed-review
+summaries and finding text remain scanned.
 Copies in contributor text still block review. The model receives the pinned IDs. Credential-shaped values in
 branch names reach the model redacted.
 Clean text-converted checkouts retain both canonical Git and raw working bytes

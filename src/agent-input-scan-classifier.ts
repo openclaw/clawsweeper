@@ -107,9 +107,14 @@ export function serializeReviewContext(
       .map((item) => object(object(item)?.pullRequest))
       .flatMap((linked) => [linked?.head, linked?.base]),
   );
-  const indexedCommits = new Set(
-    "pullCommits" in context && Array.isArray(context.pullCommits) ? context.pullCommits : [],
+  const previous = object(
+    "previousClawSweeperReview" in context ? context.previousClawSweeperReview : null,
   );
+  const indexedCommits = new Set([
+    ...("pullCommits" in context && Array.isArray(context.pullCommits) ? context.pullCommits : []),
+    object(previous?.coverage)?.completedCycle,
+    ...(Array.isArray(previous?.earlierReviewCycles) ? previous.earlierReviewCycles : []),
+  ]);
   const timeline = new Set(
     "timeline" in context && Array.isArray(context.timeline) ? context.timeline : [],
   );
@@ -119,9 +124,16 @@ export function serializeReviewContext(
     context,
     function (this: unknown, key: string, value: unknown) {
       if (sourceRecords.has(this) && (key === "patch" || key === "patchComplete")) return undefined;
+      if (
+        this === previous &&
+        key === "summary" &&
+        previous?.status === "stale review; fresh review needed."
+      )
+        return undefined;
       // Navigation references can name commits outside the pinned review endpoints.
       if (
         ((key === "sha" && (linkedEndpoints.has(this) || indexedCommits.has(this))) ||
+          (key === "reviewedSha" && this === previous) ||
           (key === "commitId" && timeline.has(this))) &&
         typeof value === "string" &&
         /^[a-f0-9]{40}$/.test(value)
