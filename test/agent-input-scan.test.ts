@@ -13,7 +13,7 @@ import {
   truncateSync,
   writeFileSync,
 } from "node:fs";
-import { devNull, tmpdir } from "node:os";
+import { devNull, homedir, tmpdir } from "node:os";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import test from "node:test";
@@ -812,7 +812,8 @@ test("workspace temporary roots use private external scan staging and clean it",
   const f = fixture(t);
   const receipt = join(f.root, "scan-root");
   const scratch = join(f.cwd, "scratch");
-  const cache = join(f.root, "tools");
+  const cache = mkdtempSync(join(homedir(), ".clawsweeper-scan-cache-test-"));
+  t.after(() => rmSync(cache, { recursive: true, force: true }));
   mkdirSync(scratch);
   useFakeScanner(t, `fs.writeFileSync(${JSON.stringify(receipt)}, path.dirname(inputDir));`);
   const previous = {

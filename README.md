@@ -472,7 +472,7 @@ synthetic input and its masked output. A patch must match both committed blob
 IDs for that file. The scanner masks the exact fixture lines in the affected
 blob or patch section and scans the remaining bytes again.
 The same complete-line masking qualifies the exact connection example in
-OpenClaw's `src/commands/status-overview-rows.test.ts`, together with its
+[OpenClaw's status redaction test](https://github.com/openclaw/openclaw/blob/3dfb30bdb60235fecdc85e6ec012c9f88cee9226/src/commands/status-overview-rows.test.ts#L96-L116), together with its
 assertion that the displayed database configuration omits the password.
 Its committed base fixture still qualifies when the head removes it; the patch
 must match both committed endpoints. Changed connection options, other paths,
