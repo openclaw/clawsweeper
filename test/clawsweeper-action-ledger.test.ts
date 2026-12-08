@@ -1142,6 +1142,7 @@ test("GitHub throttles abort apply lease checks and preserve durable lease owner
     },
     GitHubRuntimeBudgetError: class extends Error {},
     initialReviewHeadSha: "abc123",
+    initialPullBodySha256: null,
     issueReviewCommentState: () => ({ comments: [], leaseComments: [] }),
     item: { kind: "pull_request" },
     liveIssueSourceRevision: () => "abc123",
