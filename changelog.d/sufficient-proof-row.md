@@ -1,0 +1,1 @@
+- Show “Sufficient” and the reviewer’s explanation when a PR review records no specific type of proof.

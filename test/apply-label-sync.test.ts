@@ -2523,11 +2523,26 @@ for (const scenario of [
   "same-second human activity",
   "changed receipt",
   "changed timeline receipt",
+  "issue changed timeline receipt",
+  "current issue",
   "changed head",
   "merged after ready labels",
   "lease revoked after unknown label write",
 ] as const) {
   test(`exact publication reconciles labels only for a current review: ${scenario}`, () => {
+    const issue = scenario === "issue changed timeline receipt" || scenario === "current issue";
+    const changedTimeline =
+      scenario === "changed timeline receipt" || scenario === "issue changed timeline receipt";
+    const kind = issue ? "issue" : "pull_request";
+    const itemUrl = `https://github.com/openclaw/openclaw/${issue ? "issues" : "pull"}/74482`;
+    const initialLabels = issue
+      ? [
+          "human-label",
+          "clawsweeper:intake:bug",
+          "clawsweeper:intake:needs-repro",
+          "clawsweeper:intake:needs-environment",
+        ]
+      : ["status: 📣 needs proof", "rating: 🦪 silver shellfish"];
     const root = mkdtempSync(tmpPrefix);
     try {
       const { itemsDir, closedDir, plansDir, reportPath } = createApplyDirectories(root);
@@ -2557,7 +2572,7 @@ for (const scenario of [
       const sourceRevision = itemSourceRevisionSha256(
         {
           title: "Fresh head label restore after re-review",
-          labels: ["status: 📣 needs proof", "rating: 🦪 silver shellfish"],
+          labels: initialLabels,
         },
         [
           {
@@ -2590,7 +2605,7 @@ for (const scenario of [
             source: itemSourceRevisionSha256(
               {
                 title: "Fresh head label restore after re-review",
-                labels: ["status: 📣 needs proof", "rating: 🦪 silver shellfish"],
+                labels: initialLabels,
               },
               [
                 {
@@ -2614,10 +2629,10 @@ for (const scenario of [
       const sourceReport = `${withReviewRecord(
         reportFrontMatter({
           repository: "openclaw/openclaw",
-          type: "pull_request",
+          type: kind,
           number: "74482",
           title: "Fresh head label restore after re-review",
-          url: "https://github.com/openclaw/openclaw/pull/74482",
+          url: itemUrl,
           decision: "keep_open",
           close_reason: "none",
           confidence: "high",
@@ -2628,14 +2643,13 @@ for (const scenario of [
           author_association: "CONTRIBUTOR",
           labels: JSON.stringify([]),
           item_snapshot_hash: "snapshot-a",
-          item_updated_at: "2026-07-03T21:42:48Z",
-          reviewed_at: "2026-07-03T21:44:48.750Z",
+          item_updated_at: issue ? "2026-07-03T21:45:00Z" : "2026-07-03T21:42:48Z",
+          reviewed_at: issue ? "2026-07-03T21:46:00Z" : "2026-07-03T21:44:48.750Z",
           item_source_revision: scenario === "changed receipt" ? "stale-source" : sourceRevision,
-          review_timeline_revision:
-            scenario === "changed timeline receipt" ? "0".repeat(64) : emptyActivityDigest,
+          review_timeline_revision: changedTimeline ? "0".repeat(64) : emptyActivityDigest,
           review_activity_cursor: `${confirmEmptyThreads ? "v2" : "v1"}:0:${emptyActivityDigest}`,
           review_human_activity_revision:
-            scenario === "changed receipt" || scenario === "changed timeline receipt"
+            scenario === "changed receipt" || changedTimeline
               ? "f".repeat(64)
               : humanActivityRevision,
           pull_head_sha: scenario === "changed head" ? "a".repeat(40) : headSha,
@@ -2643,7 +2657,13 @@ for (const scenario of [
           review_lease_comment_id: String(leaseCommentId),
           merge_risk_labels: JSON.stringify(["merge-risk: 🚨 session-state"]),
         }),
-        { ...labelReviewDecision, mergeRiskLabels: ["merge-risk: 🚨 session-state"] },
+        {
+          ...labelReviewDecision,
+          mergeRiskLabels: ["merge-risk: 🚨 session-state"],
+          ...(issue
+            ? { reproductionStatus: "source_reproducible", reproductionConfidence: "high" }
+            : {}),
+        },
       )}
 
 ## Summary
@@ -2669,9 +2689,9 @@ Full review comments:
 
       const leaseComment = renderReviewStartStatusComment({
         number: 74482,
-        kind: "pull_request",
+        kind,
         title: "Fresh head label restore after re-review",
-        headSha,
+        headSha: issue ? sourceRevision : headSha,
         startedAt: leaseUpdatedAt,
         leaseExpiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
         leaseOwner,
@@ -2749,7 +2769,7 @@ if (args[0] === "api" && /\\/issues\\/74482$/.test(path)) {
   console.log(JSON.stringify({
     number: 74482,
     title: "Fresh head label restore after re-review",
-    html_url: "https://github.com/openclaw/openclaw/pull/74482",
+    html_url: ${JSON.stringify(itemUrl)},
     created_at: "2026-07-03T19:00:00Z",
     updated_at: "2026-07-03T21:45:00Z",
     closed_at: merged ? "2026-07-03T21:47:00Z" : null,
@@ -2759,8 +2779,8 @@ if (args[0] === "api" && /\\/issues\\/74482$/.test(path)) {
     author_association: "CONTRIBUTOR",
     user: { login: "contributor" },
     comments: comments.length,
-    labels: ["status: 📣 needs proof", "rating: 🦪 silver shellfish"],
-    pull_request: {}
+    labels: ${JSON.stringify(initialLabels)},
+    ...(${issue} ? {} : { pull_request: {} })
   }));
 } else if (args[0] === "api" && args[1] === "-i" && /\\/issues\\/74482\\/timeline(?:\\?|$)/.test(args[2] || "")) {
   console.log("HTTP/2 200\\n\\n" + JSON.stringify(reReviewTimeline));
@@ -2780,6 +2800,10 @@ if (args[0] === "api" && /\\/issues\\/74482$/.test(path)) {
     base: { sha: "base-sha", ref: "main", repo: { full_name: "openclaw/openclaw" } },
     user: { login: "contributor" }
   }));
+} else if (args[0] === "api" && path.startsWith("search/issues") && ${issue}) {
+  console.log(JSON.stringify({ items: [] }));
+} else if (args[0] === "issue" && args[1] === "view" && ${issue}) {
+  console.log(JSON.stringify({ closedByPullRequestsReferences: [] }));
 } else if (args[0] === "api" && path === "graphql" && ${confirmEmptyThreads}) {
   const empty = { totalCount: 0, pageInfo: { hasNextPage: false }, nodes: [] };
   console.log(JSON.stringify({ data: { repository: { pr_74482: { reviews: empty, reviewThreads: empty } } } }));
@@ -2834,7 +2858,7 @@ if (args[0] === "api" && /\\/issues\\/74482$/.test(path)) {
             "--skip-dashboard",
             "--item-number",
             "74482",
-            ...(scenario === "merged after ready labels" || scenario === "changed timeline receipt"
+            ...(scenario === "merged after ready labels" || changedTimeline || issue
               ? ["--event-apply-proof"]
               : []),
           ],
@@ -2848,7 +2872,7 @@ if (args[0] === "api" && /\\/issues\\/74482$/.test(path)) {
         .filter(Boolean)
         .map((line) => JSON.parse(line) as string[]);
       const edits = calls.filter((args) => args[0] === "issue" && args[1] === "edit");
-      if (scenario === "changed timeline receipt") {
+      if (changedTimeline) {
         const [result] = JSON.parse(readFileSync(reportPath, "utf8"));
         assert.equal(result.action, "skipped_changed_since_review");
         assert.equal(result.sourceDriftVerified, true);
@@ -2880,6 +2904,23 @@ if (args[0] === "api" && /\\/issues\\/74482$/.test(path)) {
           reason: string;
         }>;
         assert.match(results[0]?.reason ?? "", /no longer the elected same-head lease/);
+        return;
+      }
+      if (scenario === "current issue") {
+        assert.equal(edits.length, 1);
+        const edit = edits[0]!;
+        assert.deepEqual(
+          edit[edit.indexOf("--remove-label") + 1]!.split(","),
+          initialLabels.slice(1).sort(),
+        );
+        assert.ok(
+          edit[edit.indexOf("--add-label") + 1]?.split(",").includes("clawsweeper:source-repro"),
+        );
+        assert.match(updatedReport, /human-label/);
+        assert.match(updatedReport, /^labels_synced_at: /m);
+        const [result] = JSON.parse(readFileSync(reportPath, "utf8"));
+        assert.equal(result.action, "review_comment_synced");
+        assert.equal(result.durableReviewSynced, true);
         return;
       }
       if (scenario !== "captured discussion and command" && !thirdPartyBot) {
@@ -4156,9 +4197,11 @@ for (const scenario of [
       const postedBodiesPath = join(root, "posted-bodies.jsonl");
       const prCommentPath = join(root, "pr-review-comment");
       const linkedIssueCommentPath = join(root, "linked-issue-review-comment");
+      const reviewedPullBody = multipleLinkedIssues ? "Fixes #456\nCloses #457" : "Fixes #456";
       const reviewedSourceRevision = itemSourceRevisionSha256(
         {
           title: "Render work plans",
+          body: reviewedPullBody,
           labels: ["maintainer"],
         },
         [],
@@ -4246,7 +4289,6 @@ const args = rawArgs[0] === "--repo" ? rawArgs.slice(2) : rawArgs;
 appendFileSync(logPath, JSON.stringify(args) + "\\n");
 const path = args[1] || "";
 const lifecycleDrift = ${lifecycleDrift};
-const multipleLinkedIssues = ${multipleLinkedIssues};
 const lockedCloseoutComment = ${lockedCloseoutComment};
 const betweenFreshnessAndCloseoutHumanActivity = ${betweenFreshnessAndCloseoutHumanActivity};
 const postCloseoutHumanActivity = ${postCloseoutHumanActivity};
@@ -4263,6 +4305,12 @@ const pairedLockedCloseoutCleanup = ${pairedLockedCloseoutCleanup};
 const pairedProvenanceRevokedBeforeClose = ${pairedProvenanceRevokedBeforeClose};
 const pairedProvenanceRetargetedBeforeClose = ${pairedProvenanceRetargetedBeforeClose};
 const pairedHumanActivityDuringLease = ${pairedHumanActivityDuringLease};
+const pullBody = pairedProvenanceRetargetedBeforeClose &&
+  existsSync(pairedIssueLeaseWritesPath) &&
+  Number(readFileSync(pairedIssueLeaseWritesPath, "utf8")) >= 2 &&
+  existsSync(pairedIssueLeasePath)
+    ? "Fixes #457"
+    : ${JSON.stringify(reviewedPullBody)};
 const linkedIssueReviewComment = () => ({
   id: 9456,
   html_url: "https://github.com/openclaw/clawsweeper/issues/456#issuecomment-9456",
@@ -4481,6 +4529,7 @@ if (args[0] === "api" && args[1] === "-i" && /\\/issues\\/321\\/timeline(?:\\?|$
   console.log(JSON.stringify({
     number: 321,
     title: "Render work plans",
+    body: pullBody,
     html_url: "https://github.com/openclaw/clawsweeper/pull/321",
     created_at: "2026-05-01T00:00:00Z",
     updated_at: humanActivityLanded
@@ -4555,14 +4604,7 @@ if (args[0] === "api" && args[1] === "-i" && /\\/issues\\/321\\/timeline(?:\\?|$
     changed_files: 0,
     commits: 0,
     review_comments: 0,
-    body: multipleLinkedIssues
-      ? "Fixes #456\\nCloses #457"
-      : pairedProvenanceRetargetedBeforeClose &&
-          existsSync(pairedIssueLeaseWritesPath) &&
-          Number(readFileSync(pairedIssueLeaseWritesPath, "utf8")) >= 2 &&
-          existsSync(pairedIssueLeasePath)
-        ? "Fixes #457"
-        : "Fixes #456",
+    body: pullBody,
     head: { sha: "head-sha", ref: "branch", repo: { full_name: "fork/clawsweeper" } },
     base: { sha: "base-sha", ref: "main", repo: { full_name: "openclaw/clawsweeper" } },
     user: { login: "reporter" }

@@ -133,7 +133,14 @@ source digest; the live head-drift and mutation guards are unchanged.
 
 Publisher-authenticated POST routes live below `/internal/state/github-read-model/`: `item`, `comments`, `activity`, `workflows`, `placeholders`, and `repair`. Authentication uses the same body HMAC as the other automated queue data-plane routes. Responses carry `watermark`, per-class subscription state, `freshness`, and `usable`; callers must not infer freshness from a successful HTTP response alone.
 
-The consumers are exact-item review planning and review-placeholder discovery.
+The publisher-authenticated `pending-comment-sync` route exposes scheduling
+receipts for OpenClaw's shared comment-maintenance cursor. A read returns a
+bounded page of pending PR numbers, pushed heads and delivery identities; it
+does not consume them. A checkpoint can acknowledge only the matching
+deliveries it finished. These receipts order work, not GitHub reads or writes
+used as mutation guards; see [the scheduler](scheduler.md#apply).
+
+The snapshot consumers are exact-item review planning and review-placeholder discovery.
 Each retains a bounded repair poll. The comment router and dashboard workflow
 health use GitHub polling directly.
 

@@ -1,0 +1,1 @@
+- Recognize tested product commits as versions when checking whether a bug pull request describes its environment. Thanks @daniel-lxs.

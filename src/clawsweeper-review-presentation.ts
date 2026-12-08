@@ -68,6 +68,10 @@ export function priorityLabel(priority: ReviewFinding["priority"]): string {
   return `P${priority}`;
 }
 
+export function unprefixedFindingTitle(title: string): string {
+  return title.trim().replace(/^(?:\[P[0-3]\](?:\s+|$))+/i, "");
+}
+
 export function stripListMarker(text: string): string {
   return text
     .trim()
@@ -127,6 +131,15 @@ function realBehaviorProofBlockerSummary(summary: string, fallback: string): str
     return body;
   }
   return `${body} ${realBehaviorProofReReviewGuidance()}`;
+}
+
+export function publicConditionalProofRequest(
+  request: string,
+  maintainerDecisionPending: boolean,
+): string {
+  return maintainerDecisionPending
+    ? `After the maintainer chooses an approach, prove that choice. If the current proposal is chosen: ${request}`
+    : request;
 }
 
 // The Before merge item owns the proof ask. Other sections point to it.
@@ -272,7 +285,7 @@ export function confidenceText(score: number): string {
 }
 
 export function reviewFindingSummaryLine(finding: ReviewFinding): string {
-  return `- [${priorityLabel(finding.priority)}] ${finding.title.trim()} — \`${reviewFindingLocation(
+  return `- [${priorityLabel(finding.priority)}] ${unprefixedFindingTitle(finding.title)} — \`${reviewFindingLocation(
     finding,
   )}\``;
 }
@@ -328,6 +341,10 @@ export function publicSecurityReviewLine(review: SecurityReview): string {
   return `${prefix}: ${sentence(review.summary)}`;
 }
 
+function publicEvidenceKind(kind: RealBehaviorProof["evidenceKind"]): string {
+  return kind === "none" || kind === "not_applicable" ? "" : kind.replaceAll("_", " ");
+}
+
 // The proof tier stays rated when the contributor proof gate does not apply,
 // so the row shows what proof exists, not the gate status.
 function publicProofMeaning(
@@ -345,8 +362,11 @@ function publicProofMeaning(
       : "Real behavior proof does not apply to this change.";
   }
   switch (proof.status) {
-    case "sufficient":
-      return `Sufficient (${proof.evidenceKind}): ${summary}`;
+    case "sufficient": {
+      const kind = publicEvidenceKind(proof.evidenceKind);
+      const label = kind ? `Sufficient (${kind})` : "Sufficient";
+      return summary ? `${label}: ${summary}` : label;
+    }
     case "override":
       return `Override: ${summary || "A maintainer applied proof: override."}`;
     default:
@@ -406,10 +426,8 @@ export function publicReviewScoresBlock(
       ["missing", "mock_only", "insufficient"].includes(proof.status));
   const ratingSummary = waivedProofRequest ? "" : sentence(rating.summary);
   let overallMeaning = ratingSummary || overallReadinessExplanation;
-  const evidenceType =
-    proof.evidenceKind === "none" || proof.evidenceKind === "not_applicable"
-      ? "evidence"
-      : `${proof.evidenceKind.replaceAll("_", " ")} evidence`;
+  const evidenceKind = publicEvidenceKind(proof.evidenceKind);
+  const evidenceType = evidenceKind ? `${evidenceKind} evidence` : "evidence";
   const proofMeaning = waivedProofRequest
     ? `The reviewer assessed the ${evidenceType} as ${proof.status.replaceAll("_", " ")}.`
     : publicProofMeaning(rating, proof, policy.proofBlocksMerge);

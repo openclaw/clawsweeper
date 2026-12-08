@@ -365,6 +365,7 @@ test("apply-decisions pair-closes issues blocked by closeable linked PRs", () =>
     writeFileSync(join(itemsDir, "321.md"), pullSynced.report, "utf8");
 
     const ghMock = `
+const pullBody = "Fixes #320.";
 const comments = {
   320: ${JSON.stringify(issueSynced.comment)},
   321: ${JSON.stringify(pullSynced.comment)}
@@ -394,7 +395,7 @@ if (args[0] === "api" && /\\/pulls\\/900$/.test(path)) {
   process.exit(0);
 }
 if (args[0] === "api" && /\\/pulls\\/321$/.test(path) && args.includes("--jq")) {
-  console.log(JSON.stringify({ body: "Fixes #320." }));
+  console.log(JSON.stringify({ body: pullBody }));
   process.exit(0);
 }
 if (args[0] === "api" && path.startsWith("search/issues?")) {
@@ -436,6 +437,7 @@ if (args[0] === "api" && args[1] === "-i" && /\\/issues\\/(320|321)\\/timeline(?
   console.log(JSON.stringify({
     number: 321,
     title: "Obsolete linked PR",
+    body: pullBody,
     html_url: "https://github.com/openclaw/openclaw/pull/321",
     created_at: "2026-05-01T00:00:00Z",
     updated_at: "2026-05-01T00:00:00Z",
@@ -459,7 +461,7 @@ if (args[0] === "api" && args[1] === "-i" && /\\/issues\\/(320|321)\\/timeline(?
     title: "Obsolete linked PR",
     html_url: "https://github.com/openclaw/openclaw/pull/321",
     state: "open",
-    body: "Fixes #320.",
+    body: pullBody,
     changed_files: 0,
     commits: 0,
     review_comments: 0,

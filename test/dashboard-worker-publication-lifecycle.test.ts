@@ -353,6 +353,7 @@ test("publication admission retains producer lineage across provenance refresh, 
   const physicalPublication = lifecycle.read(producer.canonicalTargetKey, fenceKey, 1)!;
   assert.deepEqual(physicalPublication.producerLineage, link);
   assert.equal(physicalPublication.claims[0]!.runId, "9000");
+  assert.equal(physicalPublication.canonicalReceipts[0]!.producerRunId, "2071");
   assert.equal(physicalPublication.claims[0]!.claimGeneration, generation);
 });
 
@@ -3579,6 +3580,7 @@ test("durable direct command acknowledgement survives successor lease expiry", a
     status_state: "Complete",
     status_detail: "The durable review result and its route handoff completed.",
     attempt_id: "ack:1",
+    review_run_id: "7060",
     version: 1,
   });
   assert.equal(
@@ -5474,6 +5476,77 @@ test("stale command successor diagnostics match the alarm ownership fence", asyn
     };
     if (scenario === "verified") assert.equal(replayed.items[stale.key], undefined);
     else assert.ok(replayed.items[stale.key]);
+  }
+});
+
+test("alarm settles a stale command publication whose successor stays unproven past the wait", async () => {
+  const hour = 60 * 60 * 1000;
+  for (const [scenario, ageMs, successorCarriesCommand, disposition] of [
+    // A newer publication carries the same command: it keeps the obligation.
+    ["terminal_missing", 6 * hour, true, "requeue"],
+    // No newer publication carries it: settle the command as superseded.
+    ["terminal_missing", 6 * hour, false, "superseded"],
+    ["lifecycle_requeued", 6 * hour, true, "requeue"],
+    // Before the wait the row keeps waiting for successor evidence.
+    ["terminal_missing", 60_000, true, undefined],
+  ] as const) {
+    const storage = new MemoryDurableStorage();
+    const number = 18060;
+    const marker = `<!-- clawsweeper-command-status:${number}:re_review:${"e".repeat(40)} -->`;
+    const stale = leasedExactReviewPublicationItem(number, `${number}0`);
+    stale.state = "pending";
+    stale.revision = 4;
+    stale.createdAt = Date.now() - ageMs;
+    stale.decision.publication!.leaseRevision = 1;
+    Object.assign(stale.decision.publication!.producerDecision, {
+      commandStatusMarker: marker,
+      statusCommentId: number * 10,
+    });
+    // Two successors leave the successor fence ambiguous, as in production.
+    const items: Record<string, ExactReviewQueueItem> = { [stale.key]: stale };
+    for (const run of ["1", "2"]) {
+      const successor = leasedExactReviewPublicationItem(number, `${number}${run}`);
+      successor.state = "pending";
+      successor.decision.publication!.leaseRevision = 2;
+      if (successorCarriesCommand) {
+        Object.assign(successor.decision.publication!.producerDecision, {
+          commandStatusMarker: marker,
+          statusCommentId: number * 10,
+        });
+      }
+      items[successor.key] = successor;
+    }
+    await storage.put("exact-review-queue", { deliveries: {}, items });
+    const lifecycle = new ExactReviewLifecycleProjectionStore(storage);
+    const identity = {
+      canonicalTargetKey: `openclaw/openclaw#${number}`,
+      fenceKey: stale.key,
+      revision: stale.revision,
+    };
+    lifecycle.recordAdmission({
+      ...identity,
+      deliveryId: `expired-${scenario}`,
+      sourceAction: "re_review",
+      commandOriginated: true,
+      statusMarker: marker,
+      statusCommentId: number * 10,
+      observedAt: 1,
+    });
+    if (scenario === "lifecycle_requeued") {
+      lifecycle.recordTerminalDisposition({ ...identity, kind: "requeue", observedAt: 2 });
+    }
+    await publicPublicationQueue(storage).alarm();
+    const state = storage.sql.readNormalizedQueue() as {
+      items: Record<string, ExactReviewQueueItem>;
+    };
+    const label = `${scenario} ${ageMs} ${successorCarriesCommand}`;
+    assert.equal(state.items[stale.key] === undefined, disposition !== undefined, label);
+    assert.equal(
+      lifecycle.read(identity.canonicalTargetKey, identity.fenceKey, identity.revision)
+        ?.terminalDisposition?.kind,
+      disposition,
+      label,
+    );
   }
 });
 

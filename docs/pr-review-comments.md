@@ -219,12 +219,15 @@ owner that takes the receipt’s status fence takes precedence. A late callback
 from the old run cannot edit it.
 A superseded publication handoff releases the producer’s temporary banner or
 removes its status from an existing verdict. An ordinary queued handoff expires
-the matching lease and retains its marker for publication. A successful review
-replaces the notice with a completed state. The receipt writer checks the pull
+the matching lease and retains its marker for publication. When the automatic
+receipt is available, a separate lease links to that receipt for current status.
+Its start event remains searchable for orphan recovery. Successful generation
+updates the receipt, not the lease or verdict. The receipt writer checks the pull
 request's live state even when generation produced a report. If the pull
 request closed during review, the receipt explains that no verdict was published.
-Failure to persist either terminal state leaves the workflow durably failed while queue completion
-still prevents a review loop. Scheduled PR claims recover the same trusted receipt and bind its
+Receipt edits use the shared bounded retry policy for transient GitHub failures.
+After retries are exhausted, failure to persist either terminal state leaves the
+workflow durably failed while queue completion still prevents a review loop. Scheduled PR claims recover the same trusted receipt and bind its
 ID to the active queue lease before editing it. Source-authority fallback waits for the acknowledgement
 lookup to resolve, with a bounded crash-recovery deadline, so it cannot normally
 enqueue a routed review before the receipt identity is durable. Webhook
@@ -325,14 +328,22 @@ merge, and why not yet" in this order:
    `- [P1] title — \`file:line\``, or `None.`; review history and the comment
    router parse only this block. A `### Provenance`subsection lists`overrides_without_reason`and`unknown`provenance entries, and a`### Tests` subsection lists low-value tests (file and reason) and the
    missing end-to-end scenario. Neither subsection uses P-severity labels, so
-   neither starts repair routing.
+   neither starts repair routing. When either of two tests can be removed, the
+   review keeps the earlier repository path (then the earlier line in the same
+   file). Each removed behavior needs a verified assertion or input in the
+   named surviving case. A test with distinct coverage can still be the sole survivor.
 
 Maintainer decision packets are reserved for unresolved choices between at least
 two distinct viable options that evidence cannot settle and a maintainer has not
 already decided. Routine landing approval, PR size, and PR-body merge/sign-off
 notes do not create decisions or Before-merge blockers. A recorded design decision
 cited in a maintainer-authored PR counts as accepted within its current scope.
-Stored-data changes require compatibility evidence, not human acknowledgement.
+The reviewer asks for upgrade evidence when the diff changes a stored format or
+changes the contents, identity, location, retention, or meaning of existing data.
+Preserving a field during a normal write or adding an entry to an extensible
+map receives `not_applicable` when old entries keep their meaning and remain readable.
+For a read-only diagnostic with that assessment, runtime proof shows the
+command’s output on representative data. The fixture can be created on the current build.
 Codex records this in `realBehaviorProof.dataModelCompatibility`; only
 `insufficient` blocks merge until existing data is shown to work after upgrade.
 When the contributor also owes runtime proof, one evidence checkbox names both
@@ -370,7 +381,17 @@ guides three typed assessments: `productReview`
 (kind, user problem, fix scope, `worthIt`), `provenance` (the introducing commit
 or PR and stated reason for each changed behavior), and `testingReview` (proof
 path, low-value tests, missing end-to-end scenario). `worthIt: no` and
-`worthIt: needs_maintainer` add blocked Before-merge items; each
+`worthIt: needs_maintainer` add blocked Before-merge items. A PR judged not
+worth merging does not assign contributor proof or rank-up work, whether the
+review recommends keeping it open or closing it. Evidence, findings, maintainer
+decisions, and automation checks remain intact. A duplicate or superseded close
+recommendation likewise does not assign contributor proof, even while the PR
+remains open pending closure checks. It does not waive those checks. Rating
+guidance is only shown for keep-open reviews. While a maintainer decision is
+open, the public proof checklist and missing end-to-end scenario explain that
+the requested scenario applies if the current proposal is chosen; otherwise,
+proof must cover the selected approach. This presentation does not change the
+review prompt, stored assessments, ratings, findings, provenance, or proof gates. Each
 `overrides_without_reason` provenance entry adds a needs-changes item asking the
 author to explain or restore the original intent. Low-value tests never block.
 The rating is the reviewer's judgement: the rules rubric tells the model how
@@ -928,8 +949,8 @@ which leaves out bot and app comments and events: another bot posting or editing
 its comment while the review runs no longer skips every review label. Closes
 still compare the full source and timeline receipts.
 If a complete read proves this receipt changed, ordinary exact publication of
-a completed keep-open PR review requests a fresh review before publishing the
-verdict. This lets the retry publish readiness and retire intake labels together.
+a completed keep-open issue or PR review requests a fresh review before publishing
+the verdict. This lets the retry publish final labels and retire intake labels together.
 Captured activity before review completion can be reconciled; human activity in or after
 the completion timestamp's whole second blocks label updates. This preserves
 GitHub's timestamp precision even when `reviewed_at` includes milliseconds.
@@ -940,7 +961,11 @@ OpenClaw Bay is unaffected: no observer data contract or controls change.
 
 PR reports include `pull_head_sha` in front matter when GitHub provides it.
 ClawSweeper copies that SHA into the hidden markers, and review publication
-checks the current source identity before applying the result.
+checks the current source identity before applying the result. Its existing live
+head reads also compare the PR description with the captured publication context.
+A description edit during publication withholds the verdict and uses the existing
+source-drift retry, even when the head is unchanged. The comparison uses the full
+body identity and the canonical preflight-annotation exclusion.
 
 When comment maintenance finds a keep-open verdict for an older PR head, it
 removes the review-derived labels and edits the durable comment to name the

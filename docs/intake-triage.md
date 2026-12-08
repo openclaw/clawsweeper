@@ -8,8 +8,9 @@
 
 Intake classifies the author's submission before source review. It answers three
 bounded questions: request category, whether trigger steps are supplied, and
-whether version and environment are supplied. It does not establish that a bug
-exists or that a patch is correct.
+whether version and environment are supplied. On a pull request, a tested product
+commit counts as the version; the relevant platform or runtime is still required.
+Intake does not establish that a bug exists or that a patch is correct.
 
 The ordinary Responses adapter works without the Decisions API. Both adapters
 use the same packet and rubric. A caller must record request intent before a
@@ -69,7 +70,9 @@ Held or superseded reservations skip runner and target-source preparation.
 Its preliminary labels remain visible during target-source preparation and the
 full review. This is a bounded serial intake phase, not a second background
 writer. Oversized metadata-only reviews skip it, and so does an item that
-already carries a published ClawSweeper review comment: its labels would only
+already carries a published ClawSweeper review comment or a final issue classification
+(priority, impact, maturity, or issue rating) that the ClawSweeper App applied
+before posting its comment: its intake labels would only
 be removed again by that review's publisher, and each removal looked like new
 source activity. A failed optional phase does not block full review. The automatic acknowledgement changes to reviewing only
 after source preparation succeeds.

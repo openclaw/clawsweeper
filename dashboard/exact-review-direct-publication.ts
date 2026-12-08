@@ -844,6 +844,16 @@ export class ExactReviewDirectPublicationStore {
       : capture.entry;
   }
 
+  activeItemReportDigest(repoSlug: string, number: number): string | null {
+    const [row] = this.storage.sql.exec(
+      `SELECT digest FROM ${EXACT_REVIEW_RECORD_EXPORT_INDEX_TABLE}
+       WHERE repo_slug=? AND section='items' AND record_id=? AND deleted=0`,
+      repoSlug,
+      String(number),
+    );
+    return row ? String(row.digest) : null;
+  }
+
   async readExportRecordAsync(
     repoSlug: string,
     section: RecordSection,
@@ -1878,16 +1888,29 @@ export class ExactReviewDirectPublicationStore {
     );
     const records: RecordExportEntry[] = [];
     let responseBytes = 0;
-    for (const [index, row] of selectedRows.entries()) {
-      const sourceRow = sourceRows.get(`${String(row.section)}/${String(row.record_id)}`);
-      if (Number(row.deleted) !== 1 && !sourceRow) {
-        throw new RecordExportConsistencyError("record export source missing");
+    // Each external body is one R2 GET (~40 ms), so serial reads made a
+    // 200-record page take ~8 s. Read six bodies at a time: Workers allow six
+    // simultaneous outbound requests per invocation, so a wider window only
+    // queues, and the byte cutoff below wastes at most five reads.
+    reading: for (let start = 0, end = 0; start < selectedRows.length; start = end) {
+      for (let external = 0; end < selectedRows.length && external < 6; end++) {
+        if (captures[end]!.external) external++;
       }
-      const entry = await this.resolveExportCapture(captures[index]!);
-      const entryBytes = new TextEncoder().encode(JSON.stringify(entry)).byteLength;
-      if (records.length && responseBytes + entryBytes > options.maxBytes) break;
-      records.push(entry);
-      responseBytes += entryBytes;
+      const entries = await Promise.all(
+        selectedRows.slice(start, end).map((row, offset) => {
+          const sourceRow = sourceRows.get(`${String(row.section)}/${String(row.record_id)}`);
+          if (Number(row.deleted) !== 1 && !sourceRow) {
+            throw new RecordExportConsistencyError("record export source missing");
+          }
+          return this.resolveExportCapture(captures[start + offset]!);
+        }),
+      );
+      for (const entry of entries) {
+        const entryBytes = new TextEncoder().encode(JSON.stringify(entry)).byteLength;
+        if (records.length && responseBytes + entryBytes > options.maxBytes) break reading;
+        records.push(entry);
+        responseBytes += entryBytes;
+      }
     }
     const lastRevision = records.at(-1)?.storeRevision ?? null;
     const hasMore = capturedHasMore || records.length < selectedRows.length;

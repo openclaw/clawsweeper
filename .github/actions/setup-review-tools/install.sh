@@ -51,7 +51,7 @@ printf 'A harmless review scanner installation check.\n' > "$review_tools_root/s
 chmod 600 "$review_tools_root/smoke/clean.txt"
 if ! env -i HOME="$review_tools_root" TMPDIR="$review_tools_root" \
   "$review_tools_root/bin/trufflehog" filesystem "$review_tools_root/smoke" \
-  --results=verified,unknown --fail --fail-on-scan-errors --no-update --json --no-color \
+  --results=verified,unknown,unverified --fail --fail-on-scan-errors --no-update --json --no-color \
   > "$review_tools_root/stdout" 2> "$review_tools_root/stderr"; then
   echo "Trusted review scanner smoke failed; diagnostics withheld." >&2
   exit 1

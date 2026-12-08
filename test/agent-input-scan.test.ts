@@ -27,6 +27,7 @@ import {
   managedScannerCacheRoot,
   reviewToolBootstrapEnvironment,
   scanAgentInput,
+  targetsDefaultBranch,
 } from "../dist/agent-input-scan.js";
 import { useFakeScanner, writeFakeScanner } from "./agent-input-scan-helpers.ts";
 
@@ -67,6 +68,7 @@ test("managed scanner bootstrap forwards only required proxy and CA configuratio
 function fixture(t: test.TestContext, prompt = "Review the change.") {
   const root = mkdtempSync(join(tmpdir(), "clawsweeper-input-test-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(join(root, "package.json"), JSON.stringify({ type: "commonjs" }));
   const cwd = join(root, "target");
   mkdirSync(cwd);
   const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -100,6 +102,23 @@ function fixture(t: test.TestContext, prompt = "Review the change.") {
     });
   return { root, cwd, git, commit, calls, diagnosticPromptPath, run };
 }
+
+test("scan preserves the raw input and checks nested encoded and split text without copying unrelated Git metadata", (t) => {
+  const f = fixture(t);
+  const prompt = [
+    "commit " + "a".repeat(40),
+    'token = "fake-only"',
+    "token = &quot;fake%252D&quot; +\n &quot;only&quot;",
+  ].join("\n");
+  useFakeScanner(
+    t,
+    `assert.equal(inputs.find(i => i.name === "prompt").bytes.toString(), ${JSON.stringify(prompt)});
+const extra = inputs.filter(i => i.name !== "prompt").map(i => i.bytes.toString()).join("\\n");
+assert.ok(extra.includes('token = "fake-only"'));
+assert.ok(!extra.includes("commit "));`,
+  );
+  scanAgentInput({ cwd: f.cwd, source: { kind: "prompt" }, prompt, timeoutMs: 30_000 });
+});
 
 function disableManagedScanner(t: test.TestContext) {
   const previous = process.env.CLAWSWEEPER_REVIEW_TOOLS_DIR;
@@ -789,6 +808,49 @@ ${failure === "signal" ? "process.kill(process.pid, 'SIGTERM');" : failure === "
   });
 }
 
+test("workspace temporary roots use private external scan staging and clean it", (t) => {
+  const f = fixture(t);
+  const receipt = join(f.root, "scan-root");
+  const scratch = join(f.cwd, "scratch");
+  const cache = join(f.root, "tools");
+  mkdirSync(scratch);
+  useFakeScanner(t, `fs.writeFileSync(${JSON.stringify(receipt)}, path.dirname(inputDir));`);
+  const previous = {
+    TMPDIR: process.env.TMPDIR,
+    TMP: process.env.TMP,
+    TEMP: process.env.TEMP,
+    CLAWSWEEPER_REVIEW_TOOLS_DIR: process.env.CLAWSWEEPER_REVIEW_TOOLS_DIR,
+  };
+  Object.assign(process.env, {
+    TMPDIR: scratch,
+    TMP: scratch,
+    TEMP: scratch,
+    CLAWSWEEPER_REVIEW_TOOLS_DIR: cache,
+  });
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  scanAgentInput({ cwd: f.cwd, source: { kind: "prompt" }, prompt: "Review.", timeoutMs: 30_000 });
+  const staging = readFileSync(receipt, "utf8");
+  assert.equal(staging.startsWith(cache), true);
+  assert.equal(existsSync(staging), false);
+  assert.equal(process.env.TMPDIR, scratch);
+  process.env.CLAWSWEEPER_REVIEW_TOOLS_DIR = scratch;
+  assert.throws(
+    () =>
+      scanAgentInput({
+        cwd: f.cwd,
+        source: { kind: "prompt" },
+        prompt: "Review.",
+        timeoutMs: 30_000,
+      }),
+    /unsafe_path/,
+  );
+});
+
 test("unsafe Git paths refuse before a scanner or provider can consume them", (t) => {
   const f = fixture(t);
   useFakeScanner(t, "throw new Error('must not start scanner');");
@@ -917,5 +979,54 @@ process.exit(found ? 183 : 0);
     scan();
     writeFileSync(join(f.cwd, "unrelated.ts"), lines);
     assert.throws(scan, (e) => e instanceof AgentInputScanError && e.reason === "findings");
+  },
+);
+
+test(
+  "a value already on the base passes only when the pull request targets the default branch",
+  { skip: process.platform === "win32" },
+  (t) => {
+    const f = fixture(t);
+    const secret = ["fixture", "base", "token", "7f3a9c"].join("-");
+    writeFileSync(join(f.cwd, "a.ts"), "one\n");
+    f.commit();
+    writeFileSync(join(f.cwd, "a.ts"), `one\n${secret}\n`);
+    const baseSha = f.commit();
+    writeFileSync(join(f.cwd, "a.ts"), `two\none\n${secret}\n`);
+    const headSha = f.commit();
+    useFakeScanner(
+      t,
+      `
+const found = inputs.filter(({ bytes }) => bytes.includes(${JSON.stringify(secret)}));
+for (const { name } of found) console.log(JSON.stringify({
+  SourceType: 15, DetectorType: 8, DetectorName: "Github", DecoderName: "PLAIN",
+  Verified: false, VerificationError: "synthetic", Raw: ${JSON.stringify(secret)}, RawV2: "",
+  SourceMetadata: { Data: { Filesystem: { file: path.join(inputDir, name), line: 1 } } },
+  SecretParts: null, ExtraData: null, StructuredData: null
+}));
+console.error(JSON.stringify({
+  level: "info-0", logger: "trufflehog", msg: "finished scanning", trufflehog_version: "${TRUFFLEHOG_VERSION}",
+  chunks: 1, bytes: 1, verified_secrets: 0, unverified_secrets: found.length
+}));
+process.exit(found.length ? 183 : 0);
+`,
+    );
+    const scan = (baseRef: string) =>
+      scanAgentInput({
+        cwd: f.cwd,
+        prompt: "Review",
+        timeoutMs: 30_000,
+        source: {
+          kind: "committed",
+          baseSha,
+          headSha,
+          trustBase: targetsDefaultBranch(baseRef, "main"),
+        },
+      });
+    assert.throws(
+      () => scan("attacker-base"),
+      (e) => e instanceof AgentInputScanError && e.reason === "findings",
+    );
+    scan("main");
   },
 );

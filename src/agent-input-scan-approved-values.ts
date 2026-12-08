@@ -11,6 +11,14 @@ export type ApprovedSyntheticValue = readonly [
   rawV2Sha256: string,
 ];
 
+// Verified public ClawHub package-publish workflow; this is base-bound, not a value-only approval.
+export const REVIEWED_WORKFLOW_PAIR = {
+  rawV2Sha256: "92bed1ca5003b01b1ff0b9c0b39abf981b1bf3df18d322f249ca50fba0d51e8f",
+  referencePrefix: "openclaw/clawhub/.github/workflows/package-publish.yml@",
+  declaration:
+    "\n    const publishOrchestration = releasePublishOrchestration(releasePublishJob);\n",
+};
+
 // oxfmt-ignore
 export const APPROVED_SYNTHETIC_VALUES: readonly ApprovedSyntheticValue[] = [
   // OpenClaw scripts/perf/trajectory-skills-metadata-measure.ts; blob 121ac30b9bfae120aac724ec972a25f42c0a45c8
@@ -203,10 +211,22 @@ export const APPROVED_SYNTHETIC_VALUES: readonly ApprovedSyntheticValue[] = [
   [17,"URI",["ESCAPED_UNICODE","HTML","PLAIN"],"e86d617b3e5670ce0a6c4f92f89148535c8a379bdb84a9fc144f2004ac4743a4","26450b6aba4123d2f67a8d940c50bf9b6c492993c657100d6a02c4345b67ea3a"],
   // worker/test/fleet.test.ts
   [17,"URI",["HTML","PLAIN"],"feadf36b48cb372414d8668b56c965d97d8e34d206d323b3790e863ac233f675","feadf36b48cb372414d8668b56c965d97d8e34d206d323b3790e863ac233f675"],
+  // packages/net-policy/src/redact-sensitive-url.test.ts
+  [17,"URI",["ESCAPED_UNICODE","PLAIN"],"bdf03633c5c453428291e941a31807efce9861157fc4ab4f21cde6b58ad2d6b7","bdf03633c5c453428291e941a31807efce9861157fc4ab4f21cde6b58ad2d6b7"],
+  // packages/net-policy/src/redact-sensitive-url.test.ts
+  [17,"URI",["ESCAPED_UNICODE","PLAIN"],"a86af086b361126b39d7b995d29362888e46b45997f89d6c8b36d962396679e4","a86af086b361126b39d7b995d29362888e46b45997f89d6c8b36d962396679e4"],
+  // packages/net-policy/src/redact-sensitive-url.test.ts
+  [17,"URI",["ESCAPED_UNICODE","PLAIN"],"08edc7ad557345f18e7edb5e70d445d7b62e4c87078fa787252fb5f696f3e882","08edc7ad557345f18e7edb5e70d445d7b62e4c87078fa787252fb5f696f3e882"],
+  // packages/net-policy/src/redact-sensitive-url.test.ts
+  [17,"URI",["ESCAPED_UNICODE","PLAIN"],"bc9d5c3d12abf816a24e18d32081e22f61d096209647320516abc7a4dec20e88","bc9d5c3d12abf816a24e18d32081e22f61d096209647320516abc7a4dec20e88"],
+  // src/gateway/config-get-response.test.ts
+  [17,"URI",["HTML","PLAIN"],"2c50eff281427a5e8cbe5d5756ce682fdbb745b8618cfce8c434e537ef5d49d0","2c50eff281427a5e8cbe5d5756ce682fdbb745b8618cfce8c434e537ef5d49d0"],
   // src/logging/redact.test.ts
   [895,"MongoDB",["ESCAPED_UNICODE","HTML","PLAIN"],"087c10edd5d21290a4a8695083ff8c42554fc1d1a1becea9053b11c4790b859c","e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"],
   // src/gateway/server-cron-notifications.test.ts
   [899,"FTP",["HTML","PLAIN"],"927664cc6f3d082fb8acb9e01b47942d21d8043ddf150a6d833b5660bc240e07","e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"],
   // .grilltrack/events.jsonl
   [938,"Privacy",["PLAIN"],"6e31751daf97832583d6877d6f79a17eb9b74188d3916d1668d136af36a9ea45","e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"],
+  // ClawRouter MiniMax music rejection fixture: https://github.com/openclaw/clawrouter/pull/1627; native qualification: openclaw/clawsweeper#2297
+  [17,"URI",["ESCAPED_UNICODE","PLAIN"],"387fe1be9e01a7e5894e8b4c97ecbe40991db1d22864bcf3c508c1c12eb5e445","12646df5b0d3e62d1fc2e0c99b0ed6338559ba97c536e825affbd90c36544e30"],
 ];

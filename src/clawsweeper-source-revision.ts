@@ -130,6 +130,7 @@ export function isExactEventSourceRevisionChange(itemKind: Item["kind"], reason:
   if (itemKind === "pull_request") {
     return (
       reason.startsWith("PR head changed since context capture") ||
+      reason === "PR body changed since context capture" ||
       reason === "PR head changed while holding the apply mutation lease"
     );
   }

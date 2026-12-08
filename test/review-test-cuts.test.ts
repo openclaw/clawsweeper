@@ -18,8 +18,10 @@ test("publish a surviving assertion from the reviewed commit only when it remain
   const file = "reload.test.ts";
   const assertion = 'expect(result.draft).toBe("saved");';
   const row = '["saved", "saved"],';
+  const peerFile = "archive.test.ts";
+  writeFileSync(join(root, peerFile), assertion + "\n");
   writeFileSync(join(root, file), [assertion, assertion, row, row].join("\n") + "\n");
-  git("add", file);
+  git("add", file, peerFile);
   git("-c", "commit.gpgSign=false", "commit", "-qm", "reload");
   const sha = git("rev-parse", "HEAD");
   writeFileSync(join(root, file), "uncommitted assertion\n");
@@ -51,7 +53,27 @@ test("publish a surviving assertion from the reviewed commit only when it remain
   });
   const cut = candidate(1, 2);
   assert.deepEqual(verifyTestCutSources([cut], root, sha), [cut]);
+  const later = candidate(1, 1, assertion, peerFile);
+  const left = {
+    ...candidate(1, 1),
+    file: peerFile,
+    interchangeableWith: { file, lineStart: 1, lineEnd: 1 },
+  };
+  const right = { ...later, interchangeableWith: { file: peerFile, lineStart: 1, lineEnd: 1 } };
+  for (const proposals of [[left], [right], [left, right], [right, left]]) {
+    assert.deepEqual(
+      verifyTestCutSources(proposals, root, sha),
+      proposals.includes(right) ? [later] : [],
+    );
+  }
+  const duplicateRow = candidate(4, 2);
+  const earlierRow = { file, lineStart: 3, lineEnd: 3 };
+  assert.deepEqual(
+    verifyTestCutSources([{ ...duplicateRow, interchangeableWith: earlierRow }], root, sha),
+    [duplicateRow],
+  );
   for (const cuts of [
+    [{ ...cut, interchangeableWith: right.interchangeableWith }],
     [candidate(1, 1)],
     [cut, candidate(2, 1)],
     [candidate(1, 1, assertion, "./" + file)],

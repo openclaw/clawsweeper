@@ -1,0 +1,1 @@
+- Link the temporary review comment to the current pull request review status instead of reporting an active worker after the run ends.

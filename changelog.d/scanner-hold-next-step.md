@@ -1,0 +1,1 @@
+- Tell maintainers how to resolve a blocked scanner review without asking contributors to act. Thanks @daniel-lxs.

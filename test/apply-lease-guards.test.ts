@@ -4,6 +4,8 @@ import test from "node:test";
 import { executeApplyClose } from "../dist/clawsweeper-apply-close-execution.js";
 import { createApplyLeaseGuards } from "../dist/clawsweeper-apply-lease-guards.js";
 import { renderReviewStartStatusComment } from "../dist/clawsweeper.js";
+import { primaryBodySourceSha256 } from "../dist/clawsweeper-primary-body.js";
+import { isExactEventSourceRevisionChange } from "../dist/clawsweeper-source-revision.js";
 import { reviewReportFrontMatter, withReviewRecord } from "./helpers.ts";
 
 const headSha = "a".repeat(40);
@@ -27,7 +29,11 @@ const leaseComment = {
   }),
 };
 
-function leaseGuards(calls: string[], activityBlock: string | null = null) {
+function leaseGuards(
+  calls: string[],
+  activityBlock: string | null = null,
+  body = () => "Reviewed description.",
+) {
   return createApplyLeaseGuards({
     canonicalBoundStaleReviewReason: () => {
       calls.push("canonical");
@@ -42,10 +48,11 @@ function leaseGuards(calls: string[], activityBlock: string | null = null) {
     getActiveApplyMutationLease: () => ({ itemNumber: 42, lease }),
     ghJson: () => {
       calls.push("pull");
-      return { state: "open", head: { sha: headSha } };
+      return { state: "open", head: { sha: headSha }, body: body() };
     },
     GitHubRuntimeBudgetError: class extends Error {},
     initialReviewHeadSha: headSha,
+    initialPullBodySha256: primaryBodySourceSha256({ body: "Reviewed description." }),
     issueReviewCommentState: () => {
       calls.push("comments");
       return { comments: [leaseComment], leaseComments: [leaseComment] };
@@ -70,6 +77,17 @@ test("held-lease mutation boundaries run the review-activity barrier once", () =
   // One two-read activity barrier, then the head/comment/head lease sandwich and
   // the canonical freshness check. The barrier used to run twice back to back.
   assert.deepEqual(calls, ["activity", "pull", "comments", "pull", "canonical"]);
+});
+
+test("same-head body edits block publication and request a fresh review", () => {
+  let body = "Reviewed description.";
+  const guards = leaseGuards([], null, () => body);
+  assert.equal(guards.currentApplyMutationLeaseBlockReason(), null);
+  body = "Updated description.";
+  const reason = guards.currentApplyMutationLeaseBlockReason();
+  assert.ok(reason);
+  assert.equal(isExactEventSourceRevisionChange("pull_request", reason), true);
+  assert.equal(guards.refreshReviewStartLeaseState().blockReason, reason);
 });
 
 test("review-activity drift still blocks before any lease read", () => {

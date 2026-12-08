@@ -1,0 +1,1 @@
+- Review pull requests whose only scanner findings are unverified values already at the same paths on the base, instead of refusing them.

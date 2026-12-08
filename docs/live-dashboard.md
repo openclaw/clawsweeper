@@ -1433,8 +1433,13 @@ While batching is enabled, stats classify a pending batchable row that claim and
 departure exclude as superseded, and that no active batch owns, as `parked` with
 the stats-only reason `stale_revision`. The durable row stays pending; retention,
 pruning, supersession, the 80-day artifact refresh, and claim fences are unchanged.
-The row leaves the queue only through a newer revision's fenced cleanup, the
-closed-target retirement runbook below, or that refresh. Publication health keeps the age-based
+The row leaves the queue through a newer revision's fenced cleanup, the
+closed-target retirement runbook below, or that refresh. A command row whose
+successor evidence is still unproven after 5 hours leaves on the next alarm. A
+`requeue` row is dropped because the requeued revision carries the command. A
+row with no terminal disposition records `requeue` when a newer queued
+publication of the target carries the same command marker and status comment,
+and otherwise `superseded`, whose status comment reports the superseded result. Publication health keeps the age-based
 severity these rows had as pending work: degraded `stale_revision_over_1h` and
 critical `stale_revision_over_6h`. Real dead letters keep `dead_letter_capacity`.
 Authenticated reconciliation samples report `successor_fence_state` only for
@@ -1669,7 +1674,11 @@ command/source revision retains its separate acknowledgement ownership.
 Losing hosted/public repository eligibility also leaves exhausted command
 obligations parked: it is neither a verified receipt nor a missing/locked
 comment skip, and does not authorize generic deletion or finalizer dispatch.
-An already-planned parked-command driver is deferred with its original fence
+The exception is a parked command row whose repository has been continuously
+non-hosted for 30 days (the window starts at the first non-hosted observation
+and a public observation clears it): it can never be acknowledged, so the
+alarm terminalizes it like other non-hosted target work, without a write token,
+and removes any acknowledgement driver planned for that producer revision. An already-planned parked-command driver is deferred with its original fence
 rather than superseded or discarded, so eligibility can recover safely. Such
 auxiliary drivers never replace their exhausted producer in the canonical
 queue projection; actual workflow activity remains a separate live overlay.

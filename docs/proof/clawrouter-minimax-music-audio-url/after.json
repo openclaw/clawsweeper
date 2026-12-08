@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "at": "2026-12-03T08:39:17.558Z",
+  "provider": "local macOS arm64",
+  "node": "v26.12.1",
+  "policyHead": "203e78c20c3fed6c46a7ba9a823aff78e8954b63",
+  "sourceDirty": false,
+  "target": {
+    "base": "cae337c1c47f89ed1161625ddf4dd9cc9792aced",
+    "head": "d311104d4ceb179d26351ecc0564fc99fb7565d5"
+  },
+  "scannerVersion": "3.99.4",
+  "mode": "baseline",
+  "compiledInputs": {
+    "agent-input-scan.js": "1ad7ae61d3d26d4b470b015de604ed1c10594de299eb2f520c61ca6a3df93904",
+    "agent-input-scan-classifier.js": "96aa68582e111b87e1e788dbd6f8096e4e22c2054a727b1936f9e0caa7c27780",
+    "agent-input-scan-approved-values.js": "f2618b57fb262b91fbf4522d5d9b6c516f53aad41e184e7ce709fe8ee977ab5e",
+    "review-tool-bootstrap.js": "8ec8de25507872c98d9c548e59fb0e99ecef09f15e312f4f77d0d121f59c6874"
+  },
+  "notices": [
+    {
+      "event": "agent_input_scan_classified",
+      "notice": "Previously reviewed synthetic values classified as non-sensitive.",
+      "classification": "approved_value",
+      "detector": "URI",
+      "findings": [
+        {
+          "blob": "1",
+          "scannerLine": 286,
+          "decoder": "PLAIN",
+          "occurrences": 1
+        },
+        {
+          "blob": "ae6fcab4b9c2c81f2af7510cad539bac1226bf2d",
+          "scannerLine": 94,
+          "decoder": "PLAIN",
+          "occurrences": 1
+        }
+      ]
+    }
+  ],
+  "result": "admitted",
+  "limits": "Exact complete committed source and controlled prompt; native verification enabled, no model call. Hosted review must admit its own prompt/schema and source after policy lands.",
+  "elapsedMs": 1434
+}

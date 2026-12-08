@@ -173,8 +173,23 @@ export function shouldPreserveReviewStartLease(options: {
   return !Number.isInteger(reportLeaseCommentId) || reportLeaseCommentId !== options.leaseCommentId;
 }
 
-export function renderReviewStartStatusComment(options: ReviewStartStatusCommentOptions): string {
+export function renderReviewStartStatusComment(
+  options: ReviewStartStatusCommentOptions,
+  acknowledgementCommentId = "",
+): string {
   const purpose = options.purpose ?? "review";
+  if (purpose === "review" && /^[1-9]\d*$/.test(acknowledgementCommentId)) {
+    return markedReviewStartLeaseCommentBody(
+      options.number,
+      [
+        `[View current review status](https://github.com/${targetRepo()}/pull/${options.number}#issuecomment-${acknowledgementCommentId}).`,
+        "<details><summary>Review start event</summary>",
+        REVIEW_STARTED_STATUS,
+        "</details>",
+        reviewStartStatusCommentMarker(options),
+      ].join("\n\n"),
+    );
+  }
   const subject = options.kind === "pull_request" ? "pull request" : "issue";
   const progress =
     Number.isInteger(options.position) && Number.isInteger(options.total)

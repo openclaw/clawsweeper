@@ -11,7 +11,6 @@ import { asRecord } from "./value-coerce.js";
 import { frontMatterBoolean, frontMatterValue } from "./report-front-matter.js";
 import { markdownRepository } from "./clawsweeper-repository-paths.js";
 import { collapsedDetailsBlock, publicTableCell } from "./clawsweeper-report-helpers.js";
-import { reportRealBehaviorProofPolicy } from "./clawsweeper-proof-policy.js";
 import { sentence } from "./clawsweeper-review-presentation.js";
 
 export function prSurfaceFilesFromContext(context: ItemContext): PrSurfaceFile[] | null {
@@ -99,8 +98,4 @@ export function renderReviewMetricsDigest(metrics: readonly ReviewMetric[]): str
         `| **${publicTableCell(metric.label)}** | ${publicTableCell(metric.value)} | ${publicTableCell(sentence(metric.reason))} |`,
     ),
   ].join("\n");
-}
-
-export function realBehaviorProofBlocksMerge(markdown: string): boolean {
-  return reportRealBehaviorProofPolicy(markdown).blocksMerge;
 }

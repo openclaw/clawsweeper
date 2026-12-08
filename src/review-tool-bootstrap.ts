@@ -428,7 +428,7 @@ export function posixCacheAncestorIsUnsafe(
   return !trustedOwner || (writableByOtherPrincipal && !replacementProtected);
 }
 
-function ensurePrivateCacheRoot(root: string): string {
+export function ensurePrivateCacheRoot(root: string): string {
   root = canonicalCacheRoot(root);
   const chain = pathChain(root);
   let existing = chain.length - 1;

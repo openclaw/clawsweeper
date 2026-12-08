@@ -1,0 +1,1 @@
+- PR reviews keep historical CI failures visible and stop asking contributors to satisfy requirements the target branch has retired.

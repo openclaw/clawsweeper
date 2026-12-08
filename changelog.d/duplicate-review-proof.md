@@ -1,0 +1,1 @@
+- Stop assigning runtime proof to duplicate pull requests while their closure checks are pending.

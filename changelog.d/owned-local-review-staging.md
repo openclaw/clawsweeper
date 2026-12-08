@@ -1,0 +1,1 @@
+- Keep private review input staging outside the target checkout when the host supplies workspace-local temporary storage.

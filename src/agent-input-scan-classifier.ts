@@ -1,5 +1,9 @@
+import type { PromptGitMetadata } from "./clawsweeper-types.js";
 import { sha256 } from "./content-hash.js";
-import { APPROVED_SYNTHETIC_VALUES } from "./agent-input-scan-approved-values.js";
+import {
+  APPROVED_SYNTHETIC_VALUES,
+  REVIEWED_WORKFLOW_PAIR,
+} from "./agent-input-scan-approved-values.js";
 import { TRUFFLEHOG_VERSION } from "./review-tool-bootstrap.js";
 import { resolveGitObjectMetadata } from "./agent-input-scan-git-metadata.js";
 
@@ -13,7 +17,16 @@ export interface ScanSourceReference {
 }
 
 export type ScanInputOrigin =
-  | { kind: "prompt" | "schema" | "additional" }
+  | {
+      kind: "prompt";
+      gitMetadata?: PromptGitMetadata;
+      isTrustedHistoryOid?: (oid: string) => boolean;
+    }
+  | { kind: "schema" }
+  | {
+      kind: "additional";
+      derivedFrom?: readonly { raw: string; normalized: string }[];
+    }
   | { kind: "raw_diff"; from: string; to: string }
   | { kind: "patch" | "metadata_proof"; from: string; to: string }
   | { kind: "worktree" | "blob"; references: readonly ScanSourceReference[] };
@@ -53,7 +66,7 @@ export type ScanRefusalDiagnostic =
     };
 
 export interface ScanClassificationNotice {
-  classification: "git_object_id" | "approved_value";
+  classification: "git_object_id" | "redacted_git_ref" | "approved_value" | "already_on_base";
   detector: string;
   findings: { blob: string; scannerLine: number; decoder: string; occurrences: number }[];
 }
@@ -70,6 +83,7 @@ type ClassifiedScan =
       kind: "masked_proof_required";
       notices: ScanClassificationNotice[];
       proofInputs: ReadonlyMap<string, Buffer>;
+      redactedPrompt: Buffer | undefined;
     };
 
 /**
@@ -80,12 +94,61 @@ type ClassifiedScan =
 export function serializeReviewContext(
   context: object,
   sourcePatchRecords: readonly unknown[] = [],
+  gitMetadata?: PromptGitMetadata,
+  evidenceRecords: readonly unknown[] = [],
 ): string {
   const sourceRecords = new Set(sourcePatchRecords);
+  const pull = object("pullRequest" in context ? context.pullRequest : null);
+  const headSha = object(pull?.head)?.sha;
+  const comments = "comments" in context && Array.isArray(context.comments) ? context.comments : [];
+  const endpoints = new Set([pull?.head, pull?.base]);
+  const linkedEndpoints = new Set(
+    ("relatedItems" in context && Array.isArray(context.relatedItems) ? context.relatedItems : [])
+      .map((item) => object(object(item)?.pullRequest))
+      .flatMap((linked) => [linked?.head, linked?.base]),
+  );
+  const oidRecords = new Set([
+    ...endpoints,
+    pull,
+    ...evidenceRecords,
+    ...("pullCommits" in context && Array.isArray(context.pullCommits) ? context.pullCommits : []),
+    ...("timeline" in context && Array.isArray(context.timeline) ? context.timeline : []),
+  ]);
+  const parents = new Set(evidenceRecords.map((record) => object(record)?.parents));
   return JSON.stringify(
     context,
     function (this: unknown, key: string, value: unknown) {
       if (sourceRecords.has(this) && (key === "patch" || key === "patchComplete")) return undefined;
+      // Linked PRs are navigation references, outside the reviewed checkout's pinned range.
+      if (
+        key === "sha" &&
+        linkedEndpoints.has(this) &&
+        typeof value === "string" &&
+        /^[a-f0-9]{40}$/.test(value)
+      )
+        return value.slice(0, 12);
+      if (gitMetadata && typeof value === "string") {
+        if (endpoints.has(this) && (key === "ref" || key === "defaultBranch"))
+          gitMetadata.refs.push(JSON.stringify(value).slice(1, -1));
+        else if (
+          parents.has(this) ||
+          (oidRecords.has(this) &&
+            /^(sha|fromSha|toSha|fetchedMainSha|baseSha|mergeCommitSha|commitId)$/.test(key))
+        )
+          gitMetadata.oids.push(value);
+        else if (
+          key === "body" &&
+          comments.includes(this) &&
+          object(this)?.author === "github-actions[bot]" &&
+          value.startsWith("<!-- openclaw:security-sensitive-guard -->\n")
+        ) {
+          // Count only the guard's pinned revision. Extra copies in its prose still block review.
+          const revision = /^(?:Current revision|(?:- )?Current SHA): `([0-9a-f]{40})`$/m.exec(
+            value,
+          )?.[1];
+          if (revision && revision === headSha) gitMetadata.oids.push(revision);
+        }
+      }
       return value;
     },
     2,
@@ -231,6 +294,147 @@ function isApprovedSyntheticValue(finding: Record<string, unknown>): boolean {
   }
 }
 
+// The base repository already holds these exact bytes, so review may read them. Every
+// staged copy must sit at a path whose base blob holds it at least as often; a copy,
+// a new path, the prompt or a diff header still refuses. Each normalized line holding the
+// value must come from its own source line that already held it, so a decoded copy refuses.
+function isAlreadyOnBase(
+  finding: Record<string, unknown>,
+  staged: StagedScanInput,
+  inputs: ReadonlyMap<string, StagedScanInput>,
+): boolean {
+  if (
+    finding.SourceType !== 15 ||
+    finding.Verified !== false ||
+    !["PLAIN", "HTML", "ESCAPED_UNICODE"].includes(String(finding.DecoderName))
+  )
+    return false;
+  const parts = finding.DetectorType === 924 ? object(finding.SecretParts) : undefined;
+  const pin = parts?.secret;
+  // This detector concatenates two source values in RawV2; only translate the reviewed pair.
+  const workflow =
+    finding.DetectorType === 924 &&
+    finding.DetectorName === "GitHubOauth2" &&
+    finding.DecoderName === "PLAIN" &&
+    finding.VerificationError === undefined &&
+    finding.StructuredData === null &&
+    exactStringRecord(parts, ["id", "secret"]) &&
+    parts?.id === finding.Raw &&
+    exactStringRecord(finding.ExtraData, ["rotation_guide"]) &&
+    object(finding.ExtraData)?.rotation_guide ===
+      "https://howtorotate.com/docs/tutorials/github/" &&
+    typeof pin === "string" &&
+    pin.length === 40 &&
+    finding.RawV2 === String(finding.Raw) + pin &&
+    sha256(finding.RawV2) === REVIEWED_WORKFLOW_PAIR.rawV2Sha256;
+  const path = workflow && staged.kind === "blob" && staged.references[0]?.source;
+  const inputsAtRange = [...inputs.values()];
+  const range =
+    workflow &&
+    path &&
+    inputsAtRange.find(
+      (input) =>
+        input.kind === "patch" && input.bytes?.includes(`\n--- a/${path}\n+++ b/${path}\n@@ `),
+    );
+  if (workflow && (!range || range.kind !== "patch")) return false;
+  const values = workflow
+    ? [
+        finding.Raw,
+        pin,
+        '"' + REVIEWED_WORKFLOW_PAIR.referencePrefix + pin + '"',
+        REVIEWED_WORKFLOW_PAIR.declaration,
+      ]
+    : [finding.Raw, finding.RawV2];
+  const literals = values.flatMap((value) =>
+    typeof value === "string" && value ? [Buffer.from(value)] : [],
+  );
+  return (
+    literals.length > 0 &&
+    literals.every((literal) => {
+      if (!staged.bytes?.includes(literal)) return false;
+      const positions = (bytes: Buffer) => {
+        const found: number[] = [];
+        for (
+          let at = bytes.indexOf(literal);
+          at !== -1;
+          at = bytes.indexOf(literal, at + literal.length)
+        )
+          found.push(at);
+        return found;
+      };
+      const base = new Map<string, number>();
+      for (const input of inputsAtRange)
+        if (input.kind === "blob" && input.bytes)
+          for (const ref of input.references)
+            if (ref.role === "base") base.set(ref.source, positions(input.bytes).length);
+      const roles = workflow ? new Set<ScanSourceRole>() : undefined;
+      const covered = inputsAtRange.every((input) => {
+        const bytes = input.bytes;
+        if (!bytes?.includes(literal)) return !workflow || !!bytes;
+        if (input.kind === "blob" || input.kind === "worktree") {
+          const count = positions(bytes).length;
+          if (roles && range && range.kind === "patch") {
+            const ref = input.references[0];
+            if (
+              input.kind !== "blob" ||
+              input.references.length !== 1 ||
+              !ref ||
+              ref.source !== path ||
+              ref.mode !== "100644" ||
+              (ref.role !== "base" && ref.role !== "head") ||
+              ref.revision !== (ref.role === "base" ? range.from : range.to) ||
+              roles.has(ref.role) ||
+              count !== base.get(ref.source) ||
+              (literal !== literals[0] && count !== 1)
+            )
+              return false;
+            roles.add(ref.role);
+            return true;
+          }
+          return (
+            input.references.length > 0 &&
+            input.references.every((ref) => count <= (base.get(ref.source) ?? 0))
+          );
+        }
+        if (input.kind === "additional" && input.derivedFrom) {
+          const value = literal.toString();
+          const count = (text: string) => text.split(value).length - 1;
+          const sources = input.derivedFrom
+            .filter((line) => count(line.raw) >= count(line.normalized))
+            .map((line) => line.normalized);
+          return bytes
+            .toString()
+            .split("\n")
+            .every((line) => {
+              if (!line.includes(value)) return true;
+              const at = sources.indexOf(line);
+              if (at === -1) return false;
+              sources.splice(at, 1);
+              return true;
+            });
+        }
+        if (workflow || (input.kind !== "patch" && input.kind !== "metadata_proof")) return false;
+        const text = Buffer.concat([Buffer.from("\n"), bytes]);
+        return positions(text).every((at) => {
+          const section = text.lastIndexOf("\ndiff --git a/", at);
+          const lineStart = text.lastIndexOf(10, at) + 1;
+          const header = /^diff --git a\/(.+) b\/\1\n/.exec(
+            text.subarray(section + 1, text.indexOf(10, section + 1) + 1).toString(),
+          );
+          return (
+            section >= 0 &&
+            text.lastIndexOf("\n@@ ", at) > section &&
+            " +-".includes(String.fromCharCode(text[lineStart]!)) &&
+            !!header &&
+            (base.get(header[1]!) ?? 0) > 0
+          );
+        });
+      });
+      return covered && (!roles || roles.size === 2);
+    })
+  );
+}
+
 // The redaction test supplies one synthetic URI and expects its masked form.
 // Include the complete lines so a query option discarded by Postgres normalization
 // cannot be part of the text removed for the independent native scan.
@@ -243,8 +447,19 @@ const postgresRedactionLines = [
   return { raw: `${uri}:5432`, line: Buffer.from(`\n${indent}"${uri}/openclaw",\n`) };
 });
 
+const crabboxDocsAuthority = ["postgresql", "crabbox:password@db.example.com"].join("://");
+const crabboxDocsExample = {
+  raw: crabboxDocsAuthority + ":5432",
+  line: Buffer.from(
+    "\nDATABASE_URL='" +
+      crabboxDocsAuthority +
+      "/crabbox?sslmode=verify-full&sslrootcert=/run/secrets/postgres-ca.pem' \\\n",
+  ),
+};
+
 function isPostgresRedactionBlob(
   input: StagedScanInput,
+  removed = false,
 ): input is StagedScanInput & { kind: "blob"; bytes: Buffer } {
   const bytes = input.bytes;
   return (
@@ -253,11 +468,11 @@ function isPostgresRedactionBlob(
     input.references.length > 0 &&
     input.references.every(
       (ref) =>
-        ref.source === postgresRedactionPath &&
+        ref.source === (removed ? "docs/operations.md" : postgresRedactionPath) &&
         ref.mode === "100644" &&
         (ref.role === "base" || ref.role === "head"),
     ) &&
-    postgresRedactionLines.every(({ line }) => bytes.includes(line))
+    (removed || postgresRedactionLines.every(({ line }) => bytes.includes(line)))
   );
 }
 
@@ -267,8 +482,9 @@ function postgresRedactionPatch(
   bytes: Buffer,
   range: { from: string; to: string },
   inputs: ReadonlyMap<string, StagedScanInput>,
-): { section: Buffer; offset: number } | undefined {
-  const blobs = [...inputs.values()].filter(isPostgresRedactionBlob);
+  removed = false,
+) {
+  const blobs = [...inputs.values()].filter((input) => isPostgresRedactionBlob(input, removed));
   const blobAt = (role: "base" | "head", revision: string) =>
     blobs.find((blob) =>
       blob.references.some((ref) => ref.role === role && ref.revision === revision),
@@ -276,7 +492,8 @@ function postgresRedactionPatch(
   const base = blobAt("base", range.from);
   const head = blobAt("head", range.to);
   if (!base || !head) return undefined;
-  const path = postgresRedactionPath;
+  if (removed && head.bytes.includes(crabboxDocsAuthority)) return undefined;
+  const path = removed ? "docs/operations.md" : postgresRedactionPath;
   const header = Buffer.from(
     `diff --git a/${path} b/${path}\nindex ${base.id}..${head.id} 100644\n--- a/${path}\n+++ b/${path}\n@@ `,
   );
@@ -284,15 +501,21 @@ function postgresRedactionPatch(
   if (start < 0 || (start > 0 && bytes[start - 1] !== 10)) return undefined;
   const offset = start + header.length;
   const next = bytes.indexOf("\ndiff --git ", offset);
-  return { section: bytes.subarray(offset, next === -1 ? undefined : next + 1), offset };
+  const section = bytes.subarray(offset, next === -1 ? undefined : next + 1);
+  return { bytes, section, offset, base };
 }
 
-function maskPostgresRedactionFixture(
+type PostgresFixtureScope = { bytes: Buffer; section: Buffer; offset: number };
+
+function maskPostgresFixture(
   finding: Record<string, unknown>,
+  file: string,
   input: StagedScanInput,
   inputs: ReadonlyMap<string, StagedScanInput>,
-  previous: Buffer | undefined,
-): Buffer | undefined {
+  proofInputs: Map<string, Buffer>,
+  crabboxRemoval: boolean,
+): boolean {
+  const removed = crabboxRemoval && finding.Raw === crabboxDocsExample.raw;
   const parts = object(finding.SecretParts);
   const extra = object(finding.ExtraData);
   if (
@@ -305,34 +528,70 @@ function maskPostgresRedactionFixture(
     !finding.VerificationError ||
     finding.StructuredData !== null ||
     finding.Redacted !== "" ||
-    !postgresRedactionLines.some(({ raw }) => finding.Raw === raw) ||
+    (!removed && !postgresRedactionLines.some(({ raw }) => finding.Raw === raw)) ||
     finding.RawV2 !== finding.Raw ||
     !exactStringRecord(parts, ["connection_string"]) ||
     parts?.connection_string !== finding.Raw ||
     !exactStringRecord(extra, ["database", "host", "sslmode", "username"]) ||
-    extra?.database !== "openclaw" ||
-    extra.host !== "db.example.test:5432" ||
-    extra.sslmode !== "<unset>" ||
-    extra.username !== "secret"
+    extra?.database !== (removed ? "crabbox" : "openclaw") ||
+    extra.host !== (removed ? "db.example.com:5432" : "db.example.test:5432") ||
+    extra.sslmode !== (removed ? "verify-full" : "<unset>") ||
+    extra.username !== (removed ? "crabbox" : "secret")
   )
-    return undefined;
+    return false;
+  const lines = removed ? [crabboxDocsExample] : postgresRedactionLines;
+  const mask = (name: string, scope: PostgresFixtureScope, prefixes: string[]) =>
+    maskPostgresFixtureLines(scope, lines, prefixes, finding.Raw, proofInputs.get(name));
+  if (removed) {
+    const patch = [...inputs].find(([, staged]) => staged.kind === "patch");
+    if (patch?.[1].kind !== "patch" || !patch[1].bytes) return false;
+    const [patchFile, range] = patch;
+    const scope = postgresRedactionPatch(patch[1].bytes, range, inputs, true);
+    if (!scope) return false;
+    const baseFile = [...inputs].find(([, staged]) => staged === scope.base)?.[0];
+    if (!baseFile || (file !== patchFile && file !== baseFile)) return false;
+    // Replay both witnesses even if native finding deduplication reports only one.
+    const bytes = scope.base.bytes;
+    const base = mask(baseFile, { bytes, section: bytes, offset: 0 }, [""]);
+    const diff = mask(patchFile, scope, ["-"]);
+    if (!base || !diff) return false;
+    proofInputs.set(baseFile, base);
+    proofInputs.set(patchFile, diff);
+    return [...inputs].every(([name, staged]) => {
+      const remaining = proofInputs.get(name) ?? staged.bytes;
+      return remaining && !remaining.includes(crabboxDocsAuthority);
+    });
+  }
   const patch = input.kind === "patch";
   const scope = patch
     ? postgresRedactionPatch(input.bytes, input, inputs)
-    : isPostgresRedactionBlob(input) && { section: input.bytes, offset: 0 };
-  if (!scope) return undefined;
-  const masked = previous ?? Buffer.from(input.bytes);
+    : isPostgresRedactionBlob(input) && { bytes: input.bytes, section: input.bytes, offset: 0 };
+  if (!scope) return false;
+  const masked = mask(file, scope, patch ? [" ", "+", "-"] : [""]);
+  if (!masked) return false;
+  proofInputs.set(file, masked);
+  return true;
+}
+
+function maskPostgresFixtureLines(
+  { bytes, section, offset }: PostgresFixtureScope,
+  lines: typeof postgresRedactionLines,
+  prefixes: string[],
+  match: unknown,
+  previous: Buffer | undefined,
+): Buffer | undefined {
+  const masked = previous ?? Buffer.from(bytes);
   let witnessed = false;
-  for (const { raw, line } of postgresRedactionLines) {
-    for (const prefix of patch ? [" ", "+", "-"] : [""]) {
+  for (const { raw, line } of lines) {
+    for (const prefix of prefixes) {
       const completeLine = prefix
         ? Buffer.concat([Buffer.from("\n" + prefix), line.subarray(1)])
         : line;
-      const index = scope.section.indexOf(completeLine);
+      const index = section.indexOf(completeLine);
       if (index < 0) continue;
-      const start = scope.offset + index;
+      const start = offset + index;
       masked.fill("_", start + 1 + prefix.length, start + completeLine.length - 1);
-      if (finding.Raw === raw) witnessed = true;
+      if (match === raw) witnessed = true;
     }
   }
   return witnessed ? masked : undefined;
@@ -344,6 +603,8 @@ export function classifyScan(
   stdout: Buffer,
   stderr: Buffer,
   inputs: ReadonlyMap<string, StagedScanInput>,
+  trustBase = false,
+  repository?: string,
 ): ClassifiedScan | RefusedScan {
   const nativeFailure = (
     reason: Extract<ScanRefusalDiagnostic, { kind: "native_contract" }>["reason"],
@@ -390,12 +651,45 @@ export function classifyScan(
     completion.unverified_secrets !== findings.length - verifiedCount
   )
     return nativeFailure("completion_mismatch");
-  return classifyFindings(findings, inputs);
+  return classifyFindings(findings, inputs, trustBase, repository);
+}
+
+function renderedPromptToken(
+  prompt: Extract<StagedScanInput, { kind: "prompt" }>,
+  raw: string,
+  inputs: ReadonlyMap<string, StagedScanInput>,
+): "oid" | "ref" | undefined {
+  if (!prompt.bytes || !prompt.gitMetadata) return undefined;
+  const { oids, refs, historyOids } = prompt.gitMetadata;
+  const historyOccurrences = historyOids?.filter((oid) => oid === raw).length ?? 0;
+  const oidCount =
+    oids.filter((oid) => oid === raw).length +
+    (historyOccurrences && prompt.isTrustedHistoryOid?.(raw) ? historyOccurrences : 0);
+  const expected = oidCount + refs.reduce((count, ref) => count + ref.split(raw).length - 1, 0);
+  if (!expected) return undefined;
+  const literal = Buffer.from(raw);
+  // Native deduplication may report only the prompt even if PR content contains another copy.
+  if (
+    [...inputs.values()].some(
+      (input) => !input.bytes || (input !== prompt && input.bytes.includes(literal)),
+    )
+  )
+    return undefined;
+  let observed = 0;
+  for (
+    let at = prompt.bytes.indexOf(literal);
+    at !== -1;
+    at = prompt.bytes.indexOf(literal, at + 1)
+  )
+    if (++observed > expected) return undefined;
+  return observed === expected ? (oidCount ? "oid" : "ref") : undefined;
 }
 
 function classifyFindings(
   findings: Record<string, unknown>[],
   inputs: ReadonlyMap<string, StagedScanInput>,
+  trustBase: boolean,
+  repository: string | undefined,
 ): ClassifiedScan | RefusedScan {
   const groups = new Map<
     string,
@@ -419,8 +713,9 @@ function classifyFindings(
     group.findings.set(findingKey, { blob, scannerLine, decoder, occurrences });
     groups.set(key, group);
   };
-  const objectWitnesses = new Set<string>();
+  const objectWitnesses = new Map<string, "oid" | "ref">();
   const proofInputs = new Map<string, Buffer>();
+  let redactedPrompt: Buffer | undefined;
   for (const [findingIndex, finding] of findings.entries()) {
     const source = object(object(object(finding.SourceMetadata)?.Data)?.Filesystem);
     const file = source?.file;
@@ -466,54 +761,105 @@ function classifyFindings(
       continue;
     }
 
+    if (trustBase && isAlreadyOnBase(finding, staged, inputs)) {
+      record("already_on_base", String(finding.DetectorName), staged.id, scannerLine, decoder);
+      continue;
+    }
+
     if (finding.DetectorType === 968) {
-      const masked = maskPostgresRedactionFixture(finding, staged, inputs, proofInputs.get(file));
-      if (!masked) return refuse("finding_not_reviewed");
-      proofInputs.set(file, masked);
+      if (
+        !maskPostgresFixture(
+          finding,
+          file,
+          staged,
+          inputs,
+          proofInputs,
+          trustBase && repository === "openclaw/crabbox",
+        )
+      )
+        return refuse("finding_not_reviewed");
       record("approved_value", "Postgres", staged.id, scannerLine, decoder);
       continue;
     }
 
-    // Host-generated diff `index` lines contain Git object IDs that the
-    // Cloudflare global-key detector mistakes for keys. Prove each one is that
-    // metadata, then require a masked re-scan to clear everything else.
-    if (finding.DetectorType === 58 && (staged.kind === "patch" || staged.kind === "raw_diff")) {
-      const raw = typeof finding.Raw === "string" ? finding.Raw : undefined;
+    const { DetectorType: type, DetectorName: detector, VerificationError: error } = finding;
+    const globalKey = type === 58 && detector === "CloudflareGlobalApiKey";
+    const token =
+      (type === 418 && detector === "Deepgram") ||
+      (type === 100 && detector === "CloudflareApiToken");
+    if (
+      ((globalKey || token) && (staged.kind === "patch" || staged.kind === "raw_diff")) ||
+      (token && staged.kind === "prompt")
+    ) {
+      const raw = finding.Raw;
       const parts = object(finding.SecretParts);
       if (
-        finding.DetectorName !== "CloudflareGlobalApiKey" ||
+        typeof raw !== "string" ||
+        !raw ||
         (staged.kind === "raw_diff" && scannerLine !== 1) ||
         finding.SourceType !== 15 ||
         finding.Verified !== false ||
-        typeof finding.VerificationError !== "string" ||
-        !finding.VerificationError ||
-        (decoder !== "PLAIN" && decoder !== "HTML") ||
         finding.ExtraData !== null ||
         finding.StructuredData !== null ||
-        !raw ||
-        !exactStringRecord(parts, ["key", "email"]) ||
         parts?.key !== raw ||
-        finding.RawV2 !== raw + parts.email ||
-        finding.Redacted !== parts.email
+        (error !== undefined && (typeof error !== "string" || !error))
       )
         return refuse("metadata_mismatch");
-      const witnessKey = `${file}:${raw}`;
-      if (!objectWitnesses.has(witnessKey)) {
-        if (!resolveGitObjectMetadata(staged, raw, inputs)) return refuse("material_not_reviewed");
-        objectWitnesses.add(witnessKey);
-      }
-      // Only proven metadata fields change in the re-scan input; the original
-      // complete patch remains part of the primary native scan.
-      const proof = proofInputs.get(file) ?? Buffer.from(staged.bytes!);
-      const literal = Buffer.from(raw);
-      for (
-        let offset = proof.indexOf(literal);
-        offset !== -1;
-        offset = proof.indexOf(literal, offset + literal.length)
+      // Bind this decoded finding to a proven index line before replaying the whole patch.
+      const htmlPatch = type === 418 && staged.kind === "patch" && decoder === "HTML";
+      if (globalKey) {
+        if (
+          !error ||
+          (decoder !== "PLAIN" && decoder !== "HTML") ||
+          !exactStringRecord(parts, ["key", "email"]) ||
+          finding.RawV2 !== raw + parts.email ||
+          finding.Redacted !== parts.email
+        )
+          return refuse("metadata_mismatch");
+      } else if (
+        (decoder !== "PLAIN" && !(staged.kind === "prompt" && decoder === "HTML") && !htmlPatch) ||
+        !(type === 418 ? /^[a-z0-9]{40}$/ : /^[A-Za-z0-9_-]{40}$/).test(raw) ||
+        !exactStringRecord(parts, ["key"]) ||
+        finding.RawV2 !== "" ||
+        finding.Redacted !== ""
       )
-        proof.fill("_", offset, offset + literal.length);
+        return refuse("metadata_mismatch");
+      const witnessKey = JSON.stringify([file, raw, htmlPatch ? scannerLine : null]);
+      let witness = objectWitnesses.get(witnessKey);
+      if (!witness) {
+        if (staged.kind === "prompt") witness = renderedPromptToken(staged, raw, inputs);
+        else if (
+          resolveGitObjectMetadata(staged, raw, inputs)?.some(
+            ({ patchLine }) => !htmlPatch || patchLine === scannerLine,
+          )
+        )
+          witness = "oid";
+        if (!witness) return refuse("material_not_reviewed");
+        objectWitnesses.set(witnessKey, witness);
+      }
+      // Mask only proven metadata in the replay; preserve the complete primary input.
+      const proof = proofInputs.get(file) ?? Buffer.from(staged.bytes!);
+      // A ref is contributor-chosen, not proof that its token is public. Never send it to the model.
+      const redact = witness === "ref";
+      if (redact) redactedPrompt ??= Buffer.from(staged.bytes!);
+      const literal = Buffer.from(raw);
+      // Unlike underscores, spaces cannot themselves match a Cloudflare API token.
+      for (
+        let offset = staged.bytes!.indexOf(literal);
+        offset !== -1;
+        offset = staged.bytes!.indexOf(literal, offset + literal.length)
+      ) {
+        proof.fill(" ", offset, offset + literal.length);
+        if (redact) redactedPrompt!.fill(" ", offset, offset + literal.length);
+      }
       proofInputs.set(file, proof);
-      record("git_object_id", "CloudflareGlobalApiKey", staged.id, scannerLine, decoder);
+      record(
+        redact ? "redacted_git_ref" : "git_object_id",
+        detector,
+        staged.id,
+        scannerLine,
+        decoder,
+      );
       continue;
     }
 
@@ -529,6 +875,6 @@ function classifyFindings(
         .map(([, value]) => value),
     }));
   return proofInputs.size
-    ? { kind: "masked_proof_required", notices, proofInputs }
+    ? { kind: "masked_proof_required", notices, proofInputs, redactedPrompt }
     : { kind: "classified", notices };
 }

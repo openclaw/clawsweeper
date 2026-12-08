@@ -99,10 +99,10 @@ The public comment is:
 > ({additions} added, {deletions} removed) across {files} files, above this
 > repository's {threshold}-line limit for review. Changes this large cannot be
 > reviewed safely or scanned within limits and usually indicate a stale branch
-> merged against an old base. Please open a fresh pull request from current
-> `main` containing only the intended change, or split it into focused pull
-> requests. A maintainer can apply `size: accepted-large` to exempt a deliberately
-> large change.
+> merged against an old base. Start a fresh branch from the latest commit on
+> this pull request's base branch. Open one or more focused pull requests
+> against that same base. A maintainer can apply `size: accepted-large` to
+> exempt a deliberately large change.
 
 ## Reproducible proof
 

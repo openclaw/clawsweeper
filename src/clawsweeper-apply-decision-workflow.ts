@@ -35,11 +35,13 @@ import {
 import { evaluateApplyClosePolicy } from "./clawsweeper-apply-close-policies.js";
 import type { CreateApplyDecisionWorkflowDependencies } from "./clawsweeper-apply-dependencies.js";
 import { createApplyLeaseGuards } from "./clawsweeper-apply-lease-guards.js";
+import { primaryBodySourceSha256 } from "./clawsweeper-primary-body.js";
 import {
   type ApplySelfMutationItemReceipt,
   createApplyProofFreshnessGuards,
 } from "./clawsweeper-apply-proof-freshness.js";
 import { syncApplyPullRequestLabels } from "./clawsweeper-apply-pull-request-labels.js";
+import { prStatusLabelForKind } from "./clawsweeper-label-policy.js";
 import { promoteApplyPullRequest } from "./clawsweeper-apply-pull-request-promotion.js";
 import { syncApplyReportLabels } from "./clawsweeper-apply-report-labels.js";
 import { createApplyReviewActivityGuard } from "./clawsweeper-apply-review-activity.js";
@@ -1288,6 +1290,10 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         getActiveApplyMutationLease: () => activeApplyMutationLease,
         expectedPullState: () => expectedPullState,
         initialReviewHeadSha,
+        initialPullBodySha256:
+          item.kind === "pull_request" && !oversizedMetadataDecision
+            ? primaryBodySourceSha256(currentItemContext().issue)
+            : null,
         item,
         liveReadGeneration,
         markdownBeforeApplyDecisionMutations,
@@ -1887,7 +1893,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         preserveGuardReadCacheAfterMutation = true;
         resetMutationGuardBoundary();
       }
-      if (!oversizedMetadataDecision && !restrictedPublication && state === "open" && item.kind === "pull_request") {
+      if (!oversizedMetadataDecision && !restrictedPublication && state === "open") {
         if (exactEventPublication && !isCloseProposal && decision === "keep_open" &&
             frontMatterValue(markdown, "review_status") === "complete" &&
             reviewHasCompleteActivityIdentity && hasHumanActivityReceipt) {
@@ -1896,10 +1902,12 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           // Only a complete read can prove drift and request a fresh review.
           if ((context[completeActivityContextSymbol] || context[labelOnlyActivityContextSymbol]) &&
               context.humanActivityRevision && context.humanActivityRevision !== reviewedHumanActivityRevision) {
-            if (markApplySkipped("skipped_changed_since_review", "reviewed PR source or timeline changed before label publication")) break;
+            if (markApplySkipped("skipped_changed_since_review", `reviewed ${item.kind === "issue" ? "issue" : "PR"} source or timeline changed before label publication`)) break;
             continue;
           }
         }
+      }
+      if (!oversizedMetadataDecision && !restrictedPublication && state === "open" && item.kind === "pull_request") {
         const pullRequestLabels = syncApplyPullRequestLabels(dependencies, {
           currentItemContext,
           dryRun,
@@ -2798,7 +2806,22 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         {
         applyCloseReasons,
         applyKind,
-        archiveClosed,
+        archiveClosed: (closedMarkdown) => {
+          expectedPullState = "closed";
+          if (item.kind === "pull_request" && appliedCloseReason === "duplicate_or_superseded") {
+            const label = prStatusLabelForKind("needs_proof").name;
+            if (item.labels.includes(label)) {
+              try {
+                removeIssueLabel(number, label);
+                item.labels = item.labels.filter((name) => name !== label);
+                closedMarkdown = replaceFrontMatterValue(closedMarkdown, "labels", JSON.stringify(item.labels));
+              } catch (error) {
+                console.error(`[apply] #${number} closed; proof label removal failed: ${error instanceof Error ? error.message : String(error)}`);
+              }
+            }
+          }
+          archiveClosed(closedMarkdown);
+        },
         archivePairedIssue,
         canStartPairedIssueClose: (pairedNumber, pairedKind) =>
           applyLedger.items.has(pairCloseKey(repo, pairedNumber)) &&
@@ -2886,7 +2909,6 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         },
         oversizedActivityBlock: () => oversizedActivityGuard ? oversizedActivityGuard.check(liveReadGeneration.id, true) : "missing metadata activity receipt",
         onOversizedClosed: () => {
-          expectedPullState = "closed";
           oversizedActivityGuard?.markClosed();
           try {
           const liveComment = withGuardReadOptions({ bypassGenerationCache: true }, () => issueReviewComment(number));

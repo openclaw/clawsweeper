@@ -34,7 +34,7 @@ try {
   writeFileSync(join(bin, 'trufflehog'), `#!${process.execPath}
 const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
 if (process.argv[2] === '--version') { console.log('trufflehog ${TRUFFLEHOG_VERSION}'); process.exit(0); }
-for (const flag of ['--results=verified,unknown', '--fail', '--fail-on-scan-errors', '--no-update', '--json', '--no-color']) assert.ok(process.argv.includes(flag));
+for (const flag of ['--results=verified,unknown,unverified', '--fail', '--fail-on-scan-errors', '--no-update', '--json', '--no-color']) assert.ok(process.argv.includes(flag));
 const dir = process.argv[3];
 const name = fs.readdirSync(dir).find(n => /^[a-f0-9]{40}$/.test(n)); assert.ok(name);
 console.log(JSON.stringify({ DetectorType: 3, DecoderName: 'PLAIN', Verified: false,

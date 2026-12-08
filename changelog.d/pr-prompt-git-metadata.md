@@ -1,0 +1,1 @@
+- Keep generated Git metadata from blocking pull request reviews while continuing to screen contributor content for credentials.

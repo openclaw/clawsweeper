@@ -1,0 +1,1 @@
+- Retire outdated OpenClaw PR verdicts and review labels on scheduled comment-maintenance passes, without starting a workflow for each push.

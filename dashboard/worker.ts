@@ -1326,7 +1326,7 @@ export default {
       return authenticatedGithubEtagCacheRequest(request, env, "/github-etag-cache/confirm");
     const githubReadModelRoute =
       request.method === "POST"
-        ? /^\/internal\/state\/github-read-model\/(item|comments|activity|workflows|placeholders|repair)$/.exec(
+        ? /^\/internal\/state\/github-read-model\/(item|comments|activity|workflows|placeholders|repair|pending-comment-sync)$/.exec(
             url.pathname,
           )
         : null;

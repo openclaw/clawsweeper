@@ -603,6 +603,29 @@ test("export captures all source bodies before awaiting and preserves deletion v
   assert.equal((await store.readCanonicalAsync(repo, "items", 2))?.deleted, true);
 });
 
+test("export reads external bodies concurrently and keeps record order", async () => {
+  const { store, bucket } = setup();
+  for (let id = 1; id <= 8; id++) store.accept(await plan(id, `body ${id}`), Date.now());
+  await activate(store);
+  for (let pass = 0; bucket.objects.size < 8 && pass < 8; pass++) await migrate(store);
+  assert.equal(bucket.objects.size, 8);
+  let inFlight = 0,
+    maxInFlight = 0;
+  bucket.beforeGet = async () => {
+    maxInFlight = Math.max(maxInFlight, ++inFlight);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    inFlight--;
+  };
+  const exported = await store.exportRecords(exportOptions);
+  assert.deepEqual(
+    exported.records
+      .filter((record) => !record.deleted)
+      .map((record) => [record.id, record.content]),
+    Array.from({ length: 8 }, (_, index) => [String(index + 1), `body ${index + 1}`]),
+  );
+  assert.equal(maxInFlight, 6);
+});
+
 test("tuple conflict captures all four external sections coherently, including packet references", async () => {
   const { store } = setup(),
     packet = '{"decision":"keep"}',

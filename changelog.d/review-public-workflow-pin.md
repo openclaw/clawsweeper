@@ -1,0 +1,1 @@
+- Keep unchanged, individually reviewed public workflow references from blocking PR review as GitHub OAuth credentials.

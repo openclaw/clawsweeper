@@ -417,6 +417,14 @@ Native reviews require host-owned TruffleHog admission before any model-backed
 checkout inspection or review. The host scans the explicit initial prompt and
 schema plus complete raw before/after blobs and the full introduced diff. Scan
 coverage is independent of the 80-path/24K-character display evidence limits.
+PR prompts retain branch names: a provider name there can help detect a nearby
+credential. If an unverified Deepgram or Cloudflare API token matches only host-rendered
+head/base IDs or branch fields, the scanner masks those occurrences and scans the
+remaining prompt again. It also recognizes the current head in the revision line
+of the GitHub Actions security guard's comment and in the URLs generated for a local
+committed-range review. The linked PR index abbreviates head and base commit IDs.
+Copies in contributor text still block review. The model receives the pinned IDs. Credential-shaped values in
+branch names reach the model redacted.
 Clean text-converted checkouts retain both canonical Git and raw working bytes
 in scan coverage. The host never starts a target-bundled autoreview helper or
 second reviewer.
@@ -449,11 +457,12 @@ references contain Git revisions and hashed paths, with at most four references
 and their total count. No raw paths, matched values, literal digests, or
 verification messages are retained; this provenance does not authorize a finding.
 
-TruffleHog runs with `--results=verified,unknown`: verified credentials block
-review. Credentials it could not test also block unless the scanner recognizes a
-reviewed synthetic fixture. Value-only approvals bind the detector, observed
-decoder, and SHA-256 of both `Raw` and `RawV2`, rather than a source path or
-whole-file hash. Editing surrounding test code does not require another approval;
+Verified credentials block review. The scanner also classifies unknown and
+unverified findings: a failed verification request, including an authenticated
+GET denied for one resource, does not prove the credential is unusable. Those
+findings block unless an exception below applies. Value-only approvals bind the
+detector, observed decoder, and SHA-256 of both `Raw` and `RawV2`, rather than
+a source path or whole-file hash. Editing surrounding test code does not require another approval;
 new credential values still do. The Postgres detector normalizes away connection
 options, including overriding query passwords, so a reported value pair cannot
 qualify a Postgres credential on its own. For
@@ -461,12 +470,30 @@ qualify a Postgres credential on its own. For
 the scanner checks the committed file path, mode, and exact lines for the
 synthetic input and its masked output. A patch must match both committed blob
 IDs for that file. The scanner masks the exact fixture lines in the affected
-blob or patch section and scans the remaining bytes again. Reserved domains and loopback addresses never
-establish that a password is synthetic: private DNS, local proxies, and database
-connection options can lead to real systems. Verified findings and incomplete
-scans still refuse. Host-generated Git object IDs in diff `index` lines that the
-Cloudflare global-key detector mistakes for keys are proven to be that metadata
-and require a masked re-scan to clear everything else. See
+blob or patch section and scans the remaining bytes again. The old PostgreSQL
+example in Crabbox's operations guide qualifies only when a default-branch PR
+deletes the exact sample from that file. The scanner checks both committed
+blobs and the deleted line, then reuses the same fixture mask and native rescan.
+An added or retained copy does not qualify. Reserved domains and
+loopback addresses never establish that a password is synthetic: private DNS,
+local proxies, and database connection options can lead to real systems. An unverified plain-text finding
+whose exact `Raw` and `RawV2` bytes are already in the base blob at the same path
+is public already, so review reads the real checkout. This applies only when
+the pull request targets the repository's default branch; an author can push
+any other base branch themselves. Each scanned blob may hold
+those bytes no more often than the base blob at its path, and in a patch they may
+appear only on hunk lines of such a path. A copy to another path or a second copy
+in the same file, a changed or decoded value, and the same bytes in the prompt or
+a diff header still refuse. Verified findings and incomplete
+scans still refuse. For the individually reviewed GitHub OAuth false positive, the base check
+uses the identifier, its declaration, the complete quoted public workflow reference, and
+the bare commit rather than their native concatenation. No network lookup is needed.
+If a Deepgram or Cloudflare token detector, or the Cloudflare
+global-key detector, flags a Git object ID in a full-index patch header or raw
+diff record, the host proves the ID matches the committed blob and occurs only
+in object-ID fields. An HTML-decoded Deepgram finding must also point to one
+of those proven patch header lines. A masked
+re-scan must still clear the remaining bytes. See
 `src/agent-input-scan-classifier.ts` and `src/agent-input-scan-approved-values.ts`.
 After successful cleanup and final source fences, each classification emits a
 host-side structured stderr notice with `event`, `classification`, `detector`,

@@ -445,6 +445,7 @@ export type LowValueTest = { file: string; reason: string } & (
       lineStart: number;
       lineEnd: number;
       sourceLines?: string[]; // Absent in stored reviews that verified only the survivor.
+      interchangeableWith?: TestCutRange; // Model-only location of the equivalent test to keep.
       behaviors: {
         behavior: string;
         fault: string;
@@ -778,8 +779,16 @@ export interface ReviewPromptTelemetry {
   additionalPromptChars: number;
 }
 
+/** One entry per rendered Git field, never values inferred from prompt text. */
+export interface PromptGitMetadata {
+  oids: string[];
+  refs: string[];
+  historyOids?: string[];
+}
+
 export interface ReviewPromptBuild {
   text: string;
+  gitMetadata?: PromptGitMetadata;
   telemetry: ReviewPromptTelemetry;
 }
 

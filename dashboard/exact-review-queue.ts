@@ -25,7 +25,13 @@ import {
   isExplicitReviewRequest,
   requiresMaintainerReviewRequest,
 } from "../src/maintainer-review-policy.ts";
-import { INITIAL_PR_REVIEW_QUIET_MS } from "../src/pr-review-policy.ts";
+import {
+  INITIAL_PR_REVIEW_QUIET_MS,
+  isPendingCommentSync,
+  publishedKeepOpenPullHead,
+  type PendingCommentSync,
+} from "../src/pr-review-policy.ts";
+import { frontMatterValue } from "../src/report-front-matter.ts";
 import {
   normalizePublicReviewFailure,
   reviewFailureExplanation,
@@ -421,6 +427,8 @@ export type ExactReviewQueueItem = {
   parkedRecoveryAttempts?: number;
   parkedRecoveryAt?: number;
   parkedTerminalCheckedAt?: number;
+  /** When a parked command's repository was first observed non-hosted. */
+  nonHostedSince?: number;
   dispatchFailureStatus?: number;
   dispatchFailureClass?: ExactReviewDispatchFailureClass;
   dispatchFailureAt?: number;
@@ -823,6 +831,15 @@ const EXACT_REVIEW_PUBLICATION_RECONCILE_LIMIT = 100;
 // This is an idempotency policy, not a storage-size control. Receipts live in
 // individual indexed SQLite rows and are pruned in bounded batches.
 const EXACT_REVIEW_QUEUE_DELIVERY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+// An exhausted command on a repository that stays non-hosted cannot be
+// acknowledged. After this long continuously non-hosted it is a permanent row
+// (one private-repository row sat from August to December), so it terminalizes
+// like other target work. A public observation restarts the window.
+const EXACT_REVIEW_NON_HOSTED_COMMAND_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+// Publication health turns critical when a stale revision is 6 hours old. A
+// stale command publication whose successor evidence is still unproven after
+// 5 hours stays unproven (production rows waited 74 days), so it is settled.
+const EXACT_REVIEW_STALE_PUBLICATION_ACK_WAIT_MS = 5 * 60 * 60 * 1000;
 const EXACT_REVIEW_QUEUE_DELIVERY_PRUNE_BATCH = 1_000;
 const EXACT_REVIEW_QUEUE_DELIVERY_PRUNE_MAX_BATCHES = 5;
 const EXACT_REVIEW_QUEUE_SQL_BINDING_ROW_BATCH = 50;
@@ -951,6 +968,10 @@ type AlarmScheduleDecision = readonly [AlarmWakeReason, number, number];
 // hung runner into a permanent queue owner. The Git fence blocks any in-flight
 // push that outlives this absolute coordinator horizon.
 const DEFAULT_STATE_WRITER_COORDINATOR_MAX_LEASE_AGE_MS = 30 * 60_000;
+const PENDING_COMMENT_SYNC_PREFIX = "pending-comment-sync:";
+const PENDING_COMMENT_SYNC_CURSOR = "pending-comment-sync-cursor";
+const PENDING_COMMENT_SYNC_LIMIT = 40;
+type CommentSyncObservation = PendingCommentSync & { sequence: number; digest?: string };
 const RECORD_EXPORT_DEFAULT_LIMIT = 200;
 const RECORD_EXPORT_MAX_LIMIT = 200;
 const RECORD_EXPORT_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
@@ -1131,6 +1152,41 @@ export class ExactReviewQueue {
     } finally {
       if (timer !== undefined) clearTimeout(timer);
     }
+  }
+
+  private async confirmPendingCommentSync(
+    observation: CommentSyncObservation,
+  ): Promise<PendingCommentSync | null> {
+    const { number, head, delivery } = observation;
+    const key = PENDING_COMMENT_SYNC_PREFIX + number;
+    const digest = this.directPublicationStore.activeItemReportDigest("openclaw-openclaw", number);
+    let stale = Boolean(digest);
+    if (digest && observation.digest !== digest) {
+      const record = await this.directPublicationStore.readExportRecordAsync(
+        "openclaw-openclaw",
+        "items",
+        String(number),
+      );
+      if (
+        record?.content == null ||
+        this.directPublicationStore.activeItemReportDigest("openclaw-openclaw", number) !== digest
+      )
+        return null;
+      const reviewed = publishedKeepOpenPullHead(record.content);
+      stale = Boolean(
+        reviewed &&
+        reviewed !== head &&
+        frontMatterValue(record.content, "current_pull_head_sha") !== head,
+      );
+    }
+    // Acknowledgement or a newer push may win while the report body is in flight.
+    if (this.storage.kv.get(key)?.delivery !== delivery) return null;
+    if (!stale) {
+      this.storage.kv.delete(key);
+      return null;
+    }
+    if (observation.digest !== digest) this.storage.kv.put(key, { ...observation, digest });
+    return { number, head, delivery };
   }
 
   private alarmSampleWindowStartedAt = Number.NEGATIVE_INFINITY;
@@ -1923,6 +1979,27 @@ export class ExactReviewQueue {
             dedupe_reason: "review_request_required",
           };
           this.insertDeliveryReceiptSync(deliveryId, now, authenticatedBodyFingerprint);
+          if (
+            decision.targetRepo.toLowerCase() === "openclaw/openclaw" &&
+            Number.isSafeInteger(decision.itemNumber) &&
+            decision.sourceEvent === "pull_request" &&
+            decision.sourceAction === "synchronize" &&
+            decision.sourceHeadVerified === true &&
+            decision.sourceHeadSha &&
+            deliveryId.length <= 200
+          ) {
+            const key = PENDING_COMMENT_SYNC_PREFIX + decision.itemNumber;
+            const previous = this.storage.kv.get(key) as CommentSyncObservation | undefined;
+            const sequence = decision.sourceAuthoritySeq ?? 0;
+            if (!previous?.sequence || sequence > previous.sequence) {
+              this.storage.kv.put(key, {
+                number: decision.itemNumber,
+                head: decision.sourceHeadSha,
+                delivery: deliveryId,
+                sequence,
+              } satisfies CommentSyncObservation);
+            }
+          }
           return {
             replayed: true as const,
             disposition,
@@ -4628,6 +4705,10 @@ export class ExactReviewQueue {
           accepted,
           now,
           publicationPath: deferredBatchCompletion ? "batch" : "direct",
+          producerRunId:
+            validFence && accepted.outcome === "accepted"
+              ? (authorityDecision?.publication?.producerRunId ?? owned?.claimedRunId)
+              : undefined,
         });
         if (!deferredBatchCompletion) {
           this.recordLifecycleTelemetryDirect({
@@ -4855,6 +4936,56 @@ export class ExactReviewQueue {
         console.warn("artifact_cache_prune_failed");
       });
       return json({ ok: true, hit: Boolean(receipt), receipt });
+    }
+
+    if (request.method === "POST" && url.pathname === "/github-read-model/pending-comment-sync") {
+      const body = objectValue(await request.json().catch(() => null));
+      if (body.repository !== "openclaw/openclaw")
+        return json({ error: "invalid_repository" }, 400);
+      if (Object.hasOwn(body, "completed")) {
+        const { completed } = body;
+        if (
+          !Array.isArray(completed) ||
+          completed.length > PENDING_COMMENT_SYNC_LIMIT ||
+          !completed.every(isPendingCommentSync)
+        )
+          return json({ error: "invalid_completed" }, 400);
+        this.storage.transactionSync(() => {
+          for (const { number, head, delivery } of completed) {
+            const key = PENDING_COMMENT_SYNC_PREFIX + number;
+            const mark = this.storage.kv.get(key) as CommentSyncObservation | undefined;
+            if (mark?.head === head && mark.delivery === delivery) this.storage.kv.delete(key);
+          }
+        });
+        return json({ ok: true });
+      }
+      const options = { prefix: PENDING_COMMENT_SYNC_PREFIX, limit: PENDING_COMMENT_SYNC_LIMIT };
+      const startAfter = this.storage.kv.get(PENDING_COMMENT_SYNC_CURSOR);
+      let page: Map<string, CommentSyncObservation> = await this.storage.list({
+        ...options,
+        startAfter,
+      });
+      if (!page.size && startAfter) page = await this.storage.list(options);
+      if (page.size === options.limit)
+        this.storage.kv.put(PENDING_COMMENT_SYNC_CURSOR, Array.from(page.keys()).at(-1));
+      else if (startAfter) this.storage.kv.delete(PENDING_COMMENT_SYNC_CURSOR);
+      const pending: PendingCommentSync[] = [];
+      for (const observation of page.values()) {
+        try {
+          const mark = await this.confirmPendingCommentSync(observation);
+          if (mark) pending.push(mark);
+        } catch (error) {
+          if (
+            !(
+              error instanceof CanonicalBodyUnavailableError ||
+              error instanceof RecordExportConsistencyError
+            )
+          )
+            throw error;
+          console.warn("Comment maintenance report unavailable; retaining observation");
+        }
+      }
+      return json({ ok: true, pending });
     }
 
     if (request.method === "POST" && url.pathname === "/github-read-model/ingest") {
@@ -6310,11 +6441,21 @@ export class ExactReviewQueue {
           : initialTargetAdmissions.get(item.decision.targetRepo);
       if (targetAdmission?.outcome === "terminal") {
         if (item.state === "parked" && exactReviewQueueHasCommandContext(item)) {
-          // Losing hosted/public eligibility is not an acknowledgement receipt
-          // or an explicit skip. Preserve the exhausted obligation without
-          // target credentials, finalizer dispatch, or a retry-budget reset.
-          item.parkedTerminalCheckedAt = checkedAt;
-          continue;
+          item.nonHostedSince ??= checkedAt;
+          if (checkedAt - item.nonHostedSince < EXACT_REVIEW_NON_HOSTED_COMMAND_RETENTION_MS) {
+            // Losing hosted/public eligibility is not an acknowledgement receipt
+            // or an explicit skip. Preserve the exhausted obligation without
+            // target credentials, finalizer dispatch, or a retry-budget reset,
+            // while the repository might become eligible again.
+            item.parkedTerminalCheckedAt = checkedAt;
+            continue;
+          }
+          // Its acknowledgement driver can no more write than the producer.
+          for (const driver of Object.values(checkedState.items)) {
+            const parked = driver.terminalFinalization?.parkedCommand;
+            if (parked?.itemKey === item.key && parked.revision === item.revision)
+              delete checkedState.items[driver.key];
+          }
         }
         this.terminalizeHostedTargetQueueItem(checkedState, item, checkedAt);
         terminalCompleted += 1;
@@ -6333,6 +6474,7 @@ export class ExactReviewQueue {
         item.updatedAt = checkedAt;
         continue;
       }
+      if (targetAdmission?.outcome === "public") item.nonHostedSince = undefined;
       if (item.state === "parked" && exactReviewQueueHasCommandContext(item)) {
         // Operator deletion/recovery remains forbidden. A stable target
         // observation may schedule only a separate, fenced acknowledgement driver.
@@ -8525,21 +8667,48 @@ export class ExactReviewQueue {
       const producer = current.decision.publication!.producerDecision;
       if (hasCommand(producer)) {
         const successor = successors.get(currentRevision.targetKey);
-        if (
-          this.publicationSupersedeSafety(current).acknowledgement_unavailable_reason !==
-          "terminal_missing"
-        )
+        const unavailableReason =
+          this.publicationSupersedeSafety(current).acknowledgement_unavailable_reason;
+        const expired = now - current.createdAt >= EXACT_REVIEW_STALE_PUBLICATION_ACK_WAIT_MS;
+        if (unavailableReason === "lifecycle_requeued") {
+          // The requeued revision already carries the command; drop this row.
+          if (!expired) continue;
+          delete state.items[current.key];
+          changed += 1;
           continue;
+        }
+        if (unavailableReason !== "terminal_missing") continue;
         const evidence = this.publicationSuccessorEvidence(
           current,
           successor,
           newestByTarget.get(currentRevision.targetKey)!,
         );
-        if (evidence.state !== "verified" || !evidence.admission) continue;
-        const requeue = exactReviewCommandObligationSurvives(producer, {
-          commandStatusMarker: evidence.admission.statusMarker ?? undefined,
-          statusCommentId: evidence.admission.statusCommentId ?? undefined,
-        });
+        let requeue: boolean;
+        if (evidence.state === "verified" && evidence.admission) {
+          requeue = exactReviewCommandObligationSurvives(producer, {
+            commandStatusMarker: evidence.admission.statusMarker ?? undefined,
+            statusCommentId: evidence.admission.statusCommentId ?? undefined,
+          });
+        } else if (expired) {
+          // Unproven evidence does not resolve later. Leave the command to any
+          // newer queued publication that carries it; otherwise settle it.
+          requeue = Object.values(state.items).some((other) => {
+            const otherRevision =
+              other.key !== current.key && exactReviewQueueIsPublication(other)
+                ? exactReviewPublicationRevision(other.decision)
+                : null;
+            return (
+              otherRevision?.targetKey === currentRevision.targetKey &&
+              otherRevision.sourceRevision > currentRevision.sourceRevision &&
+              exactReviewCommandObligationSurvives(
+                producer,
+                other.decision.publication!.producerDecision,
+              )
+            );
+          });
+        } else {
+          continue;
+        }
         this.recordLifecycleTerminalDispositionSync(
           exactReviewTerminalFinalizationProjection(current, current.revision),
           requeue ? "requeue" : "superseded",
@@ -10586,7 +10755,14 @@ export class ExactReviewQueue {
     );
   }
 
-  private recordLifecycleDirectPublication({ validated, owned, accepted, now, publicationPath }) {
+  private recordLifecycleDirectPublication({
+    validated,
+    owned,
+    accepted,
+    now,
+    publicationPath,
+    producerRunId,
+  }) {
     const sourceDecision = owned?.decision.publication
       ? owned.decision.publication.producerDecision
       : (owned?.leaseDecision ?? owned?.decision);
@@ -10652,6 +10828,7 @@ export class ExactReviewQueue {
     this.lifecycleProjectionStore.recordCanonicalReceipt({
       ...identity,
       outcome: accepted.outcome,
+      producerRunId,
       receiptId: `${publicationPath === "batch" ? "batch" : "direct-v2"}:${validated.fenceKey}:${validated.revision}:${accepted.outcome}`,
       observedAt: now,
     });
@@ -10811,6 +10988,7 @@ export class ExactReviewQueue {
     try {
       const projection = this.lifecycleProjectionStore.recordCanonicalReceipt({
         ...identity,
+        producerRunId: typeof body.producer_run_id === "string" ? body.producer_run_id : undefined,
         outcome,
         receiptId,
         observedAt: Date.now(),
@@ -11393,6 +11571,11 @@ export class ExactReviewQueue {
         terminal_disposition: finalization.disposition,
         status_state: finalization.statusState,
         status_detail: finalization.statusDetail,
+        review_run_id:
+          result.allowed && finalization.disposition === "review_completed_routed"
+            ? result.projection.canonicalReceipts.find((receipt) => receipt.outcome === "accepted")
+                ?.producerRunId
+            : undefined,
         ...(result.attemptId ? { attempt_id: result.attemptId } : {}),
         version: result.projection.version,
       });

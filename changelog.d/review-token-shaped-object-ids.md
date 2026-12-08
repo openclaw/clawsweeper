@@ -1,0 +1,1 @@
+- Let reviews proceed when Deepgram or Cloudflare token findings occur only in proven Git object-ID fields, while still refusing new credentials in diff content and paths.

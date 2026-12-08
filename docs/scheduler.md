@@ -1173,6 +1173,19 @@ publish those records, and synchronize the selected durable review comments in
 the same job. Exact issue/PR reviews likewise synchronize their selected comments
 before completing. Neither path dispatches a second broad comment scan.
 
+After a completed OpenClaw PR review, a verified push records the new head
+for that PR without dispatching a workflow or starting another review. The
+existing quarter-hour comment-maintenance job reads a bounded page of pending
+PRs and checks their canonical reports, without querying a GitHub inventory.
+Cleanup can begin on the next scheduled pass, subject to queue and run budgets.
+Its first ordinary slot still advances. Multiple moved heads can share the
+remaining slots, including PRs already behind the cursor. Reading a page
+or exhausting the writer's time budget does not consume unexamined pushes.
+After the checkpoint, only terminal results acknowledge their matching
+pending deliveries; a newer push survives an old acknowledgement. The
+existing live apply guards remain the authority to retire a verdict or
+remove review labels.
+
 Review publication requires the exact comment ID, a trusted author, and the
 complete intended body. If the write response cannot verify those facts, a
 fresh byte-preserving read verifies the target. This avoids the GitHub CLI's

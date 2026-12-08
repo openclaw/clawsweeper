@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 import { classifyScan, type StagedScanInput } from "../dist/agent-input-scan-classifier.js";
 import { APPROVED_SYNTHETIC_VALUES } from "../dist/agent-input-scan-approved-values.js";
@@ -26,7 +27,13 @@ function uriFinding(value = approvedUri, overrides: Record<string, unknown> = {}
   };
 }
 
-function classify(findings: Record<string, unknown>[], input?: StagedScanInput, complete = true) {
+function classify(
+  findings: Record<string, unknown>[],
+  input?: StagedScanInput | Map<string, StagedScanInput>,
+  complete = true,
+  trustBase = false,
+  repository?: string,
+) {
   const verified = findings.filter((finding) => finding.Verified === true).length;
   const log = {
     level: "info-0",
@@ -42,9 +49,89 @@ function classify(findings: Record<string, unknown>[], input?: StagedScanInput, 
     183,
     Buffer.from(findings.map((finding) => JSON.stringify(finding)).join("\n") + "\n"),
     Buffer.from(JSON.stringify(log) + "\n"),
-    new Map([[file, input ?? { kind: "prompt", id: "prompt", bytes: Buffer.from(approvedUri) }]]),
+    input instanceof Map
+      ? input
+      : new Map([
+          [file, input ?? { kind: "prompt", id: "prompt", bytes: Buffer.from(approvedUri) }],
+        ]),
+    trustBase,
+    repository,
   );
 }
+
+test("a reviewed Crabbox docs deletion requires its default-branch range and a masked replay", () => {
+  const authority = ["postgresql", "crabbox:password@db.example.com"].join("://");
+  const raw = authority + ":5432";
+  const uri = authority + "/crabbox?sslmode=verify-full&sslrootcert=/run/secrets/postgres-ca.pem";
+  const line = "DATABASE_URL='" + uri + "' \\";
+  const replacement = "DATABASE_URL='<your PostgreSQL connection URL>' \\";
+  const path = "docs/operations.md";
+  const from = "a".repeat(40);
+  const to = "b".repeat(40);
+  const blob = (role: "base" | "head", revision: string, content: string): StagedScanInput => {
+    const bytes = Buffer.from(content);
+    const id = createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+    return {
+      kind: "blob",
+      id,
+      bytes,
+      references: [{ source: path, mode: "100644", role, revision }],
+    };
+  };
+  const base = blob("base", from, `before\n${line}\nafter\n`);
+  const inputs = (content: string, hunk: string) => {
+    const head = blob("head", to, `before\n${content}\nafter\n`);
+    const patch: StagedScanInput = {
+      kind: "patch",
+      id: "1",
+      from,
+      to,
+      bytes: Buffer.from(
+        `diff --git a/${path} b/${path}\nindex ${base.id}..${head.id} 100644\n--- a/${path}\n+++ b/${path}\n@@ -1,3 +1,3 @@\n before\n${hunk}\n after\n`,
+      ),
+    };
+    return new Map([
+      ["/private/base", base],
+      ["/private/head", head],
+      [file, patch],
+    ]);
+  };
+  const finding = uriFinding(approvedUri, {
+    DetectorType: 968,
+    DetectorName: "Postgres",
+    Raw: raw,
+    RawV2: raw,
+    Redacted: "",
+    SecretParts: { connection_string: raw },
+    ExtraData: {
+      database: "crabbox",
+      host: "db.example.com:5432",
+      sslmode: "verify-full",
+      username: "crabbox",
+    },
+  });
+  const exact = inputs(replacement, `-${line}\n+${replacement}`);
+  const result = classify([finding], exact, true, true, "openclaw/crabbox");
+  assert.equal(result.kind, "masked_proof_required");
+  assert.equal(result.proofInputs.size, 2);
+  for (const [name, masked] of result.proofInputs) {
+    assert.equal(
+      masked.toString(),
+      exact.get(name)?.bytes?.toString().replace(line, "_".repeat(line.length)),
+    );
+  }
+  assert.equal(classify([finding], exact, true, true, "other/crabbox").kind, "refused");
+  assert.equal(classify([finding], exact, true, false, "openclaw/crabbox").kind, "refused");
+  for (const otherLine of [line, line.replace(uri, uri + "&password=unreviewed")]) {
+    const copied = inputs(
+      otherLine + "\n" + replacement,
+      `-${line}\n+${otherLine}\n+${replacement}`,
+    );
+    assert.equal(classify([finding], copied, true, true, "openclaw/crabbox").kind, "refused");
+  }
+  const retained = inputs(line + "\nnew line", ` ${line}\n+new line`);
+  assert.equal(classify([finding], retained, true, true, "openclaw/crabbox").kind, "refused");
+});
 
 test("reviewed synthetic values survive surrounding edits and material changes", () => {
   const materials: StagedScanInput[] = [
@@ -130,6 +217,49 @@ test("ClawRouter bootstrap rejection fixture retains its exact native pair", () 
     { DetectorType: 10 },
     { DetectorName: "Other" },
     { DecoderName: "HTML" },
+    { VerificationError: "" },
+    { SourceType: 0 },
+    { StructuredData: {} },
+    { SecretParts: { ...finding.SecretParts, password: "changed" } },
+    { ExtraData: {} },
+  ])
+    assert.equal(classify([{ ...finding, ...override }]).kind, "refused");
+  assert.equal(classify([finding], undefined, false).kind, "refused");
+  assert.equal(classify([finding, uriFinding(value + "x", { Raw: raw })]).kind, "refused");
+});
+
+test("ClawRouter MiniMax music rejection fixture retains its exact native pair", () => {
+  // The negative test supplies one synthetic credentialed audio_url and asserts
+  // preparation rejects it before egress. The native pair truncates at "/a", and
+  // the pinned scanner binds it to PLAIN and, intermittently, ESCAPED_UNICODE.
+  const raw = ["https://", "user:synthetic@media.example"].join("");
+  const value = raw + "/a";
+  const finding = uriFinding(value, { Raw: raw });
+  for (const decoder of ["PLAIN", "ESCAPED_UNICODE"]) {
+    const observed = { ...finding, DecoderName: decoder };
+    for (const input of [
+      { kind: "blob", id: "blob", references: [], bytes: Buffer.from(value + ".mp3") },
+      {
+        kind: "patch",
+        id: "patch",
+        from: "a".repeat(40),
+        to: "b".repeat(40),
+        bytes: Buffer.from("- " + value + ".mp3"),
+      },
+    ] satisfies StagedScanInput[]) {
+      const result = classify([observed], input);
+      assert.equal(result.kind, "classified");
+      assert.equal(JSON.stringify(result).includes("synthetic"), false);
+    }
+  }
+  for (const override of [
+    { Raw: raw + "x" },
+    { RawV2: value + "x" },
+    { Verified: true },
+    { DetectorType: 10 },
+    { DetectorName: "Other" },
+    { DecoderName: "HTML" },
+    { DecoderName: "BASE64" },
     { VerificationError: "" },
     { SourceType: 0 },
     { StructuredData: {} },
@@ -373,7 +503,7 @@ test("Postgres redaction findings require the committed fixture and a clean mask
 
 test("migrated approvals have distinct, complete detector and native value identities", () => {
   const keys = new Set<string>();
-  assert.equal(APPROVED_SYNTHETIC_VALUES.length, 98);
+  assert.equal(APPROVED_SYNTHETIC_VALUES.length, 104);
   for (const [type, name, decoders, raw, rawV2] of APPROVED_SYNTHETIC_VALUES) {
     assert.ok([10, 17, 895, 899, 938].includes(type));
     assert.ok(["JDBC", "URI", "MongoDB", "FTP", "Privacy"].includes(name));
@@ -388,4 +518,89 @@ test("migrated approvals have distinct, complete detector and native value ident
     assert.equal(keys.has(key), false);
     keys.add(key);
   }
+});
+
+test("findings admitted only where the base blob already holds their exact bytes", () => {
+  const secret = ["fixture", "base", "token", "7f3a9c"].join("-");
+  const blob = (id: string, text: string, source: string, role: "base" | "head") => ({
+    kind: "blob" as const,
+    id,
+    references: [{ source, mode: "100644", revision: role[0]!.repeat(40), role }],
+    bytes: Buffer.from(text),
+  });
+  const patch = `diff --git a/a.ts b/a.ts\nindex 1..2 100644\n--- a/a.ts\n+++ b/a.ts\n@@ -1,2 +1,2 @@\n+${secret}\n one\n-${secret}\n`;
+  const run = (head: string, extra: StagedScanInput[] = [], overrides = {}) =>
+    classify(
+      ["/s/head", "/s/patch"].map((file) => ({
+        ...uriFinding(),
+        SourceMetadata: { Data: { Filesystem: { file, line: 1 } } },
+        DetectorType: 8,
+        DetectorName: "Github",
+        Raw: secret,
+        RawV2: "",
+        ...overrides,
+      })),
+      new Map<string, StagedScanInput>([
+        ["/s/base", blob("base", `one\n${secret}\n`, "a.ts", "base")],
+        ["/s/head", blob("head", head, "a.ts", "head")],
+        ["/s/patch", { kind: "patch", id: "patch", from: "1", to: "2", bytes: Buffer.from(patch) }],
+        ...extra.map((input) => [`/s/${input.id}`, input] as const),
+      ]),
+      true,
+      true,
+    ).kind;
+  const moved = `${secret}\none\n`;
+  assert.equal(run(moved), "classified");
+  assert.equal(run(`${moved}${secret}\n`), "refused");
+  assert.equal(run(moved, [blob("copy", secret, "b.ts", "head")]), "refused");
+  assert.equal(
+    run(moved, [{ kind: "prompt", id: "prompt", bytes: Buffer.from(secret) }]),
+    "refused",
+  );
+  assert.equal(run(`${secret}x\none\n`, [], { Raw: `${secret}x` }), "refused");
+  assert.equal(run(moved, [], { DecoderName: "BASE64" }), "refused");
+  const view = (raw: string) => ({
+    kind: "additional" as const,
+    id: "view",
+    derivedFrom: [{ raw, normalized: `q= &t=${secret}` }],
+    bytes: Buffer.from(`q= &t=${secret}`),
+  });
+  assert.equal(run(moved, [view(`q=%20&t=${secret}`)]), "classified");
+  assert.equal(run(moved, [view(`q=%20&t=${secret.replaceAll("-", "%2D")}`)]), "refused");
+
+  // GitHub OAuth reports id + secret, but the reviewed identifier and pin are separate literals.
+  const id = "publishOrchestration",
+    pin = ["11f935929080ad9ff2fc", "539154b6521c1b85c123"].join("");
+  const content = `
+    const ${id} = releasePublishOrchestration(releasePublishJob);
+"openclaw/clawhub/.github/workflows/package-publish.yml@${pin}";
+`;
+  const inputs = new Map<string, StagedScanInput>([
+    [file, blob("head", "new\n" + content, "a.ts", "head")],
+    ["base", blob("base", "old\n" + content, "a.ts", "base")],
+    [
+      "patch",
+      {
+        kind: "patch",
+        id: "patch",
+        from: "b".repeat(40),
+        to: "h".repeat(40),
+        bytes: Buffer.from(patch.replaceAll(secret, "unrelated")),
+      },
+    ],
+  ]);
+  const f = {
+    ...uriFinding(),
+    DetectorName: "GitHubOauth2",
+    DetectorType: 924,
+    Raw: id,
+    RawV2: id + pin,
+    SecretParts: { id, secret: pin },
+    VerificationError: undefined,
+    ExtraData: { rotation_guide: "https://howtorotate.com/docs/tutorials/github/" },
+  };
+  const reviewed = () => classify([f], inputs, true, true).kind;
+  assert.equal(reviewed(), "classified");
+  inputs.delete("base");
+  assert.equal(reviewed(), "refused");
 });

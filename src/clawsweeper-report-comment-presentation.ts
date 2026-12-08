@@ -63,6 +63,7 @@ import {
   confidenceText,
   isReportNoneList,
   likelyOwnerLines,
+  publicConditionalProofRequest,
   publicFailedReviewReadinessBlock,
   publicMergeReadinessBlock,
   publicRankScaleLine,
@@ -177,6 +178,7 @@ function publicFindingsBlock(
   provenance: readonly ProvenanceEntry[],
   testingReview: TestingReview,
   proofBlocksMerge: boolean,
+  maintainerDecisionPending: boolean,
 ): string {
   const findingLines = [
     ...reviewFindings.slice(0, 3).map(reviewFindingSummaryLine),
@@ -209,7 +211,9 @@ function publicFindingsBlock(
       return `${line}\n  ${evidence}`;
     }),
     ...(proofBlocksMerge && testingReview.missingE2e.trim()
-      ? [`- Missing end-to-end proof: ${publicInlineText(testingReview.missingE2e)}`]
+      ? [
+          `- Missing end-to-end proof: ${publicConditionalProofRequest(publicInlineText(testingReview.missingE2e), maintainerDecisionPending)}`,
+        ]
       : []),
   ];
   if (testLines.length) blocks.push("### Tests", testLines.join("\n"));
@@ -268,7 +272,8 @@ function renderKeepOpenCommentFromReport(
   const changeSummary = reviewDecision.changeSummary;
   const systemContext = neutralizeOwnedSectionSpoofing(reviewDecision.systemContext);
   const architectureDiagram = sanitizeArchitectureDiagram(reviewDecision.architectureDiagram);
-  const bestSolution = reviewDecision.bestSolution;
+  const rejected = isPullRequest && reviewDecision.productReview.worthIt === "no";
+  const bestSolution = rejected ? "" : reviewDecision.bestSolution;
   const reproductionAssessment = reviewDecision.reproductionAssessment;
   const solutionAssessment = reviewDecision.solutionAssessment;
   const risks = reviewDecision.risks;
@@ -489,6 +494,7 @@ function renderKeepOpenCommentFromReport(
           provenance,
           testingReview,
           proofPolicy.proofBlocksMerge,
+          reviewReadiness.maintainerDecisionPending,
         ),
       );
     }
@@ -532,7 +538,13 @@ function renderKeepOpenCommentFromReport(
     const rankUpMoves = prRating.nextSteps
       .map((step) => sentence(step))
       .filter((step) => step && !isReportNoneList(step) && !/^none[.!]?$/i.test(step));
-    if (!reviewFailed && !patchQualityBlocked && rankUpMoves.length) {
+    if (
+      !reviewFailed &&
+      !rejected &&
+      reviewDecision.decision === "keep_open" &&
+      !patchQualityBlocked &&
+      rankUpMoves.length
+    ) {
       appendDetails(
         "Rating guidance",
         rankUpMoves.map((step) => `- ${publicChecklistText(step)}`).join("\n"),

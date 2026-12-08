@@ -31,6 +31,7 @@ import {
   likelyOwnerLines,
   normalizePublicReviewText,
   priorityLabel,
+  publicConditionalProofRequest,
   publicRealBehaviorProofLine,
   publicReviewTextDiffers,
   publicReviewTextIsSame,
@@ -40,6 +41,7 @@ import {
   securityReviewLine,
   sentence,
   stripListMarker,
+  unprefixedFindingTitle,
 } from "./clawsweeper-review-presentation.js";
 import { validReviewLeaseIdentity } from "./review-comment-markers.js";
 import {
@@ -75,6 +77,7 @@ export function beforeMergeItemNeedsAuthor(item: Pick<PublicBeforeMergeItem, "st
 
 function publicBeforeMergeItems(options: {
   reviewFailed: boolean;
+  maintainerDecisionPending: boolean;
   proofPolicy: RealBehaviorProofPolicy;
   findings: readonly ReviewFinding[];
   securityReview: SecurityReview;
@@ -140,9 +143,10 @@ function publicBeforeMergeItems(options: {
   }
   // P3 findings are advice: they stay in the Findings section but never gate merge.
   for (const finding of options.findings.filter((candidate) => candidate.priority < 3)) {
+    const title = unprefixedFindingTitle(finding.title);
     add(
-      `${finding.title.trim()} (${priorityLabel(finding.priority)})`,
-      typedBlockerDetail(finding.body, `Resolve ${finding.title.trim()} before merge.`),
+      `${title} (${priorityLabel(finding.priority)})`,
+      typedBlockerDetail(finding.body, `Resolve ${title} before merge.`),
       {
         distinctKey: `${finding.title} ${reviewFindingLocation(finding)}`,
       },
@@ -197,7 +201,7 @@ function publicBeforeMergeItems(options: {
       "blocked",
     );
   }
-  const upgradeProof: PublicBeforeMergeItem | undefined =
+  let upgradeProof: PublicBeforeMergeItem | undefined =
     options.proofPolicy.assessment.dataModelCompatibility === "insufficient"
       ? {
           state: "blocked",
@@ -252,7 +256,13 @@ function publicBeforeMergeItems(options: {
     runtimeProof.label = "Show runtime behavior and upgrade compatibility";
     runtimeProof.detail = `Show that existing data still loads and works after upgrade. If the runtime evidence shows that too, use it for both checks. ${runtimeProof.detail}`;
     if (upgradeProof.owner) runtimeProof.owner = upgradeProof.owner;
-    return { items, upgradeProof: undefined };
+    upgradeProof = undefined;
+  }
+  if (runtimeProof) {
+    runtimeProof.detail = publicConditionalProofRequest(
+      runtimeProof.detail,
+      options.maintainerDecisionPending,
+    );
   }
   return { items, upgradeProof };
 }
@@ -274,9 +284,15 @@ export function pullRequestReviewReadinessFromReport(markdown: string): PullRequ
     const reviewStatus = frontMatterValue(markdown, "review_status");
     const decisionPending = Boolean(decision.maintainerDecision?.required);
     const rating = decision.prRating;
-    const patchQualityBlocked = rating.patchTier === "F" || rating.patchTier === "D";
+    const duplicateClose =
+      decision.decision === "close" && decision.closeReason === "duplicate_or_superseded";
+    const patchQualityBlocked =
+      !duplicateClose &&
+      decision.productReview.worthIt !== "no" &&
+      (rating.patchTier === "F" || rating.patchTier === "D");
     const { items, upgradeProof } = publicBeforeMergeItems({
       reviewFailed: reviewStatus !== "complete",
+      maintainerDecisionPending: decisionPending,
       proofPolicy: reportRealBehaviorProofPolicy(markdown),
       findings: decision.reviewFindings,
       securityReview: decision.securityReview,
@@ -333,7 +349,7 @@ export function pullRequestReviewReadinessFromReport(markdown: string): PullRequ
       "maintainer",
     );
     // The model owns the stored-data judgement; the host only shows its verdict.
-    if (upgradeProof) items.push(upgradeProof);
+    if (upgradeProof && product.worthIt !== "no" && !duplicateClose) items.push(upgradeProof);
     // The close path failed, not the patch. A maintainer decides between close and land.
     block(
       frontMatterValue(markdown, "action_taken") === "skipped_pr_close_coverage_proof",
@@ -424,7 +440,11 @@ export function pullRequestReviewReadinessFromReport(markdown: string): PullRequ
   }
 }
 
-function closeIntro(reason: CloseReason, profile: RepositoryProfile): string {
+function closeIntro(
+  reason: CloseReason,
+  profile: RepositoryProfile,
+  notWorthMerging: boolean,
+): string {
   switch (reason) {
     case "oversized_pull_request":
       return "Pull request exceeds the review size limit.";
@@ -441,6 +461,8 @@ function closeIntro(reason: CloseReason, profile: RepositoryProfile): string {
     case "low_signal_unmergeable_pr":
       return "Thanks for the contribution. I reviewed the branch, and this PR is not a good landing base for OpenClaw.";
     case "stalled_unproven_pr":
+      if (notWorthMerging)
+        return "Thanks for the contribution. The review recommends against merging this PR.";
       return "Thanks for the contribution. This PR still needs the requested real-behavior proof, and the branch has been idle since that ask.";
     case "abandoned_pr":
       return "Thanks for the contribution. This PR has been inactive for a while and still is not in a landable state.";
@@ -470,6 +492,7 @@ function closeOutro(
   canonicalLinks: readonly string[],
   profile: RepositoryProfile,
   proposeDuplicateClose: boolean,
+  notWorthMerging: boolean,
   actionTaken?: string,
 ): string {
   const outcome =
@@ -495,6 +518,7 @@ function closeOutro(
     case "low_signal_unmergeable_pr":
       return `${outcome} A new narrow PR that carries only the useful part is welcome.`;
     case "stalled_unproven_pr":
+      if (notWorthMerging) return outcome;
       return `${outcome} If this PR is closed, reopen it or open a fresh PR with real-behavior proof (a live run, logs, or a reproducible validation transcript) for another review.`;
     case "abandoned_pr":
       return `${outcome} If you pick the work back up, push a rebased branch with green checks. You can reopen a closed PR or open a fresh one for review.`;
@@ -510,6 +534,8 @@ function closeOutro(
       return `${archiveOutcome} When the idea fits an extension, ${markdownLink("ClawHub.com", profile.communityUrl ?? "https://clawhub.ai/")} remains the self-serve path.`;
     }
     case "author_pr_budget_exceeded":
+      if (notWorthMerging)
+        return `${outcome} Finishing or closing other open PRs frees review budget.`;
       return `${outcome} Finishing or closing other open PRs frees review budget. If this PR is closed, it can be reopened once the author is under budget or when real behavior proof is added.`;
     case "stale_version_bug":
       return "Please retest on the current release. If the problem still reproduces, add a fresh reproduction with the current version and this issue will be reopened.";
@@ -577,43 +603,16 @@ function duplicateCanonicalTexts(options: {
   ];
 }
 
-function duplicateCanonicalLinks(
-  options: {
-    reason: CloseReason;
-    bestSolutionLine: string;
-    evidence: Evidence[];
-    currentItem?: { repo?: string; kind?: ItemKind; number?: number } | undefined;
-  },
-  profile: RepositoryProfile,
-): string[] {
-  const seen = new Set<string>();
-  const links: string[] = [];
-  const currentItemUrl = itemPublicUrl(options.currentItem, profile);
-  for (const text of duplicateCanonicalTexts(options)) {
-    for (const link of issueOrPullReferenceUrls(text)) {
-      if (link === currentItemUrl) continue;
-      if (seen.has(link)) continue;
-      seen.add(link);
-      links.push(link);
-    }
-  }
-  return links;
+function duplicateCanonicalLinks(candidates: string[], currentItemUrl: string): string[] {
+  return [...new Set(candidates.flatMap(issueOrPullReferenceUrls))].filter(
+    (url) => url !== currentItemUrl,
+  );
 }
 
-function duplicateCanonicalPathLine(options: {
-  reason: CloseReason;
-  summaryLine: string;
-  bestSolutionLine: string;
-  evidence: Evidence[];
-}): string {
-  const candidates = duplicateCanonicalTexts(options);
+function duplicateCanonicalPathLine(candidates: string[], summaryLine: string): string {
   const canonical =
-    candidates.find(
-      (candidate) => candidate && addsIssueOrPullReference(candidate, options.summaryLine),
-    ) ??
-    candidates.find(
-      (candidate) => candidate && publicReviewTextDiffers(candidate, options.summaryLine),
-    );
+    candidates.find((candidate) => candidate && addsIssueOrPullReference(candidate, summaryLine)) ??
+    candidates.find((candidate) => candidate && publicReviewTextDiffers(candidate, summaryLine));
   return canonical ? `Canonical path: ${canonical}` : "";
 }
 
@@ -628,6 +627,7 @@ function renderCloseComment(
     reason: CloseReason;
     summary: string;
     bestSolution?: string;
+    notWorthMerging: boolean;
     reproductionAssessment?: string;
     solutionAssessment?: string;
     agentsPolicyStatus?: AgentsPolicyStatus | undefined;
@@ -648,7 +648,7 @@ function renderCloseComment(
   const evidence = options.evidence.slice(0, 6).map((entry) => closeEvidenceLine(entry, profile));
   const likelyOwners = likelyOwnerLines(options.likelyOwners ?? [], profile);
   const summaryLine = sentence(options.summary);
-  const lines = [closeIntro(options.reason, profile)];
+  const lines = [closeIntro(options.reason, profile, options.notWorthMerging)];
   const leadWithReproduction = options.reason === "cannot_reproduce";
   if (leadWithReproduction && options.reproductionAssessment) {
     lines.push("", sentence(options.reproductionAssessment));
@@ -674,27 +674,31 @@ function renderCloseComment(
   if (regressionAssessmentLine && !isVerifiedRegressionProvenance(options.regressionProvenance)) {
     lines.push("", regressionAssessmentLine);
   }
-  const rootCauseCluster = publicRootCauseClusterBlock(options.rootCauseCluster);
+  const cluster = options.rootCauseCluster;
+  const rootCauseCluster = publicRootCauseClusterBlock(cluster);
   if (rootCauseCluster) lines.push("", "**Root-cause cluster**", rootCauseCluster);
   const bestSolutionLine = sentence(options.bestSolution ?? "");
-  const canonicalLinks = duplicateCanonicalLinks(
-    {
-      reason: options.reason,
-      bestSolutionLine,
-      evidence: options.evidence,
-      currentItem: options.currentItem,
-    },
-    profile,
-  );
-  const canonicalPathLine = duplicateCanonicalPathLine({
-    reason: options.reason,
-    summaryLine,
-    bestSolutionLine,
-    evidence: options.evidence,
-  });
+  const canonicalRef =
+    options.reason === "duplicate_or_superseded" &&
+    cluster?.confidence === "high" &&
+    (cluster.currentItemRelationship === "duplicate" ||
+      cluster.currentItemRelationship === "superseded")
+      ? cluster.canonicalRef
+      : null;
+  const candidates = canonicalRef ? [] : duplicateCanonicalTexts({ ...options, bestSolutionLine });
+  const canonicalLinks = canonicalRef
+    ? [canonicalRef]
+    : duplicateCanonicalLinks(candidates, itemPublicUrl(options.currentItem, profile));
+  const canonicalPathLine = options.notWorthMerging
+    ? ""
+    : duplicateCanonicalPathLine(candidates, summaryLine);
   if (canonicalPathLine) lines.push("", canonicalPathLine);
   const details: string[] = [];
-  if (bestSolutionLine && publicReviewTextDiffers(bestSolutionLine, summaryLine)) {
+  if (
+    !options.notWorthMerging &&
+    bestSolutionLine &&
+    publicReviewTextDiffers(bestSolutionLine, summaryLine)
+  ) {
     details.push("Best possible solution:", "", bestSolutionLine);
   }
   appendReviewQuestionDetails(
@@ -720,6 +724,7 @@ function renderCloseComment(
     canonicalLinks,
     profile,
     options.proposeDuplicateClose === true,
+    options.notWorthMerging,
     options.actionTaken,
   );
   if (outro) lines.push("", outro);
@@ -751,6 +756,7 @@ export function renderCloseCommentFromReport(
         reason,
         summary: decision.summary,
         bestSolution: decision.bestSolution,
+        notWorthMerging: decision.productReview.worthIt === "no",
         reproductionAssessment: decision.reproductionAssessment,
         solutionAssessment: decision.solutionAssessment,
         agentsPolicyStatus: decision.agentsPolicyStatus,
@@ -791,6 +797,7 @@ export function normalizeComment(
       reason: decision.closeReason,
       summary: decision.summary,
       bestSolution: decision.bestSolution,
+      notWorthMerging: decision.productReview.worthIt === "no",
       reproductionAssessment: decision.reproductionAssessment,
       solutionAssessment: decision.solutionAssessment,
       agentsPolicyStatus: decision.agentsPolicyStatus,

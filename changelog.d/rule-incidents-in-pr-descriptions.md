@@ -1,0 +1,1 @@
+- Look for the incident behind a new instruction rule in the PR description rather than in the rule itself. Thanks @hannesrudolph.

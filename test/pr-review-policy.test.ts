@@ -33,9 +33,12 @@ async function publish(
   revision: number,
   content: string | null,
   lifecycle: DirectPublicationLifecycleKind = "router",
+  targetRepo = repo,
+  number = 42,
 ) {
   const store = new ExactReviewDirectPublicationStore(storage);
   store.ensureSchemaSync();
+  const key = `${targetRepo}#${number}`;
   const plan = await validateDirectPublicationPlan({
     canonicalTargetKey: key,
     fenceKey: key,
@@ -43,7 +46,7 @@ async function publish(
     identity: { canonicalTargetKey: key, fenceKey: key, revision, claimGeneration: 1 },
     operations: [
       {
-        path: "records/openclaw-gogcli/items/42.md",
+        path: `records/${targetRepo.replace("/", "-")}/items/${number}.md`,
         mode: "100644",
         deleted: content === null,
         bytes: content === null ? 0 : Buffer.byteLength(content),
@@ -332,6 +335,70 @@ test("completed PR rejects webhook and scheduled repeats, even with automation l
       }
     });
   }
+});
+
+test("two answered PR pushes remain pending for scheduled maintenance without dispatching work", async () => {
+  const target = "openclaw/openclaw",
+    original = "a".repeat(40),
+    pushed = "b".repeat(40);
+  const content = report().replace(
+    "type: pull_request",
+    `type: pull_request\ndecision: keep_open\nreview_comment_id: 42\npull_head_sha: ${original}`,
+  );
+  const h = createExactReviewAdmissionHarness(() => jsonResponse(pull()));
+  await withExactReviewAdmissionHarness(h, async () => {
+    const pending = async (completed?: unknown) =>
+      (
+        await h.queue.fetch(
+          new Request("https://queue/github-read-model/pending-comment-sync", {
+            method: "POST",
+            body: JSON.stringify({ repository: target, completed }),
+          }),
+        )
+      ).json();
+    const synchronize = (number: number, head: string, delivery: string, sequence: number) =>
+      h.queue.fetch(
+        buildExactReviewQueueRequest(delivery, number, "synchronize", "pull_request", target, {
+          sourceHeadSha: head,
+          sourceHeadVerified: true,
+          sourceAuthoritySeq: sequence,
+        }),
+      );
+    for (const number of [41, 42]) await publish(h.storage, 1, content, "router", target, number);
+    await synchronize(41, original, "same", 1);
+    assert.deepEqual(await pending(), { ok: true, pending: [] });
+    assert.equal(h.dispatched.length, 0);
+    const first = { number: 41, head: pushed, delivery: "push-a" };
+    const second = { number: 42, head: pushed, delivery: "push-b" };
+    for (const { number, head, delivery } of [first, first, second]) {
+      assert.equal((await synchronize(number, head, delivery, 2)).status, 202);
+    }
+    const page = { ok: true, pending: [first, second] };
+    assert.deepEqual(await pending(), page);
+    assert.deepEqual(await pending(), page);
+    const next = { ...first, delivery: "new-push-a" };
+    await synchronize(next.number, next.head, next.delivery, 4);
+    await synchronize(first.number, "c".repeat(40), "late-a", 3);
+    assert.deepEqual(await pending([first, second]), { ok: true });
+    assert.deepEqual(await pending(), { ok: true, pending: [next] });
+    await publish(
+      h.storage,
+      2,
+      content.replace(
+        "decision: keep_open",
+        `decision: keep_open\ncurrent_pull_head_sha: ${pushed}`,
+      ),
+      "router",
+      target,
+      first.number,
+    );
+    assert.deepEqual(await pending(), { ok: true, pending: [] });
+    assert.deepEqual(
+      ((await h.storage.get("exact-review-queue")) as ExactReviewQueueState).items,
+      {},
+    );
+    assert.deepEqual(h.dispatched, []);
+  });
 });
 
 test("queued automatic PR is suppressed if its first answer arrives before dispatch", async () => {

@@ -727,8 +727,32 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["file", "lineStart", "lineEnd", "sourceLines", "reason", "behaviors"],
+            "required": [
+              "file",
+              "lineStart",
+              "lineEnd",
+              "sourceLines",
+              "reason",
+              "behaviors",
+              "interchangeableWith"
+            ],
             "properties": {
+              "interchangeableWith": {
+                "description": "If either test can go, keep the earlier repository path, then the earlier line in that file. Propose only the later cut. Give the exact range of the equivalent case, row or assertion to keep; each behavior must cite a surviving assertion or triggering input inside that range. Give null for a one-way cut and explain what regression or required path the reverse cut would miss.",
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["file", "lineStart", "lineEnd"],
+                    "properties": {
+                      "file": { "type": "string", "minLength": 1 },
+                      "lineStart": { "type": "integer", "minimum": 1 },
+                      "lineEnd": { "type": "integer", "minimum": 1 }
+                    }
+                  },
+                  { "type": "null" }
+                ]
+              },
               "file": {
                 "type": "string",
                 "minLength": 1,
@@ -790,7 +814,7 @@
                             "line": {
                               "type": "integer",
                               "minimum": 1,
-                              "description": "1-based assertion line, outside every proposed cut."
+                              "description": "1-based assertion line that remains after the selected removals."
                             },
                             "assertion": {
                               "type": "string",
@@ -800,7 +824,7 @@
                             "failure": {
                               "type": "string",
                               "minLength": 1,
-                              "description": "Trace why this assertion fails for this specific fault on this input after every proposed cut."
+                              "description": "Trace why this assertion fails for this specific fault on this input after the selected cuts."
                             },
                             "inputs": {
                               "type": "array",

@@ -528,6 +528,7 @@ jobs:
           EXACT_REVIEW_SOURCE_REVISION: ${{ steps.live-item.outputs.source_revision || '' }}
           EXACT_REVIEW_LIVE_HEAD_SHA: ${{ steps.live-item.outputs.live_head_sha || '' }}
           RESOLVED_STATUS_COMMENT_ID: ${{ steps.mark-re-review-command-in-progress.outputs.status_comment_id || '' }}
+          REVIEW_ACKNOWLEDGEMENT_COMMENT_ID: ${{ steps.automatic-review-status.outputs.status_comment_id || '' }}
           COMMAND_STATUS_MARKER: ${{ fromJSON(steps.claim-exact-review-queue.outputs.decision).commandStatusMarker || '' }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
           QUEUE_URL: ${{ vars.CLAWSWEEPER_EXACT_REVIEW_QUEUE_URL || 'https://clawsweeper.openclaw.ai' }}
@@ -2497,6 +2498,7 @@ jobs:
         env:
           TARGET_REPO: ${{ steps.publication-context.outputs.target_repo }}
           ITEM_NUMBER: ${{ steps.publication-context.outputs.item_number }}
+          PRODUCER_RUN_ID: ${{ steps.publication-context.outputs.producer_run_id }}
           FENCE_KEY: ${{ steps.publication-context.outputs.publisher_item_key }}
           REVISION: ${{ steps.publication-context.outputs.publisher_lease_revision }}
           QUEUE_URL: ${{ vars.CLAWSWEEPER_EXACT_REVIEW_QUEUE_URL || 'https://clawsweeper.openclaw.ai' }}
@@ -3034,6 +3036,8 @@ jobs:
           echo "allowed=$(jq -r '.allowed == true' <<< "$response")" >> "$GITHUB_OUTPUT"
           echo "acknowledgement_state=$(jq -r '.acknowledgement_state // empty' <<< "$response")" >> "$GITHUB_OUTPUT"
           echo "attempt_id=$(jq -r '.attempt_id // empty' <<< "$response")" >> "$GITHUB_OUTPUT"
+          run_id=$(jq -r 'if .terminal_disposition == "review_completed_routed" then .review_run_id // empty else env.GITHUB_RUN_ID end' <<< "$response")
+          echo "run_url=${run_id:+https://github.com/$GITHUB_REPOSITORY/actions/runs/$run_id}" >> "$GITHUB_OUTPUT"
 
       - name: Create target write token
         id: target-write-token
@@ -3060,7 +3064,7 @@ jobs:
           STATUS_COMMENT_ID: ${{ steps.finalization-context.outputs.status_comment_id }}
           STATUS_STATE: ${{ steps.finalization-context.outputs.status_state }}
           STATUS_DETAIL: ${{ steps.finalization-context.outputs.status_detail }}
-          RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUN_URL: ${{ steps.terminal-acknowledgement.outputs.run_url }}
           FENCE_KEY: ${{ steps.finalization-context.outputs.lifecycle_fence_key }}
           REVISION: ${{ steps.finalization-context.outputs.lifecycle_revision }}
           ATTEMPT_ID: ${{ steps.terminal-acknowledgement.outputs.attempt_id }}
@@ -3961,6 +3965,11 @@ jobs:
             comment_sync_checkpoint_items="$item_numbers"
             complete_comment_sync_batch ".artifacts/apply-reports/apply-report-$checkpoint.json" ".artifacts/comment-sync-trace-$checkpoint.json"
             publish_changes "chore: sync sweep review comments checkpoint $checkpoint" records apply-report.json results/comment-sync-cursors
+            if [ -n "${comment_sync_examined_items:-}" ] && [ -n "${batch_env:-}" ] && grep -q '^pending_pushes=' "$batch_env"; then
+              pnpm run --silent workflow -- ack-comment-sync-pushes --target-repo "$TARGET_REPO" \
+                --batch-path "$batch_env" --examined-items "$comment_sync_examined_items" \
+                --report-path ".artifacts/apply-reports/apply-report-$checkpoint.json"
+            fi
             comment_sync_health_cursor_path=""
             comment_sync_health_cursor_required="false"
             comment_sync_health_processed_limit="$comment_sync_processed_limit"

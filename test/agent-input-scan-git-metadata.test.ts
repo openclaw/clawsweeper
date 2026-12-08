@@ -5,9 +5,19 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { classifyScan, type StagedScanInput } from "../dist/agent-input-scan-classifier.js";
+import {
+  classifyScan,
+  serializeReviewContext,
+  type StagedScanInput,
+} from "../dist/agent-input-scan-classifier.js";
 import { TRUFFLEHOG_VERSION } from "../dist/review-tool-bootstrap.js";
 import { AgentInputScanError, scanAgentInput } from "../dist/agent-input-scan.js";
+import { createReviewCoreRuntime } from "../dist/clawsweeper-review-core.js";
+import {
+  CLAWSWEEPER_DECISION_SCHEMA_PATH,
+  REVIEW_ITEM_PROMPT_PATHS,
+} from "../dist/clawsweeper-repository-paths.js";
+import { git, item } from "./helpers.ts";
 import { useFakeScanner } from "./agent-input-scan-helpers.ts";
 
 const reviewedUri = "https://fixture-user:fixture-password@example.invalid";
@@ -185,10 +195,250 @@ test("Git object metadata in raw diffs requires header-only replay for modified,
     if (result.kind !== "masked_proof_required") throw new Error("expected metadata proof");
     assert.deepEqual(
       result.proofInputs.get(f.rawFile),
-      Buffer.from(original.toString().replaceAll(f.key, "_".repeat(f.key.length))),
+      Buffer.from(original.toString().replaceAll(f.key, " ".repeat(f.key.length))),
     );
     assert.deepEqual(f.inputs.get(f.rawFile)!.bytes, original);
   }
+});
+
+test("Deepgram and Cloudflare tokens need proven Git fields, not just 40 hex characters", () => {
+  for (const [DetectorType, DetectorName] of [
+    [418, "Deepgram"],
+    [100, "CloudflareApiToken"],
+  ] as const) {
+    const f = rawMetadataFixture("M");
+    const fields = [
+      [f.file, 2, f.oldId],
+      [f.rawFile, 1, f.newId],
+    ] as const;
+    const findings = fields.map(([file, line, key]) => ({
+      ...f.finding,
+      DetectorType,
+      DetectorName,
+      Raw: key,
+      RawV2: "",
+      Redacted: "",
+      VerificationError: undefined,
+      SecretParts: { key },
+      SourceMetadata: { Data: { Filesystem: { file, line } } },
+    }));
+    const result = classify(findings, f.inputs);
+    assert.equal(result.kind, "masked_proof_required");
+    if (result.kind !== "masked_proof_required") throw new Error("expected metadata proof");
+    for (const [file, , key] of fields)
+      assert.equal(
+        result.proofInputs.get(file)?.toString(),
+        f.inputs.get(file)!.bytes!.toString().replace(key, " ".repeat(40)),
+      );
+    for (const change of [
+      { Verified: true },
+      { RawV2: "another component" },
+      { DecoderName: "ESCAPED_UNICODE" },
+      { SecretParts: { key: f.oldId, account: "other" } },
+      { DetectorName: "Other" },
+    ])
+      assert.equal(classify([{ ...findings[0], ...change }], f.inputs).kind, "refused");
+    const html = { ...findings[0], DecoderName: "HTML" };
+    assert.equal(
+      classify([html], f.inputs).kind,
+      DetectorType === 418 ? "masked_proof_required" : "refused",
+    );
+    const wrongLine = {
+      ...html,
+      SourceMetadata: { Data: { Filesystem: { file: f.file, line: 4 } } },
+    };
+    assert.equal(classify([findings[0]!, wrongLine], f.inputs).kind, "refused");
+    // Even when native deduplication reports just the header, another copy is not metadata.
+    f.inputs.set("/private/scanner/extra", {
+      kind: "additional",
+      id: "extra",
+      bytes: Buffer.from(`${DetectorName} key: ${f.oldId}`),
+    });
+    assert.equal(classify(findings, f.inputs).kind, "refused");
+    f.inputs.delete("/private/scanner/extra");
+    const patch = f.inputs.get(f.file)!;
+    patch.bytes = Buffer.concat([
+      patch.bytes!,
+      Buffer.from(`+index ${f.oldId}..${f.newId} 100644\n`),
+    ]);
+    assert.equal(classify(findings, f.inputs).kind, "refused");
+  }
+});
+
+test("only rendered ref tokens are removed from model input; pinned IDs stay", () => {
+  const { inputs, finding, to: oid } = fixture();
+  const file = "/private/scanner/prompt";
+  const key = "aB_9".repeat(10);
+  const ref = "cloudflare/" + key;
+  const gitMetadata = { oids: [], refs: [] };
+  const text = serializeReviewContext(
+    { pullRequest: { head: { ref, sha: oid } } },
+    [],
+    gitMetadata,
+  );
+  inputs.set(file, { kind: "prompt", id: "prompt", bytes: Buffer.from(text), gitMetadata });
+  const token = (raw: string) => ({
+    ...finding,
+    DetectorType: 100,
+    DetectorName: "CloudflareApiToken",
+    DecoderName: "HTML",
+    Raw: raw,
+    RawV2: "",
+    Redacted: "",
+    SecretParts: { key: raw },
+    SourceMetadata: { Data: { Filesystem: { file, line: 1 } } },
+  });
+  const result = classify([token(oid), token(key)], inputs);
+  assert.ok(result.kind === "masked_proof_required");
+  const model = text.replace(key, " ".repeat(key.length));
+  assert.equal(result.redactedPrompt?.toString(), model);
+  assert.equal(
+    result.proofInputs.get(file)?.toString(),
+    model.replace(oid, " ".repeat(oid.length)),
+  );
+  assert.deepEqual(
+    result.notices.map((n) => n.classification),
+    ["git_object_id", "redacted_git_ref"],
+  );
+  assert.equal(classify([{ ...token(key), Verified: true }], inputs).kind, "refused");
+  inputs.set("copy", { kind: "additional", id: "copy", bytes: Buffer.from(key) });
+  assert.equal(classify([token(key)], inputs).kind, "refused");
+  inputs.delete("copy");
+  inputs.get(file)!.bytes = Buffer.from(text + " body: " + oid);
+  assert.equal(classify([token(oid)], inputs).kind, "refused");
+});
+
+test("the related PR index abbreviates endpoint IDs and preserves contributor text", () => {
+  const sha = "a1b2".repeat(10);
+  const endpoint = { ref: "feature-deepgram", sha };
+  const context = {
+    pullRequest: { head: endpoint },
+    relatedItems: [{ pullRequest: { head: { ...endpoint }, base: { ...endpoint }, body: sha } }],
+  };
+  const rendered = JSON.parse(serializeReviewContext(context));
+  assert.deepEqual(rendered.pullRequest, context.pullRequest);
+  const linked = { ...endpoint, sha: sha.slice(0, 12) };
+  assert.deepEqual(rendered.relatedItems, [
+    { pullRequest: { head: linked, base: linked, body: sha } },
+  ]);
+});
+
+test("local review accounts for its generated URLs and leaves a copy in prose unclassified", () => {
+  const sha = "d1e2".repeat(10);
+  const url = `local:${sha}`;
+  const runtime = createReviewCoreRuntime({
+    reviewItemPromptPaths: REVIEW_ITEM_PROMPT_PATHS,
+    decisionSchemaPath: CLAWSWEEPER_DECISION_SCHEMA_PATH,
+  } as Parameters<typeof createReviewCoreRuntime>[0]);
+  const { text, gitMetadata } = runtime.buildReviewPrompt(
+    item({ kind: "pull_request", url }),
+    {
+      issue: { html_url: url, body: sha },
+      pullRequest: { head: { sha } },
+      comments: [],
+      timeline: [],
+    },
+    git,
+    "",
+    { localRange: true },
+  );
+  const rendered = text.split(sha).length - 1;
+  assert.equal(rendered - gitMetadata!.oids.filter((oid) => oid === sha).length, 1);
+});
+
+test("only the Actions guard's current revision counts as a second rendered head SHA", () => {
+  const sha = "b".repeat(40);
+  const author = "github-actions[bot]";
+  const marker = "<!-- openclaw:security-sensitive-guard -->";
+  const revision = `Current revision: \`${sha}\``;
+  const body = `${marker}\n\n### Security-sensitive guard cleared\n\n${revision}`;
+  for (const [comment, expected] of [
+    [{ author, body: `${body}\n\nExtra copy: ${sha}` }, [sha, sha]],
+    [{ author: "contributor", body }, [sha]],
+    [{ author, body: revision }, [sha]],
+    [{ author, body: body.replace(sha, "c".repeat(40)) }, [sha]],
+  ] as const) {
+    const gitMetadata = { oids: [], refs: [] };
+    serializeReviewContext(
+      { pullRequest: { head: { sha } }, comments: [comment] },
+      [],
+      gitMetadata,
+    );
+    assert.deepEqual(gitMetadata.oids, expected);
+  }
+});
+
+test("rendered history needs trusted base ancestry and no untrusted copies", (t) => {
+  if (process.platform === "win32") return t.skip("custom scanner fixture uses a shebang");
+  const root = mkdtempSync(join(tmpdir(), "clawsweeper-history-owner-test-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const cwd = join(root, "target");
+  mkdirSync(cwd);
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  git("init", "-q");
+  git("config", "user.name", "Scanner fixture");
+  git("config", "user.email", "scanner@example.invalid");
+  git("config", "commit.gpgsign", "false");
+  for (const content of ["history", "base", "head"]) {
+    writeFileSync(join(cwd, "source.txt"), content + "\n");
+    git("add", "source.txt");
+    git("commit", "-qm", content);
+  }
+  const history = git("rev-parse", "HEAD~2");
+  const baseSha = git("rev-parse", "HEAD^");
+  const headSha = git("rev-parse", "HEAD");
+  const outside = git("commit-tree", "HEAD^{tree}", "-p", headSha, "-m", "not on base");
+  const calls = join(root, "calls");
+  useFakeScanner(
+    t,
+    `
+const prompt = inputs.find(input => input.name === 'prompt');
+const key = prompt?.bytes.toString().match(/sha: ([0-9a-f]{40})/)?.[1];
+if (key) console.log(JSON.stringify({
+  DetectorType:100, DetectorName:'CloudflareApiToken', DecoderName:'HTML', SourceType:15,
+  Verified:false, Raw:key, RawV2:'', Redacted:'', SecretParts:{key}, ExtraData:null, StructuredData:null,
+  SourceMetadata:{Data:{Filesystem:{file:path.join(inputDir,'prompt'),line:1}}}
+}));
+if (!prompt) {
+  assert.equal(inputs.length, 1);
+  assert.equal(inputs[0].bytes.toString(), 'sha: ' + ' '.repeat(40));
+  fs.appendFileSync(${JSON.stringify(calls)}, 'proof');
+}
+console.error(JSON.stringify({level:'info-0',logger:'trufflehog',msg:'finished scanning',
+  trufflehog_version:'${TRUFFLEHOG_VERSION}',chunks:1,bytes:1,verified_secrets:0,unverified_secrets:key ? 1 : 0}));
+process.exit(key ? 183 : 0);
+`,
+  );
+  t.mock.method(console, "error", () => {});
+  const scan = (oid: string, trustBase: boolean, extra = "") =>
+    scanAgentInput({
+      cwd,
+      prompt: `sha: ${oid}${extra}`,
+      source: {
+        kind: "committed",
+        baseSha,
+        headSha,
+        trustBase,
+        gitMetadata: { oids: [], refs: [], historyOids: [oid] },
+      },
+      timeoutMs: 30_000,
+    });
+  assert.equal(scan(history, true), `sha: ${history}`);
+  for (const [oid, trust, extra] of [
+    [outside, true, ""],
+    [history, false, ""],
+    [history, true, `\nbody: ${history}`],
+  ] as const) {
+    assert.throws(
+      () => scan(oid, trust, extra),
+      (error: unknown) =>
+        error instanceof AgentInputScanError &&
+        error.scanDiagnostic?.kind === "unclassified_finding" &&
+        error.scanDiagnostic.reason === "material_not_reviewed",
+    );
+  }
+  assert.equal(readFileSync(calls, "utf8"), "proof");
 });
 
 test("Git object metadata raw diffs reject ambiguous records and unproven absent endpoints", () => {
@@ -542,7 +792,7 @@ if (primary) {
 } else {
   assert.equal(inputs.length, 1);
   const before = fs.readFileSync(${JSON.stringify(original)}, 'utf8');
-  assert.equal(metadata.bytes.toString(), before.replace(key, '_'.repeat(key.length)));
+  assert.equal(metadata.bytes.toString(), before.replace(key, ' '.repeat(key.length)));
 }
 const finding = primary || outcome === 'decoded-content' || outcome === 'verified';
 const verified = !primary && outcome === 'verified';
@@ -693,7 +943,7 @@ if (primary) {
 } else {
   assert.equal(inputs.length, 1);
   const original = fs.readFileSync(${JSON.stringify(original)}, 'utf8');
-  assert.equal(patch.bytes.toString(), original.replace(key, '_'.repeat(key.length)));
+  assert.equal(patch.bytes.toString(), original.replace(key, ' '.repeat(key.length)));
 }
 const metadata = {
   DetectorType:58, DetectorName:'CloudflareGlobalApiKey', DecoderName:'PLAIN',

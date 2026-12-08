@@ -158,7 +158,13 @@ test("report round trip preserves product, provenance, and testing reviews", () 
     changeExample: { ...changeExample, before: "The draft\n  is lost." },
     productReview: { ...productReview, reason: "Works as designed;\nthe user prefers a change." },
     provenance,
-    testingReview,
+    testingReview: {
+      ...testingReview,
+      lowValueTests: testingReview.lowValueTests.map((cut) => ({
+        ...cut,
+        interchangeableWith: null,
+      })),
+    },
   });
   const decision = reportReviewDecision(report);
   assert.deepEqual(decision.changeExample, changeExample);
@@ -226,6 +232,7 @@ test("one uncovered behavior withholds only its own deletion", () => {
     lowValueTests: [
       {
         ...cut,
+        interchangeableWith: null,
         behaviors: [
           behavior,
           {
@@ -235,7 +242,7 @@ test("one uncovered behavior withholds only its own deletion", () => {
           },
         ],
       },
-      lowValueTest(2),
+      { ...lowValueTest(2), interchangeableWith: null },
     ],
   };
   const report = generatedCompatibilityReport("sufficient", { testingReview });
@@ -319,7 +326,10 @@ test("an unexplained provenance override needs changes, not a block", () => {
 
 test("low-value tests are listed without blocking readiness", () => {
   const result = readiness({
-    testingReview: { ...shippedTesting, lowValueTests: [lowValueTest(1)] },
+    testingReview: {
+      ...shippedTesting,
+      lowValueTests: [{ ...lowValueTest(1), interchangeableWith: null }],
+    },
   });
   assert.match(result.comment, /## Before merge\s+None\./);
   assert.equal(result.state, "ready");
