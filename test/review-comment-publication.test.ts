@@ -288,7 +288,6 @@ function applyGuardsForFixture(lease: { owner: string; commentId: number; headSh
     ghJson: () => ({ state: "open", head: { sha: headSha } }),
     GitHubRuntimeBudgetError: class extends Error {},
     initialReviewHeadSha: headSha,
-    initialPullBodySha256: null,
     issueReviewCommentState: state.issueReviewCommentState,
     item: startOptions().item,
     liveIssueSourceRevision: () => headSha,

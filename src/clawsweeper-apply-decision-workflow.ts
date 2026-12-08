@@ -2655,7 +2655,6 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
             dryRun,
             getActiveApplyMutationLease: () => pairedActiveMutationLease,
             initialReviewHeadSha: initialRevision,
-            initialPullBodySha256: null,
             item: pairedItem,
             liveReadGeneration,
             markdownBeforeApplyDecisionMutations: leaseMarkdown,

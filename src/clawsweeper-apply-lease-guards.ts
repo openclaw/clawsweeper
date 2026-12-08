@@ -7,7 +7,7 @@ import { generationReadKey, type LiveReadGeneration } from "./live-read-generati
 import { asRecord } from "./value-coerce.js";
 import { frontMatterValue } from "./report-front-matter.js";
 import { reviewLeaseRevisionFromReport } from "./clawsweeper-record-metadata.js";
-import { primaryBodySourceSha256 } from "./clawsweeper-primary-body.js";
+import { sha256 } from "./content-hash.js";
 import { reviewBodyWithoutPreflight } from "./review-preflight-body.js";
 
 export const PULL_CLOSED_DURING_APPLY = "pull request closed during apply";
@@ -37,7 +37,7 @@ type ApplyLeaseGuardDependencies = Pick<
   getActiveApplyMutationLease: () => ActiveApplyMutationLease;
   expectedPullState?: () => string;
   initialReviewHeadSha: string;
-  initialPullBodySha256: string | null;
+  initialPullBodySha256?: string | null;
   item: Item;
   liveReadGeneration?: LiveReadGeneration;
   markdownBeforeApplyDecisionMutations: string;
@@ -148,8 +148,8 @@ export function createApplyLeaseGuards({
     }
     if (
       expected === "open" &&
-      initialPullBodySha256 !== null &&
-      primaryBodySourceSha256({ body: reviewBodyWithoutPreflight(String(pull.body ?? "")) }) !==
+      initialPullBodySha256 &&
+      sha256(typeof pull.body === "string" ? reviewBodyWithoutPreflight(pull.body) : "") !==
         initialPullBodySha256
     ) {
       throw new PullChangedDuringApply("PR body changed since context capture");
