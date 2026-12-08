@@ -227,11 +227,21 @@ test("Deepgram and Cloudflare tokens need proven Git fields, not just 40 hex cha
     for (const change of [
       { Verified: true },
       { RawV2: "another component" },
-      { DecoderName: "HTML" },
+      { DecoderName: "ESCAPED_UNICODE" },
       { SecretParts: { key: f.oldId, account: "other" } },
       { DetectorName: "Other" },
     ])
       assert.equal(classify([{ ...findings[0], ...change }], f.inputs).kind, "refused");
+    const html = { ...findings[0], DecoderName: "HTML" };
+    assert.equal(
+      classify([html], f.inputs).kind,
+      DetectorType === 418 ? "masked_proof_required" : "refused",
+    );
+    const wrongLine = {
+      ...html,
+      SourceMetadata: { Data: { Filesystem: { file: f.file, line: 4 } } },
+    };
+    assert.equal(classify([findings[0]!, wrongLine], f.inputs).kind, "refused");
     // Even when native deduplication reports just the header, another copy is not metadata.
     f.inputs.set("/private/scanner/extra", {
       kind: "additional",
@@ -290,6 +300,28 @@ test("only rendered ref tokens are removed from model input; pinned IDs stay", (
   inputs.delete("copy");
   inputs.get(file)!.bytes = Buffer.from(text + " body: " + oid);
   assert.equal(classify([token(oid)], inputs).kind, "refused");
+});
+
+test("only the Actions guard's current revision counts as a second rendered head SHA", () => {
+  const sha = "b".repeat(40);
+  const author = "github-actions[bot]";
+  const marker = "<!-- openclaw:security-sensitive-guard -->";
+  const revision = `Current revision: \`${sha}\``;
+  const body = `${marker}\n\n### Security-sensitive guard cleared\n\n${revision}`;
+  for (const [comment, expected] of [
+    [{ author, body: `${body}\n\nExtra copy: ${sha}` }, [sha, sha]],
+    [{ author: "contributor", body }, [sha]],
+    [{ author, body: revision }, [sha]],
+    [{ author, body: body.replace(sha, "c".repeat(40)) }, [sha]],
+  ] as const) {
+    const gitMetadata = { oids: [], refs: [] };
+    serializeReviewContext(
+      { pullRequest: { head: { sha } }, comments: [comment] },
+      [],
+      gitMetadata,
+    );
+    assert.deepEqual(gitMetadata.oids, expected);
+  }
 });
 
 test("rendered history needs trusted base ancestry and no untrusted copies", (t) => {

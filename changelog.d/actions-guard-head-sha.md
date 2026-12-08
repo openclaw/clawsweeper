@@ -1,0 +1,1 @@
+- Let PR reviews proceed when the secret scanner mistakes the GitHub Actions security guard's current revision or a proven Git diff header for a Deepgram key.
