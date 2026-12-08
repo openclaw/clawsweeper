@@ -384,7 +384,10 @@ path, low-value tests, missing end-to-end scenario). `worthIt: no` and
 `worthIt: needs_maintainer` add blocked Before-merge items. A PR judged not
 worth merging does not assign contributor proof or rank-up work, whether the
 review recommends keeping it open or closing it. Evidence, findings, maintainer
-decisions, and automation checks remain intact. While a maintainer decision is
+decisions, and automation checks remain intact. A duplicate or superseded close
+recommendation likewise does not assign contributor proof, even while the PR
+remains open pending closure checks. It does not waive those checks. Rating
+guidance is only shown for keep-open reviews. While a maintainer decision is
 open, the public proof checklist and missing end-to-end scenario explain that
 the requested scenario applies if the current proposal is chosen; otherwise,
 proof must cover the selected approach. This presentation does not change the
