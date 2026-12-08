@@ -420,9 +420,10 @@ coverage is independent of the 80-path/24K-character display evidence limits.
 PR prompts retain branch names: a provider name there can help detect a nearby
 credential. If an unverified Deepgram or Cloudflare API token matches only host-rendered
 head/base IDs or branch fields, the scanner masks those occurrences and scans the
-remaining prompt again. The model keeps the pinned commit IDs; a credential-shaped
-value contributed through a branch name stays redacted. Copies in PR text are not
-Git metadata.
+remaining prompt again. It also recognizes the current head in the revision line
+of the GitHub Actions security guard's comment. Copies in contributor text still
+block review. The model receives the pinned IDs. Credential-shaped values in
+branch names reach the model redacted.
 Clean text-converted checkouts retain both canonical Git and raw working bytes
 in scan coverage. The host never starts a target-bundled autoreview helper or
 second reviewer.
@@ -489,7 +490,9 @@ the bare commit rather than their native concatenation. No network lookup is nee
 If a Deepgram or Cloudflare token detector, or the Cloudflare
 global-key detector, flags a Git object ID in a full-index patch header or raw
 diff record, the host proves the ID matches the committed blob and occurs only
-in object-ID fields. A masked re-scan must still clear the remaining bytes. See
+in object-ID fields. An HTML-decoded Deepgram finding must also point to one
+of those proven patch header lines. A masked
+re-scan must still clear the remaining bytes. See
 `src/agent-input-scan-classifier.ts` and `src/agent-input-scan-approved-values.ts`.
 After successful cleanup and final source fences, each classification emits a
 host-side structured stderr notice with `event`, `classification`, `detector`,

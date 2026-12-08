@@ -99,6 +99,8 @@ export function serializeReviewContext(
 ): string {
   const sourceRecords = new Set(sourcePatchRecords);
   const pull = object("pullRequest" in context ? context.pullRequest : null);
+  const headSha = object(pull?.head)?.sha;
+  const comments = "comments" in context && Array.isArray(context.comments) ? context.comments : [];
   const endpoints = new Set([pull?.head, pull?.base]);
   const oidRecords = new Set([
     ...endpoints,
@@ -121,6 +123,18 @@ export function serializeReviewContext(
             /^(sha|fromSha|toSha|fetchedMainSha|baseSha|mergeCommitSha|commitId)$/.test(key))
         )
           gitMetadata.oids.push(value);
+        else if (
+          key === "body" &&
+          comments.includes(this) &&
+          object(this)?.author === "github-actions[bot]" &&
+          value.startsWith("<!-- openclaw:security-sensitive-guard -->\n")
+        ) {
+          // Count only the guard's pinned revision. Extra copies in its prose still block review.
+          const revision = /^(?:Current revision|(?:- )?Current SHA): `([0-9a-f]{40})`$/m.exec(
+            value,
+          )?.[1];
+          if (revision && revision === headSha) gitMetadata.oids.push(revision);
+        }
       }
       return value;
     },
@@ -778,6 +792,8 @@ function classifyFindings(
         (error !== undefined && (typeof error !== "string" || !error))
       )
         return refuse("metadata_mismatch");
+      // Bind this decoded finding to a proven index line before replaying the whole patch.
+      const htmlPatch = type === 418 && staged.kind === "patch" && decoder === "HTML";
       if (globalKey) {
         if (
           !error ||
@@ -788,22 +804,23 @@ function classifyFindings(
         )
           return refuse("metadata_mismatch");
       } else if (
-        (decoder !== "PLAIN" && !(staged.kind === "prompt" && decoder === "HTML")) ||
+        (decoder !== "PLAIN" && !(staged.kind === "prompt" && decoder === "HTML") && !htmlPatch) ||
         !(type === 418 ? /^[a-z0-9]{40}$/ : /^[A-Za-z0-9_-]{40}$/).test(raw) ||
         !exactStringRecord(parts, ["key"]) ||
         finding.RawV2 !== "" ||
         finding.Redacted !== ""
       )
         return refuse("metadata_mismatch");
-      const witnessKey = `${file}:${raw}`;
+      const witnessKey = JSON.stringify([file, raw, htmlPatch ? scannerLine : null]);
       let witness = objectWitnesses.get(witnessKey);
       if (!witness) {
-        witness =
-          staged.kind === "prompt"
-            ? renderedPromptToken(staged, raw, inputs)
-            : resolveGitObjectMetadata(staged, raw, inputs)
-              ? "oid"
-              : undefined;
+        if (staged.kind === "prompt") witness = renderedPromptToken(staged, raw, inputs);
+        else if (
+          resolveGitObjectMetadata(staged, raw, inputs)?.some(
+            ({ patchLine }) => !htmlPatch || patchLine === scannerLine,
+          )
+        )
+          witness = "oid";
         if (!witness) return refuse("material_not_reviewed");
         objectWitnesses.set(witnessKey, witness);
       }
