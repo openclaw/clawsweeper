@@ -11,7 +11,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { gzipSync } from "node:zlib";
@@ -38,7 +38,7 @@ function bootstrapFailure(phase: string, category: string) {
 }
 
 test("bootstrap HTTP failures retain only the observed status", async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "clawsweeper-review-tools-"));
+  const root = mkdtempSync(join(homedir(), ".clawsweeper-review-tools-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   for (const status of [403, 404, 429, 500]) {
     await assert.rejects(
@@ -76,7 +76,7 @@ test("bootstrap HTTP failures retain only the observed status", async (t) => {
 });
 
 test("bootstrap transport failures neither expose text nor infer a cause", async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "clawsweeper-review-tools-"));
+  const root = mkdtempSync(join(homedir(), ".clawsweeper-review-tools-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const error = Object.assign(new Error("private proxy credentials /private/operator/cache TLS"), {
     name: "TimeoutError",
@@ -107,7 +107,7 @@ test("bootstrap transport failures neither expose text nor infer a cause", async
 });
 
 test("bootstrap rejects changed download bytes with a checksum diagnostic", async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "clawsweeper-review-tools-"));
+  const root = mkdtempSync(join(homedir(), ".clawsweeper-review-tools-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   await assert.rejects(
     ensureManagedTruffleHog({
@@ -279,7 +279,7 @@ test("review-tool bootstrap extracts only the exact regular executable", () => {
 });
 
 test("review-tool bootstrap rejects an oversized response before reading its body", async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "clawsweeper-review-tools-"));
+  const root = mkdtempSync(join(homedir(), ".clawsweeper-review-tools-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const response = new Response("unread", {
     headers: { "content-length": String(256 * 1024 * 1024 + 1) },
@@ -297,8 +297,8 @@ test("review-tool bootstrap rejects an oversized response before reading its bod
 });
 
 test("review-tool bootstrap refuses symlinked managed-cache directories before download", async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "clawsweeper-review-tools-"));
-  const target = mkdtempSync(join(tmpdir(), "clawsweeper-review-tools-target-"));
+  const root = mkdtempSync(join(homedir(), ".clawsweeper-review-tools-"));
+  const target = mkdtempSync(join(homedir(), ".clawsweeper-review-tools-target-"));
   t.after(() => {
     rmSync(root, { recursive: true, force: true });
     rmSync(target, { recursive: true, force: true });
@@ -324,8 +324,8 @@ test("review-tool bootstrap refuses symlinked managed-cache directories before d
 });
 
 test("review-tool bootstrap refuses a symlinked cache root before download", async (t) => {
-  const base = mkdtempSync(join(tmpdir(), "clawsweeper-review-tools-base-"));
-  const target = mkdtempSync(join(tmpdir(), "clawsweeper-review-tools-target-"));
+  const base = mkdtempSync(join(homedir(), ".clawsweeper-review-tools-base-"));
+  const target = mkdtempSync(join(homedir(), ".clawsweeper-review-tools-target-"));
   t.after(() => {
     rmSync(base, { recursive: true, force: true });
     rmSync(target, { recursive: true, force: true });
@@ -354,7 +354,7 @@ test(
   "review-tool bootstrap permits a cache below an external symlinked ancestor",
   { skip: process.platform === "win32" },
   async (t) => {
-    const base = mkdtempSync(join(tmpdir(), "clawsweeper-review-tools-alias-"));
+    const base = mkdtempSync(join(homedir(), ".clawsweeper-review-tools-alias-"));
     const target = join(base, "target");
     const alias = join(base, "alias");
     mkdirSync(target, { mode: 0o700 });
@@ -380,7 +380,7 @@ test(
 );
 
 test("review-tool bootstrap refuses a cache root writable by another principal", async (t) => {
-  const base = mkdtempSync(join(tmpdir(), "clawsweeper-review-tools-authority-"));
+  const base = mkdtempSync(join(homedir(), ".clawsweeper-review-tools-authority-"));
   const root = join(base, "cache");
   const marker = join(base, "scanner-executed");
   const binaryDir = join(root, "trufflehog", `v${TRUFFLEHOG_VERSION}`, "linux-x64");
