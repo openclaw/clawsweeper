@@ -1071,6 +1071,12 @@ The live workflow checks these holds before reservation or model work and
 refuses current-head trusted App security markers (including unresolved marker
 identity). The final comment writer rechecks live item holds and refuses to
 replace an existing matching security marker. Read failures are not permission.
+Scheduled advisory reports use direct publication only: the public Actions fallback
+must not upload the report, ledger or failure diagnostics. A restricted no-op can
+still recover from its file-free manifest. Ordinary recovery is unchanged; a
+restricted manual report must be complete, non-advisory and free of security
+concerns to use the public fallback. A failed direct handoff does not become a
+successful publication when the fallback is withheld.
 The review remains an ordinary read-only assessment, not a new security
 investigation or permission to resolve an existing security hold. Scheduled scans also skip open-but-locked conversations; an
 `unlocked` webhook event admits the item again.

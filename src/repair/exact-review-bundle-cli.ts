@@ -1,4 +1,12 @@
 #!/usr/bin/env node
+import fs from "node:fs";
+import path from "node:path";
+import { requireReviewRecord } from "../review-record.js";
+import { frontMatterStringArray, frontMatterValue } from "../report-front-matter.js";
+import {
+  hasScheduledAdvisoryLabel,
+  isScheduledReadOnlyDecision,
+} from "../scheduled-advisory-policy.js";
 import { requiredEnv } from "../required-env.js";
 import { decisionPublicationPolicy } from "../manual-publication-policy.js";
 import {
@@ -9,8 +17,8 @@ import {
 } from "./exact-review-bundle.js";
 
 const [command] = process.argv.slice(2);
-if (command !== "create" && command !== "validate") {
-  throw new Error("usage: exact-review-bundle-cli.ts <create|validate>");
+if (command !== "create" && command !== "validate" && command !== "public-recovery") {
+  throw new Error("usage: exact-review-bundle-cli.ts <create|validate|public-recovery>");
 }
 
 const context = contextFromEnv(process.env);
@@ -21,14 +29,48 @@ if (command === "create") {
   const manifest = createExactReviewBundle({
     bundleDir,
     ...(reviewPath ? { reviewPath } : {}),
-    ...(actionLedgerRoot ? { actionLedgerRoot } : {}),
+    // Restricted no-op receipts need only the manifest. Never export ledger text
+    // as a side effect of reporting that no review was performed.
+    ...(actionLedgerRoot && (!context.publicationPolicy || context.liveProceeded)
+      ? { actionLedgerRoot }
+      : {}),
     createdAt: new Date().toISOString(),
     context,
   });
   process.stdout.write(`${JSON.stringify(manifest)}\n`);
 } else {
   const manifest = validateExactReviewBundle(bundleDir, context);
-  process.stdout.write(`${JSON.stringify(manifest)}\n`);
+  if (command === "public-recovery") {
+    let allowed = !context.publicationPolicy;
+    if (context.publicationPolicy && !manifest.review.artifact_present) {
+      allowed = manifest.files.length === 0;
+    } else if (
+      context.publicationPolicy &&
+      !isScheduledReadOnlyDecision(JSON.parse(requiredEnv("EXACT_REVIEW_DECISION", process.env)))
+    ) {
+      // Preserve existing manual recovery only for positively identified, complete
+      // non-advisory reviews with no security concern. Unknown is not publishable.
+      const report = fs.readFileSync(
+        path.join(bundleDir, "review", context.itemNumber + ".md"),
+        "utf8",
+      );
+      if (
+        frontMatterValue(report, "review_status") === "complete" &&
+        !hasScheduledAdvisoryLabel(context.targetRepo, frontMatterStringArray(report, "labels"))
+      ) {
+        try {
+          const { securityReview } = requireReviewRecord(report).decision;
+          allowed =
+            securityReview.status !== "needs_attention" && securityReview.concerns.length === 0;
+        } catch {
+          allowed = false;
+        }
+      }
+    }
+    process.stdout.write(allowed ? "true\n" : "false\n");
+  } else {
+    process.stdout.write(`${JSON.stringify(manifest)}\n`);
+  }
 }
 
 function contextFromEnv(env: NodeJS.ProcessEnv): ExactReviewBundleContext {

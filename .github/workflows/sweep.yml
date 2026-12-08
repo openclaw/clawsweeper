@@ -1346,6 +1346,8 @@ jobs:
           set -euo pipefail
           mkdir -p .artifacts
           pnpm run --silent repair:exact-review-bundle create > .artifacts/exact-review-bundle-create.json
+          public_recovery="$(node dist/repair/exact-review-bundle-cli.js public-recovery)"
+          echo "public_recovery=$public_recovery" >> "$GITHUB_OUTPUT"
           artifact_name="exact-review-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           {
             echo "artifact_name=$artifact_name"
@@ -1515,7 +1517,7 @@ jobs:
         id: upload-exact-review-bundle
         # Keep the artifact if direct publication needs publisher recovery after
         # its lifecycle handoff fails. A committed handoff owns the final path.
-        if: ${{ always() && steps.claim-exact-review-queue.outputs.claimed == 'true' && !cancelled() && steps.create-exact-review-bundle.outcome == 'success' && (steps.direct-exact-review-publication.outputs.accepted != 'true' || steps.finalize-direct-exact-review-lifecycle.outcome != 'success') }}
+        if: ${{ always() && steps.claim-exact-review-queue.outputs.claimed == 'true' && !cancelled() && steps.create-exact-review-bundle.outcome == 'success' && steps.create-exact-review-bundle.outputs.public_recovery == 'true' && (steps.direct-exact-review-publication.outputs.accepted != 'true' || steps.finalize-direct-exact-review-lifecycle.outcome != 'success') }}
         uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.create-exact-review-bundle.outputs.artifact_name }}
@@ -1951,7 +1953,7 @@ jobs:
 
       - name: Upload exact review failure diagnostics
         id: upload-exact-review-failure-diagnostics
-        if: ${{ always() && !cancelled() && steps.claim-exact-review-queue.outputs.claimed == 'true' && steps.review-exact-event-item.outputs.failure_diagnostics == 'true' }}
+        if: ${{ always() && !cancelled() && steps.claim-exact-review-queue.outputs.claimed == 'true' && steps.claim-exact-review-queue.outputs.decision != '' && fromJSON(steps.claim-exact-review-queue.outputs.decision).publicationPolicy == null && steps.review-exact-event-item.outputs.failure_diagnostics == 'true' }}
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
@@ -1962,7 +1964,7 @@ jobs:
           retention-days: 14
 
       - name: Link input-scan refusal diagnostics
-        if: ${{ always() && !cancelled() && steps.claim-exact-review-queue.outputs.claimed == 'true' && steps.review-exact-event-item.outputs.failure_stage == 'agent_input_scan' }}
+        if: ${{ always() && !cancelled() && steps.claim-exact-review-queue.outputs.claimed == 'true' && steps.claim-exact-review-queue.outputs.decision != '' && fromJSON(steps.claim-exact-review-queue.outputs.decision).publicationPolicy == null && steps.review-exact-event-item.outputs.failure_stage == 'agent_input_scan' }}
         continue-on-error: true
         env:
           DIAGNOSTIC_ARTIFACT_URL: ${{ steps.upload-exact-review-failure-diagnostics.outputs.artifact-url }}
