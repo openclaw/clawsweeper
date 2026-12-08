@@ -68,6 +68,7 @@ function reportedReviewFailure(error: Error) {
 }
 
 function initTrackedRepo(dir: string, trackedPath = "tracked.txt"): void {
+  writeFileSync(join(dirname(dir), "package.json"), JSON.stringify({ type: "commonjs" }));
   writeFakeScanner(join(dirname(dir), "bin"));
   execFileSync("git", ["init"], { cwd: dir, stdio: "ignore" });
   writeFileSync(join(dir, trackedPath), trackedCheckoutContent);
