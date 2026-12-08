@@ -1,0 +1,1 @@
+- Reorganize pull-request review around repository intent and whole-product tradeoffs, then reconcile correctness, proof, and maintainer decisions in the existing single review.
