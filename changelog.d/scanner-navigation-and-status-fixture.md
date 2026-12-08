@@ -1,0 +1,1 @@
+- Keep public commit navigation and the exact existing status-redaction fixture from blocking reviews, while preserving credential refusal and full source rescanning.

@@ -107,22 +107,22 @@ export function serializeReviewContext(
       .map((item) => object(object(item)?.pullRequest))
       .flatMap((linked) => [linked?.head, linked?.base]),
   );
-  const oidRecords = new Set([
-    ...endpoints,
-    pull,
-    ...evidenceRecords,
-    ...("pullCommits" in context && Array.isArray(context.pullCommits) ? context.pullCommits : []),
-    ...("timeline" in context && Array.isArray(context.timeline) ? context.timeline : []),
-  ]);
+  const indexedCommits = new Set(
+    "pullCommits" in context && Array.isArray(context.pullCommits) ? context.pullCommits : [],
+  );
+  const timeline = new Set(
+    "timeline" in context && Array.isArray(context.timeline) ? context.timeline : [],
+  );
+  const oidRecords = new Set([...endpoints, pull, ...evidenceRecords]);
   const parents = new Set(evidenceRecords.map((record) => object(record)?.parents));
   return JSON.stringify(
     context,
     function (this: unknown, key: string, value: unknown) {
       if (sourceRecords.has(this) && (key === "patch" || key === "patchComplete")) return undefined;
-      // Linked PRs are navigation references, outside the reviewed checkout's pinned range.
+      // Navigation references can name commits outside the pinned review endpoints.
       if (
-        key === "sha" &&
-        linkedEndpoints.has(this) &&
+        ((key === "sha" && (linkedEndpoints.has(this) || indexedCommits.has(this))) ||
+          (key === "commitId" && timeline.has(this))) &&
         typeof value === "string" &&
         /^[a-f0-9]{40}$/.test(value)
       )
@@ -447,6 +447,27 @@ const postgresRedactionLines = [
   return { raw: `${uri}:5432`, line: Buffer.from(`\n${indent}"${uri}/openclaw",\n`) };
 });
 
+const loggingRedactionFixture = {
+  path: postgresRedactionPath,
+  lines: postgresRedactionLines,
+  witnesses: postgresRedactionLines.map(({ line }) => line),
+  database: "openclaw",
+  host: "db.example.test:5432",
+  username: "secret",
+};
+const statusRedactionAuthority = ["postgres", "fixture:secret@host"].join("://");
+const statusRedactionLine = Buffer.from(
+  `\n        postgres: { connection: "${statusRedactionAuthority}/database" },\n`,
+);
+const statusRedactionFixture = {
+  path: "src/commands/status-overview-rows.test.ts",
+  lines: [{ raw: statusRedactionAuthority + ":5432", line: statusRedactionLine }],
+  witnesses: [statusRedactionLine, Buffer.from('\n  expect(database).not.toContain("secret");\n')],
+  database: "database",
+  host: "host:5432",
+  username: "fixture",
+};
+
 const crabboxDocsAuthority = ["postgresql", "crabbox:password@db.example.com"].join("://");
 const crabboxDocsExample = {
   raw: crabboxDocsAuthority + ":5432",
@@ -459,7 +480,8 @@ const crabboxDocsExample = {
 
 function isPostgresRedactionBlob(
   input: StagedScanInput,
-  removed = false,
+  path: string,
+  witnesses: readonly Buffer[],
 ): input is StagedScanInput & { kind: "blob"; bytes: Buffer } {
   const bytes = input.bytes;
   return (
@@ -468,11 +490,11 @@ function isPostgresRedactionBlob(
     input.references.length > 0 &&
     input.references.every(
       (ref) =>
-        ref.source === (removed ? "docs/operations.md" : postgresRedactionPath) &&
+        ref.source === path &&
         ref.mode === "100644" &&
         (ref.role === "base" || ref.role === "head"),
     ) &&
-    (removed || postgresRedactionLines.every(({ line }) => bytes.includes(line)))
+    witnesses.every((line) => bytes.includes(line))
   );
 }
 
@@ -483,8 +505,16 @@ function postgresRedactionPatch(
   range: { from: string; to: string },
   inputs: ReadonlyMap<string, StagedScanInput>,
   removed = false,
+  fixture = loggingRedactionFixture,
 ) {
-  const blobs = [...inputs.values()].filter((input) => isPostgresRedactionBlob(input, removed));
+  const path = removed ? "docs/operations.md" : fixture.path;
+  const blobs = [...inputs.values()].filter((input) =>
+    isPostgresRedactionBlob(
+      input,
+      path,
+      removed || fixture === statusRedactionFixture ? [] : fixture.witnesses,
+    ),
+  );
   const blobAt = (role: "base" | "head", revision: string) =>
     blobs.find((blob) =>
       blob.references.some((ref) => ref.role === role && ref.revision === revision),
@@ -493,7 +523,11 @@ function postgresRedactionPatch(
   const head = blobAt("head", range.to);
   if (!base || !head) return undefined;
   if (removed && head.bytes.includes(crabboxDocsAuthority)) return undefined;
-  const path = removed ? "docs/operations.md" : postgresRedactionPath;
+  if (
+    !removed &&
+    ![base, head].some((blob) => fixture.witnesses.every((line) => blob.bytes.includes(line)))
+  )
+    return undefined;
   const header = Buffer.from(
     `diff --git a/${path} b/${path}\nindex ${base.id}..${head.id} 100644\n--- a/${path}\n+++ b/${path}\n@@ `,
   );
@@ -516,6 +550,10 @@ function maskPostgresFixture(
   crabboxRemoval: boolean,
 ): boolean {
   const removed = crabboxRemoval && finding.Raw === crabboxDocsExample.raw;
+  const fixture =
+    finding.Raw === statusRedactionFixture.lines[0]!.raw
+      ? statusRedactionFixture
+      : loggingRedactionFixture;
   const parts = object(finding.SecretParts);
   const extra = object(finding.ExtraData);
   if (
@@ -528,18 +566,18 @@ function maskPostgresFixture(
     !finding.VerificationError ||
     finding.StructuredData !== null ||
     finding.Redacted !== "" ||
-    (!removed && !postgresRedactionLines.some(({ raw }) => finding.Raw === raw)) ||
+    (!removed && !fixture.lines.some(({ raw }) => finding.Raw === raw)) ||
     finding.RawV2 !== finding.Raw ||
     !exactStringRecord(parts, ["connection_string"]) ||
     parts?.connection_string !== finding.Raw ||
     !exactStringRecord(extra, ["database", "host", "sslmode", "username"]) ||
-    extra?.database !== (removed ? "crabbox" : "openclaw") ||
-    extra.host !== (removed ? "db.example.com:5432" : "db.example.test:5432") ||
+    extra?.database !== (removed ? "crabbox" : fixture.database) ||
+    extra.host !== (removed ? "db.example.com:5432" : fixture.host) ||
     extra.sslmode !== (removed ? "verify-full" : "<unset>") ||
-    extra.username !== (removed ? "crabbox" : "secret")
+    extra.username !== (removed ? "crabbox" : fixture.username)
   )
     return false;
-  const lines = removed ? [crabboxDocsExample] : postgresRedactionLines;
+  const lines = removed ? [crabboxDocsExample] : fixture.lines;
   const mask = (name: string, scope: PostgresFixtureScope, prefixes: string[]) =>
     maskPostgresFixtureLines(scope, lines, prefixes, finding.Raw, proofInputs.get(name));
   if (removed) {
@@ -564,8 +602,12 @@ function maskPostgresFixture(
   }
   const patch = input.kind === "patch";
   const scope = patch
-    ? postgresRedactionPatch(input.bytes, input, inputs)
-    : isPostgresRedactionBlob(input) && { bytes: input.bytes, section: input.bytes, offset: 0 };
+    ? postgresRedactionPatch(input.bytes, input, inputs, false, fixture)
+    : isPostgresRedactionBlob(input, fixture.path, fixture.witnesses) && {
+        bytes: input.bytes,
+        section: input.bytes,
+        offset: 0,
+      };
   if (!scope) return false;
   const masked = mask(file, scope, patch ? [" ", "+", "-"] : [""]);
   if (!masked) return false;

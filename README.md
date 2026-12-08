@@ -422,7 +422,7 @@ credential. If an unverified Deepgram or Cloudflare API token matches only host-
 head/base IDs or branch fields, the scanner masks those occurrences and scans the
 remaining prompt again. It also recognizes the current head in the revision line
 of the GitHub Actions security guard's comment and in the URLs generated for a local
-committed-range review. The linked PR index abbreviates head and base commit IDs.
+committed-range review. Navigation indexes abbreviate linked PR endpoints, PR commit IDs, and timeline commit IDs.
 Copies in contributor text still block review. The model receives the pinned IDs. Credential-shaped values in
 branch names reach the model redacted.
 Clean text-converted checkouts retain both canonical Git and raw working bytes
@@ -470,7 +470,14 @@ qualify a Postgres credential on its own. For
 the scanner checks the committed file path, mode, and exact lines for the
 synthetic input and its masked output. A patch must match both committed blob
 IDs for that file. The scanner masks the exact fixture lines in the affected
-blob or patch section and scans the remaining bytes again. The old PostgreSQL
+blob or patch section and scans the remaining bytes again.
+The same complete-line masking qualifies the exact connection example in
+OpenClaw's `src/commands/status-overview-rows.test.ts`, together with its
+assertion that the displayed database configuration omits the password.
+Its committed base fixture still qualifies when the head removes it; the patch
+must match both committed endpoints. Changed connection options, other paths,
+verified findings, and secrets outside the masked line still refuse.
+The old PostgreSQL
 example in Crabbox's operations guide qualifies only when a default-branch PR
 deletes the exact sample from that file. The scanner checks both committed
 blobs and the deleted line, then reuses the same fixture mask and native rescan.
