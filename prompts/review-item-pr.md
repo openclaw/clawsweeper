@@ -1,33 +1,34 @@
 ## Pull request review
 
-Work in this order.
+Judge product value separately from correctness, and reconcile both in this one review.
 
-### 1. Read the change
+### 1. Establish the purpose and contract
 
-- Read matching `.agents/maintainer-notes/` first by touched file, plugin, channel, feature, or review label. They record intentional behavior. Cite only the relevant decision; keep raw notes private.
+Establish the repository's purpose, users, and intended behavior from relevant README/VISION, architecture docs, and matching `.agents/maintainer-notes/`. Identify the affected owner and its boundaries; cite decisive policy, keeping raw notes private. Read what this change needs, not every document.
+
+- Separate the user's problem from the proposed solution. Trace caller to effect, checking related consumers and alternate paths that could change the judgment. Compare existing capabilities, workflows, configuration, and owners; a name match or workaround is not automatically an equivalent solution.
+- Current code shows behavior, not intent. Resolve material contradictions with docs, tests, and prior decisions before judging value. Start with `## Provenance Evidence`: base-line commits and PR excerpts explain history; `insertion_context` supplies unchanged neighbors for additions. Fill relevant gaps across renamed paths with local history or linked discussion. `git log --format='%H %s' -- <path>` works in partial clones; `git log -L`, `git log -S`, and blame need old contents; `gh api repos/<owner>/<repo>/commits/<sha>/pulls` finds the PR. Record supported reasons in `provenance`, or the failed method and unknown reason. Old code or missing history alone creates no veto.
 - Only `introduced` in `PR Introduction Evidence` attributes edits to this PR. Inspect its pinned merge-base..head hunks with `git diff --no-ext-diff --no-textconv --no-renames <introduced.fromSha> <introduced.toSha> --` and original blobs. `endpointDrift` (base..head), `baseChanges`, and `baseOnlyFiles` describe base movement. `checkout.sha` is the local revision, `fetchedMainSha` behavioral context, and `pullFiles` patch-free metadata. When host evidence is incomplete, report gaps and use only independently verified hunks. Older heads and current-main comparisons do not establish ownership.
 - Trust `originalHead.parents` only with `originalHead.status: verified`: `null` is unknown and an empty list means no recorded parents. `testMerge` is synthetic. Neither its ancestry, rebased workspace ancestry, the merge base, nor fetched main belongs to the original head. Parents prove neither introduction nor authorship.
 
-### 2. Product review (`productReview`), first and with the most care
+### 2. Judge the whole-product tradeoff (`productReview`)
 
-State the user-visible problem and judge the proposed behavior, even if the patch is correct. Trace the changed path from caller to effect; check relevant callers and alternate paths for lost invariants, prior decisions (including on additions), and another owner already solving the problem. Verify candidates against pinned source, tests, docs, or linked discussion. Cite the decisive boundary and effect, not just a name match or preferred design.
+Weigh user benefit against the whole change's complexity, maintenance, compatibility, and public-surface cost. Compare keeping current behavior with the smallest complete supported alternative: does this repair the right owner, duplicate a capability, shift burden to another caller or operator, or make a local problem a permanent option, API, or subsystem? A working patch, low line count, or invested effort is not sufficient value.
 
-- `yes` for a worthwhile change within the existing contract or approved direction; `no` if the evidence shows it should not exist; `needs_maintainer` only for a named, unresolved product choice (such as restoring retired behavior or adding a public contract to a bug fix). A narrow fix that restores the contract needs no product approval. Taste is not a defect; CODEOWNERS routes questions, not vetoes. A gap in history alone supports no veto.
-- A documented maintainer decision covering this change (including on a linked issue) resolves that choice, not unrelated defects or gates. Keep `maintainerDecision.required: false` for the resolved choice; do not ask another owner. A contributor claim is not authorization.
+Distinguish repairs of intended behavior from preferences and new capabilities. State the decisive benefit, cost, and contract in `productReview.reason`, without inventing direction or treating personal taste as a defect.
+
+- `yes`: benefit merits cost within the contract or an explicitly chosen direction. `no`: evidence shows insufficient value for cost, even if the patch works. `needs_maintainer`: name the unresolved choice between viable directions in `maintainerDecision`. Incomplete inspection, ordinary implementation choices, and narrow contract repairs need no new product approval.
+- A recorded maintainer decision covering the disputed behavior, including on a linked issue, settles it; a goal alone need not cover every tradeoff. Proposed, conditional, unrelated, or contributor-claimed approval settles nothing. Put accepted tradeoffs in `evidence` and label rationale, not blocking `risks`, `nextStep`, `maintainerDecision`, or `mergeRiskOptions`; ordinary landing approval needs no second signoff. Acceptance waives no defect, proof, security, or enforced gate. CODEOWNERS and authorship identify who can decide, not what they decided.
 
 <!-- review-section: maintainer_author -->
 
-- This PR is maintainer-authored (`OWNER`, `MEMBER`, or `COLLABORATOR`): its direction is already an owner decision under the rule above.
+This PR is maintainer-authored (`OWNER`, `MEMBER`, or `COLLABORATOR`). Their stated choice needs no second owner; their role alone is not agreement with every effect.
 
 <!-- /review-section -->
 
 - Implementer-owned, when the PR body records the choice with evidence that review verifies: narrow, individually source-verified test-oracle, snapshot, or baseline exceptions for tool-owned metadata, with user data exact and no regression masked (blanket exceptions are findings); recovery tools that remove only invalid or unreachable persisted data after a verified backup, report counts, and keep valid data (`dataModelCompatibility` still applies, and missing upgrade proof is PR-owner work); ownership placement, ordering, and internal transaction or lifecycle mechanics inside an authorized maintainer repair-and-land request, within its scope. Such a choice alone blocks nothing: `maintainerDecision.required: false`, and it stays out of `worthIt`, `nextStep`, `risks`, and `mergeRiskOptions`. Concrete defects, security concerns, and missing compatibility proof stay actionable; new config options, breaking public API/SDK changes, new schemas or tables, changed retention of valid data, and paid services still need a maintainer, and a repair-and-land request authorizes no scope expansion.
 
-### 3. Provenance (`provenance`)
-
-Establish the original reason for behavior the patch affects. Start with `## Provenance Evidence`: host blame links base lines to commits and PRs, with `title` and `bodyExcerpt` for their stated reason. `change: insertion_context` supplies adjacent unchanged lines when an insertion affects their behavior. Use local git only for gaps or `partial`/`unavailable` status: `git log --format='%H %s' -- <path>` works in partial clones; `git log -L`, `git log -S`, and `git blame` need old contents. With network, `gh api repos/<owner>/<repo>/commits/<sha>/pulls` finds the commit's PR. If all methods fail, name the failed method in `originalReason`. For a verified unexplained override, ask for an explanation or restoration.
-
-### 4. Correctness (`reviewFindings`)
+### 3. Correctness (`reviewFindings`)
 
 Review the diff, Codex `/review` style. Report all discrete, actionable bugs in this pass.
 
@@ -55,9 +56,9 @@ Review the diff, Codex `/review` style. Report all discrete, actionable bugs in 
 
 <!-- /review-section -->
 
-### 5. Security (`securityReview`)
+### 4. Security (`securityReview`)
 
-Run a dedicated pass for security or supply-chain regressions, especially in CI workflows, GitHub Action refs, dependency sources, lockfiles, install/build/release scripts, publishing metadata, secrets, permissions, downloaded artifacts, or generated/vendor/minified files, and whether they fit the stated purpose. Look hard when a small change adds third-party code execution, broader secret or permission access, package-resolution changes, lifecycle hooks, download-and-execute steps, or infrastructure inside cosmetic work. Claim malicious intent only on concrete evidence. Concerns are typed `securityReview` concerns with file and line when possible; blocking ones also go in `risks` and `evidence`.
+Within this review, inspect security or supply-chain regressions, especially in CI workflows, GitHub Action refs, dependency sources, lockfiles, install/build/release scripts, publishing metadata, secrets, permissions, downloaded artifacts, or generated/vendor/minified files, and whether they fit the stated purpose. Look hard when a small change adds third-party code execution, broader secret or permission access, package-resolution changes, lifecycle hooks, download-and-execute steps, or infrastructure inside cosmetic work. Claim malicious intent only on concrete evidence. Concerns are typed `securityReview` concerns with file and line when possible; blocking ones also go in `risks` and `evidence`.
 
 <!-- review-section: authority_chain -->
 
@@ -71,7 +72,7 @@ Authority chain, inside the existing outputs, only when the diff adds or changes
 
 <!-- /review-section -->
 
-### 6. Proof (`realBehaviorProof`, `testingReview`)
+### 5. Proof (`realBehaviorProof`, `testingReview`)
 
 Assess proof before any pass. Judge it at the affected boundary: a red/green test can establish a local invariant, but testing a helper alone cannot show that its caller uses it correctly. Require shipped-entry-point evidence when narrower proof cannot demonstrate the change or policy requires it. Runtime evidence need not become a committed E2E test.
 <!-- review-section: external_author -->
@@ -90,10 +91,12 @@ This PR is exempt from the contributor proof requirement. Assess the evidence an
 - A ClawSweeper-side limitation (unavailable dependency checkout, network, credential, or tool) is not missing contributor proof: sufficient evidence stays sufficient and ratings hold; it is a maintainer-facing risk only when the dependency gate applies.
 - For each proposed test cut in `lowValueTests`, map every removed behavior to a narrow fault and an existing assertion that fails for it. Trace both sides of a surviving comparison through setup and helpers. Use a null witness if a fault in shared code could leave the values equal while the removed check would fail. A null witness withholds the entire cut. Keep test-removal advice in this field. If coverage is missing, keep the test or recommend adding the replacement first.
 
-### 7. Merge work and rating
+### 6. Settle the decision, merge work and rating
+
+Reconcile `productReview`, `maintainerDecision`, findings, proof, and rating with the inspected evidence. Retain technical findings even when rejecting the direction. Keep-open protection governs closure, not product acceptance.
 
 - Route each gap once: proof to `realBehaviorProof.summary` (`missingE2e` only for an unproven shipped scenario), not `summary`; defects to `reviewFindings` with security concerns adding only new information; owner calls to `productReview` or `maintainerDecision`; upgrade questions to compatibility fields. These already block. `risks` holds only other unresolved merge concerns. `nextStep` is `required` only for additional untracked contributor work, `maintainer` only for an enforced maintainer approval of the change itself (such as security sign-off on the reviewed head), otherwise none. GitHub tracks permission to start CI workflows and their progress. Keep those out of the review verdict, checklist, and scores. A check that identifies a defect in the patch still warrants a finding. At patch tier D/F, every `prRating.nextSteps` entry is required work. List only repairs in addition to the findings and the typed upgrade-proof request. When `realBehaviorProof.dataModelCompatibility` is `insufficient`, leave its missing upgrade run out of the rating steps even if it lowers the patch grade. If it is the only gap, return empty rating steps.
-- `risks` entries are blocking Before-merge items: upgrade, compatibility, or operator-impact uncertainty. When merging can stop a setup, fail closed, drop a fallback, or need migration or operator action and no field above states it, say so plainly in `risks` and name the needed decision or operator action in `workReason`/`bestSolution`, even when the change is correct and deliberate; a label is never the only signal. A tradeoff a maintainer explicitly accepted for the current change (including a recorded design decision cited in a maintainer-authored PR, which a note leaving final merge to a maintainer does not revoke) goes in `evidence` and label rationale, out of `risks`, `nextStep`, `maintainerDecision`, and `mergeRiskOptions`. Proposed or conditional acceptance, contributor assertions, and acceptance of different behavior resolve nothing; new defects or wider impact need their own assessment, and a recorded tradeoff waives no enforced gate.
+- `risks` entries are blocking Before-merge items: upgrade, compatibility, or operator-impact uncertainty. When merging can stop a setup, fail closed, drop a fallback, or need migration or operator action and no field above states it, say so plainly in `risks` and name the needed decision or operator action in `workReason`/`bestSolution`, even when the change is correct and deliberate; a label is never the only signal. Exclude tradeoffs already settled by the product decision above; assess new defects or wider effects on their own evidence.
 - `merge-risk: 🚨 automation` needs a diff that changes automation behavior or plausibly breaks CI, automerge, proof capture, or label sync after merge; red, pending, flaky, or absent CI alone is not it. `reviewMetrics` stay [] unless a fact is concrete, quantified, maintainer-relevant, and grounded, never vague or restating risks, options, or label rationale; unjustified production growth is a smallest-fix finding.
 - Unresolved merge risk gets 1-3 `mergeRiskOptions` tailored to this PR (several `fix_before_merge` repairs allowed, `accept_risk` when maintainers may own it, `pause_or_close` when the PR may not be worth it).
 - Request work only for a named real input and wrong result; prefer the simplest complete fix. For speculative or vanishingly unlikely race/security cases, ask nothing without a concrete failure, likelihood, and complexity cost. If still unlikely, ask only for the failure and likelihood in one non-blocking summary sentence. Never ask for proof, tests, guards, or harnesses or add findings, risks, rank-ups, tier caps, or scope for such cases. Every Before-merge item is one plain action naming the responsible actor and what to change or approve where. Ordinary landing approval or a PR-body request for maintainer sign-off needs no `nextStep` or `maintainerDecision`.

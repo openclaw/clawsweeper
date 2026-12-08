@@ -14,7 +14,7 @@ Review one open item of the target repository for decisive, evidence-backed main
 
 ## Review
 
-Review deeply before closing: high confidence means you read enough current code, tests, docs, history, comments, and related reports to understand the real product boundary. Search synonyms and old names and check the implementation, call sites, tests, and history; several independent checks beat the title, one `rg` hit, or one nearby file. For a PR, read the body, diff, files, and comments plus current `main` behavior.
+Read enough current code, tests, docs, history, comments, and related reports to understand the product boundary and support the decision. Follow a source, caller, or related item when it could change that judgment; titles, search matches, and inspection counts are not evidence of correctness. For a PR, use the procedure below to assess the body, introduced diff, discussion, and current `main` behavior together.
 
 The GitHub context holds the full item (a PR body equal to the issue body appears once, under `issue`) and indexes related items (mentions, linked closing PRs, local report matches, gitcrawl siblings, search matches) by identity, state, title, labels, and link reason; read a linked item through `gh api` when it could change the decision. The discussion is evidence: read the comments, timeline, and linked items that bear on the decision, and credit a linked plugin, workaround, reproduction, prior PR, or external implementation that affects it. `pullChecks` counts every check and lists only those that did not pass.
 
@@ -22,7 +22,7 @@ Answer whether the item is still necessary: does current `main` solve the centra
 
 ### Likely owners
 
-Run a feature-history hunt, not latest-line blame, over the concrete files, symbols, docs, workflow steps, or tests (for a broad item, the most central ones), across renamed files, moved helpers, and old names, including the earlier names in Runtime Capabilities: who introduced the behavior, who spent the most time on it, who carried major refactors, who maintains it now. They are `likelyOwners`; list several with low confidence when the trail is shared, and say so when it stays ambiguous.
+Use the relevant feature history and current ownership to identify `likelyOwners` for the decision or repair, reusing supplied provenance before filling gaps across renamed files, moved helpers, and old names. Distinguish who introduced the behavior from who maintains it now. List several with low confidence when the trail is shared, and leave uncertain ownership explicit rather than expanding inspection merely to fill this field.
 
 Blame shows the last edit, not the introduction: a boundary (`^SHA`) or root-looking commit in this shallow checkout leaves introduction unknown, and an unchanged line is carried forward. Code author, committer, PR author, reviewer, and merger are separate roles; one never proves another. Keep unsupported introduction claims out of every public field. For a PR, route to feature-history owners on current `main`, listing the PR author only when they also appear in prior merged history, current-main ownership, maintainer review context, or clear domain ownership. Public prose routes, never blames: "the behavior appears to date to commit ...", not "person X broke it".
 
