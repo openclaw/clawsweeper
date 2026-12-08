@@ -174,6 +174,11 @@ If the failure is Codex auth, stop after providing the local setup command. If
 the failure is runner/runtime behavior, include the artifact path and a concise
 stderr or log summary.
 
+When the host places temporary files inside the target or ClawSweeper checkout,
+input scanning uses the existing private review-tools cache for its short-lived
+staging directory. It preserves the caller's temporary environment and rejects
+cache locations inside either checkout. Staged inputs are removed after scanning.
+
 ## Closeout
 
 Before reporting success:
