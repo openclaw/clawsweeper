@@ -15,9 +15,8 @@ import {
 
 const runUrl = "https://github.com/openclaw/clawsweeper/actions/runs/12345";
 
-githubTest(
-  "generation finishing after the pull request closes explains the missing verdict",
-  (t) => {
+for (const requestedState of ["reviewing", "complete"]) {
+  githubTest(`closed pull request receives an ended notice instead of ${requestedState}`, (t) => {
     const fixture = installGhFixture(
       t,
       `
@@ -49,13 +48,13 @@ githubTest(
       "--status-comment-id",
       "4200",
       "--state",
-      "complete",
+      requestedState,
     ]);
     const { body } = JSON.parse(readFileSync(fixture.statePath, "utf8"));
     assert.match(body, /pull request closed before ClawSweeper published a verdict/);
-    assert.doesNotMatch(body, /review complete|finished reviewing/i);
-  },
-);
+    assert.doesNotMatch(body, /review started|review complete|finished reviewing/i);
+  });
+}
 
 test("all scanner refusals accept and render terminal review status", () => {
   for (const reason of AGENT_INPUT_SCAN_FAILURE_REASONS) {
