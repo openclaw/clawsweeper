@@ -160,6 +160,21 @@ for (const [name, valid, key] of [
   }
 }
 
+test("a finalization claim reports a superseded command without claiming a completed review", () => {
+  const result = runStep(
+    current,
+    "Claim committed terminal finalization",
+    {
+      ...finalization,
+      terminal_finalization: { ...finalization.terminal_finalization, disposition: "superseded" },
+    },
+    "200",
+    itemKey,
+  );
+  assert.equal(result.status, 0);
+  assert.match(result.output, /^status_state=Superseded$/m);
+});
+
 for (const protocolVersion of [1, 2]) {
   for (const repeatRevision of [false, true]) {
     test(`review claim v${protocolVersion} exposes repeat_revision=${repeatRevision} for telemetry`, () => {

@@ -46,7 +46,12 @@ type ClaimResponse = {
   revision: number;
   claim_generation: number;
   repeat_revision: boolean;
-  terminal_finalization: { statusState: string; statusDetail: string; parkedCommand: boolean };
+  terminal_finalization: {
+    disposition: string;
+    statusState: string;
+    statusDetail: string;
+    parkedCommand: boolean;
+  };
   lifecycle_projection: { canonicalTargetKey: string; fenceKey: string; revision: number };
 };
 type Dispatch = {
@@ -322,7 +327,8 @@ const commands: Record<string, () => void> = {
       lifecycle_fence_key: lifecycleProjection.fenceKey,
       lifecycle_revision: lifecycleProjection.revision,
       claim_generation: claimGeneration,
-      status_state: finalization.statusState,
+      status_state:
+        finalization.disposition === "superseded" ? "Superseded" : finalization.statusState,
       status_detail: finalization.statusDetail,
       parked_command_finalization: Boolean(finalization.parkedCommand),
     };

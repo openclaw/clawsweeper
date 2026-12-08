@@ -4228,7 +4228,7 @@ function lifecycleCommandAcknowledgementFromGithubWebhook({
       body,
     )?.[1];
   const completed =
-    /^- State:\s*Complete\s*$/im.test(progress || "") ||
+    /^- State:\s*(?:Complete|Superseded)\s*$/im.test(progress || "") ||
     (/- State:\s*Failed\s*$/im.test(progress || "") &&
       /- Detail:\s*(?:The review artifact was captured, but durable publication ended in a terminal failure\.|Durable publication exhausted its retry budget and was retained for operator dead-letter recovery\.|The exact review reached a durable terminal failure and needs operator attention\.)\s*$/im.test(
         progress || "",
