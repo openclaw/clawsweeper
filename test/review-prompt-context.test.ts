@@ -288,6 +288,7 @@ ${scenario === "concrete" ? "- **[P1] Invalidate revoked credentials:** `src/cac
     const comments = [previousComment, disposition];
     const filtered = filterReviewContextComments(comments, 101);
     const previous = extractLatestClawSweeperReview(comments, 101)!;
+    const previousBeforePrompt = structuredClone(previous);
     const prompt = reviewPromptForTest(
       item({ kind: "pull_request", number: 101 }),
       {
@@ -300,7 +301,16 @@ ${scenario === "concrete" ? "- **[P1] Invalidate revoked credentials:** `src/cac
       prompt.split("## GitHub Context\n")[1]!.match(/```json\n([\s\S]*?)\n```/)![1]!,
     );
     assert.deepEqual(input.comments, [disposition]);
-    assert.deepEqual(input.previousClawSweeperReview, previous);
+    assert.deepEqual(previous, previousBeforePrompt);
+    assert.deepEqual(input.previousClawSweeperReview, {
+      ...previous,
+      reviewedSha: "a".repeat(12),
+      coverage: {
+        ...previous.coverage,
+        completedCycle: { ...previous.coverage.completedCycle, sha: "a".repeat(12) },
+      },
+    });
+    assert.equal(previous.coverage.completedCycle?.sha, "a".repeat(40));
     assert.equal(previous.coverage.completedContext, "current_completed_comment");
     assert.equal(
       previous.coverage.discussion,
