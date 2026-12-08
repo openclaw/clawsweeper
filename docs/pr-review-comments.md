@@ -961,7 +961,11 @@ OpenClaw Bay is unaffected: no observer data contract or controls change.
 
 PR reports include `pull_head_sha` in front matter when GitHub provides it.
 ClawSweeper copies that SHA into the hidden markers, and review publication
-checks the current source identity before applying the result.
+checks the current source identity before applying the result. Its existing live
+head reads also compare the PR description with the captured publication context.
+A description edit during publication withholds the verdict and uses the existing
+source-drift retry, even when the head is unchanged. The comparison uses the full
+body identity and the canonical preflight-annotation exclusion.
 
 When comment maintenance finds a keep-open verdict for an older PR head, it
 removes the review-derived labels and edits the durable comment to name the

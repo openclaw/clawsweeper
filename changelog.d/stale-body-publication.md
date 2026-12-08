@@ -1,0 +1,1 @@
+- Withhold a passing review when the PR description changes during publication, even if its head commit stays the same.

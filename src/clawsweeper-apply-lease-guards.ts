@@ -7,9 +7,11 @@ import { generationReadKey, type LiveReadGeneration } from "./live-read-generati
 import { asRecord } from "./value-coerce.js";
 import { frontMatterValue } from "./report-front-matter.js";
 import { reviewLeaseRevisionFromReport } from "./clawsweeper-record-metadata.js";
+import { sha256 } from "./content-hash.js";
+import { reviewBodyWithoutPreflight } from "./review-preflight-body.js";
 
 export const PULL_CLOSED_DURING_APPLY = "pull request closed during apply";
-class PullClosedDuringApply extends Error {}
+class PullChangedDuringApply extends Error {}
 
 type ActiveApplyMutationLease = { itemNumber: number; lease: AcquiredReviewStartLease } | null;
 
@@ -35,6 +37,7 @@ type ApplyLeaseGuardDependencies = Pick<
   getActiveApplyMutationLease: () => ActiveApplyMutationLease;
   expectedPullState?: () => string;
   initialReviewHeadSha: string;
+  initialPullBodySha256?: string | null;
   item: Item;
   liveReadGeneration?: LiveReadGeneration;
   markdownBeforeApplyDecisionMutations: string;
@@ -56,6 +59,7 @@ export function createApplyLeaseGuards({
   GitHubRuntimeBudgetError,
   expectedPullState = () => "open",
   initialReviewHeadSha,
+  initialPullBodySha256,
   issueReviewCommentState,
   item,
   liveReadGeneration,
@@ -137,9 +141,18 @@ export function createApplyLeaseGuards({
         : ghJson<unknown>(args),
     );
     const expected = expectedPullState();
-    if (expected === "open" && pull.state === "closed") throw new PullClosedDuringApply();
+    if (expected === "open" && pull.state === "closed")
+      throw new PullChangedDuringApply(PULL_CLOSED_DURING_APPLY);
     if (pull.state !== expected) {
       throw new Error(`expected PR to be ${expected}, live state is ${String(pull.state)}`);
+    }
+    if (
+      expected === "open" &&
+      initialPullBodySha256 &&
+      sha256(typeof pull.body === "string" ? reviewBodyWithoutPreflight(pull.body) : "") !==
+        initialPullBodySha256
+    ) {
+      throw new PullChangedDuringApply("PR body changed since context capture");
     }
     const sha = asRecord(pull.head).sha;
     return typeof sha === "string" ? sha.trim().toLowerCase() : "";
@@ -204,8 +217,8 @@ export function createApplyLeaseGuards({
         currentLease: null,
         preserve: false,
         blockReason:
-          error instanceof PullClosedDuringApply
-            ? PULL_CLOSED_DURING_APPLY
+          error instanceof PullChangedDuringApply
+            ? error.message
             : `apply-time review lease check failed; next apply will retry: ${detail}`,
       };
     }
@@ -264,8 +277,8 @@ export function createApplyLeaseGuards({
         (error instanceof Error ? error.message : String(error)).replace(/\s+/g, " "),
         180,
       );
-      return error instanceof PullClosedDuringApply
-        ? PULL_CLOSED_DURING_APPLY
+      return error instanceof PullChangedDuringApply
+        ? error.message
         : `apply mutation lease verification failed; next apply will retry: ${detail}`;
     }
   };

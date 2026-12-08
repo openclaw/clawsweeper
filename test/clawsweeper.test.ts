@@ -1471,7 +1471,6 @@ if (args[0] === "api" && /\\/issues\\/comments\\/\\d+$/.test(path)) {
     changed_files: 1,
     commits: 1,
     review_comments: 0,
-    body: "Stale PR body.",
     head: { sha: "old-head", ref: "branch", repo: { full_name: "fork/openclaw" } },
     base: { sha: "base-sha", ref: "main", repo: { full_name: "openclaw/openclaw" } },
     user: { login: "reporter" }
@@ -1619,7 +1618,6 @@ if (args[0] === "api" && /\\/issues\\/321\\/comments$/.test(path) && args.includ
     changed_files: 1,
     commits: 1,
     review_comments: 0,
-    body: "Stale PR body.",
     head: { sha: "old-head", ref: "branch", repo: { full_name: "fork/openclaw" } },
     base: { sha: "base-sha", ref: "main", repo: { full_name: "openclaw/openclaw" } },
     user: { login: "reporter" }
@@ -1771,7 +1769,6 @@ if (args[0] === "api" && /\\/issues\\/comments\\/\\d+$/.test(path)) {
     changed_files: 1,
     commits: 1,
     review_comments: 0,
-    body: "Stale PR body.",
     head: { sha: ${JSON.stringify(headSha)}, ref: "branch", repo: { full_name: "fork/openclaw" } },
     base: { sha: "base-sha", ref: "main", repo: { full_name: "openclaw/openclaw" } },
     user: { login: "reporter" }

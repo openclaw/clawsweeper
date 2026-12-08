@@ -4197,9 +4197,11 @@ for (const scenario of [
       const postedBodiesPath = join(root, "posted-bodies.jsonl");
       const prCommentPath = join(root, "pr-review-comment");
       const linkedIssueCommentPath = join(root, "linked-issue-review-comment");
+      const reviewedPullBody = multipleLinkedIssues ? "Fixes #456\nCloses #457" : "Fixes #456";
       const reviewedSourceRevision = itemSourceRevisionSha256(
         {
           title: "Render work plans",
+          body: reviewedPullBody,
           labels: ["maintainer"],
         },
         [],
@@ -4287,7 +4289,6 @@ const args = rawArgs[0] === "--repo" ? rawArgs.slice(2) : rawArgs;
 appendFileSync(logPath, JSON.stringify(args) + "\\n");
 const path = args[1] || "";
 const lifecycleDrift = ${lifecycleDrift};
-const multipleLinkedIssues = ${multipleLinkedIssues};
 const lockedCloseoutComment = ${lockedCloseoutComment};
 const betweenFreshnessAndCloseoutHumanActivity = ${betweenFreshnessAndCloseoutHumanActivity};
 const postCloseoutHumanActivity = ${postCloseoutHumanActivity};
@@ -4304,6 +4305,12 @@ const pairedLockedCloseoutCleanup = ${pairedLockedCloseoutCleanup};
 const pairedProvenanceRevokedBeforeClose = ${pairedProvenanceRevokedBeforeClose};
 const pairedProvenanceRetargetedBeforeClose = ${pairedProvenanceRetargetedBeforeClose};
 const pairedHumanActivityDuringLease = ${pairedHumanActivityDuringLease};
+const pullBody = pairedProvenanceRetargetedBeforeClose &&
+  existsSync(pairedIssueLeaseWritesPath) &&
+  Number(readFileSync(pairedIssueLeaseWritesPath, "utf8")) >= 2 &&
+  existsSync(pairedIssueLeasePath)
+    ? "Fixes #457"
+    : ${JSON.stringify(reviewedPullBody)};
 const linkedIssueReviewComment = () => ({
   id: 9456,
   html_url: "https://github.com/openclaw/clawsweeper/issues/456#issuecomment-9456",
@@ -4522,6 +4529,7 @@ if (args[0] === "api" && args[1] === "-i" && /\\/issues\\/321\\/timeline(?:\\?|$
   console.log(JSON.stringify({
     number: 321,
     title: "Render work plans",
+    body: pullBody,
     html_url: "https://github.com/openclaw/clawsweeper/pull/321",
     created_at: "2026-05-01T00:00:00Z",
     updated_at: humanActivityLanded
@@ -4596,14 +4604,7 @@ if (args[0] === "api" && args[1] === "-i" && /\\/issues\\/321\\/timeline(?:\\?|$
     changed_files: 0,
     commits: 0,
     review_comments: 0,
-    body: multipleLinkedIssues
-      ? "Fixes #456\\nCloses #457"
-      : pairedProvenanceRetargetedBeforeClose &&
-          existsSync(pairedIssueLeaseWritesPath) &&
-          Number(readFileSync(pairedIssueLeaseWritesPath, "utf8")) >= 2 &&
-          existsSync(pairedIssueLeasePath)
-        ? "Fixes #457"
-        : "Fixes #456",
+    body: pullBody,
     head: { sha: "head-sha", ref: "branch", repo: { full_name: "fork/clawsweeper" } },
     base: { sha: "base-sha", ref: "main", repo: { full_name: "openclaw/clawsweeper" } },
     user: { login: "reporter" }

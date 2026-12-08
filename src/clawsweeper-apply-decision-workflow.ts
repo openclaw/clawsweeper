@@ -35,6 +35,7 @@ import {
 import { evaluateApplyClosePolicy } from "./clawsweeper-apply-close-policies.js";
 import type { CreateApplyDecisionWorkflowDependencies } from "./clawsweeper-apply-dependencies.js";
 import { createApplyLeaseGuards } from "./clawsweeper-apply-lease-guards.js";
+import { primaryBodySourceSha256 } from "./clawsweeper-primary-body.js";
 import {
   type ApplySelfMutationItemReceipt,
   createApplyProofFreshnessGuards,
@@ -1289,6 +1290,10 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         getActiveApplyMutationLease: () => activeApplyMutationLease,
         expectedPullState: () => expectedPullState,
         initialReviewHeadSha,
+        initialPullBodySha256:
+          item.kind === "pull_request" && !oversizedMetadataDecision
+            ? primaryBodySourceSha256(currentItemContext().issue)
+            : null,
         item,
         liveReadGeneration,
         markdownBeforeApplyDecisionMutations,
