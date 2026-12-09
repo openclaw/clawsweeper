@@ -85,6 +85,10 @@ jobs:
           NEW_REVISION: ${{ steps.snapshot.outputs.new }}
         run: |
           set -euo pipefail
+          if [[ ! "$OLD_REVISION" =~ ^[a-f0-9]{40}$ || ! "$NEW_REVISION" =~ ^[a-f0-9]{40}$ ]]; then
+            echo 'Snapshot revisions must be full commit IDs' >&2
+            exit 1
+          fi
           branch="automation/crabbox-skill-${NEW_REVISION:0:12}"
           if [ -n "$(gh pr list --repo openclaw/clawsweeper --state open --head "$branch" --json number --jq '.[].number')" ]; then
             exit 0
