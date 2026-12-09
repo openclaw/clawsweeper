@@ -1,1 +1,1 @@
-- Explain that oversized pull requests need maintainer review instead of a safety fix or another automatic attempt, without changing the input cap or queue policy.
+- Explain in PR review receipts, command responses, and the oversized PR dashboard row that a maintainer needs to review input over the automatic-review size limit, without changing refusal or hold behavior.
