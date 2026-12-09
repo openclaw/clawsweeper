@@ -1,0 +1,1 @@
+- Retire older pending PR verdicts before newer pushes in each maintenance window, so lower PR numbers do not continually jump ahead.
