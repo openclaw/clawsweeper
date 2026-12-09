@@ -55,7 +55,11 @@ export interface CreateApplyDecisionWorkflowDependencies {
   addIssueLabel: (number: number, label: string, onMutation?: () => void) => void;
   beginIssueLabelMutationBatch: (number: number) => void;
   applyAuthorPrBudgetStateToReport: (markdown: string, state: AuthorPrBudgetApplyState) => string;
-  applyBlockingProtectedLabels: (labels: readonly string[], closeReason: unknown) => string[];
+  applyBlockingProtectedLabels: (
+    labels: readonly string[],
+    closeReason: unknown,
+    item?: Pick<Item, "repo" | "kind">,
+  ) => string[];
   applyClosedUnmergedCanonicalBlockedReport: (
     markdown: string,
     block: PrCloseCoverageProofGateBlock,
@@ -71,7 +75,11 @@ export interface CreateApplyDecisionWorkflowDependencies {
     markdown: string,
     gateResult: PrCloseCoverageProofGateResult | undefined,
   ) => string;
-  applyProtectedLabelReason: (labels: readonly string[], closeReason: unknown) => string;
+  applyProtectedLabelReason: (
+    labels: readonly string[],
+    closeReason: unknown,
+    item?: Pick<Item, "repo" | "kind">,
+  ) => string;
   applyRuntimeBudgetYieldResults: (number: number, reason: string) => ApplyResult[];
   authorPrBudgetAgeSkipReason: (item: Pick<Item, "createdAt">, now?: number) => string | null;
   authorPrBudgetApplyGateSafe: (

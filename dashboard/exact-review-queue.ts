@@ -13350,6 +13350,8 @@ export class ExactReviewQueue {
       scheduled_feed: {
         target_rate_per_hour: exactReviewScheduledRatePerHour(this.env, "global"),
         enqueue_replay: "scheduled_disposition_v1",
+        advisory_publication: "record_comment_only_v1",
+        stale_pr_publication: "stale_pr_only_v1",
       },
       manual_publication: {
         policy: RECORD_COMMENT_ONLY,

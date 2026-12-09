@@ -50,6 +50,12 @@ logs `reviewed_pr_activity_cursor_drift` with the expected and two observed
 version/count/digest cursors, distinguishing stable drift from a change between
 reads. It never logs review bodies and still refuses publication on drift.
 
+When a restricted review records a security concern or asks for security attention,
+its public comment asks a maintainer to discuss the details privately. It includes
+the review version, but no findings, paths, evidence, history or other review
+prose. This changes only the comment, not the report, labels, review cadence or
+stale-close checks.
+
 Explicit manual reports carry `publication_policy: record_comment_only`. Their
 publisher permits the selected durable comment and canonical report/plan/packet
 tuple, plus owned coordination. It suppresses automation action markers and

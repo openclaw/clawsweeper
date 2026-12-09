@@ -15,7 +15,11 @@ import type {
 } from "./clawsweeper-types.js";
 
 interface AuditDependencies {
-  applyBlockingProtectedLabels: (labels: readonly string[], closeReason: unknown) => string[];
+  applyBlockingProtectedLabels: (
+    labels: readonly string[],
+    closeReason: unknown,
+    item?: Pick<Item, "repo" | "kind">,
+  ) => string[];
   displayTitle: (title: string) => string;
   formatTimestamp: (iso: string | undefined) => string;
   isMaintainerAuthored: (item: Pick<Item, "authorAssociation">) => boolean;
@@ -149,7 +153,11 @@ export function createAuditEngine({
       .filter(
         (record) =>
           record.action === "proposed_close" &&
-          applyBlockingProtectedLabels(record.labels, record.closeReason).length > 0,
+          applyBlockingProtectedLabels(
+            record.labels,
+            record.closeReason,
+            record.kind ? { repo: record.repo, kind: record.kind } : undefined,
+          ).length > 0,
       )
       .map((record) => recordFinding(record));
     const autoCloseOpen = options.itemRecords

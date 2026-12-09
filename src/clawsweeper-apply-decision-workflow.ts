@@ -1,3 +1,11 @@
+import { ghPaged } from "./clawsweeper-github-context.js";
+import {
+  isScheduledReadOnlyDecision,
+  scheduledStalePrScope,
+  STALE_PR_ONLY,
+  hasScheduledSecurityHold,
+} from "./scheduled-advisory-policy.js";
+import { isOpenClawStalePr, scheduledAdvisoryLabelHold } from "./clawsweeper-item-policy.js";
 import { withGitHubRuntimeBudget } from "./clawsweeper-github-runtime.js";
 import { configuredGitcrawlClusterService } from "./gitcrawl-cluster-service.js";
 import { sha256 } from "./content-hash.js";
@@ -550,12 +558,18 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         return;
       }
       let markdown = entry.markdown;
-      const restrictedPublication = Boolean(reportPublicationPolicy(markdown));
-      // Background apply has no publication claim. Canonical restrictions outlive
-      // queue completion, so only the exact publisher can sync this report.
-      if (restrictedPublication && !exactEventPublication) continue;
-      if (restrictedPublication) assertManualPublicationAuthority(markdown, entry.repo, entry.number);
-      const syncCommentsOnly = restrictedPublication || requestedSyncCommentsOnly;
+      const publicationPolicy = reportPublicationPolicy(markdown);
+      const restrictedPublication = Boolean(publicationPolicy);
+      // Only fresh reports minted with this separate policy are eligible. Neither
+      // the review publisher nor any old record/comment-only report can close.
+      const scopedReason = publicationPolicy === STALE_PR_ONLY ? reportReviewDecision(markdown).closeReason : undefined;
+      const staleApply = publicationPolicy === STALE_PR_ONLY && !exactEventPublication && !requestedSyncCommentsOnly &&
+        entry.repo === "openclaw/openclaw" && frontMatterValue(markdown, "type") === "pull_request" &&
+        frontMatterValue(markdown, "repository") === entry.repo && frontMatterValue(markdown, "number") === String(entry.number) &&
+        (scopedReason === "abandoned_pr" || scopedReason === "stalled_unproven_pr") && isApplyCloseCandidateReport(markdown);
+      if (restrictedPublication && !exactEventPublication && !staleApply) continue;
+      if (restrictedPublication && exactEventPublication) assertManualPublicationAuthority(markdown, entry.repo, entry.number);
+      const syncCommentsOnly = (restrictedPublication && !staleApply) || requestedSyncCommentsOnly;
       const suppressAutomationMarkers = restrictedPublication || requestedSuppressAutomationMarkers;
       const repo = entry.repo;
       const number = entry.number;
@@ -695,10 +709,26 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         knownNoMutation?: ((error: unknown) => boolean) | undefined;
       }): T => {
         if (restrictedPublication) {
-          if (!options.identity.startsWith(`review_comment_upsert:${number}:`) && !options.identity.startsWith("review_lease_")) {
+          const staleClose = staleApply && options.idempotencyIdentity === `item_close:${number}:pull_request:${scopedReason}`;
+          const staleReceipt = staleApply && options.identity.startsWith(`close_applied_comment:${number}:`);
+          // Background stale apply must acquire and release its normal same-item
+          // mutation lease; the lease implementation still enforces head/owner fences.
+          const staleLease = staleApply && new RegExp(`^review_lease_(?:post|delete|release|reap|supersede):${number}:`).test(options.idempotencyIdentity);
+          if (!staleClose && !staleReceipt && !staleLease && !options.identity.startsWith(`review_comment_upsert:${number}:`) && !(exactEventPublication && options.identity.startsWith("review_lease_"))) {
             throw new Error("manual publication forbids this mutation");
           }
-          assertManualPublicationAuthority(markdown, repo, number);
+          if (exactEventPublication) assertManualPublicationAuthority(markdown, repo, number);
+          if (!options.identity.startsWith("review_lease_") && (staleApply || (process.env.EXACT_REVIEW_DECISION &&
+              isScheduledReadOnlyDecision(JSON.parse(process.env.EXACT_REVIEW_DECISION))))) {
+            const live = fetchApplyItem(number, { bypassGenerationCache: true });
+            if ((staleApply && (!scheduledStalePrScope(repo, live.item.kind, live.item.labels) || applyBlockingProtectedLabels(live.item.labels, scopedReason, live.item).length > 0)) || live.state !== "open" || live.item.locked ||
+                (live.item.assignees?.length ?? 0) > 0 ||
+                scheduledAdvisoryLabelHold(live.item.labels) ||
+                hasScheduledSecurityHold(ghPaged<unknown>(`repos/${repo}/issues/${number}/comments`),
+                  number, frontMatterValue(markdown, "pull_head_sha"))) {
+              throw new ApplyMutationReviewGuardError("scheduled read-only review acquired an independent hold");
+            }
+          }
         }
         if (dryRun) return options.operation();
         const attempt = startApplyMutationAttempt(
@@ -1107,7 +1137,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         state === "open" &&
         decision === "close" &&
         closeReason &&
-        applyBlockingProtectedLabels(item.labels, closeReason).length === 0 &&
+        applyBlockingProtectedLabels(item.labels, closeReason, item).length === 0 &&
         !prAutoCloseExemptDecisionReason(item, closeReason) &&
         !isAutoCloseAllowed(repositoryProfileFor(repo), item.kind, closeReason)
       ) {
@@ -1563,8 +1593,8 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       ) {
         const protectedReason =
           action === "skipped_protected_label" &&
-          applyBlockingProtectedLabels(item.labels, closeReason).length > 0
-            ? applyProtectedLabelReason(item.labels, closeReason)
+          applyBlockingProtectedLabels(item.labels, closeReason, item).length > 0
+            ? applyProtectedLabelReason(item.labels, closeReason, item)
             : null;
         const closeExemptReason =
           action === "skipped_close_exempt_label"
@@ -1931,17 +1961,25 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       if (
         state === "open" &&
         isCloseProposal &&
-        applyBlockingProtectedLabels(item.labels, closeReason).length > 0
+        applyBlockingProtectedLabels(item.labels, closeReason, item).length > 0
       ) {
         if (
           markApplySkipped(
             "skipped_protected_label",
-            applyProtectedLabelReason(item.labels, closeReason),
+            applyProtectedLabelReason(item.labels, closeReason, item),
             true,
           )
         )
           break;
         continue;
+      }
+      if (isCloseProposal && isOpenClawStalePr(item, closeReason) && (staleApply || scheduledStalePrScope(repo, item.kind, item.labels))) {
+        const blocked = (staleApply && !scheduledStalePrScope(repo, item.kind, item.labels)) || scheduledAdvisoryLabelHold(item.labels) ||
+          hasScheduledSecurityHold(ghPaged<unknown>(`repos/${repo}/issues/${number}/comments`), number, frontMatterValue(markdown, "pull_head_sha"));
+        if (blocked) {
+          if (markApplySkipped("kept_open", "stale PR close is outside the reviewed scope or has an independent hold", true)) break;
+          continue;
+        }
       }
       const currentAuthorAssociation = normalizeAuthorAssociation(item.authorAssociation);
       const reviewedAuthorAssociation = normalizeAuthorAssociation(storedAuthorAssociation);
@@ -1990,7 +2028,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           ? stalePullRequestReviewComment({
               number,
               stale: stalePrReviewHead,
-              ...(renderOptions.previousReviewCommentBody
+              ...(!suppressAutomationMarkers && renderOptions.previousReviewCommentBody
                 ? { previousReviewCommentBody: renderOptions.previousReviewCommentBody }
                 : {}),
             })

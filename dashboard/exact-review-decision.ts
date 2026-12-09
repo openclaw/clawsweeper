@@ -1,3 +1,5 @@
+import { isScheduledReadOnlyDecision } from "../src/scheduled-advisory-policy.ts";
+import { isExplicitReviewRequest } from "../src/maintainer-review-policy.ts";
 import { stableJson } from "../src/stable-json.ts";
 import {
   decisionPublicationPolicy,
@@ -743,8 +745,17 @@ export function mergePendingExactReviewDecision(
   // successor may review normally; it cannot lend authority to these bytes.
   const retainedPolicy = decisionPublicationPolicy(current);
   if (retainedPolicy) {
-    merged.publicationPolicy = retainedPolicy;
-    merged.sourceAction = current.sourceAction;
+    merged.publicationPolicy =
+      retainedPolicy === "scheduled_stale_pr_only" &&
+      (isExplicitReviewRequest(next) || decisionPublicationPolicy(next) === "record_comment_only")
+        ? "record_comment_only"
+        : retainedPolicy;
+    // A real request may follow an automatic offer without inheriting its
+    // automatic classification. Its revision still cannot widen publication.
+    merged.sourceAction =
+      isScheduledReadOnlyDecision(current) && isExplicitReviewRequest(next)
+        ? next.sourceAction
+        : current.sourceAction;
     // Only another explicit manual request may replace the operator's options.
     if (next.sourceAction !== MANUAL_REVIEW_SOURCE_ACTION || !decisionPublicationPolicy(next)) {
       merged.targetBranch = current.targetBranch;
@@ -819,7 +830,14 @@ export function exactReviewDecisionWithCommand(
       command[field],
     ]),
   );
-  return { ...source, ...request, sourceAction: command.sourceAction };
+  return {
+    ...source,
+    ...request,
+    sourceAction: command.sourceAction,
+    ...(source.publicationPolicy === "scheduled_stale_pr_only"
+      ? { publicationPolicy: "record_comment_only" as const }
+      : {}),
+  };
 }
 
 export function exactReviewDecisionHasCommandContext(

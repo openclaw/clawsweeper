@@ -18,9 +18,17 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import {
+  scheduledStaleFixture,
+  proveScheduledStaleClosure,
+} from "./scheduled-stale-pr-publication.mjs";
 
 const source = process.cwd();
 const [mode, base, expected] = process.argv.slice(2);
+const scheduledAdvisory = mode === "run-scheduled-advisory";
+const scheduledStale = mode === "run-scheduled-stale";
+// A successful alternate mode exits through the same process/server cleanup.
+const proofComplete = Symbol("proof complete");
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
 function sourceIdentity() {
@@ -69,7 +77,7 @@ if (mode === "verify-source") {
   console.log(JSON.stringify(identity));
   process.exit(0);
 }
-assert.equal(mode, "run");
+assert.ok(mode === "run" || scheduledAdvisory || scheduledStale);
 assert.ok(Number(process.versions.node.split(".")[0]) >= 24);
 const wrangler = process.env.MANUAL_PUBLICATION_WRANGLER;
 const githubCli = process.env.MANUAL_PUBLICATION_GH;
@@ -171,6 +179,17 @@ const pulls = new Map(
     ];
   }),
 );
+if (scheduledAdvisory) {
+  items.get(76).labels = [
+    "impact:security",
+    "security-sensitive-changed",
+    "merge-risk: 🚨 security-boundary",
+  ].map((name) => ({ name }));
+  pulls.get(76).labels = items.get(76).labels;
+}
+const staleFixture = scheduledStale
+  ? scheduledStaleFixture({ repo, items, pulls, comments })
+  : null;
 const pull = pulls.get(73);
 const commentWrites = () =>
   trace.filter(
@@ -202,7 +221,7 @@ let canonicalFailure = false;
 let canonicalReadFailure = false;
 let preparationItem = null;
 let authorityOutage = null;
-let initialDispatchOutage = true;
+let initialDispatchOutage = !scheduledStale;
 let initialDispatchFailures = 0;
 const server = createServer(async (req, res) => {
   try {
@@ -282,6 +301,7 @@ const server = createServer(async (req, res) => {
       res.end(responseBytes);
       return;
     }
+    if (staleFixture?.handle({ req, path, url, body, send, entry: trace.at(-1) })) return;
     const target = path.match(/\/(?:issues|pulls)\/(\d+)(?:\/|$)/);
     if (path === "/api/graphql" && req.method === "POST") {
       const query = String(body.query).replace(/\s+/g, " ").trim();
@@ -336,7 +356,11 @@ const server = createServer(async (req, res) => {
     if (target && Number(target[1]) === 99) throw new Error("unselected sibling was accessed");
     if (path === `/repos/${producerRepo}/dispatches` && req.method === "POST") {
       assert.equal(body.event_type, "clawsweeper_item");
-      assert.ok([71, 72, 73, 74, 75, 76, 77].includes(body.client_payload.item_number));
+      assert.ok(
+        [71, 72, 73, 74, 75, 76, 77, ...(staleFixture?.numbers ?? [])].includes(
+          body.client_payload.item_number,
+        ),
+      );
       if (initialDispatchOutage) {
         initialDispatchFailures++;
         return send({ message: "synthetic dispatch outage" }, 503);
@@ -398,6 +422,9 @@ const server = createServer(async (req, res) => {
       res.end(zip);
       return;
     }
+    if (scheduledAdvisory && path === `/repos/${repo}/issues` && req.method === "GET") {
+      return send(url.searchParams.get("page") === "1" ? [items.get(76)] : []);
+    }
     const item = path.match(new RegExp(`^/repos/${repo}/issues/(\\d+)$`));
     if (item && req.method === "GET") return send(items.get(Number(item[1])));
     const requestedPull = target && pulls.get(Number(target[1]));
@@ -442,6 +469,9 @@ const server = createServer(async (req, res) => {
       if (!entry) {
         entry = {
           id: nextComment++,
+          ...(scheduledStale
+            ? { node_id: `IC_fixture_${nextComment - 1}`, author_association: "NONE" }
+            : {}),
           user: { login: "clawsweeper[bot]", type: "Bot" },
           created_at: new Date().toISOString(),
           issue_url: `https://api.github.com/repos/${repo}/issues/${number}`,
@@ -740,6 +770,35 @@ exec '${process.execPath}' '${transport}' curl "\${args[@]}"
   });
   assert.ok(activation.checkpoint);
   observations.push({ scenario: "canonical format 2 active", checkpoint: activation.checkpoint });
+  if (scheduledStale) {
+    await proveScheduledStaleClosure({
+      source,
+      root,
+      output,
+      repo,
+      producerRepo,
+      base,
+      identity,
+      expected,
+      classification,
+      sourceIdentity,
+      command,
+      post,
+      wait,
+      trace,
+      observations,
+      dispatches,
+      items,
+      pulls,
+      comments,
+      reviewCounts,
+      requestReviewCounts,
+      fixture: staleFixture,
+      baseUrl,
+      secret,
+    });
+    throw proofComplete;
+  }
   const { default: YAML } = await import("yaml");
   const { withReviewRecord } = await import(pathToFileURL(join(source, "test/helpers.ts")));
   const sweep = YAML.parse(readFileSync(join(source, ".github/workflows/sweep.yml"), "utf8"));
@@ -837,24 +896,73 @@ exec '${process.execPath}' '${transport}' curl "\${args[@]}"
   const extraRecords = [];
   async function admit(number, requestId = `extra-${number}`) {
     const previous = dispatches.filter((entry) => entry.item_number === number).length;
-    await command(process.execPath, [
-      join(source, "dist/repair/manual-review-enqueue.js"),
-      "--target-repo",
-      repo,
-      "--target-branch",
-      "main",
-      "--item-numbers",
-      String(number),
-      "--request-id",
-      requestId,
-      "--codex-timeout-ms",
-      "1200000",
-      "--queue-url",
-      "https://manual-queue.invalid",
-    ]);
+    if (scheduledAdvisory && number === 76) {
+      for (const hot of [false, true]) {
+        const planArgs = [
+          join(source, "dist/clawsweeper.js"),
+          "plan",
+          "--target-repo",
+          repo,
+          "--max-pages",
+          "2",
+          "--batch-size",
+          "5",
+          "--shard-count",
+          "1",
+          "--items-dir",
+          join(root, "empty-records"),
+          ...(hot ? ["--hot-intake"] : []),
+        ];
+        const before = JSON.parse((await command(process.execPath, planArgs)).stdout);
+        assert.equal(before.candidates.length, 0);
+        const after = JSON.parse(
+          (await command(process.execPath, [...planArgs, "--scheduled-read-only-advisory"])).stdout,
+        );
+        assert.deepEqual(
+          after.candidates.map((item) => item.number),
+          [76],
+        );
+        writeFileSync(
+          join(output, hot ? "hot-plan.json" : "normal-plan.json"),
+          JSON.stringify(after, null, 2),
+        );
+      }
+      await command(process.execPath, [
+        join(source, "dist/repair/scheduled-review-enqueue.js"),
+        "--plan",
+        join(output, "normal-plan.json"),
+        "--lane",
+        "normal_backfill",
+        "--target-repo",
+        repo,
+        "--target-branch",
+        "main",
+        "--delivery-prefix",
+        requestId,
+        "--queue-url",
+        "https://manual-queue.invalid",
+      ]);
+    } else {
+      await command(process.execPath, [
+        join(source, "dist/repair/manual-review-enqueue.js"),
+        "--target-repo",
+        repo,
+        "--target-branch",
+        "main",
+        "--item-numbers",
+        String(number),
+        "--request-id",
+        requestId,
+        "--codex-timeout-ms",
+        "1200000",
+        "--queue-url",
+        "https://manual-queue.invalid",
+      ]);
+    }
     for (
       let i = 0;
-      i < 60 && dispatches.filter((entry) => entry.item_number === number).length === previous;
+      i < (scheduledAdvisory && number === 76 ? 720 : 60) &&
+      dispatches.filter((entry) => entry.item_number === number).length === previous;
       i++
     )
       await wait(1000);
@@ -941,6 +1049,65 @@ exec '${process.execPath}' '${transport}' curl "\${args[@]}"
       EXACT_REVIEW_BATCH_CLAIM_GENERATION: String(tuple.claim_generation),
       EXACT_REVIEW_BATCH_MUTATION_OUTPUT: join(work, "direct.json"),
     };
+    if (scheduledAdvisory && number === 76) {
+      const liveEnv = {
+        ...env,
+        CLAIM_DECISION: JSON.stringify(claimDecision),
+        CLAIM_TARGET_BRANCH: "main",
+        CLAWSWEEPER_PUBLIC_GH_TOKEN: "synthetic-only-token",
+      };
+      const original = structuredClone(items.get(number));
+      const held = [
+        {
+          name: "manual-only",
+          patch: { labels: [...original.labels, { name: "clawsweeper:manual-only" }] },
+        },
+        {
+          name: "central-security",
+          patch: { labels: [...original.labels, { name: "clawsweeper:needs-security-review" }] },
+        },
+        { name: "no-stale", patch: { labels: [...original.labels, { name: "no-stale" }] } },
+        { name: "P0", patch: { labels: [...original.labels, { name: "P0" }] } },
+        { name: "assignment", patch: { assignees: [{ login: "human-owner" }] } },
+        { name: "older-maintainer", patch: { author_association: "MEMBER" } },
+        { name: "locked", patch: { locked: true } },
+        { name: "security-marker", patch: {} },
+      ];
+      for (const scenario of held) {
+        items.set(number, { ...original, ...scenario.patch });
+        if (scenario.name === "security-marker")
+          comments.set(number, [
+            {
+              id: 90076,
+              user: { login: "clawsweeper[bot]", type: "Bot" },
+              body: `<!-- clawsweeper-security:security-sensitive item=76 sha=${pulls.get(76).head.sha} -->`,
+            },
+          ]);
+        const writesBefore = commentWrites();
+        const admission = await command(
+          process.execPath,
+          [join(source, "dist/repair/workflow-utils.js"), "exact-review-admission"],
+          liveEnv,
+          work,
+        );
+        assert.match(admission.stdout, /^proceed=false$/m, scenario.name);
+        assert.equal(commentWrites(), writesBefore, scenario.name);
+        comments.set(number, []);
+        observations.push({
+          scenario: "scheduled live hold",
+          hold: scenario.name,
+          output: admission.stdout,
+        });
+      }
+      items.set(number, original);
+      const admission = await command(
+        process.execPath,
+        [join(source, "dist/repair/workflow-utils.js"), "exact-review-admission"],
+        liveEnv,
+        work,
+      );
+      assert.match(admission.stdout, /^proceed=true$/m);
+    }
     const reserved = await command(
       process.execPath,
       [
@@ -1367,6 +1534,8 @@ exec '${process.execPath}' '${transport}' curl "\${args[@]}"
       FENCE_KEY: currentPr.tuple.item_key,
       REVISION: String(currentPr.tuple.lease_revision),
       CLAIM_DECISION: JSON.stringify(currentPr.claimDecision),
+      CLAWSWEEPER_COMMENT_LOOKBACK_MINUTES: "180",
+      CLAWSWEEPER_COMMENT_MAX_COMMENTS: "1000",
       DIRECT_PUBLICATION_SUPERSEDED: "false",
       DIRECT_OUTCOME: currentPr.env.EXACT_REVIEW_BATCH_MUTATION_OUTPUT,
       GITHUB_OUTPUT: join(currentPr.work, "lifecycle-output"),
@@ -1395,6 +1564,23 @@ exec '${process.execPath}' '${transport}' curl "\${args[@]}"
   ])
     assert.ok(prCanonical.content.split("\n").includes(line), line);
   writeFileSync(join(output, "current-head-pr-76-canonical.md"), prCanonical.content);
+  if (scheduledAdvisory) {
+    const repeatedOffer = await post("exact-review/enqueue", {
+      delivery_id: "scheduled-advisory-after-completed-review",
+      decision: {
+        ...currentPr.claimDecision,
+        sourceAction: "scheduled_normal_backfill",
+        supersedesInProgress: false,
+      },
+    });
+    assert.equal(repeatedOffer.deduped, true);
+    assert.equal(repeatedOffer.dedupe_reason, "review_request_required");
+    assert.equal(dispatches.filter((entry) => entry.item_number === 76).length, 1);
+    observations.push({
+      scenario: "scheduled completed PR requires a new explicit request",
+      disposition: repeatedOffer,
+    });
+  }
   const prTrace = trace.slice(prTraceStart);
   const allowedPrQueueWrites = new Set([
     "/queue/internal/exact-review/enqueue",
@@ -1455,7 +1641,21 @@ exec '${process.execPath}' '${transport}' curl "\${args[@]}"
     [],
     "PR completion must not mutate labels, repair, merge, router or close state",
   );
-  assert.deepEqual(items.get(76).labels, [{ name: "bug" }]);
+  assert.deepEqual(
+    items.get(76).labels,
+    scheduledAdvisory
+      ? ["impact:security", "security-sensitive-changed", "merge-risk: 🚨 security-boundary"].map(
+          (name) => ({ name }),
+        )
+      : [{ name: "bug" }],
+  );
+  if (scheduledAdvisory) {
+    assert.equal(currentPr.claimDecision.sourceAction, "scheduled_normal_backfill");
+    const { isExplicitReviewRequest } = await import(
+      pathToFileURL(join(source, "dist/maintainer-review-policy.js"))
+    );
+    assert.equal(isExplicitReviewRequest(currentPr.claimDecision), false);
+  }
   assert.equal(items.get(76).state, "open");
   assert.equal(pulls.get(76).merged, false);
   const prObservation = {
@@ -1463,6 +1663,8 @@ exec '${process.execPath}' '${transport}' curl "\${args[@]}"
     number: 76,
     tuple: currentPr.tuple,
     publicationPolicy: currentPr.claimDecision.publicationPolicy,
+    sourceAction: currentPr.claimDecision.sourceAction,
+    scheduledAdvisory,
     version,
     identityMarker: trailingMarkers[3],
     commentId: prComment.id,
@@ -2110,9 +2312,11 @@ exec '${process.execPath}' '${transport}' curl "\${args[@]}"
     ),
   );
 } catch (error) {
-  failure = { message: error.message, stack: error.stack };
-  process.exitCode = 1;
-  console.error(redact(error.stack));
+  if (error !== proofComplete) {
+    failure = { message: error.message, stack: error.stack };
+    process.exitCode = 1;
+    console.error(redact(error.stack));
+  }
 } finally {
   for (const child of children) {
     try {

@@ -1221,3 +1221,33 @@ test("publication requires exact trusted receipts with one scoped readback recov
     assert.equal(fixture.read().reads, 1);
   });
 });
+
+test("scheduled read-only cleanup preserves a security hold added during its owned lease", () => {
+  const previous = previousReview();
+  withPublicationFixture([previous], (fixture) => {
+    const result = postReviewStartStatusComment(startOptions());
+    assert.equal(result.status, "posted");
+    if (result.status !== "posted") return;
+    const marker = `<!-- clawsweeper-security:security-sensitive item=${itemNumber} sha=${headSha} -->`;
+    const addHold = (body: string) => body.replace("Codex review:", marker + "\n\nCodex review:");
+    fixture.update({
+      comments: fixture.read().comments.map((comment) => ({
+        ...comment,
+        body: addHold(String(comment.body)),
+      })),
+    });
+    const saved = process.env.EXACT_REVIEW_DECISION;
+    process.env.EXACT_REVIEW_DECISION = JSON.stringify({
+      targetRepo: "openclaw/openclaw",
+      sourceAction: "scheduled_normal_backfill",
+      publicationPolicy: "record_comment_only",
+    });
+    try {
+      assert.equal(deleteOwnedDedicatedReviewStartLease(itemNumber, result.lease), true);
+      assert.equal(fixture.read().comments[0]?.body, addHold(String(previous.body)));
+    } finally {
+      if (saved === undefined) delete process.env.EXACT_REVIEW_DECISION;
+      else process.env.EXACT_REVIEW_DECISION = saved;
+    }
+  });
+});

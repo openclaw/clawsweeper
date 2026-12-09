@@ -220,6 +220,7 @@ export interface GitHubIssueListItem {
   user?: GitHubUser;
   labels?: string[];
   pull_request?: unknown;
+  assignees?: GitHubUser[];
   locked?: boolean;
 }
 
@@ -235,6 +236,7 @@ export interface Item {
   author: string;
   authorAssociation: string;
   labels: string[];
+  assignees?: string[];
   locked?: boolean;
   activeLockReason?: string | null;
 }

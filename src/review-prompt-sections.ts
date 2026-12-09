@@ -2,6 +2,7 @@ import {
   applyBlockingProtectedLabels,
   isMaintainerAuthorAssociation,
   isProtectedItem,
+  isOpenClawStalePr,
   normalizeAuthorAssociation,
   usesContributorProofPolicy,
 } from "./clawsweeper-item-policy.js";
@@ -137,7 +138,15 @@ export function applicableCloseReasons(
         threshold: maxPrChangedLines(),
       }).admitted;
     }
-    if (guarded) return false;
+    if (
+      guarded &&
+      !(
+        isOpenClawStalePr(item, reason) &&
+        !isMaintainerAuthorAssociation(item.authorAssociation) &&
+        applyBlockingProtectedLabels(item.labels, reason, item).length === 0
+      )
+    )
+      return false;
     const minimum = minimumAgeDays[reason];
     return minimum === undefined || !Number.isFinite(age) || age > minimum;
   });

@@ -57,6 +57,7 @@ export function createPlanCommand(dependencies: PlanCommandDependencies): (args:
       reviewPolicy,
       minimumActiveShards,
       minimumBackfillReviewAgeMs,
+      scheduledReadOnlyAdvisory: boolArg(args.scheduled_read_only_advisory),
       ...(coverageTrackedItemIds ? { coverageTrackedItemIds } : {}),
     };
     if (hasItemNumbersInput || itemNumbers.length > 0) planOptions.itemNumbers = itemNumbers;

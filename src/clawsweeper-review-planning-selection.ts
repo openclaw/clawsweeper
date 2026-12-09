@@ -1,3 +1,6 @@
+import { hasScheduledAdvisoryLabel } from "./scheduled-advisory-policy.js";
+import { scheduledAdvisoryLabelHold } from "./clawsweeper-item-policy.js";
+import { requiresMaintainerReviewRequest } from "./maintainer-review-policy.js";
 import { UserFacingCommandError } from "./command.js";
 import type {
   DueCandidate,
@@ -244,7 +247,16 @@ export function createReviewPlanningSelection(
     minimumActiveShards?: number;
     minimumBackfillReviewAgeMs?: number;
     coverageTrackedItemIds?: ReadonlySet<number>;
+    scheduledReadOnlyAdvisory?: boolean;
   }): PlanCandidateResult {
+    const eligible = (item: Item) =>
+      shouldPlanScannedItem(item) ||
+      (options.scheduledReadOnlyAdvisory === true &&
+        !item.locked &&
+        hasScheduledAdvisoryLabel(item.repo, item.labels) &&
+        !scheduledAdvisoryLabelHold(item.labels) &&
+        !requiresMaintainerReviewRequest(item) &&
+        (item.assignees?.length ?? 0) === 0);
     const shardCount = planShardCount(options.shardCount);
     const batchSize = Math.max(1, options.batchSize);
     const capacity = batchSize * shardCount;
@@ -307,7 +319,7 @@ export function createReviewPlanningSelection(
     if (options.hotIntake) {
       const { items, pagesScanned } = fetchHotIntakeItems(options.maxPages);
       for (const item of items) {
-        if (!shouldPlanScannedItem(item)) continue;
+        if (!eligible(item)) continue;
         const candidate = dueCandidate(
           item,
           options.itemsDir,
@@ -361,7 +373,7 @@ export function createReviewPlanningSelection(
       scannedPages = page;
       if (items.length === 0) break;
       for (const item of items) {
-        if (!shouldPlanScannedItem(item)) continue;
+        if (!eligible(item)) continue;
         const candidate = dueCandidate(
           item,
           options.itemsDir,

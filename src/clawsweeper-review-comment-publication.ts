@@ -1,4 +1,8 @@
 import {
+  isScheduledReadOnlyDecision,
+  hasScheduledSecurityHold,
+} from "./scheduled-advisory-policy.js";
+import {
   clearInPlaceReviewStartStatus,
   trailingHtmlComments,
   REVIEW_STARTED_STATUS,
@@ -274,6 +278,19 @@ export function upsertReviewComment(
     return `${REVIEW_STARTED_STATUS}\n\n${clean.slice(0, index)}${inPlaceMarker}\n\n${clean.slice(index)}`;
   };
   const markedBody = retainLease(markedReviewCommentBody(number, body));
+  if (
+    process.env.EXACT_REVIEW_DECISION &&
+    isScheduledReadOnlyDecision(JSON.parse(process.env.EXACT_REVIEW_DECISION))
+  ) {
+    const head = body.match(/<!--\s*clawsweeper-review-version\b[^>]*\bsha=([0-9a-f]{40})\b/)?.[1];
+    const original = commentBody(existing) ?? "";
+    const cleared = clearInPlaceReviewStartStatus(original, number);
+    const losslessLeaseCleanup = original !== cleared && markedBody === cleared;
+    if (!losslessLeaseCleanup && hasScheduledSecurityHold([existing], number, head)) {
+      throw new Error("scheduled read-only review cannot replace a security review hold");
+    }
+  }
+
   const bodyBytes = Buffer.byteLength(markedBody, "utf8");
   const oversized = bodyBytes > DURABLE_REVIEW_COMMENT_MAX_BYTES;
   if (oversized && options.suppressAutomationMarkers) {

@@ -3776,6 +3776,8 @@ test("scheduled review feed is lane-paced and exposes its configured target", as
     active: 0,
     target_rate_per_hour: 2,
     enqueue_replay: "scheduled_disposition_v1",
+    advisory_publication: "record_comment_only_v1",
+    stale_pr_publication: "stale_pr_only_v1",
     burst: 2,
     token_balance: 0,
     lanes: {
