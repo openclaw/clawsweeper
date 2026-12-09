@@ -1137,12 +1137,14 @@ source identity changed (for example an unlock or a `size: accepted-large`
 label). Command reviews are never held; oversized PR holds also require a
 pinned head.
 
-A dead letter for a target held as `oversized_pull_request` or
-`source_incompatible` on the dead letter's own head cannot recover: fresh
-recovery reviews the same head and parks it again, and reconciliation skips the
-target as active work. The queue alarm resolves those rows with a note naming
-the head and hold. A held head that differs from the dead letter's, any other
-parked reason, or a queued publication for the target keeps the row open.
+A dead letter whose target is parked behind a hold that automatic recovery
+cannot pass stays open forever: reconciliation skips the target as active work,
+and fresh recovery would only reach the same hold. The queue alarm resolves
+those rows with a note naming the hold. `oversized_pull_request` and
+`source_incompatible` qualify only on the dead letter's own head, since a new
+head can review differently. `scanner_refused` qualifies at any head, since only
+a fresh explicit request releases it. Any other parked reason, a command-bearing
+dead letter, or a queued publication for the target keeps the row open.
 
 `review_runaway_health` is the companion alert for any self-feeding loop the
 breaker does not stop, such as a command continuation. The queue records each

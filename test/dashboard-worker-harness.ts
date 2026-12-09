@@ -650,7 +650,15 @@ async function guardedDeadLetterFixture(
       }),
     }),
   );
-  assert.deepEqual(await complete.json(), { ok: true, requeued: false });
+  // A command-bearing publication also reports its terminal finalization.
+  assert.deepEqual(
+    { ...(await complete.json()), terminal_finalization: undefined },
+    {
+      ok: true,
+      requeued: false,
+      terminal_finalization: undefined,
+    },
+  );
   const listed = await (
     await queue.fetch(
       new Request("https://clawsweeper-exact-review-queue/dead-letters/list", {
