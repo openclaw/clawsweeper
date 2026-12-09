@@ -1,0 +1,1 @@
+- Supersede workflow-cancelled dead letters on an older head once a completed review at the live head is canonical, the same evidence every other head-mismatched dead letter needs.

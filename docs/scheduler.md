@@ -530,8 +530,9 @@ canonical-record read for the same target contains a complete review at that
 live head, then rechecks the same open GitHub node and head immediately before
 the guarded resolution. Each cycle checks at most ten such targets and resolves at most 20
 rows per target; missing or mismatched evidence remains open as
-`head_mismatch_unproven`. `tuple_protocol_invalid` and `workflow_cancelled`
-rows are excluded from this path. Executed resolutions retain an audit note
+`head_mismatch_unproven`. The path applies whatever ended the old-head run,
+including `tuple_protocol_invalid` and `workflow_cancelled`: an older-head
+artifact never publishes once a newer-head review is canonical. Executed resolutions retain an audit note
 with the newer head and canonical endpoint and increment the publication
 completed and superseded totals; dry runs perform no mutation.
 This drains the existing queue state and does not add a dashboard health input
