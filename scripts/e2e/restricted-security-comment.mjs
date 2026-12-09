@@ -34,19 +34,26 @@ if (process.argv[2] === "write") {
       securityReview: { status: "needs_attention", summary: canary, concerns: [] },
     },
   );
+  const method = process.argv[3];
   const existing =
-    process.argv[3] === "PATCH"
-      ? { id: 20, body: "Previous review", user: { login: "clawsweeper[bot]" } }
-      : {};
+    method === "POST"
+      ? {}
+      : {
+          id: 20,
+          user: { login: "clawsweeper[bot]" },
+          body:
+            method === "HELD"
+              ? "<!-- clawsweeper-security:security-sensitive item=unknown sha=unknown -->"
+              : "Previous review",
+        };
   const body = renderReviewCommentFromReport(report, "none", { previousReviewCommentBody: canary });
   withTargetProfile(repositoryProfileFor("openclaw/openclaw"), () =>
-    withGitHubRun(() =>
-      assert.equal(
-        upsertReviewComment(number, body, existing, undefined, { suppressAutomationMarkers: true })
-          .id,
-        20,
-      ),
-    ),
+    withGitHubRun(() => {
+      const write = () =>
+        upsertReviewComment(number, body, existing, undefined, { suppressAutomationMarkers: true });
+      if (method === "HELD") assert.throws(write, /cannot replace a security review hold/);
+      else assert.equal(write().id, 20);
+    }),
   );
 } else {
   const gh = process.env.PROOF_GH_BIN || "gh";
@@ -65,7 +72,7 @@ if (process.argv[2] === "write") {
   try {
     await new Promise((ok, fail) => server.once("error", fail).listen(sock, ok));
     writeFileSync(join(root, "config.yml"), "http_unix_socket: " + sock + "\n");
-    for (const method of ["POST", "PATCH"]) {
+    for (const method of ["POST", "PATCH", "HELD"]) {
       const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "write", method], {
         env: {
           PATH: process.env.PATH,
@@ -75,6 +82,12 @@ if (process.argv[2] === "write") {
           GH_BIN_ARGS: "[]",
           GH_TOKEN: "fixture-only",
           GH_HOST: "github.com",
+          EXACT_REVIEW_DECISION: JSON.stringify({
+            targetRepo: "openclaw/openclaw",
+            itemKind: "pull_request",
+            sourceAction: "scheduled_normal_backfill",
+            publicationPolicy: "scheduled_stale_pr_only",
+          }),
           GH_CONFIG_DIR: root,
           CLAWSWEEPER_GH_RETRY_ATTEMPTS: "1",
         },
@@ -103,6 +116,7 @@ if (process.argv[2] === "write") {
       JSON.stringify({
         ghVersion,
         writes: seen.map((s) => s.method),
+        unresolvedSecurityHoldPreventedWrite: true,
         canaryInPublicComment: false,
         publicComment: seen[0].body,
       }),

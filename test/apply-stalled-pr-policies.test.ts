@@ -240,7 +240,7 @@ if (stateFile && args.includes("--method") && args[args.indexOf("--method")+1] !
   const at = new Date().toISOString();
   const receipt = {id: 9911, node_id: "IC_9911", user:{login:"clawsweeper[bot]",type:"Bot"},author_association:"NONE",body,created_at:at,updated_at:at,html_url:"https://github.com/openclaw/openclaw/pull/321#issuecomment-9911"};
   state.comments.push(receipt);
-  if (${JSON.stringify(options.securityMarkerAfterCloseout === true)}) state.comments.push({id:9399,node_id:"IC_9399",user:{login:"clawsweeper[bot]",type:"Bot"},created_at:at,updated_at:at,body:"<!-- clawsweeper-security:security-sensitive item=321 sha=head-sha -->"});
+  if (${JSON.stringify(options.securityMarkerAfterCloseout === true)}) state.comments.push({id:9399,node_id:"IC_9399",user:{login:"clawsweeper[bot]",type:"Bot"},created_at:at,updated_at:at,body:"<!-- clawsweeper-security:security-sensitive item=unknown sha=head-sha -->"});
   state.writes.push("closeout comment"); fs.writeFileSync(stateFile,JSON.stringify(state)); console.log(JSON.stringify(receipt)); process.exit(0);
 }
 

@@ -74,11 +74,25 @@ export function hasScheduledSecurityHold(
         /<!--\s*clawsweeper-security:security-sensitive\b[^>]*-->/g,
       ),
     ].some(([marker]) => {
-      const item = marker.match(/\bitem=([^\s>]+)/)?.[1];
-      const sha = marker.match(/\bsha=([^\s>]+)/)?.[1];
-      return (
-        (!item || item === String(number)) &&
-        (!headSha || !sha || sha === "unknown" || sha.toLowerCase() === headSha.toLowerCase())
+      const items = [...marker.matchAll(/\sitem=([^\s>]*)/g)];
+      const shas = [...marker.matchAll(/\ssha=([^\s>]*)/g)];
+      const item = items.length === 1 ? items[0]?.[1] : undefined;
+      const sha = shas.length === 1 ? shas[0]?.[1] : undefined;
+      if (
+        item &&
+        /^[1-9]\d*$/.test(item) &&
+        Number.isSafeInteger(Number(item)) &&
+        Number.isSafeInteger(number) &&
+        number > 0 &&
+        Number(item) !== number
+      )
+        return false;
+      return !(
+        sha &&
+        headSha &&
+        /^[a-f\d]{40}$/i.test(sha) &&
+        /^[a-f\d]{40}$/i.test(headSha) &&
+        sha.toLowerCase() !== headSha.toLowerCase()
       );
     });
   });

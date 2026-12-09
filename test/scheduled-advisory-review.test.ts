@@ -232,6 +232,34 @@ test("only trusted matching-head security findings hold automatic review", () =>
   );
 });
 
+test("an unresolved trusted marker holds unless an exact identity rules it out", () => {
+  const head = "a".repeat(40);
+  const hold = (attrs: string, liveHead = head) =>
+    hasScheduledSecurityHold(
+      [
+        {
+          user: { login: "clawsweeper[bot]" },
+          body: `<!-- clawsweeper-security:security-sensitive ${attrs} -->`,
+        },
+      ],
+      2,
+      liveHead,
+    );
+  for (const attrs of [
+    `item=unknown sha=${head}`,
+    "item=2 sha=unknown",
+    "item=2 sha=deadbee",
+    "item=0 sha=malformed",
+    "item=99999999999999999999",
+    "item=3 item=2",
+    "item=2 sha=" + "b".repeat(40) + " sha=" + head,
+  ])
+    assert.equal(hold(attrs), true, attrs);
+  assert.equal(hold("item=3 sha=unknown"), false);
+  assert.equal(hold("item=unknown sha=" + "b".repeat(40)), false);
+  assert.equal(hold("item=unknown sha=" + head, "unknown"), true);
+});
+
 for (const deferred of [false, true])
   test(`scheduled ${deferred ? "deferred" : "direct"} publication refuses to replace a trusted current-head security comment`, async () => {
     const { upsertReviewComment } =
