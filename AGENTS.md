@@ -28,6 +28,7 @@ directed here rather than given a duplicated policy copy.
 - Workflow: `.github/workflows/sweep.yml`.
 - Vision and product boundaries: `VISION.md`.
 - Explainer: `README.md`; state/dashboard repo: `../clawsweeper-state`.
+- Crabbox proof policy and generated skill ownership: `docs/crabbox-proof.md`.
 - Changelog: one-bullet fragments in `changelog.d/`, stitched into
   `CHANGELOG.md` at release time; see
   [`changelog.d/README.md`](changelog.d/README.md).
