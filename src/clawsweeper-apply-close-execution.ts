@@ -1,4 +1,12 @@
 import { sha256 } from "./content-hash.js";
+import { reopenContractRenderEnabled } from "./policy-flags.js";
+import {
+  reopenContractDigest,
+  reopenContractForClose,
+  reopenSourceMaterialFromItem,
+  type ReopenContract,
+} from "./reopen-contract.js";
+import { readReviewRecord } from "./review-record.js";
 import { hiddenPayloadSecurityReview } from "./repair/security-signals.js";
 import { ghPaged } from "./clawsweeper-github-context.js";
 import {
@@ -162,6 +170,7 @@ interface ApplyCloseExecutionOptions {
   minAgeMs: number;
   number: number;
   onOversizedClosed?: () => void;
+  onCloseSealed?: (contract: ReopenContract) => void;
   oversizedActivityBlock?: () => string | null;
   onClosed: (result: ApplyResult, dryRun: boolean) => boolean;
   onPairedIssueClosed: (result: ApplyResult, dryRun: boolean) => boolean;
@@ -1059,6 +1068,39 @@ export function executeApplyClose(
           false,
         );
         if (closeReason === "oversized_pull_request") options.onOversizedClosed?.();
+        if (reopenContractRenderEnabled() && options.onCloseSealed) {
+          try {
+            const path = item.kind === "pull_request" ? `pulls/${number}` : `issues/${number}`;
+            const live = asRecord(ghJson(["api", `repos/${repo}/${path}`]));
+            const sourceMaterial = reopenSourceMaterialFromItem({
+              title: live.title,
+              body: live.body ?? "",
+              locked: live.locked === true,
+              labels: Array.isArray(live.labels) ? live.labels : [],
+            });
+            const fixedSha = readReviewRecord(getMarkdown())?.decision.fixedSha ?? null;
+            const head = asRecord(live.head);
+            const contract = reopenContractForClose({
+              repository: repo,
+              number,
+              itemKind: item.kind,
+              closeReason,
+              fixedSha,
+              headSha: typeof head.sha === "string" ? head.sha : undefined,
+              sourceMaterial,
+            });
+            if (contract) {
+              options.onCloseSealed(contract);
+              options.logProgress(
+                `sealed reopen contract ${reopenContractDigest(contract).slice(0, 12)} for #${number}`,
+              );
+            }
+          } catch (error) {
+            console.error(
+              `[apply] #${number} closed; reopen contract seal failed: ${error instanceof Error ? error.message : String(error)}`,
+            );
+          }
+        }
       }
     }
   }

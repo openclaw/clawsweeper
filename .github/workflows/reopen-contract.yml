@@ -1,0 +1,97 @@
+name: Reopen contract
+
+# Evaluates one reply against the contract sealed on the durable comment.
+# The webhook dispatches this only when evaluation is enabled. The flag defaults off.
+on:
+  workflow_dispatch:
+    inputs:
+      target_repo:
+        description: "owner/name of the closed item"
+        required: true
+        type: string
+      item_number:
+        description: "Issue or pull request number"
+        required: true
+        type: string
+      comment_id:
+        description: "Human reply comment id"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  evaluate:
+    if: vars.CLAWSWEEPER_REOPEN_CONTRACT_EVALUATE_ENABLED == 'true' || vars.CLAWSWEEPER_REOPEN_CONTRACT_EVALUATE_ENABLED == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-action-ledger
+      - uses: ./.github/actions/setup-pnpm
+        with:
+          node-version: "24.22.1"
+          pnpm-version: "12.15.0"
+          build-script: build
+      - name: Resolve target scope
+        id: target
+        env:
+          TARGET_REPO: ${{ inputs.target_repo }}
+          ITEM_NUMBER: ${{ inputs.item_number }}
+          COMMENT_ID: ${{ inputs.comment_id }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { appendFileSync } from "node:fs";
+          const repo = process.env.TARGET_REPO || "";
+          const item = process.env.ITEM_NUMBER || "";
+          const comment = process.env.COMMENT_ID || "";
+          if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !/^[1-9][0-9]*$/.test(item) || !/^[1-9][0-9]*$/.test(comment))
+            throw new Error("Invalid reopen contract target");
+          const [owner, name] = repo.split("/");
+          appendFileSync(process.env.GITHUB_OUTPUT, `owner=${owner}\nname=${name}\n`);
+          NODE
+      - name: Create an installation token
+        id: token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          client-id: Iv23liOECG0slfuhz093
+          private-key: ${{ secrets.CLAWSWEEPER_APP_PRIVATE_KEY }}
+          owner: ${{ steps.target.outputs.owner }}
+          repositories: ${{ steps.target.outputs.name }}
+          permission-issues: write
+          permission-pull-requests: write
+      - name: Read the comment thread and apply the contract
+        id: apply
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          TARGET_REPO: ${{ inputs.target_repo }}
+          ITEM_NUMBER: ${{ inputs.item_number }}
+          COMMENT_ID: ${{ inputs.comment_id }}
+        run: node dist/reopen-contract-cli.js --apply
+      - name: Finalize reopen receipts
+        if: always()
+        env:
+          OUTCOME: ${{ steps.apply.outcome }}
+        run: |
+          args=()
+          if [ "$OUTCOME" != success ]; then args=(--interrupt-open-attempts --reason workflow_failed); fi
+          pnpm run --silent finalize-action-events -- "${args[@]}"
+      - name: Publish reopen receipts
+        if: always()
+        env:
+          CLAWSWEEPER_WEBHOOK_SECRET: ${{ secrets.CLAWSWEEPER_WEBHOOK_SECRET }}
+          QUEUE_URL: ${{ vars.CLAWSWEEPER_EXACT_REVIEW_QUEUE_URL || 'https://clawsweeper.openclaw.ai' }}
+        run: |
+          set -euo pipefail
+          source_root="$CLAWSWEEPER_ACTION_LEDGER_OUTPUT_ROOT"
+          if [ ! -d "$source_root/ledger" ]; then exit 0; fi
+          mkdir -p .artifacts
+          pnpm run --silent publish-action-events -- --source-root "$source_root" --state-root . --expected-producer-job "$GITHUB_JOB" |
+            jq -r '.paths[]?' | sort -u > .artifacts/reopen-contract-ledger-paths.txt
+          if [ -s .artifacts/reopen-contract-ledger-paths.txt ]; then
+            node dist/clawsweeper.js publish-action-event-paths --paths-file .artifacts/reopen-contract-ledger-paths.txt
+          fi

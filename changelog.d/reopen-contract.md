@@ -1,0 +1,1 @@
+- Seal a close contract on the review comment. Quoting the cited commit does not reopen the item, and whether that fix failed is not judged yet. A missing version stays closed. Reproduction checks and the oversized label are named and not executed yet.

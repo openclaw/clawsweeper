@@ -4,6 +4,10 @@ import { publicTimestamp } from "./public-timestamp.ts";
 import { writeReviewUsage } from "./review-usage.ts";
 import { isReviewUsageRecord } from "../src/review-usage-contract.ts";
 import { requiresMaintainerReviewRequest } from "../src/maintainer-review-policy.ts";
+import {
+  reopenContractCommentDelivery,
+  reopenContractEvaluateEnabled,
+} from "../src/reopen-contract-public.ts";
 import { requiresVerifiedMaintainerReviewRequest } from "./maintainer-author.ts";
 import {
   publicBayActivityKind,
@@ -3841,6 +3845,53 @@ async function githubWebhook(request, env, ctx) {
           }),
         );
       }
+    }
+  }
+
+  const reopenIssue = objectValue(payload.issue);
+  const reopenComment = objectValue(payload.comment);
+  if (
+    reopenContractCommentDelivery({
+      event,
+      action: String(payload.action || ""),
+      state: String(reopenIssue.state || "").toLowerCase(),
+      author: String(objectValue(reopenComment.user).login || ""),
+      authorType: String(objectValue(reopenComment.user).type || ""),
+      botLogins: [...clawsweeperBotLogins(env)],
+      evaluateEnabled: reopenContractEvaluateEnabled(env),
+    })
+  ) {
+    let reopenDispatched = false;
+    try {
+      const token = await githubAuthToken(env, {
+        repos: [CLAWSWEEPER_REVIEW_REPO],
+        permissions: { actions: "write" },
+      });
+      if (!token) throw new Error("reopen contract dispatch credential unavailable");
+      await githubTokenJson({
+        env,
+        token,
+        method: "POST",
+        path: `/repos/${CLAWSWEEPER_REVIEW_REPO}/actions/workflows/reopen-contract.yml/dispatches`,
+        body: {
+          ref: "main",
+          inputs: {
+            target_repo: targetRepo,
+            item_number: String(reopenIssue.number || ""),
+            comment_id: String(reopenComment.id || ""),
+          },
+        },
+        errorLabel: "reopen contract dispatch",
+      });
+      reopenDispatched = true;
+    } catch {
+      if (decision.type === "activity") {
+        return json({ error: "reopen_contract_dispatch_unavailable" }, 503);
+      }
+      console.warn("reopen contract dispatch unavailable; command handling continues");
+    }
+    if (reopenDispatched && decision.type === "activity") {
+      return json({ ok: true, accepted: true, reopen_contract: "dispatched" }, 202);
     }
   }
 

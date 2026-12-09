@@ -185,6 +185,10 @@ test("all exact-review publication paths inherit the shared automatic-close poli
     ]) {
       assert.ok(env[`CLAWSWEEPER_${name}`], name);
     }
+    assert.equal(
+      env.CLAWSWEEPER_REOPEN_CONTRACT_RENDER_ENABLED,
+      "${{ vars.CLAWSWEEPER_REOPEN_CONTRACT_RENDER_ENABLED || 'false' }}",
+    );
     assert.equal(env.CLAWSWEEPER_AUTHOR_PR_BUDGET_CLOSE_ENABLED, undefined);
   }
   for (const document of [sweep, batch]) {

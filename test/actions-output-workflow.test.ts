@@ -414,7 +414,7 @@ case " $* " in
   *' plan '*) echo '{}' > plan.json ;;
   *' plan-output '*) echo 'proceed=true' ;;
   *' repair:scheduled-review-enqueue '*) echo '{"offered":1,"attempted":1,"queued":1,"deduped":0,"shed":0,"rejected":0,"deferred":0}' ;;
-  *' audit '*|*' repair:'*|*' finalize-action-events '*|*' target-fanout '*|*' install '*|*' build '*) : ;;
+  *' audit '*|*' repair:'*|*' finalize-action-events '*|*' publish-action-events '*|*' target-fanout '*|*' install '*|*' build '*) : ;;
   *' reconcile '*|*' summarize-apply-report '*|*' status '*) printf '{}\\n' ;;
   *) echo "Unexpected pnpm invocation: $*" >&2; exit 97 ;;
 esac
@@ -428,10 +428,10 @@ case "$1" in
   "$FIXTURE_ROOT/home/.clawsweeper-repair/openclaw-source/checkout/dist/index.js") exec "$REAL_NODE" "$@" ;;
   dist/clawsweeper.js)
     if [ "$2" = assist-target ]; then exec "$REAL_NODE" "$SOURCE_ROOT/$1" "\${@:2}"; fi
-    case "$2" in assist-generate|assist-validate|assist-publish|expire-review-lease) exit 0 ;; *) echo "Unexpected CLI invocation: $*" >&2; exit 97 ;; esac ;;
+    case "$2" in assist-generate|assist-validate|assist-publish|expire-review-lease|publish-action-event-paths) exit 0 ;; *) echo "Unexpected CLI invocation: $*" >&2; exit 97 ;; esac ;;
   dist/repair/exact-review-queue-request.js) shift; exec "$REAL_NODE" "$RUNNER_TEMP/exact-review-queue-request.mts" "$@" ;;
   "$RUNNER_TEMP/"*.mts|"$FIXTURE_ROOT/action/validate-pin.mjs"|src/repair/exact-review-queue-response.ts|src/repair/exact-review-queue-context.ts|src/workflow-bot-comments.ts) exec "$REAL_NODE" "$@" ;;
-  "$FIXTURE_ROOT/action/validate-install.mjs"|"$FIXTURE_ROOT/action/configure-api-context.mjs"|dist/intake-triage-workflow.js|dist/pr-classification-workflow.js|dist/github-egress-observer-cli.js|dist/review-placeholder-recovery.js|dist/repair/release-terminal-review-leases.js|dist/repair/confirm-terminal-item-closed.js|dist/repair/state-repo-size.js|dist/repair/manual-review-enqueue.js) exit 0 ;;
+  "$FIXTURE_ROOT/action/validate-install.mjs"|"$FIXTURE_ROOT/action/configure-api-context.mjs"|dist/intake-triage-workflow.js|dist/pr-classification-workflow.js|dist/reopen-contract-cli.js|dist/github-egress-observer-cli.js|dist/review-placeholder-recovery.js|dist/repair/release-terminal-review-leases.js|dist/repair/confirm-terminal-item-closed.js|dist/repair/state-repo-size.js|dist/repair/manual-review-enqueue.js) exit 0 ;;
   .github/actions/setup-review-tools/archive-cache.mjs) exec "$REAL_NODE" "$@" ;;
   scripts/build-data.ts|scripts/dashboard-corpus.ts|scripts/prepare-exact-review-batch.mjs|scripts/exact-review-dead-letter-operator.mjs|scripts/stuck-queued-run-remediation.mjs|scripts/queue-storage-census.mjs|scripts/canonical-record-verification.ts|scripts/review-usage-operator.mjs|scripts/publish-apply-observability.mjs|./scripts/prepare-worker-record-cache.ts|--max-old-space-size=12288) exit 0 ;;
   dist/repair/coverage-credential-probe.js)
