@@ -831,13 +831,16 @@ const EXACT_REVIEW_PUBLICATION_RECONCILE_LIMIT = 100;
 // This is an idempotency policy, not a storage-size control. Receipts live in
 // individual indexed SQLite rows and are pruned in bounded batches.
 const EXACT_REVIEW_QUEUE_DELIVERY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-// Holds automatic recovery cannot pass. oversized_pull_request and
-// source_incompatible are a fixed function of the pinned head; scanner_refused
-// releases only on a fresh explicit request, at any head.
-const EXACT_REVIEW_DEAD_LETTER_HOLDS = new Set([
-  "oversized_pull_request",
-  "source_incompatible",
-  "scanner_refused",
+// Holds automatic recovery cannot pass, mapped to whether the hold is pinned to
+// the head. oversized_pull_request and source_incompatible are a fixed function
+// of the pinned head. scanner_refused releases only on a fresh explicit
+// request, and maintainer_request_required only on an explicit request or a
+// change to the author's policy, at any head.
+const EXACT_REVIEW_DEAD_LETTER_HOLDS = new Map([
+  ["oversized_pull_request", true],
+  ["source_incompatible", true],
+  ["scanner_refused", false],
+  ["maintainer_request_required", false],
 ]);
 // An exhausted command on a repository that stays non-hosted cannot be
 // acknowledged. After this long continuously non-hosted it is a permanent row
@@ -7335,28 +7338,30 @@ export class ExactReviewQueue {
     // Guarded cleanup and fresh recovery also refuse a target while another
     // publication of it is queued (`<target>@publish:...`). Read those keys by
     // primary-key range so inventory reports the same fence the queue enforces.
-    const activeKeys = new Set(
-      keys.length
-        ? Array.from(
-            this.storage.sql.exec(
-              `SELECT item_key FROM ${EXACT_REVIEW_QUEUE_ITEM_TABLE}
-          WHERE item_key IN (SELECT value FROM json_each(?))
-         UNION
-         SELECT item.item_key FROM json_each(?) AS target
-           JOIN ${EXACT_REVIEW_QUEUE_ITEM_TABLE} AS item
-             ON item.item_key >= target.value || '@' AND item.item_key < target.value || 'A'`,
-              JSON.stringify(keys),
-              JSON.stringify(targets),
-            ) as Iterable<{ item_key: string }>,
-            (row) => row.item_key,
-          )
-        : [],
-    );
+    // A parked review is a hold, not running work: guarded cleanup ignores it.
+    const activeRows = keys.length
+      ? (Array.from(
+          this.storage.sql.exec(
+            `SELECT item_key, json_extract(item_json, '$.state') = 'parked' AS parked
+               FROM ${EXACT_REVIEW_QUEUE_ITEM_TABLE}
+              WHERE item_key IN (SELECT value FROM json_each(?))
+             UNION
+             SELECT item.item_key, 0 FROM json_each(?) AS target
+               JOIN ${EXACT_REVIEW_QUEUE_ITEM_TABLE} AS item
+                 ON item.item_key >= target.value || '@' AND item.item_key < target.value || 'A'`,
+            JSON.stringify(keys),
+            JSON.stringify(targets),
+          ),
+        ) as Array<{ item_key: string; parked: number }>)
+      : [];
+    const activeKeys = new Set(activeRows.map((row) => row.item_key));
+    const parkedKeys = new Set(activeRows.filter((row) => row.parked).map((row) => row.item_key));
     return json({
       ok: true,
       dead_letters: candidates.map(({ row, item, recovery }) => {
         const activePublication = item && activeKeys.has(item.key);
-        const activeRecovery = recovery && activeKeys.has(recovery.key);
+        const parkedRecovery = recovery && parkedKeys.has(recovery.key);
+        const activeRecovery = recovery && activeKeys.has(recovery.key) && !parkedRecovery;
         const activeTarget =
           recovery &&
           [...activeKeys].some((key) => key !== item?.key && key.startsWith(`${recovery.key}@`));
@@ -7370,9 +7375,11 @@ export class ExactReviewQueue {
                 ? "fresh_review_already_active"
                 : activeTarget
                   ? "target_item_active"
-                  : !isExactReviewQueueTargetEnabled(recovery.decision, this.env)
-                    ? "target_not_enabled"
-                    : "eligible";
+                  : parkedRecovery
+                    ? "fresh_review_parked"
+                    : !isExactReviewQueueTargetEnabled(recovery.decision, this.env)
+                      ? "target_not_enabled"
+                      : "eligible";
         return {
           ...row,
           item,
@@ -7572,15 +7579,20 @@ export class ExactReviewQueue {
         const recovery = item ? exactReviewFreshRecoveryFromPublicationItem(item) : null;
         const aliases = recoveryAliases?.get(id);
         const canonicalTarget = recoveryTargets?.get(id);
+        const recordedHead = recovery?.decision.sourceHeadSha?.toLowerCase();
+        const liveHead = canonicalTarget?.sourceHeadSha;
         const canonicalDecision =
           recovery && canonicalTarget
             ? exactReviewDecisionFrom({
-                ...recovery.decision,
+                // An older head never reviews again. As for a queued command
+                // after a push, the review moves to the live head, where
+                // admission decides whether it runs or holds.
+                ...(recordedHead && liveHead && recordedHead !== liveHead
+                  ? exactReviewDecisionAtLiveHead(recovery.decision, liveHead)
+                  : recovery.decision),
                 targetRepo: canonicalTarget.repo,
                 itemNumber: canonicalTarget.number,
-                ...(canonicalTarget.sourceHeadSha
-                  ? { sourceHeadSha: canonicalTarget.sourceHeadSha }
-                  : {}),
+                ...(liveHead ? { sourceHeadSha: liveHead } : {}),
               })
             : recovery?.decision;
         const canonicalKey = canonicalDecision ? exactReviewItemKey(canonicalDecision) : null;
@@ -7600,8 +7612,7 @@ export class ExactReviewQueue {
             (!canonicalTarget ||
               !aliases?.has(recovery.key.toLowerCase()) ||
               !aliases.has(canonicalKey.toLowerCase()) ||
-              (Boolean(recovery.decision.sourceHeadSha) &&
-                canonicalTarget.sourceHeadSha !== recovery.decision.sourceHeadSha) ||
+              (Boolean(recordedHead) && !liveHead) ||
               aliasConflict)) ||
           (guarded &&
             exactReviewQueueActiveReviewCount(state) + recovered >=
@@ -7708,10 +7719,14 @@ export class ExactReviewQueue {
           if (recovery && !aliases.has(recovery.key.toLowerCase())) return true;
           return (
             Boolean(item && state.items[item.key]) ||
-            Object.values(state.items).some((active) =>
-              aliases.has(
-                `${active.decision.targetRepo}#${active.decision.itemNumber}`.toLowerCase(),
-              ),
+            Object.values(state.items).some(
+              (active) =>
+                // A parked review is a hold that keeps its own lifecycle, not
+                // running work; a queued or parked publication still fences.
+                (active.state !== "parked" || exactReviewQueueIsPublication(active)) &&
+                aliases.has(
+                  `${active.decision.targetRepo}#${active.decision.itemNumber}`.toLowerCase(),
+                ),
             )
           );
         });
@@ -14644,7 +14659,7 @@ export class ExactReviewQueue {
         !exactReviewDeadLetterHeld(held) ||
         exactReviewDecisionHasCommandContext(recovery.decision) ||
         // Pinned holds release on a new head, which can review differently.
-        (held.parkedReason !== "scanner_refused" &&
+        (EXACT_REVIEW_DEAD_LETTER_HOLDS.get(held.parkedReason!) &&
           (!head || held.decision.sourceHeadSha !== head)) ||
         // A queued publication for the target still owns its own outcome.
         keys.some((key) => key.startsWith(`${recovery.key}@`))
@@ -14656,7 +14671,7 @@ export class ExactReviewQueue {
             SET status = 'resolved', resolution_note = ?, resolved_at = ?
           WHERE dead_letter_id = ? AND status = 'open'`,
         `automatic: target is held as ${held.parkedReason}${
-          held.parkedReason === "scanner_refused" ? "" : ` at head ${head}`
+          EXACT_REVIEW_DEAD_LETTER_HOLDS.get(held.parkedReason!) ? ` at head ${head}` : ""
         }; recovery would reach the same hold`,
         now,
         id,

@@ -5560,6 +5560,8 @@ test("alarm resolves a dead letter only while recovery would reach the same hold
     ["incompatible same head", head, "source_incompatible", undefined, true],
     // Only an explicit request releases a scanner hold, at any head.
     ["scanner newer head", newer, "scanner_refused", undefined, true],
+    // Automatic work on a maintainer-request-only target holds at any head.
+    ["maintainer newer head", newer, "maintainer_request_required", undefined, true],
     // A pushed head can review differently: keep the row recoverable.
     ["oversized newer head", newer, "oversized_pull_request", undefined, false],
     // Retry exhaustion is not a deterministic outcome of the head.

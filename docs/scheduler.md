@@ -525,16 +525,22 @@ exclusion reason but cannot be resolved or fresh-recovered by this background
 reconciliation path.
 Publication dead letters whose recorded pull-request head no longer matches the
 live head are never replayed or resolved from head drift alone. The reconciler
-may resolve them as superseded only when the existing HMAC-authenticated
+resolves them as superseded when the existing HMAC-authenticated
 canonical-record read for the same target contains a complete review at that
 live head, then rechecks the same open GitHub node and head immediately before
 the guarded resolution. Each cycle checks at most ten such targets and resolves at most 20
-rows per target; missing or mismatched evidence remains open as
-`head_mismatch_unproven`. The path applies whatever ended the old-head run,
+rows per target. The path applies whatever ended the old-head run,
 including `tuple_protocol_invalid` and `workflow_cancelled`: an older-head
 artifact never publishes once a newer-head review is canonical. Executed resolutions retain an audit note
 with the newer head and canonical endpoint and increment the publication
 completed and superseded totals; dry runs perform no mutation.
+Without that evidence, the older head can never review again, so the target
+takes the ordinary bounded fresh-recovery path at the live head the operator
+observed: one stale row becomes a fresh review there (as a queued command
+advances after a push), its other rows resolve as duplicates, and recovery stops
+if the head moves before the guarded mutation. Queue admission then decides the
+review like any other: it runs, is dropped as already reviewed, or parks behind
+a hold such as `maintainer_request_required`. A command keeps its obligation.
 This drains the existing queue state and does not add a dashboard health input
 or an OpenClaw Bay action: Bay remains observer-only.
 GitHub throttle deferrals use the same per-item jitter band when the queue turns
