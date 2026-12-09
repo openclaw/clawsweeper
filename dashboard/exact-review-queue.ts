@@ -831,6 +831,14 @@ const EXACT_REVIEW_PUBLICATION_RECONCILE_LIMIT = 100;
 // This is an idempotency policy, not a storage-size control. Receipts live in
 // individual indexed SQLite rows and are pruned in bounded batches.
 const EXACT_REVIEW_QUEUE_DELIVERY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+// Holds automatic recovery cannot pass. oversized_pull_request and
+// source_incompatible are a fixed function of the pinned head; scanner_refused
+// releases only on a fresh explicit request, at any head.
+const EXACT_REVIEW_DEAD_LETTER_HOLDS = new Set([
+  "oversized_pull_request",
+  "source_incompatible",
+  "scanner_refused",
+]);
 // An exhausted command on a repository that stays non-hosted cannot be
 // acknowledged. After this long continuously non-hosted it is a permanent row
 // (one private-repository row sat from August to December), so it terminalizes
@@ -5894,6 +5902,7 @@ export class ExactReviewQueue {
       const current = this.readStateSync();
       this.syncLegacyCompatibilitySync(current);
       this.pruneStalePublicationsSync(current, batchItemKeys, startedAt);
+      this.resolveHeldDeadLettersSync(current, startedAt);
       return { current, payloads, workflowCoverage, backfillShadows, hydrationCache };
     });
     let snapshot = maintenance.current;
@@ -14602,6 +14611,59 @@ export class ExactReviewQueue {
     };
   }
 
+  // A dead letter whose target is parked behind a hold that automatic recovery
+  // cannot pass stays open forever: reconciliation skips the target as active
+  // work, and fresh recovery would only reach the same hold. Resolve those rows.
+  // Command-bearing rows keep their obligation: command reviews are never held.
+  private resolveHeldDeadLettersSync(state: ExactReviewQueueState, now: number) {
+    // Bounded by EXACT_REVIEW_QUEUE_DEAD_LETTER_LIMIT; item_json is parsed only
+    // for rows whose target is held.
+    const rows = Array.from(
+      this.storage.sql.exec(
+        `SELECT dead_letter_id, item_key FROM ${EXACT_REVIEW_QUEUE_DEAD_LETTER_TABLE}
+          WHERE status = 'open'`,
+      ),
+    ) as Array<{ dead_letter_id: string; item_key: string }>;
+    const keys = Object.keys(state.items);
+    for (const { dead_letter_id: id, item_key: itemKey } of rows) {
+      const candidate = state.items[itemKey.split("@")[0]];
+      if (candidate?.state !== "parked" || !exactReviewDeadLetterHeld(candidate)) continue;
+      const row = Array.from(
+        this.storage.sql.exec(
+          `SELECT item_json FROM ${EXACT_REVIEW_QUEUE_DEAD_LETTER_TABLE} WHERE dead_letter_id = ?`,
+          id,
+        ),
+      )[0] as { item_json: string } | undefined;
+      const item = row ? exactReviewDeadLetterItem(row.item_json) : null;
+      const recovery = item ? exactReviewFreshRecoveryFromPublicationItem(item) : null;
+      const held = recovery ? state.items[recovery.key] : undefined;
+      const head = item?.decision.sourceHeadSha;
+      if (
+        !recovery ||
+        held?.state !== "parked" ||
+        !exactReviewDeadLetterHeld(held) ||
+        exactReviewDecisionHasCommandContext(recovery.decision) ||
+        // Pinned holds release on a new head, which can review differently.
+        (held.parkedReason !== "scanner_refused" &&
+          (!head || held.decision.sourceHeadSha !== head)) ||
+        // A queued publication for the target still owns its own outcome.
+        keys.some((key) => key.startsWith(`${recovery.key}@`))
+      ) {
+        continue;
+      }
+      this.storage.sql.exec(
+        `UPDATE ${EXACT_REVIEW_QUEUE_DEAD_LETTER_TABLE}
+            SET status = 'resolved', resolution_note = ?, resolved_at = ?
+          WHERE dead_letter_id = ? AND status = 'open'`,
+        `automatic: target is held as ${held.parkedReason}${
+          held.parkedReason === "scanner_refused" ? "" : ` at head ${head}`
+        }; recovery would reach the same hold`,
+        now,
+        id,
+      );
+    }
+  }
+
   private pruneDeliveryReceiptsSync(now: number) {
     const cutoff = now - EXACT_REVIEW_QUEUE_DELIVERY_TTL_MS;
     for (let batch = 0; batch < EXACT_REVIEW_QUEUE_DELIVERY_PRUNE_MAX_BATCHES; batch += 1) {
@@ -16544,6 +16606,10 @@ function exactReviewDeadLetterInventoryFingerprint(ids: string[]): string {
 }
 
 type ExactReviewDeadLetterItem = Pick<ExactReviewQueueItem, "key" | "decision">;
+
+function exactReviewDeadLetterHeld(item: ExactReviewQueueItem) {
+  return EXACT_REVIEW_DEAD_LETTER_HOLDS.has(item.parkedReason ?? "");
+}
 
 function exactReviewDeadLetterItem(value: string): ExactReviewDeadLetterItem | null {
   try {
