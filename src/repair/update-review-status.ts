@@ -36,6 +36,12 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 
 export function terminalReviewStatusCopy(reason: TerminalReviewFailureReason) {
   switch (reason) {
+    case "staging_limit":
+      return {
+        reason:
+          "This pull request is too large for automatic review. A maintainer needs to review it.",
+        next: "",
+      };
     case "findings":
       return {
         reason:
@@ -91,8 +97,7 @@ export function renderReviewProgressSection(
     options.failureReason === "source_incompatible"
       ? "ClawSweeper will not retry this unchanged revision."
       : "Automatic review is on hold, including after source changes.",
-    "",
-    `**Next step:** ${copy.next}`,
+    ...(copy.next ? ["", `**Next step:** ${copy.next}`] : []),
     ...(options.runUrl ? ["", `[View the workflow run](${options.runUrl}).`] : []),
     REVIEW_PROGRESS_END,
   ].join("\n");

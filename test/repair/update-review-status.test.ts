@@ -73,7 +73,14 @@ test("all scanner refusals accept and render terminal review status", () => {
     assert.equal(options.failureReason, reason);
     const rendered = renderReviewProgressSection(options);
     assert.match(rendered, /Automatic review is on hold, including after source changes/);
-    if (reason !== "findings") {
+    if (reason === "staging_limit") {
+      assert.ok(
+        rendered.includes(
+          "This pull request is too large for automatic review. A maintainer needs to review it.",
+        ),
+      );
+    }
+    if (reason !== "findings" && reason !== "staging_limit") {
       const [status, next] = rendered.split("**Next step:** ");
       assert.doesNotMatch(status, /request .*review/i);
       assert.doesNotMatch(rendered, /contributor/i);

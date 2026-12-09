@@ -1,0 +1,1 @@
+- Explain in PR review receipts, command responses, and the oversized PR dashboard row that a maintainer needs to review input over the automatic-review size limit, without changing refusal or hold behavior.
