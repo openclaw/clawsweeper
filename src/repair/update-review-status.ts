@@ -39,7 +39,7 @@ export function terminalReviewStatusCopy(reason: TerminalReviewFailureReason) {
     case "staging_limit":
       return {
         reason: "This pull request is too large for automatic review.",
-        next: "Reduce the amount of changed file content, then request a fresh review.",
+        next: "A maintainer needs to review it.",
       };
     case "findings":
       return {
@@ -95,12 +95,14 @@ export function renderReviewProgressSection(
     "",
     `**Reason:** ${copy.reason}`,
     "",
-    options.failureReason === "staging_limit"
-      ? "ClawSweeper will not retry automatically, including after source changes."
-      : options.failureReason === "source_incompatible"
-        ? "ClawSweeper will not retry this unchanged revision."
-        : "Automatic review is on hold, including after source changes.",
-    "",
+    ...(options.failureReason === "staging_limit"
+      ? []
+      : [
+          options.failureReason === "source_incompatible"
+            ? "ClawSweeper will not retry this unchanged revision."
+            : "Automatic review is on hold, including after source changes.",
+          "",
+        ]),
     `**Next step:** ${copy.next}`,
     ...(options.runUrl ? ["", `[View the workflow run](${options.runUrl}).`] : []),
     REVIEW_PROGRESS_END,

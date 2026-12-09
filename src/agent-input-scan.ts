@@ -69,7 +69,7 @@ export class AgentInputScanError extends Error {
   ) {
     super(
       reason === "staging_limit"
-        ? "This change is too large for automatic review."
+        ? "This change is too large for automatic review. A maintainer needs to review it."
         : `Agent input scan refused: ${reason}. Restore trusted scan prerequisites or remove sensitive input before retrying.`,
     );
     this.name = "AgentInputScanError";

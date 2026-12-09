@@ -1,1 +1,1 @@
-- Explain oversized automatic reviews as a size limit instead of a safety refusal, without changing the input cap or retry policy.
+- Explain that oversized pull requests need maintainer review instead of a safety fix or another automatic attempt, without changing the input cap or queue policy.

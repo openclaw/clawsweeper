@@ -75,7 +75,7 @@ const EXPLANATIONS: Record<PublicReviewFailure["reason"], string> = {
   scanner_failed: "The agent-input scan failed.",
   findings: "The agent-input scan reported findings.",
   deadline: "The review preparation deadline was reached.",
-  staging_limit: "Too large for automatic review.",
+  staging_limit: "Too large for automatic review. A maintainer needs to review it.",
   incomplete_source: "The review source was incomplete.",
   source_drift: "The source changed during review preparation.",
   unsafe_path: "Source preparation encountered an unsafe path.",

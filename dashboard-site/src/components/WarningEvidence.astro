@@ -3,9 +3,9 @@ import { int, label } from '../lib/format';
 import type { WarningEvidence } from '../../../dashboard/exact-review-warning-evidence';
 interface Props { evidence: WarningEvidence | null; mode?: 'queue' | 'claims'; }
 const { evidence, mode = 'queue' } = Astro.props;
-const titles = { scanner_refused: 'Reviews needing a fresh request', review_retry_exhausted: 'Retries exhausted', stale_revision: 'Retained superseded publications' };
+const titles = { scanner_refused: 'Stopped reviews', review_retry_exhausted: 'Retries exhausted', stale_revision: 'Retained superseded publications' };
 const descriptions = {
-  scanner_refused: 'These reviews will not retry automatically. The recorded reason is shown below; review content and detected values are not disclosed.',
+  scanner_refused: 'These reviews did not complete. The recorded reason is shown below; review content and detected values are not disclosed.',
   review_retry_exhausted: 'Review retries reached their limit. A later automatic recovery is shown only when the queue reports one.',
   stale_revision: 'Superseded publication revisions retained for command acknowledgements. These are not claimable backlog and do not establish failed delivery.',
 };
