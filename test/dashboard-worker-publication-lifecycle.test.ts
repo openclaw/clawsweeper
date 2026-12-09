@@ -23,6 +23,7 @@ import {
   exactReviewQueueStatusSnapshot,
   leasedExactReviewQueueItem,
   leasedExactReviewPublicationItem,
+  guardedDeadLetterFixture,
   type ExactReviewQueueItem,
 } from "./dashboard-worker-harness.ts";
 import { ExactReviewReviewLoopStore } from "../dashboard/exact-review-review-loop.ts";
@@ -5547,6 +5548,48 @@ test("alarm settles a stale command publication whose successor stays unproven p
       disposition,
       label,
     );
+  }
+});
+
+test("alarm resolves a dead letter only while its head is held deterministically", async () => {
+  const head = "b".repeat(40);
+  for (const [scenario, heldHead, parkedReason, queuedPublication, resolved] of [
+    // Recovery would review the same head and park it in the same hold again.
+    ["held same head", head, "oversized_pull_request", false, true],
+    ["incompatible same head", head, "source_incompatible", false, true],
+    // A pushed head can review differently: keep the row recoverable.
+    ["held newer head", "c".repeat(40), "oversized_pull_request", false, false],
+    // Retry exhaustion is not a deterministic outcome of the head.
+    ["parked retry", head, "review_retry_exhausted", false, false],
+    // A queued publication for the target still owns its own outcome.
+    ["queued publication", head, "oversized_pull_request", true, false],
+  ] as const) {
+    const number = 18070;
+    const { storage, id } = await guardedDeadLetterFixture(number, {}, (item, items) => {
+      item.decision.sourceHeadSha = head;
+      item.decision.publication!.producerDecision.sourceHeadSha = head;
+      const held = leasedExactReviewQueueItem(number, "held");
+      Object.assign(held, {
+        state: "parked",
+        parkedReason,
+        decision: { ...held.decision, sourceHeadSha: heldHead },
+      });
+      items[held.key] = held;
+      if (queuedPublication) {
+        const queued = leasedExactReviewPublicationItem(number, `${number}1`);
+        queued.state = "pending";
+        items[queued.key] = queued;
+      }
+    });
+    await publicPublicationQueue(storage).alarm();
+    const row = Array.from(
+      storage.sql.exec(
+        "SELECT status, resolution_note FROM exact_review_queue_dead_letters WHERE dead_letter_id = ?",
+        id,
+      ),
+    )[0] as { status: string; resolution_note: string | null };
+    assert.equal(row.status, resolved ? "resolved" : "open", scenario);
+    if (resolved) assert.match(row.resolution_note ?? "", new RegExp(`head ${head} is held`));
   }
 });
 

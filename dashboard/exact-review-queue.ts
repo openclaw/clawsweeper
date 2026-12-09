@@ -831,6 +831,10 @@ const EXACT_REVIEW_PUBLICATION_RECONCILE_LIMIT = 100;
 // This is an idempotency policy, not a storage-size control. Receipts live in
 // individual indexed SQLite rows and are pruned in bounded batches.
 const EXACT_REVIEW_QUEUE_DELIVERY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+// Holds that are a fixed function of the pinned source head: reviewing the same
+// head again reaches the same hold.
+const EXACT_REVIEW_DETERMINISTIC_HOLDS = new Set(["oversized_pull_request", "source_incompatible"]);
+const EXACT_REVIEW_HELD_DEAD_LETTER_SCAN_LIMIT = 200;
 // An exhausted command on a repository that stays non-hosted cannot be
 // acknowledged. After this long continuously non-hosted it is a permanent row
 // (one private-repository row sat from August to December), so it terminalizes
@@ -5894,6 +5898,7 @@ export class ExactReviewQueue {
       const current = this.readStateSync();
       this.syncLegacyCompatibilitySync(current);
       this.pruneStalePublicationsSync(current, batchItemKeys, startedAt);
+      this.resolveHeldDeadLettersSync(current, startedAt);
       return { current, payloads, workflowCoverage, backfillShadows, hydrationCache };
     });
     let snapshot = maintenance.current;
@@ -14600,6 +14605,44 @@ export class ExactReviewQueue {
       items,
       dispatcherJson: this.readStorageMetaSync()?.dispatcher_json ?? null,
     };
+  }
+
+  // A dead letter whose review item is parked with a deterministic hold on the
+  // same head can only be recovered into that hold again: fresh recovery reviews
+  // the same source and parks it. Resolve those rows instead of keeping them open
+  // forever behind the hold.
+  private resolveHeldDeadLettersSync(state: ExactReviewQueueState, now: number) {
+    const rows = this.storage.sql.exec(
+      `SELECT dead_letter_id, item_json FROM ${EXACT_REVIEW_QUEUE_DEAD_LETTER_TABLE}
+        WHERE status = 'open' ORDER BY last_failed_at LIMIT ?`,
+      EXACT_REVIEW_HELD_DEAD_LETTER_SCAN_LIMIT,
+    ) as Iterable<{ dead_letter_id: string; item_json: string }>;
+    const keys = Object.keys(state.items);
+    for (const row of Array.from(rows)) {
+      const item = exactReviewDeadLetterItem(row.item_json);
+      const recovery = item ? exactReviewFreshRecoveryFromPublicationItem(item) : null;
+      const held = recovery ? state.items[recovery.key] : undefined;
+      const head = item?.decision.sourceHeadSha;
+      if (
+        !recovery ||
+        !head ||
+        held?.state !== "parked" ||
+        !EXACT_REVIEW_DETERMINISTIC_HOLDS.has(held.parkedReason ?? "") ||
+        held.decision.sourceHeadSha !== head ||
+        // A queued publication for the target still owns its own outcome.
+        keys.some((key) => key.startsWith(`${recovery.key}@`))
+      ) {
+        continue;
+      }
+      this.storage.sql.exec(
+        `UPDATE ${EXACT_REVIEW_QUEUE_DEAD_LETTER_TABLE}
+            SET status = 'resolved', resolution_note = ?, resolved_at = ?
+          WHERE dead_letter_id = ? AND status = 'open'`,
+        `automatic: head ${head} is held as ${held.parkedReason}; recovery would park it again`,
+        now,
+        row.dead_letter_id,
+      );
+    }
   }
 
   private pruneDeliveryReceiptsSync(now: number) {

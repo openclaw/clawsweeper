@@ -1,0 +1,1 @@
+- Resolve dead letters whose target is held as oversized or source-incompatible on the same head, so the dead-letter queue no longer keeps rows that recovery can only park again.
