@@ -1,0 +1,1 @@
+- Keep automatic review notices from announcing a new review after a pull request has closed. Thanks @daniel-lxs.

@@ -4127,7 +4127,7 @@ function withMockReceiptGh(root: string, script: string, run: () => void): void 
     CURL_BIN_ARGS: process.env.CURL_BIN_ARGS,
   };
   process.env.GH_TOKEN = "fixture-only";
-  Object.assign(process.env, mockCommandBinEnv("curl", join(root, "bin", "gh.js")));
+  Object.assign(process.env, mockCommandBinEnv("curl", join(root, "bin", "gh.cjs")));
   try {
     withMockGh(root, script, run);
   } finally {

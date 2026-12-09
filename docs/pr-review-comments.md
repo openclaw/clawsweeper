@@ -223,8 +223,8 @@ the matching lease and retains its marker for publication. When the automatic
 receipt is available, a separate lease links to that receipt for current status.
 Its start event remains searchable for orphan recovery. Successful generation
 updates the receipt, not the lease or verdict. The receipt writer checks the pull
-request's live state even when generation produced a report. If the pull
-request closed during review, the receipt explains that no verdict was published.
+request's live state before announcing review start or completion. If the pull
+request has closed, the receipt explains that no verdict was published instead.
 Receipt edits use the shared bounded retry policy for transient GitHub failures.
 After retries are exhausted, failure to persist either terminal state leaves the
 workflow durably failed while queue completion still prevents a review loop. Scheduled PR claims recover the same trusted receipt and bind its

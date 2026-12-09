@@ -1479,7 +1479,7 @@ export const git = {
 export function withMockGh(root: string, script: string, run: () => void): void {
   const binDir = join(root, "bin");
   mkdirSync(binDir, { recursive: true });
-  const ghPath = join(binDir, "gh.js");
+  const ghPath = join(binDir, "gh.cjs");
   writeFileSync(ghPath, script, { mode: 0o755 });
   withGhCommand(mockGhBinEnv(ghPath), run);
 }
