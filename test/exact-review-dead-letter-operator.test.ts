@@ -3929,7 +3929,7 @@ test("head-mismatch supersession enforces target and row caps", async () => {
   assert.deepEqual(rowSummary.skip_reasons, { head_mismatch_resolution_partial: 1 });
 });
 
-test("head-mismatch supersession includes proven tuple failures but excludes workflow cancellation", async () => {
+test("head-mismatch supersession includes proven tuple and workflow-cancelled failures", async () => {
   const staleHead = "a".repeat(40);
   const liveHead = "b".repeat(40);
   const stale = (id, reason) => {
@@ -3950,19 +3950,18 @@ test("head-mismatch supersession includes proven tuple failures but excludes wor
   assert.equal(JSON.parse(planned.first.stdout).dry_run, true);
   assert.equal(JSON.parse(planned.first.stdout).superseded_rows, 1);
 
-  const excluded = await automaticReconcileScenario({
+  // Whatever ended the old-head run, a completed newer-head record supersedes it.
+  const failed = await automaticReconcileScenario({
     rows: [stale("cancelled", "workflow_cancelled"), stale("tuple", "tuple_protocol_invalid")],
     pullRequestHeads: new Map([[7, liveHead]]),
     canonicalRecords: new Map([[7, canonicalRecordEnvelope("openclaw/repo", 7, liveHead)]]),
   });
-  assert.equal(excluded.first.code, 0, excluded.first.stderr);
-  assert.equal(excluded.resolutions.length, 1);
-  assert.deepEqual(excluded.resolutions[0].ids, ["tuple"]);
-  assert.equal(excluded.resolutions[0].resolution_outcome, "superseded");
-  assert.equal(excluded.canonicalRecordRequests.length, 1);
-  assert.deepEqual(JSON.parse(excluded.first.stdout).skip_reasons, {
-    head_mismatch_out_of_scope: 1,
-  });
+  assert.equal(failed.first.code, 0, failed.first.stderr);
+  assert.equal(failed.resolutions.length, 1);
+  assert.deepEqual(failed.resolutions[0].ids, ["cancelled", "tuple"]);
+  assert.equal(failed.resolutions[0].resolution_outcome, "superseded");
+  assert.equal(failed.canonicalRecordRequests.length, 1);
+  assert.deepEqual(JSON.parse(failed.first.stdout).skip_reasons, {});
 });
 
 test("automatic reconciliation recovers a current-head tuple failure instead of superseding it", async () => {

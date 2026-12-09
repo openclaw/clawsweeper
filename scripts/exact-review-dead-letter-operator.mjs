@@ -34,7 +34,6 @@ const ACTIVE_RECOVERY_REASONS = new Set([
   "publication_item_active",
   "target_item_active",
 ]);
-const HEAD_MISMATCH_SUPERSEDE_EXCLUDED_REASONS = new Set(["workflow_cancelled"]);
 const IDEMPOTENCY_KEY = /^[A-Za-z0-9:._-]{1,200}$/;
 const OPERATOR_REQUEST_TIMEOUT_MS = 20_000;
 const OPERATOR_DEADLINE_SETTLE_MS = 25;
@@ -847,27 +846,14 @@ async function reconcileDeadLetters({
           row.fresh_recovery.source_head_sha === live.head_sha),
     );
     if (!primary) {
-      const eligibleStaleRows = rows.filter(
+      // Every eligible row here is stale: an older-head artifact never publishes,
+      // whatever ended its run, once a newer-head review is canonical.
+      const supersedeRows = rows.filter(
         (row) =>
           row.fresh_recovery.eligible &&
           row.fresh_recovery.source_head_sha &&
           row.fresh_recovery.source_head_sha !== live.head_sha,
       );
-      const supersedeRows = eligibleStaleRows.filter(
-        (row) => !HEAD_MISMATCH_SUPERSEDE_EXCLUDED_REASONS.has(row.reason_code),
-      );
-      const excludedRows = eligibleStaleRows.filter((row) =>
-        HEAD_MISMATCH_SUPERSEDE_EXCLUDED_REASONS.has(row.reason_code),
-      );
-      if (!supersedeRows.length) {
-        accountSkippedTarget(
-          live.node_id,
-          canonicalTarget,
-          "head_mismatch_out_of_scope",
-          new Error("head-mismatched dead letters have only excluded resolution reasons"),
-        );
-        continue;
-      }
       if (
         !progress.supersessionTargetIds.has(live.node_id) &&
         progress.supersessionTargetIds.size >= MAX_HEAD_MISMATCH_SUPERSEDE_TARGETS
@@ -963,13 +949,6 @@ async function reconcileDeadLetters({
           canonicalTarget,
           "head_mismatch_resolution_partial",
           new Error("head-mismatch supersession row cap reached"),
-        );
-      } else if (excludedRows.length) {
-        accountSkippedTarget(
-          live.node_id,
-          canonicalTarget,
-          "head_mismatch_out_of_scope",
-          new Error("excluded head-mismatched dead letters remain open"),
         );
       }
       continue;
