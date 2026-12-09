@@ -244,13 +244,17 @@ test(
         [null, "eligible"],
         [item.key, "publication_item_active"],
         ["openclaw/openclaw#792", "fresh_review_already_active"],
+        ["openclaw/openclaw#792:parked", "fresh_review_parked"],
         ["openclaw/openclaw#792@publish:7921:1", "target_item_active"],
       ]) {
         if (key)
           storage.sql.exec(
             "INSERT INTO exact_review_queue_items (item_key,item_json) VALUES (?,?)",
-            key,
-            JSON.stringify({ key }),
+            key.replace(":parked", ""),
+            JSON.stringify({
+              key: key.replace(":parked", ""),
+              state: key.endsWith(":parked") ? "parked" : "pending",
+            }),
           );
         storage.sql.resetQueryHistory();
         const response = await post("dead-letters/list", { limit: 10 });
@@ -258,11 +262,17 @@ test(
         const data = await response.json();
         assert.equal(data.dead_letters[0].fresh_recovery.reason, expected);
         assert.equal(storage.sql.queriesMatching(/SELECT item_key, item_json/).length, 0);
-        const reads = storage.sql.queriesMatching(/SELECT item_key FROM exact_review_queue_items/);
+        const reads = storage.sql.queriesMatching(
+          /SELECT item_key, json_extract\(item_json, '\$\.state'\) = 'parked' AS parked/,
+        );
         assert.equal(reads.length, 1);
         assert.equal(JSON.parse(reads[0].bindings[0]).length, 2);
         observations.push({ reason: expected, membershipKeys: 2, activePayloadScans: 0 });
-        if (key) storage.sql.exec("DELETE FROM exact_review_queue_items WHERE item_key=?", key);
+        if (key)
+          storage.sql.exec(
+            "DELETE FROM exact_review_queue_items WHERE item_key=?",
+            key.replace(":parked", ""),
+          );
       }
     } finally {
       rmSync(root, { recursive: true, force: true });

@@ -1137,14 +1137,21 @@ source identity changed (for example an unlock or a `size: accepted-large`
 label). Command reviews are never held; oversized PR holds also require a
 pinned head.
 
+A parked review is a hold, not running work. Dead-letter inventory reports a
+target whose fresh-recovery item is parked as `fresh_review_parked`: fresh
+recovery stays refused, but guarded cleanup of a closed target proceeds. A
+pending, dispatching or leased item, or a queued or parked publication for the
+target, still fences cleanup.
+
 A dead letter whose target is parked behind a hold that automatic recovery
-cannot pass stays open forever: reconciliation skips the target as active work,
-and fresh recovery would only reach the same hold. The queue alarm resolves
-those rows with a note naming the hold. `oversized_pull_request` and
-`source_incompatible` qualify only on the dead letter's own head, since a new
-head can review differently. `scanner_refused` qualifies at any head, since only
-a fresh explicit request releases it. Any other parked reason, a command-bearing
-dead letter, or a queued publication for the target keeps the row open.
+cannot pass would otherwise stay open forever, since fresh recovery would only
+reach the same hold. The queue alarm resolves those rows with a note naming the
+hold. `oversized_pull_request` and `source_incompatible` qualify only on the
+dead letter's own head, since a new head can review differently.
+`scanner_refused` and `maintainer_request_required` qualify at any head: only a
+fresh explicit request releases a scanner hold, and the maintainer hold depends
+on the author, not the head. Any other parked reason, a command-bearing dead
+letter, or a queued publication for the target keeps the row open.
 
 `review_runaway_health` is the companion alert for any self-feeding loop the
 breaker does not stop, such as a command continuation. The queue records each

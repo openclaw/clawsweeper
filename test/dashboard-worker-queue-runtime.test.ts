@@ -12476,6 +12476,112 @@ test("dead-letter inventory reports the target fence that guarded cleanup enforc
   assert.deepEqual(await resolved.json(), { ok: true, resolved: 0, skipped: 1, unparked: 0 });
 });
 
+test("guarded dead-letter cleanup is not fenced by a parked hold on its target", async () => {
+  // Production: closed openclaw/openclaw#167796 kept its fresh review parked as
+  // scanner_refused. Inventory and the guarded resolve both counted that hold
+  // as active work, so the closed target's dead letter was never cleaned up.
+  const number = 1802;
+  const { storage, queue, id } = await guardedDeadLetterFixture(number, {}, (_item, items) => {
+    const held = leasedExactReviewQueueItem(number, "held");
+    Object.assign(held, { state: "parked", parkedReason: "scanner_refused" });
+    items[held.key] = held;
+  });
+  const setHeldState = async (state: string) => {
+    const queued = storage.sql.readNormalizedQueue() as {
+      items: Record<string, { state: string }>;
+    };
+    queued.items[`openclaw/openclaw#${number}`].state = state;
+    await storage.put("exact-review-queue", queued);
+  };
+  const inventory = async () => {
+    const listed = await (
+      await queue.fetch(
+        new Request("https://clawsweeper-exact-review-queue/dead-letters/list", {
+          method: "POST",
+          body: JSON.stringify({ limit: 10 }),
+        }),
+      )
+    ).json();
+    const { eligible, reason } = listed.dead_letters[0].fresh_recovery;
+    return { eligible, reason };
+  };
+  const resolve = async () =>
+    (
+      await queue.fetch(
+        new Request("https://clawsweeper-exact-review-queue/dead-letters/resolve", {
+          method: "POST",
+          body: JSON.stringify({
+            ids: [id],
+            note: `automatic reconciliation: canonical target openclaw/openclaw#${number} is closed`,
+            resolution_aliases: [{ id, aliases: [`openclaw/openclaw#${number}`] }],
+          }),
+        }),
+      )
+    ).json();
+
+  // Running work still fences cleanup.
+  await setHeldState("leased");
+  assert.deepEqual(await inventory(), { eligible: false, reason: "fresh_review_already_active" });
+  assert.deepEqual(await resolve(), { ok: true, resolved: 0, skipped: 1, unparked: 0 });
+
+  // A parked hold is neither recoverable nor running work.
+  await setHeldState("parked");
+  assert.deepEqual(await inventory(), { eligible: false, reason: "fresh_review_parked" });
+  assert.deepEqual(await resolve(), { ok: true, resolved: 1, skipped: 0, unparked: 0 });
+  const state = (await storage.get("exact-review-queue")) as {
+    items: Record<string, { state: string; parkedReason?: string }>;
+  };
+  assert.equal(state.items[`openclaw/openclaw#${number}`].parkedReason, "scanner_refused");
+});
+
+test("guarded fresh recovery moves an older-head dead letter to the live head", async () => {
+  const number = 1803;
+  const recordedHead = "a".repeat(40);
+  const liveHead = "b".repeat(40);
+  const { storage, queue, id } = await guardedDeadLetterFixture(number, {}, (item) => {
+    item.decision.publication!.producerDecision.sourceHeadSha = recordedHead;
+  });
+  const recover = (target: Record<string, string>) =>
+    queue.fetch(
+      new Request("https://clawsweeper-exact-review-queue/dead-letters/recover-fresh", {
+        method: "POST",
+        body: JSON.stringify({
+          ids: [id],
+          idempotency_key: `operator:${number}:${target.source_head_sha ?? "none"}`,
+          inventory_fingerprint: deadLetterFingerprint([id]),
+          recovery_aliases: [{ id, aliases: [`openclaw/openclaw#${number}`] }],
+          recovery_targets: [{ id, target: `openclaw/openclaw#${number}`, ...target }],
+        }),
+      }),
+    );
+
+  // A head-pinned row needs the live head the operator observed.
+  assert.deepEqual(await (await recover({})).json(), {
+    ok: true,
+    recovered: 0,
+    deduped: 0,
+    skipped: 1,
+    unparked: 0,
+  });
+  assert.deepEqual(await (await recover({ source_head_sha: liveHead })).json(), {
+    ok: true,
+    recovered: 1,
+    deduped: 0,
+    skipped: 0,
+    unparked: 0,
+  });
+  const state = (await storage.get("exact-review-queue")) as {
+    items: Record<
+      string,
+      { state: string; decision: { sourceHeadSha?: string; sourceHeadVerified?: boolean } }
+    >;
+  };
+  const recovered = state.items[`openclaw/openclaw#${number}`];
+  assert.equal(recovered.state, "pending");
+  assert.equal(recovered.decision.sourceHeadSha, liveHead);
+  assert.equal(recovered.decision.sourceHeadVerified, true);
+});
+
 test("guarded dead-letter recovery rejects inventory changes inside its transaction", async () => {
   const storage = new MemoryDurableStorage();
   const item = leasedExactReviewPublicationItem(1794, "17940");

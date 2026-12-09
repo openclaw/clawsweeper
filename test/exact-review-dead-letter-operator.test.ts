@@ -2364,6 +2364,30 @@ test("automatic reconciliation preserves every independently active review fence
   assert.equal(scenario.resolutions.length, 0);
 });
 
+test("a parked hold blocks recovery but not closed-target cleanup", async () => {
+  const parked = (id, number) =>
+    row(
+      id,
+      `publication:${id}`,
+      number,
+      "retry_exhausted",
+      false,
+      "fresh_review_parked",
+      `openclaw/repo#${number}`,
+    );
+  const scenario = await automaticReconcileScenario({
+    rows: [parked("closed", 1), parked("open", 2)],
+    closedNumbers: [1],
+  });
+  assert.equal(scenario.first.code, 0, scenario.first.stderr);
+  assert.deepEqual(
+    scenario.resolutions.map((resolution) => resolution.ids),
+    [["closed"]],
+  );
+  assert.equal(scenario.recoveries.length, 0);
+  assert.deepEqual(JSON.parse(scenario.first.stdout).skip_reasons, { no_eligible_rows: 1 });
+});
+
 test("singleton active sentinels cannot starve actionable canonical targets", async () => {
   const scenario = await automaticReconcileScenario({
     rows: [
@@ -3738,49 +3762,56 @@ test("serial recovery revalidation aborts after three consecutive throttles", as
   assert.equal(scenario.recoveries.length, 0);
 });
 
-test("automatic reconciliation leaves an advanced pull-request head open without canonical proof", async () => {
-  const item = row(
-    "stale",
-    "publication:stale",
-    1,
-    "retry_exhausted",
-    true,
-    "eligible",
-    "openclaw/repo#7",
-  );
-  item.item = {
-    decision: { publication: { producerDecision: { sourceHeadSha: "a".repeat(40) } } },
+test("automatic reconciliation recovers an advanced pull-request head fresh without canonical proof", async () => {
+  // Production: a workflow-cancelled older-head row on a maintainer-authored
+  // PR (openclaw/openclaw-enterprise#856) waited for a newer-head review that
+  // only an explicit request could start, so it stayed open forever.
+  const liveHead = "b".repeat(40);
+  const stale = (id) => {
+    const item = row(
+      id,
+      `publication:${id}`,
+      1,
+      "workflow_cancelled",
+      true,
+      "eligible",
+      "openclaw/repo#7",
+    );
+    item.item = {
+      decision: { publication: { producerDecision: { sourceHeadSha: "a".repeat(40) } } },
+    };
+    return item;
   };
-  const scenario = await automaticReconcileScenario({
-    rows: [item],
-    pullRequestHeads: new Map([[7, "b".repeat(40)]]),
-  });
-  assert.equal(scenario.first.code, 0, scenario.first.stderr);
-  assert.equal(scenario.recoveries.length, 0);
-  assert.equal(scenario.resolutions.length, 0);
-  const summary = JSON.parse(scenario.first.stdout);
-  assert.deepEqual(summary.skip_reasons, { head_mismatch_unproven: 1 });
-  assert.deepEqual(summary.skip_samples, [
-    {
-      target: "openclaw/repo#7",
-      reason: "canonical completed review record was not found for the live pull-request head",
-    },
-  ]);
-
-  const staleCanonical = await automaticReconcileScenario({
-    rows: [item],
-    pullRequestHeads: new Map([[7, "b".repeat(40)]]),
-    canonicalRecords: new Map([[7, canonicalRecordEnvelope("openclaw/repo", 7, "c".repeat(40))]]),
-  });
-  assert.equal(staleCanonical.first.code, 0, staleCanonical.first.stderr);
-  assert.equal(staleCanonical.resolutions.length, 0);
-  assert.deepEqual(JSON.parse(staleCanonical.first.stdout).skip_reasons, {
-    head_mismatch_unproven: 1,
-  });
-  assert.equal(
-    JSON.parse(staleCanonical.first.stdout).skip_samples[0].reason,
-    "canonical completed review record does not prove the live pull-request head",
-  );
+  for (const canonicalRecords of [
+    new Map(),
+    new Map([[7, canonicalRecordEnvelope("openclaw/repo", 7, "c".repeat(40))]]),
+  ]) {
+    const scenario = await automaticReconcileScenario({
+      rows: [stale("stale"), stale("older")],
+      pullRequestHeads: new Map([[7, liveHead]]),
+      canonicalRecords,
+    });
+    assert.equal(scenario.first.code, 0, scenario.first.stderr);
+    assert.deepEqual(
+      scenario.recoveries.map((recovery) => ({
+        ids: recovery.ids,
+        targets: recovery.recovery_targets,
+      })),
+      [
+        {
+          ids: ["stale"],
+          targets: [{ id: "stale", target: "openclaw/repo#7", source_head_sha: liveHead }],
+        },
+      ],
+    );
+    assert.deepEqual(
+      scenario.resolutions.map((resolution) => resolution.ids),
+      [["older"]],
+    );
+    const summary = JSON.parse(scenario.first.stdout);
+    assert.equal(summary.recovered_targets, 1);
+    assert.deepEqual(summary.skip_reasons, {});
+  }
 });
 
 test("automatic reconciliation resolves a stale publication only with canonical newer-head proof", async () => {
@@ -4266,11 +4297,11 @@ test("automatic reconciliation explains every skipped target in a mixed scenario
 
   assert.equal(scenario.first.code, 0, scenario.first.stderr);
   const summary = JSON.parse(scenario.first.stdout);
+  // The unproven older-head target competes for the one recovery slot.
   assert.deepEqual(summary.skip_reasons, {
     active_work: 1,
     no_eligible_rows: 1,
-    head_mismatch_unproven: 1,
-    recovery_capacity: 1,
+    recovery_capacity: 2,
   });
   assert.equal(summary.skipped_targets, 4);
   assertSkipAccountingComplete(summary);
@@ -4279,14 +4310,6 @@ test("automatic reconciliation explains every skipped target in a mixed scenario
       (sample) =>
         sample.target === "openclaw/repo#2" &&
         sample.reason === "canonical target has no eligible dead-letter rows",
-    ),
-  );
-  assert.ok(
-    summary.skip_samples.some(
-      (sample) =>
-        sample.target === "openclaw/repo#3" &&
-        sample.reason ===
-          "canonical completed review record was not found for the live pull-request head",
     ),
   );
 });

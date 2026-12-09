@@ -9,7 +9,9 @@ import {
 import { publicExactReviewQueueProjection } from "../dashboard/worker.ts";
 import {
   createExactReviewAdmissionHarness,
+  deadLetterFingerprint,
   jsonResponse,
+  leasedExactReviewPublicationItem,
   withExactReviewAdmissionHarness,
 } from "./dashboard-worker-harness.ts";
 
@@ -306,6 +308,71 @@ test("automatic work by a private org member is held before dispatch", async () 
     await h.queue.alarm();
     assert.equal(h.dispatched.length, 1);
     assert.deepEqual(permissionReads.sort(), ["outside-author", "private-member"]);
+  });
+});
+
+test("an older-head dead letter on a maintainer PR recovers into the maintainer hold", async () => {
+  // Production: openclaw/openclaw-enterprise#856 kept a workflow-cancelled
+  // older-head dead letter open forever. Supersession needed a review at the
+  // live head, which a maintainer-authored PR gets only on explicit request.
+  const number = 172700;
+  const key = `${repo}#${number}`;
+  const h = createExactReviewAdmissionHarness(() =>
+    jsonResponse({
+      state: "open",
+      title: "A PR",
+      body: "",
+      locked: false,
+      labels: [],
+      draft: false,
+      author_association: "MEMBER",
+      user: { login: "member" },
+      created_at: "2026-10-01T00:00:00Z",
+      head: { sha: headB },
+      base: { sha: "c".repeat(40) },
+      updated_at: "2026-10-07T02:00:00Z",
+    }),
+  );
+  await withExactReviewAdmissionHarness(h, async () => {
+    const publication = leasedExactReviewPublicationItem(number, `${number}0`);
+    const producer = pullDecision(number, "synchronize", { sourceHeadSha: headA });
+    Object.assign(publication.decision.publication.producerDecision, producer);
+    Object.assign(publication.decision, { itemKind: "pull_request", sourceEvent: "pull_request" });
+    Object.assign(publication, { attempts: 2, publicationFailureAttempts: 2 });
+    await h.storage.put("exact-review-queue", {
+      deliveries: {},
+      items: { [publication.key]: publication },
+    });
+    const failed = await post(h, "/complete", {
+      lease_id: publication.leaseId,
+      item_key: publication.key,
+      lease_revision: publication.leaseRevision,
+      claim_generation: publication.claimGeneration,
+      run_id: publication.claimedRunId,
+      run_attempt: publication.claimedRunAttempt,
+      outcome: "failure",
+      completion_kind: "permanent_failure",
+      reason_code: "invalid_artifact",
+    });
+    assert.equal(failed.status, 200, JSON.stringify(failed.body));
+    const listed = await post(h, "/dead-letters/list", { limit: 10 });
+    const id = listed.body.dead_letters[0].dead_letter_id as string;
+    const recovered = await post(h, "/dead-letters/recover-fresh", {
+      ids: [id],
+      idempotency_key: `operator:${number}`,
+      inventory_fingerprint: deadLetterFingerprint([id]),
+      recovery_aliases: [{ id, aliases: [key] }],
+      recovery_targets: [{ id, target: key, source_head_sha: headB }],
+    });
+    assert.equal(recovered.body.recovered, 1, JSON.stringify(recovered.body));
+    assert.deepEqual((await post(h, "/dead-letters/list", { limit: 10 })).body.dead_letters, []);
+
+    await h.queue.alarm();
+    const held = (await queueState(h)).items[key]!;
+    assert.equal(held.state, "parked");
+    assert.equal(held.parkedReason, "maintainer_request_required");
+    assert.equal(held.decision.sourceHeadSha, headB);
+    assert.equal(h.dispatched.length, 0);
   });
 });
 
