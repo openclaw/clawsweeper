@@ -52,6 +52,7 @@ export function installGhFixture(t: TestContext, source: string) {
   const statePath = join(root, "state.json");
   writeFileSync(statePath, JSON.stringify({ now: 1_000_000 }));
   const executable = join(root, "gh");
+  writeFileSync(join(root, "package.json"), JSON.stringify({ type: "commonjs" }));
   writeFileSync(
     executable,
     `#!${process.execPath}

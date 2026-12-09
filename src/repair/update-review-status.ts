@@ -117,7 +117,7 @@ export function mergeReviewProgressSection(
 async function runReviewStatusUpdate(options: Options) {
   const comment = fetchReviewAcknowledgement(options);
   let state = options.state;
-  if (state === "complete") {
+  if (state === "reviewing" || state === "complete") {
     const pull = ghJsonWithRetry<{ state: string }>([
       "api",
       `repos/${options.repo}/pulls/${options.itemNumber}`,

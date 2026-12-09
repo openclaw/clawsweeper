@@ -618,12 +618,21 @@ function applyObservation(options: {
   };
 }
 
-async function guardedDeadLetterFixture(number: number, env: Record<string, string> = {}) {
+async function guardedDeadLetterFixture(
+  number: number,
+  env: Record<string, string> = {},
+  setup?: (
+    item: ReturnType<typeof leasedExactReviewPublicationItem>,
+    items: Record<string, unknown>,
+  ) => void,
+) {
   const storage = new MemoryDurableStorage();
   const item = leasedExactReviewPublicationItem(number, `${number}0`);
   item.attempts = 2;
   Object.assign(item, { publicationFailureAttempts: 2 });
-  await storage.put("exact-review-queue", { deliveries: {}, items: { [item.key]: item } });
+  const items: Record<string, unknown> = { [item.key]: item };
+  setup?.(item, items);
+  await storage.put("exact-review-queue", { deliveries: {}, items });
   const queue = new ExactReviewQueue({ storage }, env);
   const complete = await queue.fetch(
     new Request("https://clawsweeper-exact-review-queue/complete", {
@@ -641,7 +650,15 @@ async function guardedDeadLetterFixture(number: number, env: Record<string, stri
       }),
     }),
   );
-  assert.deepEqual(await complete.json(), { ok: true, requeued: false });
+  // A command-bearing publication also reports its terminal finalization.
+  assert.deepEqual(
+    { ...(await complete.json()), terminal_finalization: undefined },
+    {
+      ok: true,
+      requeued: false,
+      terminal_finalization: undefined,
+    },
+  );
   const listed = await (
     await queue.fetch(
       new Request("https://clawsweeper-exact-review-queue/dead-letters/list", {

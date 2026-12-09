@@ -26,6 +26,7 @@
       "name": "Operations",
       "pages": [
         "limits.md",
+        "crabbox-proof.md",
         "public-api.md",
         "github-egress-telemetry.md",
         "github-api-limits.md",

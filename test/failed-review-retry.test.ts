@@ -197,7 +197,7 @@ test("failed review retry records the producer run URL before and after dispatch
       root,
       issueRetryGhMock(
         fixture.issue,
-        `const fs = await import("node:fs"); fs.writeFileSync(${JSON.stringify(dispatchPath)}, "dispatched"); process.exit(0);`,
+        `const fs = require("node:fs"); fs.writeFileSync(${JSON.stringify(dispatchPath)}, "dispatched"); process.exit(0);`,
       ),
       () => {
         const result = spawnSync(

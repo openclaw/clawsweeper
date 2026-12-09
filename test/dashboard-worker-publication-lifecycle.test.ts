@@ -23,6 +23,7 @@ import {
   exactReviewQueueStatusSnapshot,
   leasedExactReviewQueueItem,
   leasedExactReviewPublicationItem,
+  guardedDeadLetterFixture,
   type ExactReviewQueueItem,
 } from "./dashboard-worker-harness.ts";
 import { ExactReviewReviewLoopStore } from "../dashboard/exact-review-review-loop.ts";
@@ -5547,6 +5548,72 @@ test("alarm settles a stale command publication whose successor stays unproven p
       disposition,
       label,
     );
+  }
+});
+
+test("alarm resolves a dead letter only while recovery would reach the same hold", async () => {
+  const head = "b".repeat(40);
+  const newer = "c".repeat(40);
+  for (const [scenario, heldHead, parkedReason, extra, resolved] of [
+    // Recovery would review the same head and park it in the same hold again.
+    ["oversized same head", head, "oversized_pull_request", undefined, true],
+    ["incompatible same head", head, "source_incompatible", undefined, true],
+    // Only an explicit request releases a scanner hold, at any head.
+    ["scanner newer head", newer, "scanner_refused", undefined, true],
+    // A pushed head can review differently: keep the row recoverable.
+    ["oversized newer head", newer, "oversized_pull_request", undefined, false],
+    // Retry exhaustion is not a deterministic outcome of the head.
+    ["parked retry", head, "review_retry_exhausted", undefined, false],
+    ["not held", head, undefined, undefined, false],
+    // A queued publication for the target still owns its own outcome.
+    ["queued publication", head, "oversized_pull_request", "queued", false],
+    // Command reviews are never held; the command obligation stays recoverable.
+    ["command", head, "scanner_refused", "command", false],
+  ] as const) {
+    const number = 18070;
+    const { storage, id } = await guardedDeadLetterFixture(number, {}, (item, items) => {
+      const producer = item.decision.publication!.producerDecision;
+      item.decision.sourceHeadSha = head;
+      producer.sourceHeadSha = head;
+      if (extra === "command") {
+        Object.assign(producer, {
+          commandStatusMarker: `<!-- clawsweeper-command-status:${number}:re_review:${head} -->`,
+          statusCommentId: number * 10,
+        });
+      }
+      if (parkedReason) {
+        const held = leasedExactReviewQueueItem(number, "held");
+        Object.assign(held, {
+          state: "parked",
+          parkedReason,
+          decision: { ...held.decision, sourceHeadSha: heldHead },
+        });
+        items[held.key] = held;
+      }
+      if (extra === "queued") {
+        const queued = leasedExactReviewPublicationItem(number, `${number}1`);
+        queued.state = "pending";
+        items[queued.key] = queued;
+      }
+    });
+    if (extra === "command") {
+      // The command publication's own finalization item has settled: only the
+      // dead letter still carries the command obligation.
+      const state = storage.sql.readNormalizedQueue() as {
+        items: Record<string, ExactReviewQueueItem>;
+      };
+      delete state.items[`openclaw/openclaw#${number}@publish:${number}0:1`];
+      await storage.put("exact-review-queue", state);
+    }
+    await publicPublicationQueue(storage).alarm();
+    const row = Array.from(
+      storage.sql.exec(
+        "SELECT status, resolution_note FROM exact_review_queue_dead_letters WHERE dead_letter_id = ?",
+        id,
+      ),
+    )[0] as { status: string; resolution_note: string | null };
+    assert.equal(row.status, resolved ? "resolved" : "open", scenario);
+    if (resolved) assert.match(row.resolution_note ?? "", new RegExp(`held as ${parkedReason}`));
   }
 });
 
