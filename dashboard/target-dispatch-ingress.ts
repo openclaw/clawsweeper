@@ -13,6 +13,8 @@ import {
 export const TARGET_DISPATCH_ENDPOINT = "https://clawsweeper.openclaw.ai/github/target-dispatch";
 export const TARGET_DISPATCH_MAX_BODY_BYTES = 16 * 1024;
 export const TARGET_DISPATCH_WORKFLOW_PATH = ".github/workflows/clawsweeper-dispatch.yml";
+export const TARGET_DISPATCH_REUSABLE_REF =
+  "openclaw/clawsweeper/.github/workflows/target-dispatch.yml@refs/heads/main";
 
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const BRANCH_PATTERN = /^[A-Za-z0-9_./-]+$/;
@@ -20,6 +22,7 @@ const SHA_PATTERN = /^[0-9a-f]{40}$/;
 const DIGEST_PATTERN = /^[0-9a-f]{64}$/;
 const DISPATCH_EVENTS = {
   issues: { itemKind: "issue", sourceEvent: "issues" },
+  pull_request: { itemKind: "pull_request", sourceEvent: "pull_request" },
   pull_request_target: { itemKind: "pull_request", sourceEvent: "pull_request" },
 } as const;
 // The copied dispatcher's exact field set. Router, recovery, and command fields
@@ -55,7 +58,7 @@ export type TargetDispatchIdentity = {
 };
 
 function dispatchEventName(value: unknown): value is keyof typeof DISPATCH_EVENTS {
-  return value === "issues" || value === "pull_request_target";
+  return value === "issues" || value === "pull_request" || value === "pull_request_target";
 }
 
 function acceptedClaims(claims: GithubActionsOidcClaims) {
@@ -68,11 +71,16 @@ function acceptedClaims(claims: GithubActionsOidcClaims) {
     /^[1-9][0-9]{0,19}$/.test(claims.repository_id) &&
     (dispatchEventName(claims.event_name) || claims.event_name === "issue_comment") &&
     typeof ref === "string" &&
-    ref.startsWith("refs/heads/") &&
-    BRANCH_PATTERN.test(ref.slice("refs/heads/".length)) &&
+    (claims.event_name === "pull_request"
+      ? /^refs\/pull\/[1-9][0-9]*\/merge$/.test(ref) &&
+        claims.job_workflow_ref === TARGET_DISPATCH_REUSABLE_REF
+      : ref.startsWith("refs/heads/") && BRANCH_PATTERN.test(ref.slice("refs/heads/".length))) &&
     // Only the named dispatcher file, not any workflow of the repository.
     claims.workflow_ref === `${repository}/${TARGET_DISPATCH_WORKFLOW_PATH}@${ref}` &&
-    (claims.job_workflow_ref === undefined || claims.job_workflow_ref === claims.workflow_ref) &&
+    (claims.job_workflow_ref === TARGET_DISPATCH_REUSABLE_REF ||
+      (claims.event_name !== "pull_request" &&
+        (claims.job_workflow_ref === undefined ||
+          claims.job_workflow_ref === claims.workflow_ref))) &&
     typeof claims.run_id === "string" &&
     /^[1-9][0-9]{0,19}$/.test(claims.run_id) &&
     typeof claims.run_attempt === "string" &&
@@ -171,7 +179,10 @@ export function targetDispatchQueueIntake(
     targetRepo.toLowerCase() !== identity.repository.toLowerCase() ||
     payload.source_event !== identity.eventName ||
     payload.item_kind !== event.itemKind ||
-    identity.ref !== `refs/heads/${targetBranch}`
+    identity.ref !==
+      (identity.eventName === "pull_request"
+        ? `refs/pull/${itemNumber}/merge`
+        : `refs/heads/${targetBranch}`)
   ) {
     return { ok: false, status: 403, error: "target_dispatch_identity_mismatch" };
   }
