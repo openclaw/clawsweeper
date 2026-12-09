@@ -68,7 +68,9 @@ export class AgentInputScanError extends Error {
     readonly scanDiagnostic?: ScanRefusalDiagnostic,
   ) {
     super(
-      `Agent input scan refused: ${reason}. Restore trusted scan prerequisites or remove sensitive input before retrying.`,
+      reason === "staging_limit"
+        ? "This change is too large for automatic review."
+        : `Agent input scan refused: ${reason}. Restore trusted scan prerequisites or remove sensitive input before retrying.`,
     );
     this.name = "AgentInputScanError";
   }

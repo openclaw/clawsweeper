@@ -33,3 +33,9 @@ test("public failure vocabulary is closed and copy never contains raw diagnostic
     /ancestor|ancestry|merge base/i,
   );
 });
+
+test("oversized input is described as a size limit without a safety allegation", () => {
+  const failure = { stage: "agent_input_scan", reason: "staging_limit" };
+  assert.deepEqual(normalizePublicReviewFailure(failure), failure);
+  assert.equal(reviewFailureExplanation(failure), "Too large for automatic review.");
+});

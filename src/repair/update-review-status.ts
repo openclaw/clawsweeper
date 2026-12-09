@@ -36,6 +36,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 
 export function terminalReviewStatusCopy(reason: TerminalReviewFailureReason) {
   switch (reason) {
+    case "staging_limit":
+      return {
+        reason: "This pull request is too large for automatic review.",
+        next: "Reduce the amount of changed file content, then request a fresh review.",
+      };
     case "findings":
       return {
         reason:
@@ -82,15 +87,19 @@ export function renderReviewProgressSection(
   const copy = terminalReviewStatusCopy(options.failureReason);
   return [
     REVIEW_PROGRESS_START,
-    "### ClawSweeper review blocked",
+    options.failureReason === "staging_limit"
+      ? "### ClawSweeper review not run"
+      : "### ClawSweeper review blocked",
     "",
     "Automated review did not run, so no review verdict was produced.",
     "",
     `**Reason:** ${copy.reason}`,
     "",
-    options.failureReason === "source_incompatible"
-      ? "ClawSweeper will not retry this unchanged revision."
-      : "Automatic review is on hold, including after source changes.",
+    options.failureReason === "staging_limit"
+      ? "ClawSweeper will not retry automatically, including after source changes."
+      : options.failureReason === "source_incompatible"
+        ? "ClawSweeper will not retry this unchanged revision."
+        : "Automatic review is on hold, including after source changes.",
     "",
     `**Next step:** ${copy.next}`,
     ...(options.runUrl ? ["", `[View the workflow run](${options.runUrl}).`] : []),

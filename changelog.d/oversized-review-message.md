@@ -1,0 +1,1 @@
+- Explain oversized automatic reviews as a size limit instead of a safety refusal, without changing the input cap or retry policy.
