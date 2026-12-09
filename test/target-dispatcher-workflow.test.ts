@@ -82,7 +82,7 @@ test("PR callers use trusted reusable code without executing a checkout", () => 
   assert.doesNotMatch(source, /pull_request_target|checkout@|run:/);
   assert.equal(
     liveWorkflow.jobs?.dispatch?.uses,
-    "openclaw/clawsweeper/.github/workflows/target-dispatch.yml@main",
+    "openclaw/clawsweeper/.github/workflows/target-dispatch.yml@6beabd4206de89974b08c4082947aade9ee34683",
   );
   assert.match(execution, /workflow_call:/);
   assert.doesNotMatch(execution, /checkout@|secrets\.|inputs\./);

@@ -14,7 +14,7 @@ export const TARGET_DISPATCH_ENDPOINT = "https://clawsweeper.openclaw.ai/github/
 export const TARGET_DISPATCH_MAX_BODY_BYTES = 16 * 1024;
 export const TARGET_DISPATCH_WORKFLOW_PATH = ".github/workflows/clawsweeper-dispatch.yml";
 export const TARGET_DISPATCH_REUSABLE_REF =
-  "openclaw/clawsweeper/.github/workflows/target-dispatch.yml@refs/heads/main";
+  "openclaw/clawsweeper/.github/workflows/target-dispatch.yml@6beabd4206de89974b08c4082947aade9ee34683";
 
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const BRANCH_PATTERN = /^[A-Za-z0-9_./-]+$/;

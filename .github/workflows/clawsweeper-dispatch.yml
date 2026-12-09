@@ -22,4 +22,4 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: openclaw/clawsweeper/.github/workflows/target-dispatch.yml@main
+    uses: openclaw/clawsweeper/.github/workflows/target-dispatch.yml@6beabd4206de89974b08c4082947aade9ee34683

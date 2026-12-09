@@ -30,12 +30,14 @@ posts to `#clawsweeper` only when the event is surprising or actionable. See
 For issue and PR dispatch, copy this caller workflow into each target repository as
 `.github/workflows/clawsweeper-dispatch.yml`. Keep that canonical dispatcher filename
 when combining it with other triggers: OIDC rejects other workflow paths. The
-caller invokes `openclaw/clawsweeper/.github/workflows/target-dispatch.yml@main`;
+caller invokes `openclaw/clawsweeper/.github/workflows/target-dispatch.yml@6beabd4206de89974b08c4082947aade9ee34683`;
 that trusted reusable workflow constructs payloads from the original GitHub event,
 accepts no inputs or secrets, and never checks out code. Pull requests cannot
 replace the dispatch implementation. Fork PRs use the independent App webhook
 route because their Actions token cannot request write permissions. The reusable
-workflow also restricts PRs to the repository default branch.
+workflow also restricts PRs to the repository default branch. The caller and
+Worker pin the same reviewed immutable implementation commit; a later callee
+update must update both pins together before callers are propagated.
 
 Target repositories no longer need a TypeScript profile before exact event
 review can run. Any installed `openclaw/*` repository that is not denied in
@@ -93,7 +95,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: openclaw/clawsweeper/.github/workflows/target-dispatch.yml@main
+    uses: openclaw/clawsweeper/.github/workflows/target-dispatch.yml@6beabd4206de89974b08c4082947aade9ee34683
 ```
 
 `target_branch` is branch authority from the signed event repository payload,
@@ -116,7 +118,7 @@ Worker accepts it only when the signed token proves all of the following:
   matching the payload's `source_event` (and item payloads' `item_kind`);
 - the caller is that repository's `.github/workflows/clawsweeper-dispatch.yml`
   at its signed ref, and `job_workflow_ref` identifies the trusted central
-  `openclaw/clawsweeper/.github/workflows/target-dispatch.yml@refs/heads/main`;
+  `openclaw/clawsweeper/.github/workflows/target-dispatch.yml@6beabd4206de89974b08c4082947aade9ee34683`;
 - issue/comment refs are `refs/heads/<target_branch>`; PR refs are
   `refs/pull/<item_number>/merge`, binding the payload to the signed PR number.
 

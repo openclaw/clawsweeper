@@ -157,7 +157,8 @@ test("PR dispatch requires the trusted reusable workflow and binds the PR number
     event_name: "pull_request",
     ref,
     workflow_ref: `openclaw/openclaw/.github/workflows/clawsweeper-dispatch.yml@${ref}`,
-    job_workflow_ref: "openclaw/clawsweeper/.github/workflows/target-dispatch.yml@refs/heads/main",
+    job_workflow_ref:
+      "openclaw/clawsweeper/.github/workflows/target-dispatch.yml@6beabd4206de89974b08c4082947aade9ee34683",
   };
   const result = await authenticateTargetDispatchToken(oidcToken(claims), {
     now: nowMs,
