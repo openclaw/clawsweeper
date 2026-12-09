@@ -73,6 +73,8 @@ function valueFor(name: string): string {
     EXACT_REVIEW_ITEM_KEY: "openclaw/openclaw#42",
     TERMINAL_FINALIZATION_ITEM_KEY: "openclaw/openclaw#42",
     SUPERSEDES_IN_PROGRESS: "false",
+    OLD_REVISION: "a".repeat(40),
+    NEW_REVISION: "b".repeat(40),
     CRABBOX_ID: "fixture",
     CRABBOX_KEEP_ALIVE_MINUTES: "0",
     STEPS_TARGET_OUTPUTS_CODEX_TIMEOUT_MS: "120000",
@@ -208,6 +210,7 @@ function fixture(root: string, temporary: string) {
   for (const dir of [
     "bin",
     "scripts",
+    "changelog.d",
     "target/extensions/codex",
     "action",
     "first/bin",

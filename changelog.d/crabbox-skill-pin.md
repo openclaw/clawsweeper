@@ -1,0 +1,1 @@
+- Pin the complete canonical Crabbox skill, verify snapshot drift, and open review-only upstream update PRs while keeping ClawSweeper proof policy local. Thanks @hxy91819.

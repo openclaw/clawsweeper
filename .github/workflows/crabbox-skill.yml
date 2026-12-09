@@ -1,0 +1,105 @@
+name: Crabbox skill snapshot
+
+on:
+  pull_request:
+    paths:
+      - .agents/skills/crabbox/**
+      - config/crabbox-skill-pin.json
+      - scripts/sync-crabbox-skill.mjs
+      - test/crabbox-skill-pin.test.ts
+      - .github/workflows/crabbox-skill.yml
+  push:
+    branches: [main]
+    paths:
+      - .agents/skills/crabbox/**
+      - config/crabbox-skill-pin.json
+      - scripts/sync-crabbox-skill.mjs
+      - .github/workflows/crabbox-skill.yml
+  schedule:
+    - cron: "23 8 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crabbox-skill-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "24.22.1"
+      - run: node scripts/sync-crabbox-skill.mjs --check
+
+  update:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "24.22.1"
+      - name: Prepare and verify snapshot
+        id: snapshot
+        run: |
+          set -euo pipefail
+          old=$(node -p 'require("./config/crabbox-skill-pin.json").commit')
+          node scripts/sync-crabbox-skill.mjs
+          node scripts/sync-crabbox-skill.mjs --check
+          if [ -z "$(git status --porcelain --untracked-files=all -- .agents/skills/crabbox)" ]; then
+            echo 'changed=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          new=$(node -p 'require("./config/crabbox-skill-pin.json").commit')
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          echo "old=$old" >> "$GITHUB_OUTPUT"
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+      - name: Create repository-scoped token
+        if: steps.snapshot.outputs.changed == 'true'
+        id: app
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          client-id: Iv23liOECG0slfuhz093
+          private-key: ${{ secrets.CLAWSWEEPER_APP_PRIVATE_KEY }}
+          owner: openclaw
+          repositories: clawsweeper
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Open review-only update
+        if: steps.snapshot.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          OLD_REVISION: ${{ steps.snapshot.outputs.old }}
+          NEW_REVISION: ${{ steps.snapshot.outputs.new }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$OLD_REVISION" =~ ^[a-f0-9]{40}$ || ! "$NEW_REVISION" =~ ^[a-f0-9]{40}$ ]]; then
+            echo 'Snapshot revisions must be full commit IDs' >&2
+            exit 1
+          fi
+          branch="automation/crabbox-skill-${NEW_REVISION:0:12}"
+          if [ -n "$(gh pr list --repo openclaw/clawsweeper --state open --head "$branch" --json number --jq '.[].number')" ]; then
+            exit 0
+          fi
+          git switch -c "$branch"
+          git config user.name 'clawsweeper[bot]'
+          git config user.email 'clawsweeper[bot]@users.noreply.github.com'
+          printf '%s\n' '- Refresh the pinned canonical Crabbox skill; retain local ClawSweeper proof requirements.' > "changelog.d/crabbox-skill-${NEW_REVISION:0:12}.md"
+          git add .agents/skills/crabbox config/crabbox-skill-pin.json "changelog.d/crabbox-skill-${NEW_REVISION:0:12}.md"
+          git commit -m 'chore: refresh pinned Crabbox skill'
+          gh auth setup-git
+          git push origin "$branch"
+          printf 'Update the generated Crabbox bundle from %s to %s.\n\nThe exact snapshot verifier passed. Review the upstream policy change against docs/crabbox-proof.md and require normal PR CI before merging. This workflow never merges updates.\n' "$OLD_REVISION" "$NEW_REVISION" > "$RUNNER_TEMP/crabbox-pr.md"
+          gh pr create --repo openclaw/clawsweeper --base main --head "$branch" --title 'chore: refresh pinned Crabbox skill' --body-file "$RUNNER_TEMP/crabbox-pr.md"

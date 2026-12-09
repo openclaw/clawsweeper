@@ -74,6 +74,9 @@ everything else requires human comparison with current main.
 
 ## Configuration and repository onboarding
 
+- [Crabbox proof and snapshot ownership](crabbox-proof.md) — active; pinned
+  portable guidance, consumer proof gates, verification and review-only updates
+
 - [GitHub API limits at openclaw scale](github-api-limits.md) — active audit;
   every GitHub route we read, its hard limit, and how our reader handles it.
 - [Automation limits](limits.md) — active; validated by

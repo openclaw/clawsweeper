@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "repository": "https://github.com/openclaw/agent-skills.git",
+  "path": "skills/crabbox",
+  "commit": "605ab9e8013ab696bdc911698751fbd5c5fd07e7",
+  "files": {
+    "LICENSE": {
+      "mode": "100644",
+      "bytes": 1076,
+      "sha256": "9efd316ecf1c4c60f6fd5d26433142fff2b6794d7d328e9bc6179b29bf9c82a4"
+    },
+    "SKILL.md": {
+      "mode": "100644",
+      "bytes": 9517,
+      "sha256": "595d2b33a24568ccb5e72b1b647a0f49301301fe092fe0bd74f2b59f2fe3f326"
+    },
+    "references/blacksmith-downloads.md": {
+      "mode": "100644",
+      "bytes": 737,
+      "sha256": "bff2817e83c24ad7fec278b8d0d4cfa97a9b66f9a1f58e129fae5e11217e6779"
+    },
+    "references/diagnostics-and-e2e.md": {
+      "mode": "100644",
+      "bytes": 3228,
+      "sha256": "6e7486d3780ab8f09a97aa3c733f5f65ec071142accd13a7ad769171503d1e23"
+    },
+    "references/lease-lifetime.md": {
+      "mode": "100644",
+      "bytes": 2355,
+      "sha256": "8f3919b841015c8b12fa4f8c91cd85b9611ab7d8fe97b3880231b0798938f4a3"
+    },
+    "references/providers-and-desktop.md": {
+      "mode": "100644",
+      "bytes": 3538,
+      "sha256": "0eca88c40e5676465be080f757d27e977c04c105e67789e8c851c0bab0a7da59"
+    },
+    "references/untrusted-aws.md": {
+      "mode": "100644",
+      "bytes": 1888,
+      "sha256": "fa374a134b580e918fd2f184a7bff46696861c47a710a763b2c470e6eae2b942"
+    }
+  }
+}
