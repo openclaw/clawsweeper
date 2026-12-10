@@ -5934,7 +5934,15 @@ export class ExactReviewQueue {
       exactReviewHeartbeatGraceMs(this.env),
       this.env,
     );
-    const recoveredParkedSnapshot = recoverParkedExactReviewItems(snapshot, startedAt, this.env);
+    const recoveredParkedSnapshot = recoverParkedExactReviewItems(
+      snapshot,
+      startedAt,
+      this.env,
+      (item) => {
+        item.revision = this.nextExactReviewItemRevisionSync(item.key, item.revision + 1);
+        this.recordLifecycleAdmission(item, item.decision, startedAt);
+      },
+    );
     const expiredSnapshot = expireExactReviewPublicationItems(
       snapshot,
       startedAt,
@@ -17704,7 +17712,8 @@ function parkRecoverableExactReviewItem(
 function recoverParkedExactReviewItems(
   state: ExactReviewQueueState,
   now: number,
-  env: unknown = {},
+  env: unknown,
+  readmit: (item: ExactReviewQueueItem) => void,
 ) {
   let recovered = 0;
   for (const item of Object.values(state.items)) {
@@ -17763,6 +17772,9 @@ function recoverParkedExactReviewItems(
     ) {
       continue;
     }
+    // The refused revision already has a terminal lifecycle record, so the
+    // released review is a new admission: a new revision and its lifecycle.
+    readmit(item);
     item.state = "pending";
     item.parkedReason = undefined;
     item.scannerRefusal = undefined;
