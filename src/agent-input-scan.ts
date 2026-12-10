@@ -46,8 +46,6 @@ export type AgentScanSource =
       kind: "committed";
       baseSha: string;
       headSha: string;
-      trustBase?: boolean;
-      repository?: string;
       gitMetadata?: PromptGitMetadata;
     }
   | {
@@ -72,12 +70,6 @@ export class AgentInputScanError extends Error {
     );
     this.name = "AgentInputScanError";
   }
-}
-
-// A pull request may target any branch its author can push, so only the default
-// branch's history counts as already public for the classifier's base rule.
-export function targetsDefaultBranch(baseRef: unknown, defaultBranch: unknown): boolean {
-  return typeof baseRef === "string" && baseRef !== "" && baseRef === defaultBranch;
 }
 
 export const INCOMPLETE_AGENT_INPUT_SOURCE_EXIT_CODE = 78;
@@ -294,19 +286,13 @@ function normalizeScanText(text: string): string {
 
 // Only changed lines enter this view: each unchanged source line removes one identical
 // line, so unrelated Git headers keep their original provenance and a decoded copy stays.
-// Each changed source line is kept beside its own normalized form for the base check.
 function normalizedScanView(bytes: Buffer) {
   if (!bytes.includes("&") && !bytes.includes("%") && !bytes.includes('"') && !bytes.includes("'"))
     return undefined;
   const original = bytes.toString("utf8");
-  const lines = original.split(/[\r\n\0]+/);
   const unchanged = new Map<string, number>();
-  const derivedFrom = lines.flatMap((raw) => {
-    const normalized = normalizeScanText(raw);
-    if (normalized !== raw) return [{ raw, normalized }];
-    unchanged.set(raw, (unchanged.get(raw) ?? 0) + 1);
-    return [];
-  });
+  for (const raw of original.split(/[\r\n\0]+/))
+    if (normalizeScanText(raw) === raw) unchanged.set(raw, (unchanged.get(raw) ?? 0) + 1);
   const text = normalizeScanText(original)
     .split(/[\r\n\0]+/)
     .filter((line) => {
@@ -315,8 +301,7 @@ function normalizedScanView(bytes: Buffer) {
       return left === 0;
     })
     .join("\n");
-  if (!text) return undefined;
-  return { text, derivedFrom };
+  return text || undefined;
 }
 
 export function scanAgentInput(options: {
@@ -369,34 +354,19 @@ export function scanAgentInput(options: {
         bytes,
       });
     };
-    const stage = (bytes: Buffer, origin: ScanInputOrigin, name?: string) => {
-      writeStaged(bytes, origin, name);
+    const stage = (bytes: Buffer, origin: ScanInputOrigin, name?: string, directory?: string) => {
+      writeStaged(bytes, origin, name, directory);
       const view = normalizedScanView(bytes);
-      if (view)
-        writeStaged(Buffer.from(view.text), { kind: "additional", derivedFrom: view.derivedFrom });
+      if (view) writeStaged(Buffer.from(view), { kind: "additional" }, undefined, directory);
     };
     const source = options.source;
     const prompt: ScanInputOrigin = { kind: "prompt" };
     if (source.kind === "committed" && source.gitMetadata) {
-      const { refs, oids, historyOids } = source.gitMetadata;
+      const { oids, historyOids } = source.gitMetadata;
       prompt.gitMetadata = {
-        refs,
         oids: oids.filter((oid) => oid === source.baseSha || oid === source.headSha),
         ...(historyOids ? { historyOids } : {}),
       };
-      if (source.trustBase === true && historyOids?.length) {
-        // A rendered blame ID must resolve to itself as a commit on the trusted base.
-        // Compare the returned ID so refs or annotated tags cannot stand in for it.
-        prompt.isTrustedHistoryOid = (oid) =>
-          OBJECT_ID.test(oid) &&
-          readReviewGit(cwd, ["merge-base", oid, source.baseSha], {
-            executable: trustedExecutable("git", cwd, options.cwd),
-            deadlineAt,
-            maxBytes: 65,
-          })
-            ?.toString("utf8")
-            .trim() === oid;
-      }
     }
     stage(Buffer.from(options.prompt), prompt, "prompt");
     if (options.schemaPath) {
@@ -795,66 +765,32 @@ export function scanAgentInput(options: {
     };
     const result = scan(inputDir);
     if (result.status === 183 || result.stdout?.length) {
-      const committed = options.source.kind === "committed" ? options.source : undefined;
-      const classify = (scanResult: typeof result) =>
-        classifyScan(
-          scanResult.status!,
-          scanResult.stdout,
-          scanResult.stderr,
-          inputs,
-          committed?.trustBase === true,
-          committed?.repository,
-        );
-      const classification = classify(result);
+      const classification = classifyScan(result.status!, result.stdout, result.stderr, inputs);
       if (classification.kind === "refused")
         throw new AgentInputScanError(classification.reason, classification.diagnostic);
-      if (classification.kind === "masked_proof_required") {
-        const proofDir = join(root, "masked-proof");
-        mkdirSync(proofDir, { mode: 0o700 });
-        for (const [file, bytes] of classification.proofInputs) {
-          const original = inputs.get(file);
-          if (original?.kind === "blob" || original?.kind === "prompt") {
-            // The remainder has neither fixture nor host-rendered prompt provenance.
-            writeStaged(bytes, { kind: "additional" }, undefined, proofDir);
-            continue;
-          }
-          if (original?.kind !== "patch" && original?.kind !== "raw_diff")
-            throw new AgentInputScanError("incomplete_source");
-          writeStaged(
-            bytes,
-            { kind: "metadata_proof", from: original.from, to: original.to },
-            original.id,
-            proofDir,
-          );
-        }
-        // Decoder coordinates do not identify original bytes. The complete native
-        // replay must independently clear everything outside the masked spans.
-        const proof = scan(proofDir);
-        const confirmation = classify(proof);
-        if (confirmation.kind === "refused")
-          throw new AgentInputScanError(confirmation.reason, confirmation.diagnostic);
-        if (confirmation.kind !== "classified") throw new AgentInputScanError("findings");
-        if (classification.redactedPrompt) {
-          admittedPrompt = classification.redactedPrompt.toString("utf8");
-          // Mixed OID/ref findings: the fully masked proof isn't the model payload.
-          // Re-admit the exact ref-redacted text once, without any ref exemption.
-          if (
-            !classification.proofInputs
-              .get(join(inputDir, "prompt"))
-              ?.equals(classification.redactedPrompt)
-          ) {
-            if (source.kind !== "committed" || !source.gitMetadata)
-              throw new AgentInputScanError("incomplete_source");
-            scanAgentInput({
-              ...options,
-              prompt: admittedPrompt,
-              source: { ...source, gitMetadata: { ...source.gitMetadata, refs: [] } },
-              timeoutMs: remaining(),
-            });
-          }
-        }
-      }
       classified = classification.notices;
+      if (classified.some((notice) => notice.classification !== "git_object_id")) {
+        // Scan exactly the prompt the model will receive, including its decoded view,
+        // so an encoded copy the literal masking missed still refuses.
+        const replayDir = join(root, "redacted-prompt");
+        mkdirSync(replayDir, { mode: 0o700 });
+        const redacted = classification.redactedPrompt ?? Buffer.from(options.prompt);
+        inputs.clear();
+        stage(redacted, prompt, "prompt", replayDir);
+        const replay = scan(replayDir);
+        if (replay.status === 183 || replay.stdout?.length) {
+          const confirmation = classifyScan(
+            replay.status!,
+            replay.stdout,
+            replay.stderr,
+            inputs,
+            true,
+          );
+          if (confirmation.kind === "refused")
+            throw new AgentInputScanError(confirmation.reason, confirmation.diagnostic);
+        }
+        admittedPrompt = redacted.toString("utf8");
+      }
     }
     remaining();
     assertCurrent();
@@ -880,10 +816,9 @@ export function scanAgentInput(options: {
       JSON.stringify({
         event: "agent_input_scan_classified",
         notice: {
-          git_object_id: "Canonical Git object metadata classified as non-sensitive.",
-          redacted_git_ref: "Credential-shaped bytes in a Git ref redacted from the review prompt.",
-          already_on_base: "Values already at the same paths on the base classified as public.",
-          approved_value: "Previously reviewed synthetic values classified as non-sensitive.",
+          git_object_id: "Host-rendered Git object IDs kept in the review prompt.",
+          redacted: "Unverified credential-shaped values masked from the review prompt.",
+          unverified: "Unverified credential-shaped values in reviewed source admitted.",
         }[classification.classification],
         ...classification,
       }),

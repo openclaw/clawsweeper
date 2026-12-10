@@ -418,16 +418,10 @@ checkout inspection or review. The host scans the explicit initial prompt and
 schema plus complete raw before/after blobs and the full introduced diff. Scan
 coverage is independent of the 80-path/24K-character display evidence limits.
 PR prompts retain branch names: a provider name there can help detect a nearby
-credential. If an unverified Deepgram or Cloudflare API token matches only host-rendered
-head/base IDs or branch fields, the scanner masks those occurrences and scans the
-remaining prompt again. It also recognizes the current head in the revision line
-of the GitHub Actions security guard's comment and in the URLs generated for a local
-committed-range review. Navigation indexes abbreviate linked PR endpoints, PR commit IDs, timeline commit IDs,
+credential. Navigation indexes abbreviate linked PR endpoints, PR commit IDs, timeline commit IDs,
 and previous-review commit IDs. The previous review's stale-state summary is omitted
 because its status and commit fields already carry that information; completed-review
 summaries and finding text remain scanned.
-Copies in contributor text still block review. The model receives the pinned IDs. Credential-shaped values in
-branch names reach the model redacted.
 Clean text-converted checkouts retain both canonical Git and raw working bytes
 in scan coverage. The host never starts a target-bundled autoreview helper or
 second reviewer.
@@ -442,7 +436,7 @@ ClawSweeper first qualifies a trusted host executable outside both checkouts; wh
 is absent or reports a different TruffleHog release, it bootstraps the exact checksum-pinned release asset into a
 user-owned cache outside both checkouts. The local bootstrap accepts no URL or
 version override, verifies the download and cached executable, and runs a clean
-environment version check before scanning. Missing tools, unclassified findings, scan errors, source
+environment version check before scanning. Missing tools, verified credentials, scan errors, source
 drift, incomplete ancestry/objects, changed gitlinks, and LFS pointers refuse the
 review. The scan stages at most 256 MiB in private external temporary files and
 uses the remaining review deadline; it never silently truncates or bypasses.
@@ -453,62 +447,37 @@ fixed phase and category, and the observed HTTP status when a download is
 rejected. Raw network errors, response bodies, and local paths remain omitted;
 the review still refuses with `scanner_unavailable` before starting a provider.
 Exact-review failure manifests distinguish a native output/scan-contract failure
-from an unclassified finding. The latter records the first blocking finding's
+from a refused finding: `verified_credential`, `prompt_not_redacted` (a value
+left in the masked prompt), or `metadata_mismatch` (a finding the host cannot
+attribute to staged input). The latter records the first blocking finding's
 bounded detector metadata and host-staged material identity: prompt, schema,
 additional input, raw diff, patch, raw working bytes, or Git blob. Source
 references contain Git revisions and hashed paths, with at most four references
 and their total count. No raw paths, matched values, literal digests, or
 verification messages are retained; this provenance does not authorize a finding.
 
-Verified credentials block review. The scanner also classifies unknown and
-unverified findings: a failed verification request, including an authenticated
-GET denied for one resource, does not prove the credential is unusable. Those
-findings block unless an exception below applies. Value-only approvals bind the
-detector, observed decoder, and SHA-256 of both `Raw` and `RawV2`, rather than
-a source path or whole-file hash. Editing surrounding test code does not require another approval;
-new credential values still do. The Postgres detector normalizes away connection
-options, including overriding query passwords, so a reported value pair cannot
-qualify a Postgres credential on its own. For
-[OpenClaw's logging redaction test](https://github.com/openclaw/openclaw/blob/66264e87846e41348b3ab1daa6accb4a8a4f6f6b/src/logging/redact.test.ts#L167-L184),
-the scanner checks the committed file path, mode, and exact lines for the
-synthetic input and its masked output. A patch must match both committed blob
-IDs for that file. The scanner masks the exact fixture lines in the affected
-blob or patch section and scans the remaining bytes again.
-The same complete-line masking qualifies the exact connection example in
-[OpenClaw's status redaction test](https://github.com/openclaw/openclaw/blob/3dfb30bdb60235fecdc85e6ec012c9f88cee9226/src/commands/status-overview-rows.test.ts#L96-L116), together with its
-assertion that the displayed database configuration omits the password.
-Its committed base fixture still qualifies when the head removes it; the patch
-must match both committed endpoints. Changed connection options, other paths,
-verified findings, and secrets outside the masked line still refuse.
-The old PostgreSQL
-example in Crabbox's operations guide qualifies only when a default-branch PR
-deletes the exact sample from that file. The scanner checks both committed
-blobs and the deleted line, then reuses the same fixture mask and native rescan.
-An added or retained copy does not qualify. Reserved domains and
-loopback addresses never establish that a password is synthetic: private DNS,
-local proxies, and database connection options can lead to real systems. An unverified plain-text finding
-whose exact `Raw` and `RawV2` bytes are already in the base blob at the same path
-is public already, so review reads the real checkout. This applies only when
-the pull request targets the repository's default branch; an author can push
-any other base branch themselves. Each scanned blob may hold
-those bytes no more often than the base blob at its path, and in a patch they may
-appear only on hunk lines of such a path. A copy to another path or a second copy
-in the same file, a changed or decoded value, and the same bytes in the prompt or
-a diff header still refuse. Verified findings and incomplete
-scans still refuse. For the individually reviewed GitHub OAuth false positive, the base check
-uses the identifier, its declaration, the complete quoted public workflow reference, and
-the bare commit rather than their native concatenation. No network lookup is needed.
-If a Deepgram or Cloudflare token detector, or the Cloudflare
-global-key detector, flags a Git object ID in a full-index patch header or raw
-diff record, the host proves the ID matches the committed blob and occurs only
-in object-ID fields. An HTML-decoded Deepgram finding must also point to one
-of those proven patch header lines. A masked
-re-scan must still clear the remaining bytes. See
-`src/agent-input-scan-classifier.ts` and `src/agent-input-scan-approved-values.ts`.
+Only a credential TruffleHog verified as live blocks review. Unknown and
+unverified findings never block: TruffleHog could not prove them usable, and a
+credential-shaped test fixture, such as a basic-auth URL on a reserved host,
+must not hold a review permanently. The scan still requests
+`--results=verified,unknown,unverified`, so those findings are found rather than
+ignored. Every exact `Raw` and `RawV2` value is masked with spaces wherever it
+occurs in the host-rendered prompt, whichever input reported it, and the masked
+prompt is scanned again together with its decoded view. A finding left in that
+replay, such as an encoded copy the masking could not locate, refuses. The model
+receives the masked prompt. Host-rendered commit and blob IDs (head/base,
+release, history, the GitHub Actions security guard's current revision, and
+the URLs generated for a local committed-range review) stay readable: a hash
+output cannot be chosen to equal a credential. The agent reads repository
+content from its checkout, so an unverified value in the reviewed source is
+admitted as it is; only prompt text can be masked. Intake triage and PR
+classification send the masked payload to the provider. See
+`src/agent-input-scan-classifier.ts`.
 After successful cleanup and final source fences, each classification emits a
-host-side structured stderr notice with `event`, `classification`, `detector`,
-and `findings` entries containing `blob`, `scannerLine`, `decoder`, and
-`occurrences`. Raw values and verification diagnostics never appear in it.
+host-side structured stderr notice with `event`, `classification` (`redacted`,
+`unverified`, or `git_object_id`), `detector`, and `findings` entries containing
+`blob`, `scannerLine`, `decoder`, and `occurrences`. Raw values and verification
+diagnostics never appear in it.
 
 Generated review and repair prompt diagnostics retire the previous attempt's
 copy before admission and persist only successfully scanned exact prompt bytes

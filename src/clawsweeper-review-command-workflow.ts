@@ -14,11 +14,7 @@ import {
   reportMatchesPublicationPolicy,
 } from "./manual-publication-policy.js";
 import { ACTION_EVENT_REASON_CODES, ACTION_EVENT_STATUSES } from "./action-ledger.js";
-import {
-  AgentInputScanError,
-  agentInputScanFailureExitCode,
-  targetsDefaultBranch,
-} from "./agent-input-scan.js";
+import { AgentInputScanError, agentInputScanFailureExitCode } from "./agent-input-scan.js";
 import { serializeReviewContext } from "./agent-input-scan-classifier.js";
 
 import type { Args } from "./clawsweeper-args.js";
@@ -481,8 +477,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
           }
         };
         let cachePreflightState: "not_run" | "passed" | "failed" = "not_run";
-        let structuralScanIdentity: { baseSha: string; headSha: string; trustBase: boolean } | null =
-          null;
+        let structuralScanIdentity: { baseSha: string; headSha: string } | null = null;
         const preparePullRequestReviewTree = (headSha: string): boolean => {
           if (item.kind !== "pull_request") return true;
           diagnosticSourceSha = headSha;
@@ -528,10 +523,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
             const base = asRecord(asRecord(context?.pullRequest).base);
             const identity = structuralScanIdentity?.headSha === headSha ? structuralScanIdentity : null;
             const baseSha = context ? base.sha : identity?.baseSha ?? "";
-            const trustBase = context
-              ? targetsDefaultBranch(base.ref, base.defaultBranch)
-              : identity?.trustBase === true;
-            const gitMetadata = { oids: [], refs: [] };
+            const gitMetadata = { oids: [] };
             const inspection = runReviewCheckoutInspection({
               // Structural reuse has no model payload. Hydrated reuse scans the
               // current context too, including source comments.
@@ -546,7 +538,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
                 gitMetadata,
               ),
               scanSource: item.kind === "pull_request"
-                ? { kind: "committed", baseSha: typeof baseSha === "string" ? baseSha : "", headSha: headSha ?? "", trustBase, repository: item.repo, gitMetadata }
+                ? { kind: "committed", baseSha: typeof baseSha === "string" ? baseSha : "", headSha: headSha ?? "", gitMetadata }
                 : { kind: "prompt" },
               itemNumber: item.number,
               openclawDir: reviewOpenclawDir,

@@ -15,11 +15,7 @@ import {
   runAgentCheckoutInspection,
   runAgentProcess,
 } from "./agent-runner.js";
-import {
-  AgentInputScanError,
-  targetsDefaultBranch,
-  type AgentScanSource,
-} from "./agent-input-scan.js";
+import { AgentInputScanError, type AgentScanSource } from "./agent-input-scan.js";
 import { serializeReviewContext } from "./agent-input-scan-classifier.js";
 import { stringArg, type Args } from "./clawsweeper-args.js";
 import { CLASSIFICATION_RUBRIC } from "./clawsweeper-policy.js";
@@ -332,7 +328,6 @@ export function createReviewCoreRuntime({
       item.kind === "pull_request"
         ? {
             oids: git.latestRelease?.sha ? [git.mainSha, git.latestRelease.sha] : [git.mainSha],
-            refs: [],
           }
         : undefined;
     if (runtimeHints.localRange && gitMetadata) {
@@ -372,7 +367,7 @@ export function createReviewCoreRuntime({
       ? `\n## Provenance Evidence\n\n\`\`\`json\n${serializeReviewContext(
           runtimeHints.provenanceEvidence ?? PROVENANCE_NOT_RUN,
           [],
-          gitMetadata ? { oids: historyOids, refs: [] } : undefined,
+          gitMetadata ? { oids: historyOids } : undefined,
           runtimeHints.provenanceEvidence?.areas.flatMap((area) => area.commits),
         )}\n\`\`\`\n`
       : "";
@@ -946,11 +941,6 @@ ${extra}
               : {}),
             baseSha: nonBlankStringOrUndefined(asRecord(pull.base).sha) ?? "",
             headSha: nonBlankStringOrUndefined(asRecord(pull.head).sha) ?? "",
-            repository: options.item.repo,
-            trustBase: targetsDefaultBranch(
-              asRecord(pull.base).ref,
-              asRecord(pull.base).defaultBranch,
-            ),
           }
         : { kind: "prompt" };
     const checkoutInspection = runReviewCheckoutInspection({

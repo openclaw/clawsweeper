@@ -23,7 +23,6 @@ import {
 } from "./review-structural-cache.js";
 import { stableJson } from "./stable-json.js";
 import { asRecord, nonBlankStringOrUndefined } from "./value-coerce.js";
-import { targetsDefaultBranch } from "./agent-input-scan.js";
 
 import {
   finalizeActionEventsCommand,
@@ -398,7 +397,7 @@ async function fetchReviewStructuralRecord(options: {
   git: GitInfo;
   reviewPolicy: string;
   reviewModel: string;
-  onPullIdentity?: (identity: { baseSha: string; headSha: string; trustBase: boolean }) => void;
+  onPullIdentity?: (identity: { baseSha: string; headSha: string }) => void;
 }): Promise<ReviewStructuralRecord | null> {
   if (!options.git.releaseStateComplete) return null;
   const [owner, name] = options.item.repo.split("/");
@@ -430,10 +429,6 @@ async function fetchReviewStructuralRecord(options: {
     options.onPullIdentity?.({
       baseSha: nonBlankStringOrUndefined(asRecord(pull).baseRefOid)?.trim().toLowerCase() ?? "",
       headSha,
-      trustBase: targetsDefaultBranch(
-        asRecord(pull).baseRefName,
-        asRecord(asRecord(asRecord(pull).baseRepository).defaultBranchRef).name,
-      ),
     });
   }
   return reviewStructuralRecordFromGraphql({
