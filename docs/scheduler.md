@@ -72,7 +72,12 @@ run does not. The manual API also accepts named request IDs; use a new unique ID
 for each explicit retry. The failed ID remains fenced on the held decision even
 after delivery receipts expire. An intentional `EXACT_REVIEW_RETRY_POLICY_EPOCH` change permits
 the next automatic admission without inheriting failed command context;
-ordinary deployments, model changes, and prompt changes do not.
+ordinary deployments, model changes, and prompt changes do not. A quiet item
+may never get another automatic offer, so the queue alarm also releases holds
+from an older epoch itself, oldest first, while fewer than ten reviews are
+pending. It skips holds with command context and explicit or manual requests,
+which still need a fresh request. Dispatch admission reads the live target
+first, so a released hold on a closed item ends without a review run.
 
 Untargeted workflow-dispatch sweeps, including automatic continuations, feed
 the same queue as scheduled intake. Their branch, prompt, and timeout options

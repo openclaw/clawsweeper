@@ -1,0 +1,1 @@
+- Release scanner holds from an older retry policy in small batches from the queue alarm, so quiet pull requests held by the old input-scan policy are re-reviewed without waiting for a new event.
