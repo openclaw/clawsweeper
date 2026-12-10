@@ -1,0 +1,1 @@
+- Let reviews released from a scanner hold finish cleanly instead of failing at lifecycle finalization.

@@ -280,6 +280,8 @@ test("an epoch change releases a quiet automatic scanner hold without a new offe
     ).alarm();
     const next = await stored(f);
     if (released) {
+      // The refused revision is terminal in its lifecycle record.
+      assert.ok(next.revision > held.revision, scenario);
       assert.notEqual(next.state, "parked", scenario);
       assert.equal(next.parkedReason, undefined, scenario);
       assert.equal(next.scannerRefusal, undefined, scenario);
@@ -288,6 +290,39 @@ test("an epoch change releases a quiet automatic scanner hold without a new offe
       assert.equal(next.parkedReason, "scanner_refused", scenario);
     }
   }
+});
+
+test("a released scanner hold can record the outcome of its new review", async () => {
+  const f = await refused({
+    command: {
+      sourceAction: "synchronize",
+      commandStatusMarker: undefined,
+      additionalPrompt: undefined,
+    },
+  });
+  const held = await stored(f);
+  const terminal = (queue: ExactReviewQueue, revision: number, kind: string) =>
+    queue.fetch(
+      new Request("https://queue/lifecycle/terminal-disposition", {
+        method: "POST",
+        body: JSON.stringify({
+          canonical_target_key: "openclaw/openclaw#1455",
+          fence_key: held.key,
+          revision,
+          kind,
+        }),
+      }),
+    );
+  // The refusal already recorded the refused revision's terminal lifecycle fact.
+  const released = new ExactReviewQueue(
+    { storage: f.storage },
+    { ...f.env, EXACT_REVIEW_RETRY_POLICY_EPOCH: "2" },
+  );
+  await released.alarm();
+  const next = await stored(f);
+  // Production 409: the new review's routed outcome must not collide with it.
+  const routed = await terminal(released, next.revision, "review_completed_routed");
+  assert.equal(routed.status, 200, await routed.text());
 });
 
 test("epoch release fills only free dispatch slots", async () => {
