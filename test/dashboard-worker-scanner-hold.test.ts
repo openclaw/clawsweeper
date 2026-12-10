@@ -257,6 +257,64 @@ test("intentional policy epoch releases on automatic admission without failed co
   assert.equal(next.decision.additionalPrompt, undefined);
 });
 
+test("an epoch change releases a quiet automatic scanner hold without a new offer", async () => {
+  for (const [scenario, command, released] of [
+    // A quiet automatic hold has no future offer to release it.
+    [
+      "automatic",
+      { sourceAction: "synchronize", commandStatusMarker: undefined, additionalPrompt: undefined },
+      true,
+    ],
+    // A command hold keeps needing a fresh command.
+    ["command", {}, false],
+  ] as const) {
+    const f = await refused({ command });
+    const held = await stored(f);
+    assert.equal(held.parkedReason, "scanner_refused", scenario);
+    // Same epoch: the hold stays.
+    await new ExactReviewQueue({ storage: f.storage }, f.env).alarm();
+    assert.equal((await stored(f)).parkedReason, "scanner_refused", scenario);
+    await new ExactReviewQueue(
+      { storage: f.storage },
+      { ...f.env, EXACT_REVIEW_RETRY_POLICY_EPOCH: "2" },
+    ).alarm();
+    const next = await stored(f);
+    if (released) {
+      assert.notEqual(next.state, "parked", scenario);
+      assert.equal(next.parkedReason, undefined, scenario);
+      assert.equal(next.scannerRefusal, undefined, scenario);
+      assert.equal(next.reviewRetryPolicyEpoch, "2", scenario);
+    } else {
+      assert.equal(next.parkedReason, "scanner_refused", scenario);
+    }
+  }
+});
+
+test("epoch release keeps at most a bounded number of held reviews pending", async () => {
+  const storage = new MemoryDurableStorage();
+  const items = {};
+  for (let number = 1; number <= 25; number++) {
+    const item = leasedExactReviewQueueItem(number, "held");
+    Object.assign(item, {
+      state: "parked",
+      parkedReason: "scanner_refused",
+      scannerRefusal: { observedAt: 1, runId: "1" },
+      reviewRetryPolicyEpoch: "1",
+      leaseId: undefined,
+      claimedRunId: undefined,
+      decision: { ...item.decision, sourceAction: "synchronize" },
+    });
+    items[item.key] = item;
+  }
+  await storage.put("exact-review-queue", { deliveries: {}, items });
+  await new ExactReviewQueue({ storage }, { EXACT_REVIEW_RETRY_POLICY_EPOCH: "2" }).alarm();
+  const state = await storage.get("exact-review-queue");
+  const held = Object.values(state.items).filter(
+    (item: { parkedReason?: string }) => item.parkedReason === "scanner_refused",
+  );
+  assert.equal(held.length, 15);
+});
+
 test("a command queued before scanner refusal cannot use the lease start as its cutoff", async () => {
   const f = await refused({
     successor: {
