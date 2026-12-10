@@ -1,0 +1,1 @@
+- Block reviews only on credentials the input scanner verifies as live; unverified and unknown matches such as test fixtures are masked from the review prompt instead, and items held under the old policy are reviewed again on their next scheduled pass.

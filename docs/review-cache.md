@@ -136,7 +136,7 @@ as retryable `source_preparation` / `review_blobs_unavailable` failures. The fai
 attempt still exits unsuccessfully; a retry must prepare complete input and pass
 the canonical scan. Diagnostics alone do not establish a completed input scan.
 Incomplete or inconsistent native output uses `scanner_failed`; a complete scan
-with an unclassified finding
+with a verified, unattributed, or unmaskable prompt finding
 uses `findings`. The manifest's optional `failure.scan` carries closed diagnostic
 reason codes. Finding diagnostics identify only the first blocking record, with
 the total finding count, bounded detector/decoder/line metadata, and a host-staged

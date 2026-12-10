@@ -65,8 +65,9 @@ export async function callIntakeApi(
   if (!options.apiKey.trim()) return result("unavailable");
   const body = JSON.stringify(payload);
   // Scan exactly what leaves the host, including the question/schema instructions.
-  // A scan refusal must propagate; it is never a fallback to another backend.
-  scanAgentInput({
+  // A scan refusal must propagate; it is never a fallback to another backend. The admitted
+  // text, with unverified credential-shaped values masked, is what is sent.
+  const admitted = scanAgentInput({
     cwd: options.cwd,
     prompt: body,
     source: { kind: "prompt" },
@@ -102,7 +103,7 @@ export async function callIntakeApi(
       method: "POST",
       redirect: "error",
       headers: { Authorization: `Bearer ${options.apiKey}`, "Content-Type": "application/json" },
-      body,
+      body: admitted,
       signal,
     });
     if (!response.ok) {

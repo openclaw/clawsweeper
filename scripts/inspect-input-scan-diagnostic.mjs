@@ -23,6 +23,8 @@ const NATIVE_REASONS = [
   "unexpected_exit",
 ];
 const FINDING_REASONS = [
+  "verified_credential",
+  "prompt_not_redacted",
   "finding_not_reviewed",
   "literal_not_reviewed",
   "material_not_reviewed",

@@ -27,7 +27,6 @@ import {
   managedScannerCacheRoot,
   reviewToolBootstrapEnvironment,
   scanAgentInput,
-  targetsDefaultBranch,
 } from "../dist/agent-input-scan.js";
 import { useFakeScanner, writeFakeScanner } from "./agent-input-scan-helpers.ts";
 
@@ -904,7 +903,7 @@ const input = inputs.find(({name, bytes}) => /^[a-f0-9]{40}$/.test(name) && byte
 assert.ok(input);
 process.stdout.write(JSON.stringify({
   SourceType: 15, DetectorType: 17, DetectorName: 'URI', DecoderName: 'PLAIN',
-  Verified: false, VerificationError: 'synthetic verification error',
+  Verified: true,
   Raw: uri, RawV2: uri,
   SourceMetadata: {Data: {Filesystem: {file: path.join(inputDir, input.name), line: 1}}},
   SecretParts: {host: parsed.host, username: parsed.username, password: parsed.password},
@@ -913,7 +912,7 @@ process.stdout.write(JSON.stringify({
 process.stderr.write(JSON.stringify({
   level: 'info-0', logger: 'trufflehog', msg: 'finished scanning',
   trufflehog_version: '3.99.4', chunks: 1, bytes: 1,
-  verified_secrets: 0, unverified_secrets: 1,
+  verified_secrets: 1, unverified_secrets: 0,
 }) + '\n');
 process.exit(183);
 `,
@@ -923,6 +922,8 @@ process.exit(183);
       assert.ok(error instanceof AgentInputScanError);
       assert.equal(error.reason, "findings");
       assert.equal(error.scanDiagnostic?.kind, "unclassified_finding");
+      if (error.scanDiagnostic?.kind === "unclassified_finding")
+        assert.equal(error.scanDiagnostic.reason, "verified_credential");
       if (error.scanDiagnostic?.kind === "unclassified_finding") {
         assert.equal(error.scanDiagnostic.material?.kind, "blob");
         assert.deepEqual(
@@ -936,98 +937,102 @@ process.exit(183);
   });
 }
 
-test(
-  "a nearby edit qualifies only the redaction fixture's own Git patch section",
-  { skip: process.platform === "win32" },
-  (t) => {
-    const f = fixture(t);
-    const authority = ["postgres", "secret:secret@db.example.test"].join("://");
-    const uri = authority + "/openclaw";
-    const lines = `      "${uri}",\n        "${uri.replace(":secret@", ":***@")}",\n`;
-    const file = join(f.cwd, "src/logging/redact.test.ts");
-    mkdirSync(join(f.cwd, "src/logging"), { recursive: true });
-    writeFileSync(file, "// before\n" + lines);
-    const baseSha = f.commit();
-    writeFileSync(file, "// after\n" + lines);
-    useFakeScanner(
-      t,
-      `
-const raw = ${JSON.stringify(authority + ":5432")};
-const patch = inputs.find(({ bytes }) => bytes.toString().startsWith("diff --git "));
-assert.ok(patch);
-const found = patch.bytes.includes(${JSON.stringify(uri)});
-if (found) console.log(JSON.stringify({
-  SourceType: 15, DetectorType: 968, DetectorName: "Postgres", DecoderName: "PLAIN",
-  Verified: false, VerificationError: "synthetic", Raw: raw, RawV2: raw, Redacted: "",
-  SourceMetadata: { Data: { Filesystem: { file: path.join(inputDir, patch.name), line: 8 } } },
-  SecretParts: { connection_string: raw }, StructuredData: null,
-  ExtraData: { database: "openclaw", host: "db.example.test:5432", sslmode: "<unset>", username: "secret" }
-}));
-console.error(JSON.stringify({
-  level: "info-0", logger: "trufflehog", msg: "finished scanning", trufflehog_version: "${TRUFFLEHOG_VERSION}",
-  chunks: 1, bytes: 1, verified_secrets: 0, unverified_secrets: Number(found)
-}));
-process.exit(found ? 183 : 0);
-`,
-    );
-    const scan = () =>
-      scanAgentInput({
-        cwd: f.cwd,
-        prompt: "Review",
-        timeoutMs: 30_000,
-        source: { kind: "committed", baseSha, headSha: f.commit() },
-      });
-    scan();
-    writeFileSync(join(f.cwd, "unrelated.ts"), lines);
-    assert.throws(scan, (e) => e instanceof AgentInputScanError && e.reason === "findings");
-  },
-);
+// A basic-auth URL on a reserved host, as in a test that lists unsupported URLs.
+const fixtureUrl = ["https://fixture-user", "fixture-pass@forge.example/items/1"].join(":");
 
-test(
-  "a value already on the base passes only when the pull request targets the default branch",
-  { skip: process.platform === "win32" },
-  (t) => {
-    const f = fixture(t);
-    const secret = ["fixture", "base", "token", "7f3a9c"].join("-");
-    writeFileSync(join(f.cwd, "a.ts"), "one\n");
-    f.commit();
-    writeFileSync(join(f.cwd, "a.ts"), `one\n${secret}\n`);
-    const baseSha = f.commit();
-    writeFileSync(join(f.cwd, "a.ts"), `two\none\n${secret}\n`);
-    const headSha = f.commit();
-    useFakeScanner(
-      t,
-      `
-const found = inputs.filter(({ bytes }) => bytes.includes(${JSON.stringify(secret)}));
+function useUrlScanner(t: test.TestContext, root: string) {
+  const verifiedFlag = join(root, "verified");
+  const scans = join(root, "scans");
+  useFakeScanner(
+    t,
+    `
+const raw = ${JSON.stringify(fixtureUrl)};
+const verified = fs.existsSync(${JSON.stringify(verifiedFlag)});
+const found = inputs.filter(({ bytes }) => bytes.includes(raw));
+fs.appendFileSync(${JSON.stringify(scans)}, JSON.stringify(inputs.map(({ name, bytes }) => ({ name, text: bytes.toString() }))) + "\\n");
 for (const { name } of found) console.log(JSON.stringify({
-  SourceType: 15, DetectorType: 8, DetectorName: "Github", DecoderName: "PLAIN",
-  Verified: false, VerificationError: "synthetic", Raw: ${JSON.stringify(secret)}, RawV2: "",
+  SourceType: 15, DetectorType: 17, DetectorName: "URI", DecoderName: "PLAIN",
+  Verified: verified, Raw: raw, RawV2: raw, Redacted: "",
   SourceMetadata: { Data: { Filesystem: { file: path.join(inputDir, name), line: 1 } } },
   SecretParts: null, ExtraData: null, StructuredData: null
 }));
 console.error(JSON.stringify({
   level: "info-0", logger: "trufflehog", msg: "finished scanning", trufflehog_version: "${TRUFFLEHOG_VERSION}",
-  chunks: 1, bytes: 1, verified_secrets: 0, unverified_secrets: found.length
+  chunks: 1, bytes: 1,
+  verified_secrets: verified ? found.length : 0, unverified_secrets: verified ? 0 : found.length
 }));
 process.exit(found.length ? 183 : 0);
 `,
-    );
-    const scan = (baseRef: string) =>
+  );
+  return {
+    verifiedFlag,
+    scans: () =>
+      readFileSync(scans, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as { name: string; text: string }[]),
+  };
+}
+
+test(
+  "an unverified credential-shaped fixture is admitted with its value masked from the prompt",
+  { skip: process.platform === "win32" },
+  (t) => {
+    const f = fixture(t);
+    writeFileSync(join(f.cwd, "urls.test.ts"), "export const unsupported = [];\n");
+    const baseSha = f.commit();
+    writeFileSync(join(f.cwd, "urls.test.ts"), `export const unsupported = ["${fixtureUrl}"];\n`);
+    const headSha = f.commit();
+    const scanner = useUrlScanner(t, f.root);
+    t.mock.method(console, "error", () => {});
+    const prompt = `Review the change.\nPR body: rejects ${fixtureUrl} as unsupported.\n`;
+    const scan = () =>
       scanAgentInput({
         cwd: f.cwd,
-        prompt: "Review",
+        prompt,
         timeoutMs: 30_000,
-        source: {
-          kind: "committed",
-          baseSha,
-          headSha,
-          trustBase: targetsDefaultBranch(baseRef, "main"),
-        },
+        source: { kind: "committed", baseSha, headSha },
       });
+    const admitted = scan();
+    assert.equal(admitted, prompt.replace(fixtureUrl, " ".repeat(fixtureUrl.length)));
+    assert.doesNotMatch(admitted, /fixture-pass/);
+    const [first, replay] = scanner.scans();
+    assert.ok(first!.some(({ name, text }) => name !== "prompt" && text.includes(fixtureUrl)));
+    // The replay scans exactly the masked prompt the model receives.
+    assert.deepEqual(replay, [{ name: "prompt", text: admitted }]);
+
+    writeFileSync(scanner.verifiedFlag, "");
     assert.throws(
-      () => scan("attacker-base"),
-      (e) => e instanceof AgentInputScanError && e.reason === "findings",
+      scan,
+      (e) =>
+        e instanceof AgentInputScanError &&
+        e.reason === "findings" &&
+        e.scanDiagnostic?.kind === "unclassified_finding" &&
+        e.scanDiagnostic.reason === "verified_credential",
     );
-    scan("main");
+  },
+);
+
+test(
+  "an encoded prompt copy the masking cannot remove still refuses",
+  { skip: process.platform === "win32" },
+  (t) => {
+    const f = fixture(t);
+    const scanner = useUrlScanner(t, f.root);
+    const encoded = fixtureUrl.replace("fixture-pass", "fixture%2Dpass");
+    assert.throws(
+      () =>
+        scanAgentInput({
+          cwd: f.cwd,
+          prompt: `Review ${encoded}\n`,
+          timeoutMs: 30_000,
+          source: { kind: "prompt" },
+        }),
+      (e) =>
+        e instanceof AgentInputScanError &&
+        e.scanDiagnostic?.kind === "unclassified_finding" &&
+        e.scanDiagnostic.reason === "prompt_not_redacted",
+    );
+    assert.equal(scanner.scans().length, 2);
   },
 );

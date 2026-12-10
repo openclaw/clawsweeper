@@ -59,8 +59,12 @@ It emits only allowlisted metadata. Unknown fields are ignored, while malformed
 allowed fields fail closed. Source paths remain hashes (`pathSha256`); no path,
 URL, excerpt, matched value, decoded value or environment content is projected.
 
-`unclassified_finding` means **requires classification**, not “confirmed secret”
-or “qualified fixture”. `findingCount` is the scan's total; `findingIndex` identifies
+`unclassified_finding` names the refusal in `reason`: `verified_credential` (the
+scanner proved a credential live), `prompt_not_redacted` (a finding remained in the
+masked prompt replay, for example an encoded copy), or `metadata_mismatch` (the
+finding could not be attributed to staged input). Unknown and unverified findings
+are masked from the prompt and never refuse; older manifests can carry retired
+reasons such as `finding_not_reviewed`. `findingCount` is the scan's total; `findingIndex` identifies
 the first refused finding, not a complete findings list. `verified: true` records
 the scanner's verification state, not an operator conclusion. `native_contract`
 means the scanner did not satisfy its completion contract. A null `scan` means no

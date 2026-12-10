@@ -230,8 +230,10 @@ export async function classifyPullRequest(
       input,
       tool_choice: round === 0 ? "required" : round === 3 ? "none" : "auto",
     });
+    // Send the admitted text: unverified credential-shaped values are masked out of it.
+    let admitted: string;
     try {
-      scanAgentInput({
+      admitted = scanAgentInput({
         cwd: options.cwd,
         prompt: encoded,
         source: { kind: "prompt" },
@@ -260,7 +262,7 @@ export async function classifyPullRequest(
         redirect: "error",
         signal,
         headers: { Authorization: "Bearer " + options.apiKey, "Content-Type": "application/json" },
-        body: encoded,
+        body: admitted,
       });
       if (!response.ok) {
         await response.body?.cancel();
