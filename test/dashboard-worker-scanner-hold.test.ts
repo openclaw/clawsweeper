@@ -290,7 +290,7 @@ test("an epoch change releases a quiet automatic scanner hold without a new offe
   }
 });
 
-test("epoch release keeps at most a bounded number of held reviews pending", async () => {
+test("epoch release fills only free dispatch slots", async () => {
   const storage = new MemoryDurableStorage();
   const items = {};
   for (let number = 1; number <= 25; number++) {
@@ -306,13 +306,31 @@ test("epoch release keeps at most a bounded number of held reviews pending", asy
     });
     items[item.key] = item;
   }
+  // Backed-off pending reviews hold no dispatch slot; one ready review does.
+  for (let number = 100; number < 115; number++) {
+    const item = leasedExactReviewQueueItem(number, "backoff");
+    Object.assign(item, {
+      state: "pending",
+      leaseId: undefined,
+      claimedRunId: undefined,
+      nextAttemptAt: Date.now() + 60 * 60_000,
+    });
+    items[item.key] = item;
+  }
+  const ready = leasedExactReviewQueueItem(200, "ready");
+  Object.assign(ready, { state: "pending", leaseId: undefined, claimedRunId: undefined });
+  items[ready.key] = ready;
   await storage.put("exact-review-queue", { deliveries: {}, items });
-  await new ExactReviewQueue({ storage }, { EXACT_REVIEW_RETRY_POLICY_EPOCH: "2" }).alarm();
+  await new ExactReviewQueue(
+    { storage },
+    { EXACT_REVIEW_RETRY_POLICY_EPOCH: "2", EXACT_REVIEW_QUEUE_MAX_CONCURRENT: "8" },
+  ).alarm();
   const state = await storage.get("exact-review-queue");
   const held = Object.values(state.items).filter(
     (item: { parkedReason?: string }) => item.parkedReason === "scanner_refused",
   );
-  assert.equal(held.length, 15);
+  // Capacity 8, one slot taken by the ready review: seven holds are released.
+  assert.equal(held.length, 18);
 });
 
 test("a command queued before scanner refusal cannot use the lease start as its cutoff", async () => {

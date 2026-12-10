@@ -1,0 +1,1 @@
+- Release old-policy scanner holds into free dispatch slots instead of stopping at ten pending reviews, which backed-off items alone kept reaching.

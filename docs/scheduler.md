@@ -74,8 +74,9 @@ after delivery receipts expire. An intentional `EXACT_REVIEW_RETRY_POLICY_EPOCH`
 the next automatic admission without inheriting failed command context;
 ordinary deployments, model changes, and prompt changes do not. A quiet item
 may never get another automatic offer, so the queue alarm also releases holds
-from an older epoch itself, oldest first, while fewer than ten reviews are
-pending. It skips holds with command context and explicit or manual requests,
+from an older epoch itself, oldest first, into free dispatch slots: it stops
+once active reviews plus ready pending reviews reach queue capacity. Backed-off
+pending reviews hold no slot. It skips holds with command context and explicit or manual requests,
 which still need a fresh request. Dispatch admission reads the live target
 first, so a released hold on a closed item ends without a review run.
 
