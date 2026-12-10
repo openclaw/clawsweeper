@@ -831,9 +831,6 @@ const EXACT_REVIEW_PUBLICATION_RECONCILE_LIMIT = 100;
 // This is an idempotency policy, not a storage-size control. Receipts live in
 // individual indexed SQLite rows and are pruned in bounded batches.
 const EXACT_REVIEW_QUEUE_DELIVERY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-// Scanner holds released after a retry-policy change enter dispatch only while
-// fewer reviews than this are pending, so a large backlog drains at dispatch pace.
-const EXACT_REVIEW_SCANNER_HOLD_RELEASE_PENDING_LIMIT = 10;
 // Holds automatic recovery cannot pass, mapped to whether the hold is pinned to
 // the head. oversized_pull_request and source_incompatible are a fixed function
 // of the pinned head. scanner_refused releases only on a fresh explicit
@@ -17734,16 +17731,27 @@ function recoverParkedExactReviewItems(
     recovered += 1;
   }
   // A scanner hold refused under an older retry policy waits for a new offer,
-  // which a quiet item never receives. Release it here in small batches, under
-  // the same conditions admission uses: no command context and no explicit or
-  // manual request, whose authority must not be replayed. Dispatch admission
-  // still reads the live target, so a closed item ends without a review run.
+  // which a quiet item never receives. Release it here only into free dispatch
+  // slots (active plus ready reviews below queue capacity), so a large backlog
+  // drains at dispatch pace without crowding out organic work. Backed-off
+  // pending items hold no slot and do not count. Conditions match admission:
+  // no command context and no explicit or manual request, whose authority must
+  // not be replayed. Dispatch admission still reads the live target, so a
+  // closed item ends without a review run.
   const activeRetryPolicyEpoch = exactReviewRetryPolicyEpoch(env);
-  let pendingReviews = exactReviewQueuePendingReviewCount(state);
+  let occupiedSlots =
+    exactReviewQueueActiveReviewCount(state) +
+    Object.values(state.items).filter(
+      (item) =>
+        item.state === "pending" &&
+        !exactReviewQueueIsPublication(item) &&
+        item.nextAttemptAt <= now,
+    ).length;
+  const capacity = exactReviewQueueCapacity(env);
   for (const item of Object.values(state.items).sort(
     (left, right) => left.updatedAt - right.updatedAt || left.key.localeCompare(right.key),
   )) {
-    if (pendingReviews >= EXACT_REVIEW_SCANNER_HOLD_RELEASE_PENDING_LIMIT) break;
+    if (occupiedSlots >= capacity) break;
     if (
       item.state !== "parked" ||
       item.parkedReason !== "scanner_refused" ||
@@ -17769,7 +17777,7 @@ function recoverParkedExactReviewItems(
     item.updatedAt = now;
     clearExactReviewDispatchFailure(item);
     clearExactReviewReviewRecovery(item);
-    pendingReviews += 1;
+    occupiedSlots += 1;
     recovered += 1;
   }
   return recovered;
