@@ -374,7 +374,7 @@ if(method||args[0]==="label"||["edit","close","comment","create","delete"].inclu
  throw new Error("source-drift proof must not publish");
 }
 let data;
-if(route==="graphql") {
+if(route==="graphql" && args.some(arg=>arg.startsWith("query=") && arg.includes("statusCheckRollup"))) {
  const reads=fs.existsSync(file)?Number(fs.readFileSync(file,"utf8"))+1:1;fs.writeFileSync(file,String(reads));
  const pending=${late}&&!fs.existsSync(boundary);
  data={data:{repository:{object:{oid:"${head}",statusCheckRollup:{contexts:{nodes:[{id:"fresh-status",context:"required-build",state:pending?"PENDING":"FAILURE",isRequired:true}],pageInfo:{hasNextPage:false}}}}}}};

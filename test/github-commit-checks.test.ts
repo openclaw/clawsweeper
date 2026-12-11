@@ -176,6 +176,12 @@ test("native requiredness and suite latest state distinguish failures, retries a
     [nativeRun, [{ ...run, app: { id: 8 } }], [workflow], false],
     [nativeRun, [], [workflow], false],
     [nativeRun, [run], [workflow, { ...workflow, id: 12, check_suite_id: 20 }], false],
+    [
+      nativeRun,
+      [run],
+      [workflow, { ...workflow, id: 12, check_suite_id: 20, event: "workflow_dispatch" }],
+      false,
+    ],
   ]) {
     assert.equal(
       required({ native: [node], latest, workflows }).attempts.some((a) => a.failed),
