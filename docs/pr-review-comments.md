@@ -313,7 +313,7 @@ merge, and why not yet" in this order:
    It lists the concrete question, the recommended option (or every option when
    none is recommended), and why, as bullet points.
 8. `## Before merge` uses native Markdown task checkboxes for real remaining
-   actions or risks. Routine CI, ordinary maintainer review, and no-op guidance
+   actions or risks. Pending CI, ordinary maintainer review, and no-op guidance
    collapse to `None.` These items are the one source of merge readiness: the
    PR status label is `status: 👀 ready for maintainer look` only when this
    section is `None.` and no maintainer decision is outstanding, and
@@ -483,7 +483,13 @@ field, body prose, and fenced examples cannot supply or override the typed
 record. This compatibility limit means old false-positive prose needs a fresh
 producer assessment, not a guess from its summary, rating, or automation markers.
 The producer keeps only unresolved concerns in `risks`: each entry becomes a
-blocking checklist item. Explicit maintainer acceptance resolves only the
+blocking checklist item. A latest completed failure of a currently required check
+on the reviewed head is one such hold, including a paperwork or external failure,
+unless an existing finding already covers it. The producer verifies the effective
+requirement, check source, head, and latest attempt; pending, missing, unresolved,
+optional, stale-head, and superseded check evidence does not create this hold.
+Retired underlying requirements remain historical. The hold does not invent a
+source defect or change the scores. Explicit maintainer acceptance resolves only the
 specific tradeoff it covers at the reviewed change. The limitation and cited
 decision remain visible in evidence and any applicable merge-risk label rationale;
 they do not reopen the same decision or populate `mergeRiskOptions`. A nonempty

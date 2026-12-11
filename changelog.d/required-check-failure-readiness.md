@@ -1,0 +1,1 @@
+- Keep PR reviews from passing over a completed failure of a currently required check on the reviewed head, without blocking pending CI or reviving retired requirements.
