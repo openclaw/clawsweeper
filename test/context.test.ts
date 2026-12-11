@@ -981,3 +981,48 @@ console.log(JSON.stringify(value));
     },
   );
 }
+
+for (const outcome of ["failure", "success", "unresolved", "unavailable", "combined"] as const) {
+  githubTest(`newest status prefix keeps only confirmed current failures: ${outcome}`, (t) => {
+    const sha = "a".repeat(40);
+    const fixture = installGhFixture(
+      t,
+      `
+const route=args.find(arg=>arg.startsWith("repos/"))||"";
+const app={id:15368,slug:"github-actions",html_url:"https://github.com/apps/github-actions"};
+let value;
+if(route.includes("/check-runs")) value={total_count:1,check_runs:[{id:1,name:"optional",app,status:"completed",conclusion:"failure",head_sha:"${sha}",output:{annotations_count:1}}]};
+else if(route.includes("/annotations")) value=[{annotation_level:"failure",message:"Optional diagnostic"}];
+else if(route.includes("/rules/branches/")) value=[{type:"required_status_checks",parameters:{required_status_checks:[{context:"gate",integration_id:${outcome === "combined" ? "null" : "15368"}}]}}];
+else if(route.includes("/protection/")) value={checks:[]};
+else if(route.includes("/statuses?")) {
+ if(${JSON.stringify(outcome)}==="unavailable"||route.includes("page=2")){console.error("gh: Not Found (HTTP 404)");process.exit(1);}
+ const failure={id:1,context:"gate",state:"failure",created_at:"2026-12-10T00:00:00Z",creator:{type:"Bot",html_url:app.html_url}};
+ const current={...failure,id:2,state:"success",created_at:"2026-12-11T00:00:00Z",...(${JSON.stringify(outcome)}==="unresolved"?{creator:{type:"User",html_url:"https://github.com/unknown"}}:{})};
+ value=[...(${JSON.stringify(outcome)}==="failure"?[]:[current]),failure];
+ while(value.length<100)value.push({id:value.length+10,context:"unrelated",state:"success"});
+}
+else if(route.includes("/status")) {
+ if(${JSON.stringify(outcome)}==="combined"){
+   if(route.includes("page=2")){console.error("gh: Not Found (HTTP 404)");process.exit(1);}
+   value={total_count:101,statuses:[{id:1,context:"gate",state:"failure",created_at:"2026-12-10T00:00:00Z"},...Array.from({length:99},(_,i)=>({id:i+10,context:"unrelated-"+i,state:"success"}))]};
+ } else value={total_count:0,statuses:[]};
+}
+else throw new Error("Unexpected route "+route);
+console.log(JSON.stringify(value));
+`,
+    );
+    const checks = hydration.pullChecksContext(123, sha, "main") as {
+      requiredStatusesComplete: boolean;
+    };
+    assert.equal(checks.requiredStatusesComplete, outcome === "combined");
+    assert.equal(
+      requiredCheckFailures(checks, sha).length,
+      outcome === "failure" || outcome === "combined" ? 1 : 0,
+    );
+    assert.equal(
+      fixture.requests().some(({ args }) => args.some((arg) => arg.includes("/annotations"))),
+      outcome === "failure" || outcome === "combined",
+    );
+  });
+}

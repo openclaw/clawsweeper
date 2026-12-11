@@ -1,4 +1,4 @@
-import { isFailedCheckRun } from "./required-check-readiness.js";
+import { isFailedCheckRun, requiredCheckFailures } from "./required-check-readiness.js";
 import { reviewBodyWithoutPreflight } from "./review-preflight-body.js";
 import { AgentInputScanError } from "./agent-input-scan.js";
 import { GitHubOperationDeadlineError } from "./clawsweeper-github-runtime.js";
@@ -390,13 +390,26 @@ function pullChecksContext(
           }
         : {}),
     });
-    const requiredFailure =
-      checks.checkRuns.some((run) => run.isRequired === true && isFailedCheckRun(run)) ||
-      [...checks.statuses, ...(checks.combinedStatuses ?? [])].some(
-        (status) =>
-          status.isRequired === true && ["failure", "error"].includes(String(status.state)),
-      );
-    if (includeFailureDetails && requiredFailure) {
+    const context = {
+      complete: checks.complete,
+      checkRunsComplete: checks.checkRunsComplete,
+      statusesComplete: checks.statusesComplete,
+      headSha,
+      requiredChecks: checks.requiredChecks ?? [],
+      rulesetChecksComplete: checks.rulesetChecksComplete ?? false,
+      classicChecksComplete: checks.classicChecksComplete ?? false,
+      combinedStatuses: (checks.combinedStatuses ?? [])
+        .map(compactCommitStatus)
+        .sort((left, right) => compareCodeUnits(stableJson(left), stableJson(right))),
+      requiredStatusesComplete: checks.requiredStatusesComplete ?? false,
+      checkRuns: checks.checkRuns.map((check) => compactCheckRun(check, undefined)),
+      checkRunsTruncated: !checks.checkRunsComplete,
+      statuses: checks.statuses
+        .map(compactCommitStatus)
+        .sort((left, right) => compareCodeUnits(stableJson(left), stableJson(right))),
+      statusesTruncated: !checks.statusesComplete || checks.requiredStatusesComplete === false,
+    };
+    if (includeFailureDetails && requiredCheckFailures(context, headSha).length > 0) {
       const failed = checks.checkRuns.filter(
         (run) =>
           isFailedCheckRun(run) &&
@@ -423,29 +436,10 @@ function pullChecksContext(
     const perFailure = Math.floor(
       12000 / Math.max(1, checks.checkRuns.filter(isFailedCheckRun).length),
     );
-    const checkRuns = checks.checkRuns
+    context.checkRuns = checks.checkRuns
       .map((check) => compactCheckRun(check, includeFailureDetails ? perFailure : undefined))
       .sort((left, right) => compareCodeUnits(stableJson(left), stableJson(right)));
-    const statuses = checks.statuses
-      .map(compactCommitStatus)
-      .sort((left, right) => compareCodeUnits(stableJson(left), stableJson(right)));
-    return {
-      complete: checks.complete,
-      checkRunsComplete: checks.checkRunsComplete,
-      statusesComplete: checks.statusesComplete,
-      headSha,
-      requiredChecks: checks.requiredChecks ?? [],
-      rulesetChecksComplete: checks.rulesetChecksComplete ?? false,
-      classicChecksComplete: checks.classicChecksComplete ?? false,
-      combinedStatuses: (checks.combinedStatuses ?? [])
-        .map(compactCommitStatus)
-        .sort((left, right) => compareCodeUnits(stableJson(left), stableJson(right))),
-      requiredStatusesComplete: checks.requiredStatusesComplete ?? false,
-      checkRuns,
-      checkRunsTruncated: !checks.checkRunsComplete,
-      statuses,
-      statusesTruncated: !checks.statusesComplete || checks.requiredStatusesComplete === false,
-    };
+    return context;
   } catch (error) {
     console.error(
       `[review] ${new Date().toISOString()} check-state=unavailable #${number}: ${

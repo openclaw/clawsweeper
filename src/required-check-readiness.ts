@@ -45,12 +45,10 @@ export function requiredCheckAttempts(value: unknown, headSha: string): Required
           : checks.statuses,
       ],
     ] as const) {
-      const complete =
-        kind === "check-run"
-          ? (checks.checkRunsComplete ?? checks.complete)
-          : requirement.appId === null
-            ? (checks.statusesComplete ?? checks.complete)
-            : (checks.requiredStatusesComplete ?? checks.statusesComplete ?? checks.complete);
+      // Combined statuses are latest per context; App history is a newest-first prefix.
+      // GitHub status API, checked 2026-12-11:
+      // https://docs.github.com/en/rest/commits/statuses
+      const complete = kind === "check-run" ? (checks.checkRunsComplete ?? checks.complete) : true;
       if (!Array.isArray(values) || complete !== true) continue;
       const entries = values
         .map(asRecord)
