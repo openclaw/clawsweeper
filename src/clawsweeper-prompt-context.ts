@@ -67,7 +67,7 @@ export function reviewPromptContext(
   if (context.pullChecks !== undefined)
     view.pullChecks = checksOutline(
       context.pullChecks,
-      String(asRecord(pullRequest.head).sha ?? ""),
+      nonBlankStringOrUndefined(asRecord(pullRequest.head).sha) ?? "",
     );
   if (options.agentCanReadGitHub) {
     for (const key of LINKED_ITEM_KEYS) {

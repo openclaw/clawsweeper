@@ -327,7 +327,8 @@ function readRequirements(
       complete = false;
       continue;
     }
-    const path = `${source}/${rule.path}@${rule.sha || rule.ref}`;
+    const ref = typeof rule.sha === "string" && rule.sha ? rule.sha : String(rule.ref);
+    const path = `${source}/${rule.path}@${ref}`;
     const candidates = workflows
       .filter(
         (run) =>
