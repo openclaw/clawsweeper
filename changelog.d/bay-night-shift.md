@@ -1,0 +1,1 @@
+- Bring OpenClaw Bay back as a standalone, offline crab-routing puzzle in `games/openclaw-bay.html`. Thanks @VACInc.

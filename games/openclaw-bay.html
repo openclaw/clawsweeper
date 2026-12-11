@@ -1,0 +1,1139 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OpenClaw Bay · Night Shift</title>
+  <!-- A standalone tribute to the moonlit Bay prototype. Open this file directly.
+     All scenery, creatures and sounds are drawn or synthesized here. -->
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    :root {
+      color-scheme: dark;
+      --ink: #061826;
+      --gold: #ffda87;
+      --foam: #fff7dd;
+    }
+    body {
+      margin: 0;
+      min-height: 100svh;
+      background: radial-gradient(ellipse at 50% 40%, #144358, #030e1c 78%);
+      color: var(--foam);
+      font:
+        600 16px system-ui,
+        sans-serif;
+      display: grid;
+      place-items: center;
+    }
+    main {
+      width: min(100%, 1250px, calc((100svh - 162px)*1.72));
+      min-width: min(100%, 730px);
+      padding: 0 16px 12px;
+    }
+    header,
+    footer,
+    .tools,
+    .brand,
+    .sign,
+    .meter,
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    header,
+    footer {
+      justify-content: space-between;
+      min-height: 72px;
+    }
+    h1,
+    h2,
+    p {
+      margin: 0;
+    }
+    h1,
+    h2 {
+      font:
+        bold clamp(22px, 3vw, 34px) Georgia,
+        serif;
+      letter-spacing: -0.04em;
+    }
+    h2 {
+      font-size: 34px;
+    }
+    small,
+    .tag {
+      font: bold 11px/1.3 system-ui;
+      letter-spacing: 0.19em;
+      text-transform: uppercase;
+      color: var(--gold);
+    }
+    .brand {
+      gap: 14px;
+    }
+    .tag {
+      border-left: 1px solid #426271;
+      padding-left: 14px;
+    }
+    button {
+      appearance: none;
+      font: inherit;
+      cursor: pointer;
+      color: inherit;
+      border: 1px solid #ffffff38;
+      border-radius: 13px;
+      background: #143145;
+      padding: 10px 15px;
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+    button:focus-visible {
+      outline: 3px solid white;
+      outline-offset: 4px;
+    }
+    .tools button {
+      padding: 9px;
+      width: 42px;
+      height: 42px;
+      display: grid;
+      place-items: center;
+      border-radius: 50%;
+    }
+    svg {
+      height: 1.2em;
+      width: 1.2em;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2.4;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      vertical-align: middle;
+    }
+    #bay {
+      container-type: inline-size;
+      position: relative;
+      aspect-ratio: 1.72;
+      border-radius: 24px;
+      overflow: hidden;
+      box-shadow:
+        0 20px 48px #0005,
+        0 0 0 1px #57809766;
+      isolation: isolate;
+      background: #0b2e43;
+      user-select: none;
+    }
+    canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+    #tide {
+      position: absolute;
+      left: 3%;
+      top: 4%;
+      text-shadow: 0 2px 5px #0009;
+    }
+    #tide b {
+      display: block;
+      font:
+        bold clamp(18px, 2.2vw, 27px) Georgia,
+        serif;
+      margin-top: 3px;
+    }
+    #stars {
+      position: absolute;
+      top: 5%;
+      right: 3%;
+      font-size: 14px;
+      color: var(--gold);
+      letter-spacing: 0.08em;
+    }
+    .station {
+      position: absolute;
+      translate: -50% -100%;
+      width: 25%;
+      height: 29%;
+      top: 48%;
+      border: none;
+      background: none;
+      display: flex;
+      align-items: end;
+      justify-content: center;
+      padding: 0;
+      color: var(--color);
+    }
+    .review {
+      --color: #7cdcff;
+      --tile: #10518b;
+    }
+    .repair {
+      --color: #ffbf66;
+      --tile: #9b420d;
+    }
+    .ship {
+      --color: #83f8c6;
+      --tile: #06634f;
+    }
+    .sign {
+      pointer-events: none;
+      gap: 0.45em;
+      background: linear-gradient(#17394a, #071e2d);
+      border: 1.5px solid var(--color);
+      box-shadow:
+        0 4px #051826,
+        0 7px 9px #18100960;
+      border-radius: 12px;
+      padding: 0.52em 0.83em;
+      font-size: clamp(15px, 1.85cqw, 23px);
+      transition: transform 0.15s;
+    }
+    .sign svg {
+      width: 1.32em;
+      height: 1.32em;
+    }
+    kbd {
+      font: bold 0.65em system-ui;
+      border: 1px solid #ffffff4a;
+      padding: 0.15em 0.43em;
+      border-radius: 5px;
+      color: #f5faf9;
+    }
+    @media (hover: hover) {
+      button:not(:disabled):hover {
+        filter: brightness(1.22);
+      }
+      .station:hover .sign {
+        transform: translateY(-4px);
+      }
+    }
+    .station:active .sign,
+    .station.ring .sign {
+      transform: translateY(3px);
+      box-shadow:
+        0 1px #051826,
+        0 0 24px var(--color);
+    }
+    .ticket {
+      position: absolute;
+      translate: -50% -100%;
+      display: flex;
+      align-items: center;
+      gap: 0.27em;
+      border-radius: 0.8em;
+      padding: 0.27em 0.42em;
+      background: #fff8e2;
+      color: #162638;
+      box-shadow:
+        0 3px 0 #9c6635,
+        0 6px 10px #39231655;
+      font-size: clamp(13px, 1.69cqw, 22px);
+      pointer-events: none;
+    }
+    .ticket:after {
+      content: "";
+      position: absolute;
+      bottom: -0.39em;
+      left: calc(50% - 0.4em);
+      border: 0.42em solid transparent;
+      border-top: 0.52em solid #fff8e2;
+      border-bottom: 0;
+    }
+    .ticket span {
+      color: var(--tile);
+      display: grid;
+      place-items: center;
+    }
+    .ticket span:first-child {
+      background: var(--tile);
+      border-radius: 0.55em;
+      padding: 0.25em;
+      color: white;
+    }
+    .ticket span:first-child svg {
+      width: 1.34em;
+      height: 1.34em;
+    }
+    .ticket span:nth-child(2) {
+      margin-left: 0.08em;
+    }
+    .ticket.lit {
+      box-shadow:
+        0 0 0 3px #ffe686,
+        0 0 24px #fff6a6;
+    }
+    #hint {
+      position: absolute;
+      bottom: 2.3%;
+      left: 50%;
+      translate: -50%;
+      border-radius: 2em;
+      padding: 0.5em 1em;
+      background: #032337ea;
+      box-shadow: 0 2px 8px #003c;
+      white-space: nowrap;
+      font-size: clamp(13px, 1.43cqw, 17px);
+      text-align: center;
+    }
+    footer {
+      gap: 8px;
+      min-height: 76px;
+    }
+    .meter {
+      color: var(--gold);
+      font-variant-numeric: tabular-nums;
+    }
+    .meter svg {
+      width: 24px;
+      height: 24px;
+    }
+    #marks {
+      display: flex;
+      gap: 4px;
+    }
+    #marks i {
+      height: 15px;
+      width: 8px;
+      background: var(--gold);
+      box-shadow: 0 0 11px #ffa72c55;
+      border-radius: 3px;
+    }
+    #marks i.spent {
+      background: #2c4b57;
+      box-shadow: none;
+    }
+    footer button {
+      font-size: 15px;
+    }
+    footer svg {
+      margin-right: 6px;
+    }
+    .row {
+      gap: 8px;
+    }
+    #result {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      background: #01122388;
+      backdrop-filter: blur(4px);
+      z-index: 3;
+    }
+    #result[hidden],
+    button[hidden] {
+      display: none;
+    }
+    .card {
+      width: min(90%, 410px);
+      border-radius: 23px;
+      text-align: center;
+      padding: 28px 24px;
+      background: linear-gradient(#123c50, #071b2a);
+      border: 1px solid #ffd78688;
+      box-shadow: 0 20px 60px #0007;
+    }
+    .card p {
+      font-weight: 450;
+      color: #e1eef1;
+      line-height: 1.5;
+      margin: 14px auto 20px;
+    }
+    .card h2 {
+      margin-top: 6px;
+    }
+    .card .row {
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+    #next {
+      background: var(--gold);
+      color: #32200e;
+      font-weight: 800;
+      box-shadow: 0 3px #a96727;
+    }
+    @media (max-width: 720px) {
+      main {
+        padding: 0 8px 7px;
+      }
+      #bay {
+        aspect-ratio: 0.8;
+        border-radius: 16px;
+      }
+      .tag,
+      kbd {
+        display: none;
+      }
+      .tools,
+      .row {
+        gap: 6px;
+      }
+      .tools button {
+        width: 38px;
+        height: 38px;
+      }
+      header,
+      footer {
+        min-height: 60px;
+      }
+      .station {
+        width: 32%;
+        top: 42%;
+        height: 26%;
+      }
+      .sign {
+        font-size: clamp(12px, 3.7cqw, 19px);
+        gap: 0.25em;
+        padding: 0.65em 0.55em;
+        border-radius: 9px;
+      }
+      .ticket {
+        font-size: 3.45cqw;
+        gap: 0.14em;
+        padding: 0.25em 0.3em;
+      }
+      #hint {
+        font-size: clamp(12px, 3.5cqw, 16px);
+        white-space: normal;
+        width: 94%;
+        bottom: 2%;
+      }
+      #tide b {
+        font-size: 5cqw;
+      }
+      #tide small {
+        font-size: 10px;
+      }
+      #stars {
+        font-size: 12px;
+      }
+      footer button {
+        padding: 9px 10px;
+        font-size: 14px;
+      }
+      footer svg {
+        margin-right: 3px;
+      }
+      .meter {
+        font-size: 14px;
+        gap: 5px;
+      }
+      #marks {
+        gap: 2px;
+      }
+      #marks i {
+        width: 4px;
+        height: 11px;
+      }
+      .card {
+        padding: 16px;
+      }
+      .card p {
+        font-size: 14px;
+      }
+    }
+    @media (max-width: 375px) {
+      #marks {
+        display: none;
+      }
+      footer button {
+        font-size: 13px;
+        padding: 9px 7px;
+      }
+    }
+  </style>
+  <svg width="0" height="0" style="position: absolute; width: 0; height: 0" aria-hidden="true">
+    <defs>
+      <symbol id="review" viewBox="0 0 24 24">
+        <circle cx="10" cy="10" r="7" />
+        <path d="m15 15 6 6" stroke-width="3.8" />
+      </symbol>
+      <symbol id="repair" viewBox="0 0 24 24">
+        <path d="M21 6a6 6 0 0 1-7.5 7.5L6 21a2.2 2.2 0 0 1-3-3l7.5-7.5A6 6 0 0 1 18 3l-4 4 3 3z" />
+      </symbol>
+      <symbol id="ship" viewBox="0 0 24 24">
+        <path d="M2 16h20l-4 5H6zM11 2v11H3zM15 6v7h6z" fill="currentColor" stroke-width="1.5" />
+      </symbol>
+      <symbol id="bell" viewBox="0 0 24 24">
+        <path d="M5 10a7 7 0 1 1 14 0q0 5 3 7H2q3-2 3-7M10 21h4M12 2V1" />
+      </symbol>
+      <symbol id="sound" viewBox="0 0 24 24">
+        <path d="M3 9h4l6-5v16l-6-5H3zM17 8q4 4 0 8M20 5q6 7 0 14" />
+      </symbol>
+      <symbol id="mute" viewBox="0 0 24 24">
+        <path d="M3 9h4l6-5v16l-6-5H3zM17 10l5 5m0-5-5 5" />
+      </symbol>
+    </defs>
+  </svg>
+  <main>
+    <header>
+      <div class="brand">
+        <h1>OpenClaw Bay</h1>
+        <span class="tag">Night Shift</span>
+      </div>
+      <div class="tools">
+        <button id="audio" aria-label="Sound" aria-pressed="false">
+          <svg><use href="#mute" /></svg></button
+        ><button id="help" aria-label="How to play">?</button>
+      </div>
+    </header>
+    <div id="bay">
+      <canvas id="island"></canvas><canvas id="life"></canvas>
+      <div id="tide"><small id="round"></small><b id="place"></b></div>
+      <div id="stars"></div>
+      <div id="stations"></div>
+      <div id="orders" role="list" aria-label="Crab routes"></div>
+      <div id="hint" role="status"></div>
+      <div id="result" hidden role="dialog" aria-modal="true" aria-labelledby="title">
+        <div class="card">
+          <small id="caption"></small>
+          <h2 id="title"></h2>
+          <p id="detail"></p>
+          <div class="row"><button id="again">Retry tide</button><button id="next"></button></div>
+        </div>
+      </div>
+    </div>
+    <footer>
+      <div class="meter">
+        <svg><use href="#bell" /></svg><span id="left"></span
+        ><span id="marks" aria-hidden="true"></span>
+      </div>
+      <div class="row">
+        <button id="undo">
+          <svg viewBox="0 0 24 24"><path d="M3 10h12a6 6 0 0 1 0 12h-3M9 4l-6 6 6 6" /></svg>Undo
+        </button>
+        <button id="reset">
+          <svg viewBox="0 0 24 24"><path d="M3 4v7h7M4 10a9 9 0 1 1 2 9" /></svg>Restart
+        </button>
+      </div>
+    </footer>
+  </main>
+  <script>
+    "use strict";
+    const $ = (id) => document.getElementById(id);
+    const names = ["Review", "Repair", "Ship"];
+    const icon = (i) =>
+      '<svg aria-hidden="true"><use href="#' + names[i].toLowerCase() + '"/></svg>';
+    const colors = ["#7cdcff", "#ffbf66", "#83f8c6"];
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+    let W, H, mobile, ctx;
+    const X = (i) => W * (mobile ? [0.177, 0.5, 0.823] : [0.245, 0.5, 0.755])[i];
+    const Y = () => H * (mobile ? 0.34 : 0.385);
+    const seat = (i) => [
+      X(i % 3),
+      H * ((mobile ? 0.603 : 0.659) + Math.floor(i / 3) * (mobile ? 0.221 : 0.196)),
+    ];
+    function oval(x, y, a, b, fill, angle = 0) {
+      ctx.beginPath();
+      ctx.ellipse(x, y, a, b, angle, 0, Math.PI * 2);
+      ctx.fillStyle = fill;
+      ctx.fill();
+    }
+    function path(d, fill, stroke, width = 1) {
+      const p = new Path2D(d);
+      if (fill) {
+        ctx.fillStyle = fill;
+        ctx.fill(p);
+      }
+      if (stroke) {
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = width;
+        ctx.stroke(p);
+      }
+    }
+    function rect(x, y, w, h, c) {
+      ctx.fillStyle = c;
+      ctx.fillRect(x, y, w, h);
+    }
+    function grad(y, h, ...colors) {
+      const g = ctx.createLinearGradient(0, y, 0, y + h);
+      colors.forEach((c, i) => g.addColorStop(i / (colors.length - 1), c));
+      return g;
+    }
+    function glow(x, y, r, color) {
+      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, color);
+      g.addColorStop(1, color.slice(0, 7) + "00");
+      oval(x, y, r, r, g);
+    }
+    function at(x, y, k, draw) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(k, k);
+      draw();
+      ctx.restore();
+    }
+    function seeded(n) {
+      return () => (n = (Math.imul(n, 1664525) + 1013904223) >>> 0) / 4294967296;
+    }
+    // Paint the diorama once per resize. Only the water, lanterns and cast move.
+    function palm(x, y, size, flip) {
+      at(x, y, size, () => {
+        ctx.scale(flip, 1);
+        oval(0, 0, 40, 9, "#38242465");
+        path("M-8 0 Q-8 -61 23 -113 L29 -112 Q5 -59 10 0Z", "#532e26", "#352429", 3);
+        path("M5 -3 Q0 -67 26 -108", null, "#be7e46", 4);
+        for (let j = 0; j < 7; j++) {
+          ctx.save();
+          ctx.translate(25, -107);
+          ctx.rotate(-0.5 + j * 0.54);
+          ctx.scale(1, j % 2 ? 0.88 : 1.12);
+          path(
+            "M0 0 Q-15 -21 -54 -19 L-48 -24 Q-71 -20 -82 -4 Q-75 -35 -54 -42 L-57 -35 Q-20 -48 0 0Z",
+            grad(-43, 40, "#589553", "#135444", "#052d31"),
+            "#072f2e",
+            1.6,
+          );
+          path("M0 0 Q-36 -47 -73 -18", null, "#b7c55a77", 2);
+          ctx.restore();
+        }
+        oval(18, -101, 8, 9, "#542b20");
+        oval(29, -98, 7, 8, "#99522e");
+      });
+    }
+    function lamp(x, y) {
+      glow(x, y, 82, "#ffb544b8");
+      rect(x - 4, y - 23, 8, 23, "#332737");
+      rect(x - 8, y - 37, 16, 19, "#562e26");
+      rect(x - 5, y - 35, 10, 14, "#fff6bb");
+      oval(x, y - 38, 10, 3, "#442736");
+      glow(x, y - 26, 23, "#ffe578c9");
+    }
+    function building(i) {
+      oval(0, 3, 110, 20, "#572e2559");
+      if (i === 0) {
+        // Observatory
+        path("M-43 0 L-30 -90 H30 L43 0Z", grad(-85, 85, "#759fc9", "#f8ddaf"), "#362e40", 4);
+        path("M-38 -37 L38 -37 L35 -58 L-35 -58Z", "#24648b");
+        rect(-40, -99, 80, 28, "#442d34");
+        for (let j = -3; j <= 3; j++) rect(j * 11 - 4, -95, 8, 19, "#b6f6ff");
+        path(
+          "M-53 -99 Q0 -166 53 -99Z",
+          grad(-141, 47, "#65b9d5", "#175987", "#102943"),
+          "#123248",
+          4,
+        );
+        rect(-2, -151, 4, 23, "#624535");
+        path("M0 -151 L34 -145 L0 -137Z", colors[i]);
+        rect(-13, -20, 26, 20, "#4a2e2a");
+        oval(0, -20, 13, 13, "#4a2e2a");
+        oval(0, -20, 7, 7, "#ffde8a");
+        glow(0, -88, 69, "#93ecffaf");
+        at(55, -32, 1, () => {
+          path("M-16 31L0 1L19 32", null, "#543425", 6);
+          ctx.rotate(-0.46);
+          rect(-19, -9, 50, 15, "#965e35");
+          rect(18, -13, 23, 23, "#ffbe56");
+          rect(35, -14, 8, 25, "#172d3f");
+        });
+      } else if (i === 1) {
+        // Workshop
+        rect(-73, -69, 146, 68, "#633621");
+        for (let j = 0; j < 11; j++) rect(-70 + j * 13, -66, 10, 65, j % 2 ? "#af602a" : "#955025");
+        rect(33, -120, 20, 60, "#7e4430");
+        rect(30, -125, 26, 9, "#49302a");
+        path(
+          "M-96 -57L-66 -112H60L96 -57Z",
+          grad(-112, 55, "#f5a94b", "#ce5329", "#733123"),
+          "#532834",
+          5,
+        );
+        for (let j = -5; j <= 5; j++)
+          path("M" + j * 11 + " -109L" + j * 16 + " -59", null, "#ffcb6a88", 4);
+        rect(-55, -49, 45, 49, "#412a24");
+        rect(-49, -44, 33, 38, "#ffb740");
+        rect(-46, -40, 27, 34, "#844522");
+        rect(4, -49, 54, 37, "#422633");
+        for (let j = 0; j < 3; j++) rect(9 + 16 * j, -44, 12, 26, "#fff294");
+        glow(29, -30, 80, "#ffaf27bd");
+        rect(-86, -5, 172, 9, "#5e3525");
+        for (let x of [-87, 84]) {
+          rect(x - 9, -24, 20, 25, "#623925");
+          rect(x - 8, -22, 18, 20, "#cd8339");
+          path("M" + (x - 8) + " -20l16 18m0-18l-16 18", null, "#75401d", 3);
+        }
+      } else {
+        // The packet boat
+        for (let j = -5; j <= 5; j++) rect(j * 19 - 9, -12, 18, 21, j % 2 ? "#a76634" : "#c98f51");
+        for (let x of [-90, 90]) {
+          rect(x - 5, -37, 10, 49, "#633827");
+          oval(x, -36, 7, 4, "#dd9955");
+        }
+        rect(-5, -148, 7, 134, "#6f442c");
+        path("M-3 -148L38 -140L-3 -130Z", "#ff6541");
+        path(
+          "M-10 -131Q-31 -83 -83 -47L-10 -46Z",
+          grad(-125, 85, "#fefff0", "#67dfbf"),
+          "#26554d",
+          2,
+        );
+        path(
+          "M5 -117Q56 -89 74 -42Q39 -54 5 -43Z",
+          grad(-125, 83, "white", "#fbe7a4"),
+          "#765640",
+          2,
+        );
+        path("M-91 -39Q0 -22 91 -39L63 -6H-61Z", "#2a5550", "#39272b", 4);
+        path("M-90 -38Q0 -25 91 -38", null, "#ffc66b", 7);
+        for (let x = -2; x <= 2; x++) oval(x * 23, -19, 5, 5, "#ffe7a2");
+      }
+      lamp(-104, 6);
+      lamp(104, 6);
+    }
+    function landscape() {
+      const r = seeded(747),
+        horizon = H * 0.185,
+        moon = W * 0.684;
+      rect(0, 0, W, H, grad(0, horizon, "#050e26", "#123966", "#ef9970"));
+      for (let i = 0; i < 160; i++)
+        oval(r() * W, r() * horizon, r() * 1.55 + 0.25, 1, r() < 0.5 ? "#fff7c8aa" : "#ffffff55");
+      glow(moon, horizon * 0.43, 114, "#fff9bb77");
+      oval(moon, horizon * 0.43, 24, 24, "#fffbdc");
+      rect(
+        0,
+        horizon,
+        W,
+        H,
+        grad(horizon, H - horizon, "#124e69", "#13858d", "#026779", "#054261"),
+      );
+      for (let i = 0; i < 1300; i++) {
+        const y = r() * (H - horizon);
+        rect(r() * W, horizon + y, 3 + r() * 34, r() * 2 + 0.45, i % 2 ? "#6dfbdd44" : "#0a37564d");
+      }
+      for (let i = 0; i < 70; i++)
+        rect(moon - 34 + r() * 60, horizon + r() * 72, r() * 26, 1.5, "#fff2b35c");
+      for (const x of [0, 0.34, 0.93]) {
+        at(x * W, horizon, 1, () =>
+          path("M-142 3Q-98 -3 -66 -21T-5 -33Q26 -61 70 -19L150 3Z", "#0b2c3d"),
+        );
+      }
+      // Irregular rocky rim, two bands of foam and warm sand.
+      const shore = new Path2D();
+      const rocks = [];
+      for (let n = 0; n < 240; n++) {
+        const a = (n * Math.PI) / 120,
+          s = Math.sin(a),
+          c = Math.cos(a),
+          k = 1 + 0.013 * Math.sin(13 * a) + 0.008 * Math.sin(22 * a);
+        const x = W * (0.5 + (mobile ? 0.53 : 0.465) * Math.sign(c) * Math.abs(c) ** 0.58 * k),
+          y = H * (0.602 + 0.371 * Math.sign(s) * Math.abs(s) ** 0.63 * k);
+        shore.lineTo(x, y);
+        if (n % 2 === 0) rocks.push([x, y]);
+      }
+      shore.closePath();
+      for (const [w, color] of [
+        [72, "#37fff42d"],
+        [43, "#e6fff0ac"],
+        [35, "#77d7c2"],
+      ]) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = w;
+        ctx.stroke(shore);
+      }
+      ctx.fillStyle = grad(H * 0.22, H * 0.76, "#926548", "#efc581", "#d2a367", "#a47352");
+      ctx.fill(shore);
+      ctx.save();
+      ctx.clip(shore);
+      for (let i = 0; i < 7000; i++)
+        oval(r() * W, r() * H, r() * 2 + 0.25, r() + 0.3, i % 2 ? "#fff6bb52" : "#804e3840");
+      for (let i = 0; i < 3; i++) {
+        glow(X(i), Y() + 55, 195, "#ffe492ac");
+        for (let j = 0; j < 2; j++) {
+          const [x, y] = seat(i + j * 3);
+          glow(x, y, 130, "#ffe69688");
+          oval(x, y + 9, 82, 24, "#a261351a");
+        }
+      }
+      ctx.restore();
+      for (const [x, y] of rocks) {
+        const a = 11 + r() * 14,
+          b = 9 + r() * 13;
+        if (y > H * 0.88 && r() < 0.72) continue;
+        oval(x, y + 6, a + 3, b + 2, "#332c38");
+        oval(x, y, a, b, grad(y - b, b * 2, "#96a2a1", "#565965", "#353443"), r() - 0.5);
+        oval(x - 4, y - b * 0.56, a * 0.6, 2, "#fff2b83f");
+      }
+      for (const x of [0.1, 0.9]) {
+        palm(W * x, Y() - 5, mobile ? 0.62 : 1.12, x < 0.5 ? -1 : 1);
+        if (!mobile) palm(W * x, H * 0.79, 0.87, x < 0.5 ? 1 : -1);
+      }
+      for (let i = 0; i < 3; i++) at(X(i), Y(), mobile ? 0.84 : 1, () => building(i));
+      if (!mobile) {
+        for (const x of [0.146, 0.854]) for (const y of [0.59, 0.86]) lamp(W * x, H * y);
+      }
+      for (let i = 0; i < 32; i++) {
+        const x = W * (0.12 + r() * 0.76),
+          y = H * (0.51 + r() * 0.4);
+        if (Math.abs(x - X(Math.round((x / W - 0.25) * 4))) < 80) continue;
+        at(x, y, 0.45 + r() * 0.44, () => {
+          ctx.rotate(r() * 5);
+          path(
+            "M0 -12L4 -3L13 -3L5 3L8 12L0 6L-9 12L-5 2L-13 -3L-4 -3Z",
+            "#c26237",
+            "#ffe2a7",
+            1.5,
+          );
+        });
+      }
+    }
+    function crab(x, y, i, t, k, lit) {
+      at(x, y, k, () => {
+        const bob = Math.sin(t * 3 + i * 4) * 2;
+        oval(0, 16, 45, 9, "#4f231857");
+        if (lit) glow(0, 0, 68, "#ffffaf");
+        ctx.translate(0, bob);
+        const fill = grad(-22, 46, "#ffbc5c", "#fa5628", "#b22118");
+        for (let d of [-1, 1]) {
+          ctx.save();
+          ctx.scale(d, 1);
+          for (let n = 0; n < 3; n++) {
+            ctx.save();
+            ctx.translate(22, 4 + n * 5);
+            ctx.rotate(n * 0.25 - 0.42 + Math.sin(t * 4 + i + n) * 0.06);
+            path("M0 0Q21 -4 23 9Q16 3 0 7Z", "#ec4c21", "#93251a", 2);
+            ctx.restore();
+          }
+          ctx.translate(33, -4);
+          ctx.rotate(0.15 * Math.sin(t * 4 + i) + 0.22);
+          path("M-5 6Q-1 -4 8 -7", null, "#ab3119", 7);
+          path("M3 -5Q-3 -18 8 -26L11 -15L20 -24Q28 -2 9 -2Z", fill, "#9c2d1b", 2);
+          ctx.restore();
+        }
+        oval(0, 1, 33, 23, "#9c2b1e");
+        oval(0, -1, 32, 22, fill);
+        oval(0, 10, 21, 10, "#ffad59");
+        for (let d of [-1, 1]) {
+          oval(d * 13, -17, 11, 12, "#ba3922");
+          oval(d * 13, -18, 9, 10, "#fffbe4");
+          oval(d * 12, -19, 5.7, 7, "#1a2730");
+          oval(d * 12 - 2, -22, 2.4, 2.4, "white");
+          oval(d * 21, 0, 5, 2.5, "#ff9980");
+        }
+        path("M-8 3 Q0 13 8 3", null, "#641f21", 3);
+      });
+    }
+
+    // Compute the fewest bells for these routes. A bell consumes at most one
+    // matching stop per crab. Branch only on the current front symbols.
+    function advance(routes, bell) {
+      return routes.map((route) => (route.startsWith(bell) ? route.slice(1) : route));
+    }
+    function best(routes, memo = new Map()) {
+      const key = routes.join("/");
+      if (memo.has(key)) return memo.get(key);
+      const choices = new Set(routes.filter(Boolean).map((s) => s[0]));
+      let count = 0;
+      if (choices.size)
+        count = 1 + Math.min(...Array.from(choices, (b) => best(advance(routes, b), memo)));
+      memo.set(key, count);
+      return count;
+    }
+    function puzzle(level) {
+      if (!level) return ["012", "02", "12", "01", "12", "02"];
+      const routes = new Set();
+      while (routes.size < 6) {
+        let s = "";
+        const length = level + 1 + Math.floor(Math.random() * 2);
+        while (s.length < length) {
+          const digit = String(Math.floor(Math.random() * 3));
+          if (!s.endsWith(digit)) s += digit;
+        }
+        routes.add(s);
+      }
+      return [...routes];
+    }
+    const buttons = names.map((name, i) => {
+      const b = document.createElement("button");
+      b.className = "station " + name.toLowerCase();
+      b.innerHTML = '<span class="sign">' + icon(i) + name + "<kbd>" + (i + 1) + "</kbd></span>";
+      b.onclick = () => ring(i);
+      b.onpointerenter = (e) => {
+        if (e.pointerType === "mouse") highlight(i);
+      };
+      b.onpointerleave = () => highlight(-1);
+      b.onfocus = () => {
+        if (b.matches(":focus-visible")) highlight(i);
+      };
+      b.onblur = () => highlight(-1);
+      $("stations").append(b);
+      return b;
+    });
+    let level = 0,
+      routes = [],
+      past = [],
+      budget = 0,
+      earned = 0,
+      hover = -1,
+      flight = null,
+      modal = "",
+      sound;
+    const remaining = () => budget - past.length;
+    function highlight(i) {
+      hover = i;
+      for (const el of $("orders").children)
+        el.classList.toggle("lit", routes[el.dataset.slot]?.[0] === String(i));
+    }
+    function tickets() {
+      $("orders").replaceChildren();
+      routes.forEach((s, i) => {
+        if (!s) return;
+        const el = document.createElement("div");
+        el.className = "ticket";
+        el.dataset.slot = i;
+        el.setAttribute("role", "listitem");
+        el.setAttribute(
+          "aria-label",
+          "Crab " + (i + 1) + ": " + [...s].map((b) => names[b]).join(", "),
+        );
+        const [x, y] = seat(i);
+        el.style.left = (x / W) * 100 + "%";
+        el.style.top = ((y - (mobile ? 49 : 39)) / H) * 100 + "%";
+        el.innerHTML = [...s]
+          .map((b) => '<span class="' + names[b].toLowerCase() + '">' + icon(b) + "</span>")
+          .join("");
+        $("orders").append(el);
+      });
+      highlight(hover);
+    }
+    function update(note) {
+      $("round").textContent = "Tide 0" + (level + 1) + " / 03";
+      $("place").textContent = ["Lantern Cove", "Split Current", "Moonrise Point"][level];
+      $("stars").textContent = "★ " + earned + " / 9";
+      $("left").textContent = remaining() + " bell" + (remaining() === 1 ? "" : "s");
+      $("marks").innerHTML = Array.from(
+        { length: budget },
+        (_, i) => '<i class="' + (i < remaining() ? "" : "spent") + '"></i>',
+      ).join("");
+      $("undo").disabled = $("reset").disabled = !past.length;
+      $("hint").textContent = note || "Tap a station to clear every matching first symbol.";
+      tickets();
+    }
+    function start(fresh) {
+      flight = null;
+      dismiss();
+      if (fresh) {
+        routes = puzzle(level);
+        budget = best(routes) + 2;
+      } else routes = past[0] || routes;
+      past = [];
+      update();
+    }
+    function undo() {
+      if (!past.length) return;
+      dismiss();
+      flight = null;
+      routes = past.pop();
+      update("One bell back. No crab left behind.");
+    }
+    function tone(hz, delay = 0) {
+      if (!sound || $("audio").getAttribute("aria-pressed") !== "true") return;
+      const osc = sound.createOscillator(),
+        gain = sound.createGain(),
+        t = sound.currentTime + delay;
+      osc.frequency.value = hz;
+      gain.gain.setValueAtTime(0.12, t);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.64);
+      osc.connect(gain).connect(sound.destination);
+      osc.start(t);
+      osc.stop(t + 0.66);
+    }
+    $("audio").onclick = () => {
+      try {
+        sound ??= new AudioContext();
+        sound.resume();
+      } catch {
+        $("audio").disabled = true;
+        return;
+      }
+      const on = $("audio").getAttribute("aria-pressed") === "false";
+      $("audio").setAttribute("aria-pressed", String(on));
+      $("audio")
+        .querySelector("use")
+        .setAttribute("href", on ? "#sound" : "#mute");
+      tone(660);
+    };
+    function ring(i) {
+      if (modal || !remaining() || !routes.some(Boolean)) return;
+      const moving = routes.map((s) => s[0] === String(i)),
+        n = moving.filter(Boolean).length;
+      if (!n) {
+        $("hint").textContent = "Nobody needs " + names[i] + " yet. Bell saved.";
+        tone(164);
+        return;
+      }
+      past.push(routes);
+      routes = advance(routes, String(i));
+      tone([440, 554, 659][i]);
+      if (n >= 3) tone(880, 0.12);
+      flight = { moving, i, start: performance.now() };
+      update(names[i] + " × " + n + "  ·  " + routes.filter((s) => !s).length + " of 6 home");
+    }
+    let returnFocus;
+    function dismiss() {
+      if (!modal) return;
+      modal = "";
+      $("result").hidden = true;
+      for (const e of document.querySelectorAll("header, footer, #stations")) e.inert = false;
+      returnFocus?.focus({ preventScroll: true });
+    }
+    function dialog(type, title, detail, label, action) {
+      returnFocus = document.activeElement;
+      modal = type;
+      $("result").hidden = false;
+      for (const e of document.querySelectorAll("header, footer, #stations")) e.inert = true;
+      $("caption").textContent = type === "help" ? "Night shift" : $("round").textContent;
+      $("title").textContent = title;
+      $("detail").textContent = detail;
+      $("again").hidden = type === "help";
+      $("next").textContent = label;
+      $("next").onclick = action;
+      $("next").focus({ preventScroll: true });
+    }
+    function finish() {
+      if (!routes.some(Boolean)) {
+        const points = remaining() + 1,
+          last = level === 2,
+          total = earned + points;
+        [523, 659, 784, 1046].forEach((v, i) => tone(v, i * 0.11));
+        dialog(
+          "win",
+          last ? "Bay asleep." : "All six home!",
+          last
+            ? "18 crabs tucked in. You earned " +
+                total +
+                " of 9 stars. " +
+                (total === 9 ? "A perfect shift." : "Try fewer bells for a perfect shift.")
+            : "★".repeat(points) +
+                " · " +
+                past.length +
+                " bells used. " +
+                (points === 3 ? "Perfect tide!" : "Save two bells for three stars."),
+          last ? "New shift" : "Next tide",
+          () => {
+            earned = last ? 0 : total;
+            level = last ? 0 : level + 1;
+            start(true);
+          },
+        );
+      } else if (!remaining())
+        dialog(
+          "loss",
+          "Out of bells",
+          "Try lining up several crabs for the same station. Undo a bell or replay this tide.",
+          "Undo bell",
+          undo,
+        );
+    }
+    $("help").onclick = () => {
+      if (!remaining() || !routes.some(Boolean)) return;
+      dialog(
+        "help",
+        "Ring once. Move many.",
+        "Read each route from left to right. Tap a station (or press 1, 2, 3). Every crab with that first symbol crosses it off and goes home when its route is empty. Clear six routes before the bells run out. Each spare bell earns an extra star. Undo with Z.",
+        "Got it",
+        dismiss,
+      );
+    };
+    $("undo").onclick = undo;
+    $("reset").onclick = $("again").onclick = () => start(false);
+    addEventListener("keydown", (e) => {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.repeat) return;
+      if (modal) {
+        if (modal === "help" && e.key === "Escape") dismiss();
+        if (modal === "loss" && e.key.toLowerCase() === "z") undo();
+        if (e.key === "Tab") {
+          e.preventDefault();
+          (document.activeElement === $("next") && !$("again").hidden
+            ? $("again")
+            : $("next")
+          ).focus();
+        }
+        return;
+      }
+      if (["1", "2", "3"].includes(e.key)) ring(Number(e.key) - 1);
+      if (e.key.toLowerCase() === "z") undo();
+    });
+    function resize() {
+      mobile = matchMedia("(max-width:720px)").matches;
+      W = mobile ? 720 : 1200;
+      H = mobile ? 900 : 698;
+      for (const id of ["island", "life"]) {
+        const c = $(id);
+        c.width = W * 2;
+        c.height = H * 2;
+        ctx = c.getContext("2d");
+        ctx.scale(2, 2);
+        ctx.lineCap = "round";
+        if (id === "island") landscape();
+      }
+      buttons.forEach((b, i) => (b.style.left = (X(i) / W) * 100 + "%"));
+      tickets();
+    }
+    function frame(now) {
+      const t = reduced.matches ? 0 : now / 1000;
+      ctx.clearRect(0, 0, W, H);
+      for (let j = 0; j < 58; j++) {
+        const x = (37 + j * 213) % W,
+          y = H * (0.19 + 0.045 * Math.sin(j * 27) ** 2),
+          s = Math.sin(t * 2 + j * 39);
+        rect(x + 4 * s, y, 6 + s * 5, 1.5, "#c1ffff8a");
+        if (j % 2 === 0) oval(x, (j * 73) % (H * 0.16), 1.2 + s, 1.2 + s, "#fffdefb0");
+      }
+      for (let i = 0; i < 3; i++)
+        for (let d of [-1, 1])
+          glow(X(i) + d * (mobile ? 87 : 104), Y() - 19, 33 + 4 * Math.sin(t * 4 + i), "#ffe57d91");
+      const p = flight ? (now - flight.start) / (reduced.matches ? 1 : 620) : 1;
+      if (flight && p >= 1) {
+        flight = null;
+        finish();
+      }
+      buttons.forEach((b, i) => b.classList.toggle("ring", flight?.i === i && p < 0.42));
+      routes.forEach((s, i) => {
+        const [x, y] = seat(i),
+          moving = flight?.moving[i];
+        const scale = mobile ? 1.24 : 1.04;
+        if (s)
+          crab(
+            x,
+            y,
+            i,
+            t,
+            scale * (moving ? 1 + 0.12 * Math.sin(Math.PI * p) : 1),
+            s[0] === String(hover),
+          );
+        else {
+          oval(x, y + 4, 24, 12, "#643b2940");
+          at(x, y, 1, () => path("M-10 1L-3 8L11 -7", null, "#fff3b6", 5));
+        }
+        if (moving && !reduced.matches) {
+          const b = flight.i,
+            tx = X(b) + (i - 2.5) * 12,
+            ty = Y() - 15;
+          const u = 1 - (1 - p) ** 3,
+            px = x + (tx - x) * u,
+            py = y + (ty - y) * u - 65 * Math.sin(p * Math.PI);
+          ctx.save();
+          ctx.globalAlpha = 1 - p ** 3;
+          glow(px, py, 34, colors[b]);
+          if (!s) crab(px, py, i, t, 0.86 * (1 - p * 0.7), false);
+          else
+            at(px, py, 1 - p * 0.48, () =>
+              path("M0 -15 L4 -4 L15 0 L4 4 L0 15 L-4 4 L-15 0 L-4 -4Z", "#fffadd", colors[b], 3),
+            );
+          ctx.restore();
+        }
+      });
+      requestAnimationFrame(frame);
+    }
+    addEventListener("resize", resize);
+    resize();
+    start(true);
+    requestAnimationFrame(frame);
+  </script>
+</html>
