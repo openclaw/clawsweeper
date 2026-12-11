@@ -1,4 +1,5 @@
 import { renderReviewCommentFromReport } from "../dist/clawsweeper-report-comment-presentation.js";
+import { pullRequestReviewReadinessFromReport } from "../dist/clawsweeper-report-comment-helpers.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -10,6 +11,10 @@ import {
 } from "../dist/clawsweeper-label-policy.js";
 import { firstBeforeMergeAction, previousReviewStatus } from "../dist/clawsweeper-markdown.js";
 import { durableReviewCausalIdentityFromBody } from "../dist/clawsweeper-review-comment-state.js";
+import {
+  parseRoutedCommentCommand,
+  parseTrustedAutomation,
+} from "../dist/repair/comment-router/admission.js";
 interface FindingFixture {
   markdown: string;
   record: Record<string, unknown>;
@@ -375,6 +380,112 @@ test("structured next-step intent controls readiness independently of advice wor
     assertReadiness(required, "needs-changes");
     assert.doesNotMatch(reviewAutomationMarkersFromReport(required), /clawsweeper-verdict:pass/);
     assert.doesNotMatch(renderReviewCommentFromReport(required, "none"), /Automerge follow-up/);
+  }
+});
+
+test("explicit author holds stay author-owned and human-only across proof waivers", () => {
+  const hold = { kind: "author_hold", text: "Keep this PR on hold until the author clears it." };
+  const trustedAuthors = new Set(["clawsweeper[bot]"]);
+  const trustedComment = (body: string) => ({ user: { login: "clawsweeper[bot]" }, body });
+  for (const frontMatter of [
+    { author_association: "MEMBER" },
+    { author_association: "NONE", labels: JSON.stringify(["proof: override"]) },
+  ]) {
+    for (const findings of [cleanFindings, finding()]) {
+      const findingCount = typeof findings === "string" ? 0 : 1;
+      const report = reviewReport(frontMatter, "", findings, {
+        nextStep: hold,
+        realBehaviorProof: {
+          status: "missing",
+          evidenceKind: "none",
+          needsContributorAction: true,
+          summary: "Live validation has not been supplied.",
+          dataModelCompatibility: "not_applicable",
+        },
+      });
+      const comment = assertReadiness(report, "blocked");
+      assert.equal((comment.match(/^- \[ \]/gm) ?? []).length, 1 + findingCount);
+      assert.match(comment, /Wait for the author/);
+      assert.equal(
+        prStatusLabelKindFromReport(report, { comments: [], timeline: [] }, []),
+        "waiting_on_author",
+      );
+      const markers = reviewAutomationMarkersFromReport(report);
+      assert.match(
+        markers,
+        new RegExp(`clawsweeper-verdict:human-review .*hold=blocked findings=${findingCount}`),
+      );
+      assert.doesNotMatch(
+        markers,
+        /clawsweeper-verdict:pass|clawsweeper-verdict:needs-changes|hold=proof/,
+      );
+      assert.equal(
+        parseTrustedAutomation(trustedComment(comment), { trustedAuthors })?.intent,
+        "clawsweeper_needs_human",
+      );
+      assert.equal(parseRoutedCommentCommand(trustedComment(comment), { trustedAuthors }), null);
+    }
+    const cleared = reviewReport(frontMatter, "", cleanFindings, {
+      nextStep: { kind: "none", text: "" },
+    });
+    assertReadiness(cleared, "ready");
+    assert.equal(
+      prStatusLabelKindFromReport(cleared, { comments: [], timeline: [] }, []),
+      "ready_for_maintainer_look",
+    );
+    const unheldFinding = reviewReport(frontMatter, "", finding());
+    assert.equal(
+      parseTrustedAutomation(trustedComment(assertReadiness(unheldFinding, "needs-changes")), {
+        trustedAuthors,
+      })?.intent,
+      "clawsweeper_auto_repair",
+    );
+  }
+  const closing = reviewReport({}, "", finding(), {
+    decision: "close",
+    closeReason: "duplicate_or_superseded",
+    nextStep: hold,
+  });
+  assert.equal(
+    parseTrustedAutomation(trustedComment(renderReviewCommentFromReport(closing)), {
+      trustedAuthors,
+    })?.intent,
+    "autoclose",
+  );
+});
+
+test("author holds preserve independent repair fallbacks without duplicating existing work", () => {
+  const hold = { kind: "author_hold", text: "Wait for author clearance." };
+  const advisory = finding();
+  advisory.record.priority = 3;
+  for (const [overallCorrectness, workCandidate, findings, nextStep, repairs] of [
+    ["patch is incorrect", "none", cleanFindings, hold, 1],
+    ["patch is correct", "queue_fix_pr", cleanFindings, hold, 1],
+    ["patch is incorrect", "queue_fix_pr", cleanFindings, hold, 1],
+    ["patch is incorrect", "queue_fix_pr", finding(), hold, 1],
+    ["patch is incorrect", "queue_fix_pr", advisory, hold, 0],
+    [
+      "patch is incorrect",
+      "queue_fix_pr",
+      cleanFindings,
+      { kind: "required", text: "Complete the independent repair." },
+      1,
+    ],
+  ] as const) {
+    const report = reviewReport({}, "", findings, {
+      overallCorrectness,
+      workCandidate,
+      nextStep,
+    });
+    const held = nextStep.kind === "author_hold";
+    const readiness = pullRequestReviewReadinessFromReport(report);
+    assert.equal(readiness.normalizationFailed, false);
+    assert.equal(readiness.items.filter((item) => item.state === "needs-changes").length, repairs);
+    assert.equal(readiness.items.filter((item) => item.owner === "author").length, held ? 1 : 0);
+    assert.equal(readiness.items.length, repairs + (held ? 1 : 0));
+    const comment = assertReadiness(report, held ? "blocked" : "needs-changes");
+    for (const item of readiness.items) assert.ok(comment.includes(item.detail));
+    assert.equal((comment.match(/^- \[ \]/gm) ?? []).length, readiness.items.length);
   }
 });
 

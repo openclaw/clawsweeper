@@ -181,7 +181,11 @@ function publicBeforeMergeItems(options: {
     add("Resolve merge risk", risk, undefined, "blocked");
   }
   // The model owns next-step intent. A report without a typed next step fails closed.
-  if (options.nextStepAssessment && options.nextStepAssessment.kind !== "none") {
+  if (
+    options.nextStepAssessment &&
+    options.nextStepAssessment.kind !== "none" &&
+    options.nextStepAssessment.kind !== "author_hold"
+  ) {
     const maintainerOwned = options.nextStepAssessment.kind === "maintainer";
     add(
       maintainerOwned ? "Await maintainer action" : "Complete next step",
@@ -394,6 +398,19 @@ export function pullRequestReviewReadinessFromReport(markdown: string): PullRequ
         detail: "Apply the queued review repair and run a fresh exact-head review before merge.",
       });
     }
+    block(
+      decision.nextStep?.kind === "author_hold",
+      "Wait for the author",
+      sentence(
+        stripListMarker(
+          typedBlockerDetail(
+            decision.nextStep?.text ?? "",
+            "Complete the required follow-up from this review before merge.",
+          ),
+        ),
+      ),
+      "author",
+    );
     for (const entry of decision.provenance) {
       if (entry.verdict !== "overrides_without_reason") continue;
       items.push({

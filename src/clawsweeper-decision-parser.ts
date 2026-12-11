@@ -1000,7 +1000,7 @@ export function createDecisionParser({
     const nextStep =
       record.nextStep === undefined
         ? undefined
-        : parseNextStep(record.nextStep, "decision.nextStep");
+        : parseNextStep(record.nextStep, "decision.nextStep", source);
     const isPrModel = source === "model" && item?.kind === "pull_request";
     const decision: Decision = {
       decision: requireEnum(record.decision, DECISIONS, "decision.decision"),
