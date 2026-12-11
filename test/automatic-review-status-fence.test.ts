@@ -93,7 +93,6 @@ test("automatic status fences distinguish stale handoffs from operational failur
             EXACT_REVIEW_CLAIM_GENERATION: "1",
             EXACT_REVIEW_SOURCE_HEAD_SHA: "a".repeat(40),
             REVIEW_ACKNOWLEDGEMENT_COMMENT_ID: "142",
-            HAS_COMMAND_CONTEXT: "false",
             MOCK_STATUS: scenario.status,
             MOCK_BODY: JSON.stringify({ error: scenario.error }),
           },
@@ -160,14 +159,20 @@ test("completion fences skip only requested receipt-binding conflicts and retain
   const steps = YAML.parse(readFileSync(".github/workflows/sweep.yml", "utf8")).jobs[
     "event-review-apply"
   ].steps;
-  const fence = steps.find((step) => step.id === "review-complete-status-fence");
+  const automaticFence = steps.find((step) => step.id === "review-complete-status-fence");
+  const requestedFence = steps.find((step) => step.id === "requested-review-status");
   const failure = steps.find((step) => step.name === "Fail unsuccessful exact review generation");
-  assert.equal(fence["continue-on-error"], true, "publication and queue completion must still run");
+  assert.equal(
+    requestedFence["continue-on-error"],
+    true,
+    "publication and queue completion must still run",
+  );
   const root = mkdtempSync(join(tmpdir(), "completion-status-fence-"));
   const outputPath = join(root, "outputs");
   const requestsPath = join(root, "requests");
   const fixture = [
     "sleep() { :; }",
+    'pnpm() { return "${MOCK_EDIT_EXIT:-0}"; }',
     "curl() {",
     '  while [ "$#" -gt 0 ]; do',
     '    if [ "$1" = "--data-binary" ]; then shift; printf "%s\\n" "$1" >> "$REQUESTS_LOG"; fi',
@@ -181,6 +186,7 @@ test("completion fences skip only requested receipt-binding conflicts and retain
   ].join("\n");
   const cases = [
     { status: "200", error: "", exit: "0", failed: false },
+    { status: "200", error: "", exit: "0", failed: false, editExit: "1" },
     { status: "409", error: "lease_superseded", exit: "0", failed: false },
     { status: "409", error: "lease_not_active", exit: "0", failed: false },
     { status: "409", error: "review_acknowledgement_comment_conflict", exit: "0", failed: true },
@@ -194,6 +200,7 @@ test("completion fences skip only requested receipt-binding conflicts and retain
     for (const scenario of cases.flatMap((scenario) =>
       ["false", "true"].map((commandContext) => ({ ...scenario, commandContext })),
     )) {
+      const fence = scenario.commandContext === "true" ? requestedFence : automaticFence;
       const receiptSkipped =
         scenario.commandContext === "true" &&
         scenario.status === "409" &&
@@ -220,7 +227,11 @@ test("completion fences skip only requested receipt-binding conflicts and retain
           EXACT_REVIEW_CLAIM_GENERATION: "1",
           EXACT_REVIEW_SOURCE_HEAD_SHA: "a".repeat(40),
           REVIEW_ACKNOWLEDGEMENT_COMMENT_ID: "142",
-          HAS_COMMAND_CONTEXT: scenario.commandContext,
+          TARGET_REPO: "proof/fence",
+          ITEM_NUMBER: "42",
+          RUN_URL: "https://github.com/proof/producer/actions/runs/42",
+          REVIEW_STATUS_STATE: "complete",
+          MOCK_EDIT_EXIT: scenario.editExit ?? "0",
           MOCK_STATUS: scenario.status,
           MOCK_BODY: JSON.stringify({ error: scenario.error }),
           MOCK_EXIT: scenario.exit,
@@ -232,9 +243,9 @@ test("completion fences skip only requested receipt-binding conflicts and retain
       assert.equal(actual.authorized, scenario.status === "200" ? "true" : "false");
       const values = {
         "claim-exact-review-queue.claimed": "true",
-        "review-complete-status-fence.outcome": failed ? "failure" : "success",
-        "review-complete-status-fence.authorized": actual.authorized,
-        "review-complete-status-fence.superseded": actual.superseded,
+        [`${fence.id}.outcome`]: failed ? "failure" : "success",
+        [`${fence.id}.authorized`]: actual.authorized,
+        [`${fence.id}.superseded`]: actual.superseded,
         "target.has_command_context": scenario.commandContext,
         "target.target_enabled": "true",
         "target-write-token.token": "fixture-only",
@@ -250,6 +261,18 @@ test("completion fences skip only requested receipt-binding conflicts and retain
         "exact-review-generation-result.outcome": "success",
       };
       assert.equal(evaluate(failure.if, values), failed);
+      if (scenario.commandContext === "true" && scenario.status === "200") {
+        const requests = readFileSync(requestsPath, "utf8")
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line));
+        assert.deepEqual(
+          requests.map((request) => request.phase),
+          ["status", "finalizing"],
+        );
+        if (scenario.editExit === "1")
+          assert.match(result.stdout, /durable review result is unchanged/);
+      }
       if (receiptSkipped) {
         assert.equal(actual.superseded, undefined);
         assert.match(result.stdout, /queue binding was rejected/);
@@ -328,10 +351,43 @@ test("requested reviews refresh only completed receipts and settle interrupted h
     "review-exact-event-item.outcome": "success",
     "review-exact-event-item.exit_code": "0",
     "setup-pnpm.outcome": "success",
+    "direct-exact-review-publication.accepted": "true",
+    "finalize-direct-exact-review-lifecycle.outcome": "success",
   };
-  for (const id of ["automatic-review-status", "review-complete-status-fence"])
+  for (const id of ["automatic-review-status", "requested-review-status"])
     assert.equal(evaluate(steps.find((step) => step.id === id).if, values), true, id);
-  assert.equal(evaluate(steps.find((step) => step.id === "review-status-fence").if, values), false);
+  for (const id of ["review-status-fence", "review-complete-status-fence"])
+    assert.equal(evaluate(steps.find((step) => step.id === id).if, values), false);
+  const requested = steps.find((step) => step.id === "requested-review-status");
+  assert.ok(
+    steps.indexOf(requested) >
+      steps.indexOf(steps.find((step) => step.id === "queue-exact-review-publication")),
+  );
+  assert.ok(
+    steps.indexOf(requested) <
+      steps.indexOf(steps.find((step) => step.id === "complete-exact-review-queue")),
+  );
+  for (const publication of [
+    { "direct-exact-review-publication.accepted": "false" },
+    { "finalize-direct-exact-review-lifecycle.outcome": "failure" },
+    { "prepare-direct-exact-review-publication.requeue_latest": "true" },
+    { "finalize-direct-exact-review-lifecycle.direct_lifecycle_requeue": "true" },
+    { "direct-exact-review-publication.superseded": "true" },
+    {
+      "direct-exact-review-publication.accepted": "false",
+      "queue-exact-review-publication.outcome": "success",
+      "queue-exact-review-publication.superseded": "true",
+    },
+  ])
+    assert.equal(evaluate(requested.if, { ...values, ...publication }), false);
+  assert.equal(
+    evaluate(requested.if, {
+      ...values,
+      "direct-exact-review-publication.accepted": "false",
+      "queue-exact-review-publication.outcome": "success",
+    }),
+    true,
+  );
   for (const attempt of [
     { "review-exact-event-item.outcome": "failure", "review-exact-event-item.exit_code": "1" },
     { "review-exact-event-item.retry_at": "2026-12-11T12:00:00Z" },
@@ -346,6 +402,7 @@ test("requested reviews refresh only completed receipts and settle interrupted h
       "review-status-fence",
       "review-complete-status-fence",
       "terminal-review-status-fence",
+      "requested-review-status",
     ])
       assert.equal(evaluate(steps.find((step) => step.id === id).if, retry), false, id);
   }

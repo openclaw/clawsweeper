@@ -211,13 +211,15 @@ Automatically received pull requests keep their lightweight
 `clawsweeper-pr-ack` receipt separate from command status. The opening text only
 confirms receipt, so it stays accurate when a requested review posts its own
 verdict. A status edit also replaces the old opening promise on existing receipts.
-Only a completed explicit PR review refreshes that original receipt through the
-same active queue status fence, so an earlier hold cannot contradict the result.
+Only an explicit PR review with a durable publication handoff refreshes that
+original receipt through the same active queue status fence, so an earlier hold cannot contradict the result.
 Progress, failures, and pending retries stay on the command receipt. The two
 comments keep their distinct identities; supersession still belongs to the exact
 lease that last updated the original receipt. If an older Worker rejects the
 requested review's receipt binding, the original receipt is left unchanged;
 review publication and command completion continue without that cosmetic update.
+The receipt edit runs after the handoff, so a deleted or locked receipt cannot
+prevent delivery. Source-drift retries leave the original receipt unchanged.
 
 When a deterministic input refusal (any non-retryable agent-input scan reason,
 or `source_incompatible`) stops an automatic review, ClawSweeper edits that exact trusted-bot
