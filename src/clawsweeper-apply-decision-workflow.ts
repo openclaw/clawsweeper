@@ -2608,9 +2608,11 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
             flushIssueLabelBatch();
             preserveGuardReadCacheAfterMutation = false;
             resetMutationGuardBoundary();
-            oversizedActivityGuard.prepareOwnLabelRemoval(readyLabel, Date.now());
-            persistOversizedActivityReceipt();
-            removeIssueLabel(number, readyLabel);
+            if (!oversizedActivityGuard.receipt()?.ownedLabelRemoval?.event) {
+              oversizedActivityGuard.prepareOwnLabelRemoval(readyLabel, Date.now());
+              persistOversizedActivityReceipt();
+              removeIssueLabel(number, readyLabel);
+            }
             block = oversizedActivityGuard.check(liveReadGeneration.id, true) ??
               (oversizedActivityGuard.receipt()?.ownedLabelRemoval?.event
                 ? null

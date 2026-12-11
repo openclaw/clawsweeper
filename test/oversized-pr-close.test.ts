@@ -319,6 +319,21 @@ for (const scenario of [
           }
 ${mock}`;
         }
+        if (scenario === "exact-close-interrupted-removal") {
+          mock = `{
+            const fs = require("node:fs");
+            const staleRead = ${JSON.stringify(join(workspace.root, "stale-initial-labels"))};
+            if (fs.existsSync(staleRead) &&
+                process.argv.includes("repos/openclaw/openclaw/issues/${pull.number}")) {
+              fs.unlinkSync(staleRead);
+              const log = console.log;
+              console.log = (value) => log(JSON.stringify({
+                ...JSON.parse(value), labels: ${JSON.stringify(pull.labels)},
+              }));
+            }
+          }
+${mock}`;
+        }
         if (exactDecisions[scenario]) {
           process.env.EXACT_REVIEW_DECISION = JSON.stringify(exactDecisions[scenario]);
         }
@@ -365,6 +380,7 @@ ${mock}`;
             } else {
               // Recreate the persisted pre-write intent after the write but before readback.
               delete receipt.ownedLabelRemoval.event;
+              writeFileSync(join(workspace.root, "stale-initial-labels"), "pending");
             }
             writeFileSync(
               report,
