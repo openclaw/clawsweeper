@@ -949,8 +949,8 @@ export function createDecisionParser({
   ): Decision {
     const record = requireRecord(value, "decision");
     rejectUnexpectedKeys(record, DECISION_SCHEMA_KEYS, "decision");
-    if (source === "stored" && record.ciExceptions !== undefined)
-      throw new Error("decision.ciExceptions is generation-only");
+    if (source === "stored" && record.retiredCheckFailures !== undefined)
+      throw new Error("decision.retiredCheckFailures is generation-only");
     const optional = <
       K extends
         | "fixedRelease"
@@ -1003,17 +1003,17 @@ export function createDecisionParser({
       record.nextStep === undefined
         ? undefined
         : parseNextStep(record.nextStep, "decision.nextStep", source);
-    const ciExceptions: Decision["ciExceptions"] =
-      record.ciExceptions === undefined
+    const retiredCheckFailures: Decision["retiredCheckFailures"] =
+      record.retiredCheckFailures === undefined
         ? undefined
         : (() => {
-            if (!Array.isArray(record.ciExceptions))
-              throw new Error("decision.ciExceptions must be an array");
+            if (!Array.isArray(record.retiredCheckFailures))
+              throw new Error("decision.retiredCheckFailures must be an array");
             const seen = new Set<string>();
-            return record.ciExceptions.map((value, index) => {
-              const path = `decision.ciExceptions[${index}]`;
+            return record.retiredCheckFailures.map((value, index) => {
+              const path = `decision.retiredCheckFailures[${index}]`;
               const entry = requireRecord(value, path);
-              rejectUnexpectedKeys(entry, new Set(["checkId", "disposition", "reason"]), path);
+              rejectUnexpectedKeys(entry, new Set(["checkId", "reason"]), path);
               const checkId = requireSingleLineString(entry.checkId, `${path}.checkId`);
               if (!/^(check-run|status):[1-9][0-9]*$/.test(checkId) || seen.has(checkId))
                 throw new Error(`${path}.checkId must identify one distinct observed failure`);
@@ -1022,11 +1022,6 @@ export function createDecisionParser({
               if (!reason) throw new Error(`${path}.reason must not be blank`);
               return {
                 checkId,
-                disposition: requireEnum(
-                  entry.disposition,
-                  new Set(["retired", "unresolved"] as const),
-                  `${path}.disposition`,
-                ),
                 reason,
               };
             });
@@ -1046,7 +1041,7 @@ export function createDecisionParser({
       evidence,
       likelyOwners,
       risks: requireReportTextArray(record.risks, "decision.risks"),
-      ...(ciExceptions === undefined ? {} : { ciExceptions }),
+      ...(retiredCheckFailures === undefined ? {} : { retiredCheckFailures }),
       bestSolution: requireReportText(record.bestSolution, "decision.bestSolution"),
       maintainerDecision: {
         ...maintainerDecision,

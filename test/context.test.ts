@@ -909,9 +909,10 @@ for (const verbose of [false, true]) {
 const route = args.find(arg => /^(repos\\/|graphql$)/.test(arg)) || "";
 let value;
 if (route.includes("/annotations")) value = [{ annotation_level: "failure", message: "The gate failed because the test-line allocation record is missing." + ${verbose ? '"x".repeat(64000)' : '""'} }];
-else if (route.includes("/check-runs")) value = { total_count: 2, check_runs: [
+else if (route.includes("/check-runs")) value = { total_count: 3, check_runs: [
   { output: { title: "Baseline ratchets", annotations_count: 1 }, node_id: "required-run", id: 1, name: "build", head_sha: "${sha}", status: "completed", conclusion: "failure", app: { id: 15368, slug: "github-actions" }, html_url: "https://github.com/openclaw/openclaw/actions/runs/1", completed_at: "2026-12-10T00:00:00Z" },
-  { node_id: "optional-run", id: 2, name: "build", status: "completed", conclusion: "failure" }
+  { node_id: "optional-run", id: 2, name: "build", status: "completed", conclusion: "failure" },
+  { node_id: "aggregate-run", id: 5, name: "gate", status: "completed", conclusion: "failure", app: { id: 15368 }, output: { title: "Gate failure", summary: "The gate failed on a current validation requirement.", annotations_count: 0 } }
 ] };
 else if (route.includes("/status")) value = { total_count: 2, statuses: [
   { node_id: "required-status", context: "gate", state: "failure", target_url: "https://github.com/openclaw/openclaw/actions/runs/2", created_at: "2026-12-10T01:00:00Z" },
@@ -919,7 +920,7 @@ else if (route.includes("/status")) value = { total_count: 2, statuses: [
 ] };
 else if (route === "graphql" && args.some(arg => arg.includes("isRequired(pullRequestNumber: 123)"))) value = { data: { nodes: [
   { id: "optional-run", isRequired: false }, { id: "required-run", isRequired: true },
-  { id: "required-status", isRequired: true }, null
+  { id: "required-status", isRequired: true }, { id: "aggregate-run", isRequired: true }, null
 ] } };
 else throw new Error("Unexpected route: " + route);
 console.log(JSON.stringify(value));
@@ -946,6 +947,10 @@ console.log(JSON.stringify(value));
       assert.ok(details.excerpt.length <= 12000);
       assert.equal(details.truncated, verbose);
       assert.equal(details.annotationsComplete, true);
+      const gate = checks.checkRuns.find((run) => run.id === 5)!.failureDetails as {
+        excerpt: string;
+      };
+      assert.match(gate.excerpt, /current validation requirement/);
 
       assert.equal(checks.checkRuns.find((run) => run.id === 2)?.isRequired, false);
       assert.equal(checks.statuses.find((status) => status.context === "gate")?.isRequired, true);

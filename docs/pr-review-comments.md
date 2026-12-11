@@ -494,15 +494,15 @@ unknown classifications stay `null`. Prompt projection retains successful requir
 attempts as well as failures, including when the agent cannot read GitHub. When a
 required check failed, hydration retains selected failed-check output and annotation
 messages within a shared 12,000-character excerpt budget for tracing aggregate
-failures. Required checks take priority; unavailable or truncated detail is explicit.
-The generation-only `ciExceptions` field names exact failure IDs whose underlying
-requirement is retired or whose applicability remains unresolved, with the reviewer's
-source-backed reason. Other confirmed latest required failures become blocking
+failures. Each failed run has a share, with its title and summary before annotations;
+unavailable or truncated detail is explicit. Missing diagnostics do not clear a
+confirmed failed check.
+The generation-only `retiredCheckFailures` field names exact failure IDs whose underlying
+requirements are all retired, with the reviewer's source-backed reason. Other confirmed latest required failures become blocking
 risks in the report writer. Exception reasons remain in ordinary evidence; the
-transient field is omitted from canonical review records, so record and automation-marker versions do not
-change. Pending,
-missing, unresolved,
-optional, stale-head, and superseded check evidence does not create this hold.
+transient field is omitted from canonical review records, so record and automation-marker
+versions do not change. Pending, missing, unresolved, optional, stale-head, and superseded
+check evidence does not create this hold.
 Retired underlying requirements remain historical. The hold does not invent a
 source defect or change the scores. Explicit maintainer acceptance resolves only the
 specific tradeoff it covers at the reviewed change. The limitation and cited

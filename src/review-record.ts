@@ -51,7 +51,7 @@ export class ReviewRecordFormatError extends Error {
 function reviewRecordValue(record: ReviewRecord): string {
   const {
     incidentalDocsPages: _incidentalDocsPages,
-    ciExceptions: _ciExceptions,
+    retiredCheckFailures: _retiredCheckFailures,
     ...decision
   } = record.decision;
   const stored = {
@@ -71,7 +71,7 @@ export function reviewRecordProblem(
   subject: ReviewRecordSubject,
 ): string | null {
   try {
-    const { ciExceptions: _ciExceptions, ...storedDecision } = decision;
+    const { retiredCheckFailures: _retiredCheckFailures, ...storedDecision } = decision;
     parseStoredDecision(JSON.parse(JSON.stringify(storedDecision)), subject);
     return null;
   } catch (error) {

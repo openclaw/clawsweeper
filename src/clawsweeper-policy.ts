@@ -777,7 +777,7 @@ export const ROOT_CAUSE_RELATIONSHIPS = new Set<RootCauseRelationship>([
   "needs_human",
 ]);
 export const DECISION_SCHEMA_KEYS = new Set([
-  "ciExceptions",
+  "retiredCheckFailures",
   "decision",
   "closeReason",
   "confidence",

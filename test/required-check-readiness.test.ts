@@ -17,6 +17,7 @@ const failed = {
   status: "completed",
   conclusion: "failure",
   isRequired: true,
+  failureDetails: { excerpt: "Build failed", truncated: false, annotationsComplete: true },
   url: "https://github.com/openclaw/openclaw/actions/runs/1",
 };
 const later = {
@@ -27,6 +28,8 @@ const later = {
 };
 const scenarios = [
   { name: "omitted CI risk", runs: [failed], pass: false },
+  { name: "completed timeout", runs: [{ ...failed, conclusion: "timed_out" }], pass: false },
+  { name: "workflow approval", runs: [{ ...failed, conclusion: "action_required" }], pass: true },
   {
     name: "pending latest attempt",
     runs: [failed, { ...later, status: "in_progress", conclusion: null, completedAt: null }],
@@ -47,23 +50,17 @@ const scenarios = [
     exceptions: [
       {
         checkId: "check-run:1",
-        disposition: "retired",
         reason: "Fetched main removed the allocation requirement; this PR does not reintroduce it.",
       },
     ],
     pass: true,
   },
   {
-    name: "unresolved applicability",
-    runs: [failed],
-    exceptions: [
-      {
-        checkId: "check-run:1",
-        disposition: "unresolved",
-        reason: "The underlying required policy cannot be established from the available evidence.",
-      },
+    name: "missing diagnostics for a confirmed failure",
+    runs: [
+      { ...failed, failureDetails: { excerpt: "", truncated: true, annotationsComplete: false } },
     ],
-    pass: true,
+    pass: false,
   },
   {
     name: "exception for a different attempt",
@@ -71,7 +68,6 @@ const scenarios = [
     exceptions: [
       {
         checkId: "check-run:2",
-        disposition: "retired",
         reason: "This exception is for another attempt.",
       },
     ],
@@ -104,7 +100,7 @@ for (const scenario of scenarios) {
         nextStep: { kind: "none", text: "" },
         overallCorrectness: "patch is correct",
         reviewFindings: [finding],
-        ciExceptions: scenario.exceptions ?? [],
+        retiredCheckFailures: scenario.exceptions ?? [],
         productReview: {
           kind: "bug_fix",
           userProblem: "A demonstrated defect.",
@@ -160,7 +156,7 @@ for (const scenario of scenarios) {
     assert.deepEqual(stored.reviewFindings, decision.reviewFindings);
     assert.equal(stored.overallCorrectness, "patch is correct");
     assert.deepEqual(stored.prRating, decision.prRating);
-    assert.equal(stored.ciExceptions, undefined);
+    assert.equal(stored.retiredCheckFailures, undefined);
     assert.equal(stored.risks.length, scenario.pass ? 0 : 1);
   });
 }

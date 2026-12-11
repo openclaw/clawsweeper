@@ -60,7 +60,7 @@
     "workClusterRefs",
     "workValidation",
     "workLikelyFiles",
-    "ciExceptions"
+    "retiredCheckFailures"
   ],
   "properties": {
     "decision": {
@@ -1233,21 +1233,17 @@
         "type": "string"
       }
     },
-    "ciExceptions": {
+    "retiredCheckFailures": {
       "type": "array",
-      "description": "Generation-only exceptions to host-supplied pullChecks.currentRequiredFailures. Use [] unless a specific failure is retired on fetched main or its applicability is unresolved. Never exempt a current required failure merely because it is paperwork, external, or not diff-caused.",
+      "description": "Generation-only exceptions to host-supplied pullChecks.currentRequiredFailures. Use [] unless all requirements contributing to a specific failure are retired on fetched main. Never exempt a current required failure merely because it is paperwork, external, or not diff-caused.",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["checkId", "disposition", "reason"],
+        "required": ["checkId", "reason"],
         "properties": {
           "checkId": {
             "type": "string",
             "pattern": "^(check-run|status):[1-9][0-9]*$"
-          },
-          "disposition": {
-            "type": "string",
-            "enum": ["retired", "unresolved"]
           },
           "reason": {
             "type": "string",

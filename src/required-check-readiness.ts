@@ -6,6 +6,12 @@ export interface RequiredCheckFailure {
   url: string | null;
 }
 
+export function isFailedCheckRun(run: Record<string, unknown>): boolean {
+  return (
+    run.status === "completed" && (run.conclusion === "failure" || run.conclusion === "timed_out")
+  );
+}
+
 export function requiredCheckFailures(value: unknown, headSha: string): RequiredCheckFailure[] {
   const checks = asRecord(value);
   if (!headSha || checks.complete !== true || checks.headSha !== headSha) return [];
@@ -51,7 +57,7 @@ export function requiredCheckFailures(value: unknown, headSha: string): Required
     if (record.isRequired !== true) continue;
     const failed =
       kind === "check-run"
-        ? record.status === "completed" && record.conclusion === "failure"
+        ? isFailedCheckRun(record)
         : record.state === "failure" || record.state === "error";
     if (!failed) continue;
     failures.push({

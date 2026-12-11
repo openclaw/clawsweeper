@@ -1,3 +1,4 @@
+import { isFailedCheckRun } from "./required-check-readiness.js";
 import { reviewBodyWithoutPreflight } from "./review-preflight-body.js";
 import { AgentInputScanError } from "./agent-input-scan.js";
 import { GitHubOperationDeadlineError } from "./clawsweeper-github-runtime.js";
@@ -293,10 +294,13 @@ function compactPullRequest(value: unknown): unknown {
   };
 }
 
-function compactCheckRun(value: unknown, budget: { remaining: number }): unknown {
+function compactCheckRun(
+  value: unknown,
+  budget: { remaining: number; perFailure: number },
+): unknown {
   const check = asRecord(value);
   let failureDetails: unknown = null;
-  if (check.conclusion === "failure") {
+  if (isFailedCheckRun(check)) {
     const output = asRecord(check.output);
     const annotations = Array.isArray(check.annotations)
       ? check.annotations.map((value) => {
@@ -310,12 +314,12 @@ function compactCheckRun(value: unknown, budget: { remaining: number }): unknown
         })
       : null;
     const details = JSON.stringify({
-      annotations,
       title: output.title ?? null,
       summary: output.summary ?? null,
       text: output.text ?? null,
+      annotations,
     });
-    const excerpt = details.slice(0, budget.remaining);
+    const excerpt = details.slice(0, Math.min(budget.remaining, budget.perFailure));
     budget.remaining -= excerpt.length;
     failureDetails = {
       excerpt,
@@ -376,10 +380,7 @@ function pullChecksContext(number: number, headSha: string): unknown {
       },
     });
     const requiredFailure =
-      checks.checkRuns.some(
-        (run) =>
-          run.isRequired === true && run.status === "completed" && run.conclusion === "failure",
-      ) ||
+      checks.checkRuns.some((run) => run.isRequired === true && isFailedCheckRun(run)) ||
       checks.statuses.some(
         (status) =>
           status.isRequired === true && ["failure", "error"].includes(String(status.state)),
@@ -387,7 +388,7 @@ function pullChecksContext(number: number, headSha: string): unknown {
     if (requiredFailure) {
       const failed = checks.checkRuns.filter(
         (run) =>
-          run.conclusion === "failure" &&
+          isFailedCheckRun(run) &&
           Number.isSafeInteger(run.id) &&
           Number(asRecord(run.output).annotations_count) > 0,
       );
@@ -408,7 +409,10 @@ function pullChecksContext(number: number, headSha: string): unknown {
     // Order by code unit, not locale collation: these feed pullChecksDigest, and
     // localeCompare returns 0 for distinct strings, which would leave GitHub's
     // arbitrary response order in the digest.
-    const failureBudget = { remaining: 12000 };
+    const failureBudget = {
+      remaining: 12000,
+      perFailure: Math.floor(12000 / Math.max(1, checks.checkRuns.filter(isFailedCheckRun).length)),
+    };
     const checkRuns = [...checks.checkRuns]
       .sort(
         (left, right) =>
