@@ -49,7 +49,11 @@ export class ReviewRecordFormatError extends Error {
 // JSON escapes line breaks. U+2028 and U+2029 are escaped too, because JavaScript
 // regular expressions end a line there, and front-matter readers work line by line.
 function reviewRecordValue(record: ReviewRecord): string {
-  const { incidentalDocsPages: _incidentalDocsPages, ...decision } = record.decision;
+  const {
+    incidentalDocsPages: _incidentalDocsPages,
+    ciExceptions: _ciExceptions,
+    ...decision
+  } = record.decision;
   const stored = {
     version: REVIEW_RECORD_VERSION,
     ...(record.origin ? { origin: record.origin } : {}),
@@ -67,7 +71,8 @@ export function reviewRecordProblem(
   subject: ReviewRecordSubject,
 ): string | null {
   try {
-    parseStoredDecision(JSON.parse(JSON.stringify(decision)), subject);
+    const { ciExceptions: _ciExceptions, ...storedDecision } = decision;
+    parseStoredDecision(JSON.parse(JSON.stringify(storedDecision)), subject);
     return null;
   } catch (error) {
     if (!(error instanceof ReviewRecordFormatError)) throw error;

@@ -473,8 +473,9 @@ readiness state, and repair-loop pass eligibility. Explicit none suppresses only
 the derived next-step item, while required actions survive
 negation, contrast, routine-sounding prose, or lack of action keywords. Legacy
 required actions are not reclassified by English wording; fresh producer output
-must record maintainer ownership. Maintainer-only actions may remain even when `workCandidate` is none. Code does not remove
-or rewrite model findings, next steps, risks, correctness, or ratings.
+must record maintainer ownership. Maintainer-only actions may remain even when `workCandidate` is none. Code does not remove or rewrite model findings, next steps, correctness, or
+ratings. The report writer adds required-check publication holds to the existing
+risks list independently of whether the model remembers to list them.
 
 Historical decisions may omit the assessment, and reports are not migrated or
 rewritten. Missing typed next-step intent requires a fresh review; malformed or
@@ -485,15 +486,21 @@ producer assessment, not a guess from its summary, rating, or automation markers
 The producer keeps only unresolved concerns in `risks`: each entry becomes a
 blocking checklist item. A latest completed failure of a currently required check
 on the reviewed head is one such hold, including a paperwork or external failure,
-unless an existing finding already covers it. The producer verifies the effective
+even when the model returned an empty risk list. The host verifies the effective
 requirement, check source, head, and latest attempt. Host check hydration includes
 GitHub’s per-PR [`isRequired` classification](https://docs.github.com/en/graphql/reference/interfaces#requirablebypullrequest)
 (schema checked 2026-12-11), check identity and attempt metadata;
 unknown classifications stay `null`. Prompt projection retains successful required
 attempts as well as failures, including when the agent cannot read GitHub. When a
-required check failed, hydration also retains failed-check output and annotation
-read results for tracing aggregate failures; unavailable or truncated annotations
-are explicit, not evidence that an underlying requirement still applies. Pending,
+required check failed, hydration retains selected failed-check output and annotation
+messages within a shared 12,000-character excerpt budget for tracing aggregate
+failures. Required checks take priority; unavailable or truncated detail is explicit.
+The generation-only `ciExceptions` field names exact failure IDs whose underlying
+requirement is retired or whose applicability remains unresolved, with the reviewer's
+source-backed reason. Other confirmed latest required failures become blocking
+risks in the report writer. Exception reasons remain in ordinary evidence; the
+transient field is omitted from canonical review records, so record and automation-marker versions do not
+change. Pending,
 missing, unresolved,
 optional, stale-head, and superseded check evidence does not create this hold.
 Retired underlying requirements remain historical. The hold does not invent a

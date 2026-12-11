@@ -1,0 +1,166 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { markdownFor } from "../dist/clawsweeper-report-document.js";
+import { renderReviewCommentFromReport } from "../dist/clawsweeper-report-comment-presentation.js";
+import { readReviewRecord } from "../dist/review-record.js";
+import { parseDecision } from "../dist/clawsweeper.js";
+import { closeDecision, item, reviewFinding } from "./helpers.ts";
+
+const head = "a".repeat(40);
+const failed = {
+  id: 1,
+  name: "required-build",
+  appId: 15368,
+  headSha: head,
+  startedAt: "2026-12-10T00:00:00Z",
+  completedAt: "2026-12-10T00:01:00Z",
+  status: "completed",
+  conclusion: "failure",
+  isRequired: true,
+  url: "https://github.com/openclaw/openclaw/actions/runs/1",
+};
+const later = {
+  ...failed,
+  id: 2,
+  startedAt: "2026-12-11T00:00:00Z",
+  completedAt: "2026-12-11T00:01:00Z",
+};
+const scenarios = [
+  { name: "omitted CI risk", runs: [failed], pass: false },
+  {
+    name: "pending latest attempt",
+    runs: [failed, { ...later, status: "in_progress", conclusion: null, completedAt: null }],
+    pass: true,
+  },
+  {
+    name: "successful latest attempt",
+    runs: [failed, { ...later, conclusion: "success" }],
+    pass: true,
+  },
+  { name: "optional failure", runs: [{ ...failed, isRequired: false }], pass: true },
+  { name: "unknown requirement", runs: [{ ...failed, isRequired: null }], pass: true },
+  { name: "other head", runs: [{ ...failed, headSha: "b".repeat(40) }], pass: true },
+  { name: "incomplete attempts", runs: [failed], complete: false, pass: true },
+  {
+    name: "retired requirement",
+    runs: [failed],
+    exceptions: [
+      {
+        checkId: "check-run:1",
+        disposition: "retired",
+        reason: "Fetched main removed the allocation requirement; this PR does not reintroduce it.",
+      },
+    ],
+    pass: true,
+  },
+  {
+    name: "unresolved applicability",
+    runs: [failed],
+    exceptions: [
+      {
+        checkId: "check-run:1",
+        disposition: "unresolved",
+        reason: "The underlying required policy cannot be established from the available evidence.",
+      },
+    ],
+    pass: true,
+  },
+  {
+    name: "exception for a different attempt",
+    runs: [failed],
+    exceptions: [
+      {
+        checkId: "check-run:2",
+        disposition: "retired",
+        reason: "This exception is for another attempt.",
+      },
+    ],
+    pass: false,
+  },
+  {
+    name: "required commit status",
+    runs: [],
+    statuses: [
+      {
+        id: 3,
+        context: "required-gate",
+        state: "failure",
+        createdAt: "2026-12-10T00:00:00Z",
+        isRequired: true,
+      },
+    ],
+    pass: false,
+  },
+];
+for (const scenario of scenarios) {
+  test(`publication readiness preserves findings with ${scenario.name}`, () => {
+    const subject = item({ kind: "pull_request" });
+    const finding = reviewFinding({ title: "Non-blocking advice", priority: 3 });
+    const decision = parseDecision(
+      closeDecision({
+        decision: "keep_open",
+        closeReason: "none",
+        risks: [],
+        nextStep: { kind: "none", text: "" },
+        overallCorrectness: "patch is correct",
+        reviewFindings: [finding],
+        ciExceptions: scenario.exceptions ?? [],
+        productReview: {
+          kind: "bug_fix",
+          userProblem: "A demonstrated defect.",
+          fixScope: "complete",
+          worthIt: "yes",
+          reason: "The repair is worthwhile.",
+        },
+        realBehaviorProof: {
+          status: "sufficient",
+          evidenceKind: "terminal",
+          needsContributorAction: false,
+          summary: "Captured runtime proof.",
+          dataModelCompatibility: "not_applicable",
+        },
+        prRating: {
+          proofTier: "A",
+          patchTier: "B",
+          overallTier: "B",
+          summary: "Supported repair.",
+          nextSteps: [],
+        },
+      }),
+    );
+    decision.localCheckoutAccess = "verified";
+    const report = markdownFor({
+      item: subject,
+      decision,
+      context: {
+        issue: {},
+        comments: [],
+        timeline: [],
+        pullRequest: { head: { sha: head } },
+        pullChecks: {
+          complete: scenario.complete ?? true,
+          headSha: head,
+          checkRuns: scenario.runs,
+          statuses: scenario.statuses ?? [],
+        },
+      },
+      git: { mainSha: "c".repeat(40), latestRelease: null },
+      action: { actionTaken: "kept_open", closeComment: "" },
+      reviewMode: "propose",
+      snapshotHash: "fixture",
+      contentDigest: "fixture",
+      reviewPolicy: "fixture",
+      runtime: { model: "fixture", reasoningEffort: "none" },
+      reviewLeaseOwner: "fixture",
+      reviewLeaseCommentId: 1,
+    });
+    const comment = renderReviewCommentFromReport(report, "none");
+    assert.equal(comment.includes("clawsweeper-verdict:pass"), scenario.pass);
+    const stored = readReviewRecord(report)!.decision;
+    assert.deepEqual(stored.reviewFindings, decision.reviewFindings);
+    assert.equal(stored.overallCorrectness, "patch is correct");
+    assert.deepEqual(stored.prRating, decision.prRating);
+    assert.equal(stored.ciExceptions, undefined);
+    assert.equal(stored.risks.length, scenario.pass ? 0 : 1);
+  });
+}

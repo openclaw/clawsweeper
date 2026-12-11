@@ -293,8 +293,36 @@ function compactPullRequest(value: unknown): unknown {
   };
 }
 
-function compactCheckRun(value: unknown): unknown {
+function compactCheckRun(value: unknown, budget: { remaining: number }): unknown {
   const check = asRecord(value);
+  let failureDetails: unknown = null;
+  if (check.conclusion === "failure") {
+    const output = asRecord(check.output);
+    const annotations = Array.isArray(check.annotations)
+      ? check.annotations.map((value) => {
+          const annotation = asRecord(value);
+          return {
+            path: annotation.path,
+            line: annotation.start_line,
+            level: annotation.annotation_level,
+            message: annotation.message,
+          };
+        })
+      : null;
+    const details = JSON.stringify({
+      annotations,
+      title: output.title ?? null,
+      summary: output.summary ?? null,
+      text: output.text ?? null,
+    });
+    const excerpt = details.slice(0, budget.remaining);
+    budget.remaining -= excerpt.length;
+    failureDetails = {
+      excerpt,
+      truncated: excerpt.length !== details.length,
+      annotationsComplete: check.annotationsComplete === true || output.annotations_count === 0,
+    };
+  }
   return {
     name: check.name ?? null,
     status: check.status ?? null,
@@ -308,16 +336,7 @@ function compactCheckRun(value: unknown): unknown {
     completedAt: check.completed_at ?? null,
     url: check.html_url ?? check.details_url ?? null,
     isRequired: check.isRequired ?? null,
-    failureDetails:
-      check.conclusion === "failure"
-        ? {
-            title: asRecord(check.output).title ?? null,
-            summary: asRecord(check.output).summary ?? null,
-            text: asRecord(check.output).text ?? null,
-            annotations: check.annotations ?? null,
-            annotationsComplete: check.annotationsComplete ?? false,
-          }
-        : null,
+    failureDetails,
   };
 }
 
@@ -375,7 +394,7 @@ function pullChecksContext(number: number, headSha: string): unknown {
       const reads = ghJsonEach<unknown>(
         failed.map((run) => [
           "api",
-          `repos/${targetRepo()}/check-runs/${run.id}/annotations?per_page=${COMMIT_CHECKS_PAGE_SIZE}`,
+          `repos/${targetRepo()}/check-runs/${Number(run.id)}/annotations?per_page=${COMMIT_CHECKS_PAGE_SIZE}`,
         ]),
       );
       failed.forEach((run, index) => {
@@ -389,8 +408,14 @@ function pullChecksContext(number: number, headSha: string): unknown {
     // Order by code unit, not locale collation: these feed pullChecksDigest, and
     // localeCompare returns 0 for distinct strings, which would leave GitHub's
     // arbitrary response order in the digest.
-    const checkRuns = checks.checkRuns
-      .map(compactCheckRun)
+    const failureBudget = { remaining: 12000 };
+    const checkRuns = [...checks.checkRuns]
+      .sort(
+        (left, right) =>
+          Number(right.isRequired === true) - Number(left.isRequired === true) ||
+          compareCodeUnits(stableJson(left), stableJson(right)),
+      )
+      .map((check) => compactCheckRun(check, failureBudget))
       .sort((left, right) => compareCodeUnits(stableJson(left), stableJson(right)));
     const statuses = checks.statuses
       .map(compactCommitStatus)

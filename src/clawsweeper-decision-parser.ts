@@ -949,6 +949,8 @@ export function createDecisionParser({
   ): Decision {
     const record = requireRecord(value, "decision");
     rejectUnexpectedKeys(record, DECISION_SCHEMA_KEYS, "decision");
+    if (source === "stored" && record.ciExceptions !== undefined)
+      throw new Error("decision.ciExceptions is generation-only");
     const optional = <
       K extends
         | "fixedRelease"
@@ -1001,6 +1003,34 @@ export function createDecisionParser({
       record.nextStep === undefined
         ? undefined
         : parseNextStep(record.nextStep, "decision.nextStep", source);
+    const ciExceptions: Decision["ciExceptions"] =
+      record.ciExceptions === undefined
+        ? undefined
+        : (() => {
+            if (!Array.isArray(record.ciExceptions))
+              throw new Error("decision.ciExceptions must be an array");
+            const seen = new Set<string>();
+            return record.ciExceptions.map((value, index) => {
+              const path = `decision.ciExceptions[${index}]`;
+              const entry = requireRecord(value, path);
+              rejectUnexpectedKeys(entry, new Set(["checkId", "disposition", "reason"]), path);
+              const checkId = requireSingleLineString(entry.checkId, `${path}.checkId`);
+              if (!/^(check-run|status):[1-9][0-9]*$/.test(checkId) || seen.has(checkId))
+                throw new Error(`${path}.checkId must identify one distinct observed failure`);
+              seen.add(checkId);
+              const reason = requireReportText(entry.reason, `${path}.reason`).trim();
+              if (!reason) throw new Error(`${path}.reason must not be blank`);
+              return {
+                checkId,
+                disposition: requireEnum(
+                  entry.disposition,
+                  new Set(["retired", "unresolved"] as const),
+                  `${path}.disposition`,
+                ),
+                reason,
+              };
+            });
+          })();
     const isPrModel = source === "model" && item?.kind === "pull_request";
     const decision: Decision = {
       decision: requireEnum(record.decision, DECISIONS, "decision.decision"),
@@ -1016,6 +1046,7 @@ export function createDecisionParser({
       evidence,
       likelyOwners,
       risks: requireReportTextArray(record.risks, "decision.risks"),
+      ...(ciExceptions === undefined ? {} : { ciExceptions }),
       bestSolution: requireReportText(record.bestSolution, "decision.bestSolution"),
       maintainerDecision: {
         ...maintainerDecision,

@@ -898,14 +898,17 @@ console.log(JSON.stringify(args.includes("--slurp") ? [value] : value));
   },
 );
 
-githubTest("host check hydration preserves required, optional and unknown identities", (t) => {
-  const sha = "a".repeat(40);
-  installGhFixture(
-    t,
-    `
+for (const verbose of [false, true]) {
+  githubTest(
+    `host check hydration preserves identities with ${verbose ? "verbose" : "short"} diagnostics`,
+    (t) => {
+      const sha = "a".repeat(40);
+      installGhFixture(
+        t,
+        `
 const route = args.find(arg => /^(repos\\/|graphql$)/.test(arg)) || "";
 let value;
-if (route.includes("/annotations")) value = [{ annotation_level: "failure", message: "The gate failed because the test-line allocation record is missing." }];
+if (route.includes("/annotations")) value = [{ annotation_level: "failure", message: "The gate failed because the test-line allocation record is missing." + ${verbose ? '"x".repeat(64000)' : '""'} }];
 else if (route.includes("/check-runs")) value = { total_count: 2, check_runs: [
   { output: { title: "Baseline ratchets", annotations_count: 1 }, node_id: "required-run", id: 1, name: "build", head_sha: "${sha}", status: "completed", conclusion: "failure", app: { id: 15368, slug: "github-actions" }, html_url: "https://github.com/openclaw/openclaw/actions/runs/1", completed_at: "2026-12-10T00:00:00Z" },
   { node_id: "optional-run", id: 2, name: "build", status: "completed", conclusion: "failure" }
@@ -921,35 +924,35 @@ else if (route === "graphql" && args.some(arg => arg.includes("isRequired(pullRe
 else throw new Error("Unexpected route: " + route);
 console.log(JSON.stringify(value));
 `,
+      );
+      const checks = hydration.pullChecksContext(123, sha) as {
+        headSha: string;
+        checkRuns: Record<string, unknown>[];
+        statuses: Record<string, unknown>[];
+      };
+      const required = checks.checkRuns.find((run) => run.id === 1)!;
+      assert.equal(checks.headSha, sha);
+      assert.equal(required.isRequired, true);
+      assert.equal(required.appId, 15368);
+      assert.equal(required.headSha, sha);
+      assert.equal(required.url, "https://github.com/openclaw/openclaw/actions/runs/1");
+      assert.equal(required.completedAt, "2026-12-10T00:00:00Z");
+      const details = required.failureDetails as {
+        excerpt: string;
+        truncated: boolean;
+        annotationsComplete: boolean;
+      };
+      assert.match(details.excerpt, /test-line allocation record is missing/);
+      assert.ok(details.excerpt.length <= 12000);
+      assert.equal(details.truncated, verbose);
+      assert.equal(details.annotationsComplete, true);
+
+      assert.equal(checks.checkRuns.find((run) => run.id === 2)?.isRequired, false);
+      assert.equal(checks.statuses.find((status) => status.context === "gate")?.isRequired, true);
+      assert.equal(
+        checks.statuses.find((status) => status.context === "unknown-gate")?.isRequired,
+        null,
+      );
+    },
   );
-  const checks = hydration.pullChecksContext(123, sha) as {
-    headSha: string;
-    checkRuns: Record<string, unknown>[];
-    statuses: Record<string, unknown>[];
-  };
-  const required = checks.checkRuns.find((run) => run.id === 1)!;
-  assert.equal(checks.headSha, sha);
-  assert.equal(required.isRequired, true);
-  assert.equal(required.appId, 15368);
-  assert.equal(required.headSha, sha);
-  assert.equal(required.url, "https://github.com/openclaw/openclaw/actions/runs/1");
-  assert.equal(required.completedAt, "2026-12-10T00:00:00Z");
-  assert.deepEqual(required.failureDetails, {
-    title: "Baseline ratchets",
-    summary: null,
-    text: null,
-    annotations: [
-      {
-        annotation_level: "failure",
-        message: "The gate failed because the test-line allocation record is missing.",
-      },
-    ],
-    annotationsComplete: true,
-  });
-  assert.equal(checks.checkRuns.find((run) => run.id === 2)?.isRequired, false);
-  assert.equal(checks.statuses.find((status) => status.context === "gate")?.isRequired, true);
-  assert.equal(
-    checks.statuses.find((status) => status.context === "unknown-gate")?.isRequired,
-    null,
-  );
-});
+}

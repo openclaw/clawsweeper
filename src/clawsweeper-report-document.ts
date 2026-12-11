@@ -1,3 +1,5 @@
+import { requiredCheckFailures } from "./required-check-readiness.js";
+import { neutralizeOwnedSectionSpoofing } from "./clawsweeper-report-helpers.js";
 import type { RequiredDocsSources } from "./issue-docs-close-evidence.js";
 import { sha256 } from "./content-hash.js";
 import { parseOversizedPullRequestEvidence } from "./clawsweeper-oversized-pr-policy.js";
@@ -495,6 +497,39 @@ export function markdownFor(options: {
   reviewLeaseOwner?: string;
   reviewLeaseCommentId?: number;
 }): string {
+  if (options.item.kind === "pull_request" && options.decision.decision === "keep_open") {
+    const exempt = new Set((options.decision.ciExceptions ?? []).map((entry) => entry.checkId));
+    const failures = requiredCheckFailures(
+      options.context.pullChecks,
+      pullHeadShaFromContext(options.context) ?? "",
+    );
+    const holds = failures
+      .filter((failure) => !exempt.has(failure.id))
+      .map((failure) =>
+        neutralizeOwnedSectionSpoofing(
+          `Resolve the failed required check ${failure.url ? markdownLink(failure.name, failure.url) : failure.name} on the reviewed head before merge.`,
+        ),
+      );
+    const explanations = (options.decision.ciExceptions ?? [])
+      .filter((entry) => failures.some((failure) => failure.id === entry.checkId))
+      .map((entry) => ({
+        repo: options.item.repo,
+        label: "Required check applicability",
+        detail: entry.reason,
+        file: null,
+        line: null,
+        command: null,
+        sha: options.git.mainSha,
+      }));
+    options = {
+      ...options,
+      decision: {
+        ...options.decision,
+        risks: [...new Set([...options.decision.risks, ...holds])],
+        evidence: [...options.decision.evidence, ...explanations],
+      },
+    };
+  }
   const labels = options.item.labels.length ? options.item.labels.join(", ") : "none";
   const reviewedAt = new Date().toISOString();
   const fixedPullRequest = options.decision.fixedPullRequest;
