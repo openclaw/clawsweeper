@@ -58,7 +58,6 @@ const labels: Record<string, string> = {
   mock_only: 'Mock only',
   needs_attention: 'Needs attention',
   security_boundary: 'Security boundary',
-  wording_change: 'Wording change',
   product_direction: 'Product direction',
   merge_risk: 'Merge risk',
   proof_sufficiency: 'Proof sufficiency',

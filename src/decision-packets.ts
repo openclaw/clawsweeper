@@ -13,7 +13,6 @@ export type MaintainerDecisionKind =
   | "none"
   | "product_direction"
   | "security_boundary"
-  | "wording_change"
   | "proof_sufficiency"
   | "release_inclusion"
   | "merge_risk"
@@ -102,7 +101,6 @@ const MAINTAINER_DECISION_KINDS = new Set<MaintainerDecisionKind>([
   "none",
   "product_direction",
   "security_boundary",
-  "wording_change",
   "proof_sufficiency",
   "release_inclusion",
   "merge_risk",

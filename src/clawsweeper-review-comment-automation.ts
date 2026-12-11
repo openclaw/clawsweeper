@@ -130,20 +130,10 @@ export function reviewAutomationMarkersFromReport(
     return withReviewState(needsHumanVerdict("normalization_failed"));
   }
   const securityNeedsAttention = reviewed.securityReview.status === "needs_attention";
-  const wordingApprovalRequired =
-    hasDurableReviewIdentity &&
-    hasExactItemNumber &&
-    /^[0-9a-f]{40}$/i.test(headSha) &&
-    frontMatterValue(markdown, "review_status") !== "failed" &&
-    reviewed.maintainerDecision?.required === true &&
-    reviewed.maintainerDecision.kind === "wording_change";
   const humanReviewMarkers = (hold: NeedsHumanHold): string => {
     const markers = [];
     if (securityNeedsAttention) {
       markers.push(`<!-- clawsweeper-security:security-sensitive ${baseAttrs} -->`);
-    }
-    if (wordingApprovalRequired) {
-      markers.push(`<!-- clawsweeper-wording:approval-required ${baseAttrs} -->`);
     }
     markers.push(needsHumanVerdict(hold));
     return withReviewState(...markers);
