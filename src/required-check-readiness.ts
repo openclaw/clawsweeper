@@ -62,6 +62,15 @@ export function requiredCheckAttempts(value: unknown, headSha: string): Required
               false
           )
             return false;
+          if (kind === "status" && requirement.appId !== null && record.appId == null) {
+            if (
+              typeof record.appUrl === "string" &&
+              Array.isArray(requirement.appUrls) &&
+              requirement.appUrls.length > 0 &&
+              !requirement.appUrls.includes(record.appUrl)
+            )
+              return false;
+          }
           const name = kind === "check-run" ? record.name : record.context;
           return (
             (kind === "status"

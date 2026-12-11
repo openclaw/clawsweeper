@@ -1,3 +1,4 @@
+import { requiredCheckFailures } from "../dist/required-check-readiness.js";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
@@ -906,8 +907,9 @@ for (const verbose of [false, true]) {
       installGhFixture(
         t,
         `
-const route = args.find(arg => /^(repos\\/|graphql$)/.test(arg)) || "";
+const route = args.find(arg => arg.startsWith("repos/") || arg.startsWith("apps/") || arg === "graphql") || "";
 let value;
+if (route === "apps/unresolved") { console.error("gh: Not Found (HTTP 404)"); process.exit(1); }
 if (route.includes("/annotations")) value = [{ annotation_level: "failure", message: "The gate failed because the test-line allocation record is missing." + ${verbose ? '"x".repeat(64000)' : '""'} }];
 else if (route.includes("/check-runs")) value = { total_count: 3, check_runs: [
   { output: { title: "Baseline ratchets", text: ${verbose ? '"z".repeat(64000)' : '""'}, annotations_count: 1 }, node_id: "required-run", id: 1, check_suite: { id: 1 }, name: "build", head_sha: "${sha}", status: "completed", conclusion: "failure", app: { id: 15368, slug: "github-actions", html_url: "https://github.com/apps/github-actions" }, html_url: "https://github.com/openclaw/openclaw/actions/runs/1", completed_at: "2026-12-10T00:00:00Z" },
@@ -917,9 +919,10 @@ else if (route.includes("/check-runs")) value = { total_count: 3, check_runs: [
 else if (route.includes("/rules/branches/")) value = [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "build", integration_id: 15368 }, { context: "gate", integration_id: 15368 }] } }];
 else if (route.includes("/protection/required_status_checks")) value = { checks: [] };
 else if (route.includes("/actions/runs?")) value = { total_count: 2, workflow_runs: [1,5].map(id=>({id,workflow_id:id,check_suite_id:id,event:"pull_request",head_sha:"${sha}"})) };
-else if (route.includes("/statuses?")) value = [{ id: 3, node_id: "required-status", context: "gate", state: "failure", created_at: "2026-12-10T01:00:00Z", creator: { type: "Bot", html_url: "https://github.com/apps/github-actions" } }];
+else if (route.includes("/statuses?")) value = [{ id: 3, node_id: "required-status", context: "gate", state: "failure", created_at: "2026-12-10T01:00:00Z", creator: { type: "Bot", html_url: "https://github.com/apps/github-actions" } },
+{ id: 4, node_id: "wrong-source-status", context:"gate", state:"success", created_at:"2026-12-11T00:00:00Z", creator:{type:"Bot",html_url:"https://github.com/apps/unresolved"} }];
 else if (route.includes("/status")) value = { total_count: 2, statuses: [
-  { node_id: "required-status", context: "gate", state: "failure", target_url: "https://github.com/openclaw/openclaw/actions/runs/2", created_at: "2026-12-10T01:00:00Z" },
+  { id:4, node_id:"wrong-source-status",context:"gate",state:"success",created_at:"2026-12-11T00:00:00Z" },
   { node_id: "unreadable-status", context: "unknown-gate", state: "failure" }
 ] };
 else throw new Error("Unexpected route: " + route);
@@ -931,6 +934,7 @@ console.log(JSON.stringify(value));
         checkRuns: Record<string, unknown>[];
         statuses: Record<string, unknown>[];
       };
+      assert.ok(requiredCheckFailures(checks, sha).some((failure) => failure.id === "status:3"));
       const required = checks.checkRuns.find((run) => run.id === 1)!;
       assert.equal(checks.headSha, sha);
       assert.equal(required.isRequired, true);

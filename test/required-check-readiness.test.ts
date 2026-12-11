@@ -642,3 +642,43 @@ test("duplicate retirement IDs are rejected before source verification", () => {
     /distinct observed failure/,
   );
 });
+
+test("a distinguishable different issuer cannot mask the pinned App failure", () => {
+  for (const [extra, blocked] of [
+    [{ appUrl: "https://github.com/apps/different" }, true],
+    [{}, false],
+  ] as const) {
+    const attempts = requiredCheckAttempts(
+      {
+        complete: true,
+        headSha: head,
+        requiredStatusesComplete: true,
+        requiredChecks: [
+          { name: "gate", appId: 15368, appUrls: ["https://github.com/apps/github-actions"] },
+        ],
+        statuses: [
+          {
+            id: 1,
+            context: "gate",
+            appId: 15368,
+            state: "failure",
+            createdAt: "2026-12-10T00:00:00Z",
+          },
+          {
+            id: 2,
+            context: "gate",
+            appId: null,
+            state: "success",
+            createdAt: "2026-12-11T00:00:00Z",
+            ...extra,
+          },
+        ],
+      },
+      head,
+    );
+    assert.equal(
+      attempts.some((attempt) => attempt.failed),
+      blocked,
+    );
+  }
+});

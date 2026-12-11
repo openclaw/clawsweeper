@@ -363,6 +363,7 @@ function compactCommitStatus(value: unknown): unknown {
     url: status.target_url ?? null,
     isRequired: status.isRequired ?? null,
     appId: status.sourceAppId ?? null,
+    appUrl: status.sourceAppUrl ?? null,
   };
 }
 

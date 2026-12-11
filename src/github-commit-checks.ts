@@ -15,7 +15,7 @@ export type CommitChecks = {
   complete: boolean;
   checkRunsComplete: boolean;
   statusesComplete: boolean;
-  requiredChecks?: { name: string; appId: number | null; ruleset?: true }[];
+  requiredChecks?: { name: string; appId: number | null; ruleset?: true; appUrls?: string[] }[];
   requiredStatusesComplete?: boolean;
   requiredChecksComplete?: boolean;
   rulesetChecksComplete?: boolean;
@@ -240,6 +240,7 @@ function readRequirements(
     const url =
       creator.type === "Bot" && typeof creator.html_url === "string" ? creator.html_url : "";
     const slug = /^https:\/\/github\.com\/apps\/([a-zA-Z0-9-]+)$/.exec(url)?.[1];
+    status.sourceAppUrl = slug ? url : null;
     if (slug && !apps.has(url)) {
       const [response] = read([`apps/${slug}`]);
       const app = response?.ok ? asRecord(response.value) : {};
@@ -338,7 +339,16 @@ function readRequirements(
     }
   }
   return {
-    requiredChecks,
+    requiredChecks: requiredChecks.map((rule) => ({
+      ...rule,
+      appUrls:
+        rule.appId === null
+          ? []
+          : [...apps.entries()]
+              .filter(([, id]) => id === rule.appId)
+              .map(([url]) => url)
+              .sort(),
+    })),
     requiredChecksComplete: rulesetChecksComplete && classicChecksComplete,
     rulesetChecksComplete,
     classicChecksComplete,
