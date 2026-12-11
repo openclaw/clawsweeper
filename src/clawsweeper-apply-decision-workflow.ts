@@ -2636,7 +2636,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
             if (!block) {
               item.labels = item.labels.filter((label) => label !== readyLabel);
               markdown = replaceFrontMatterValue(markdown, "labels", JSON.stringify(item.labels));
-              rememberLabelMutationUpdatedAt();
+              rememberPublishedLabelSync();
               persistOversizedActivityReceipt();
             }
           } catch (error) {

@@ -183,7 +183,7 @@ for (const scenario of [
   "failed-label-permission",
   "failed-label-budget",
   "failed-label-readback-budget",
-  "failed-label-receipt-budget",
+  "confirmed-label-receipt",
   "failed-label-readback-rate-limit",
   "failed-label-metadata-sync-rate-limit",
   "failed-proposal-readback-rate-limit",
@@ -201,6 +201,7 @@ for (const scenario of [
     const labelBudget = scenario.endsWith("-budget") || scenario.endsWith("-rate-limit");
     const closeQuota = scenario === "exact-close-existing-proposal-close-quota";
     const metadataOnlySync = scenario === "failed-label-metadata-sync-rate-limit";
+    const confirmedReceipt = scenario === "confirmed-label-receipt";
     withApplyTestWorkspace(join(process.env.TMPDIR || "/tmp", "oversized-pr-"), (workspace) => {
       const admissionPath = join(workspace.root, "admission.json");
       const reservedAt = new Date(Date.now() - 10_000).toISOString();
@@ -350,10 +351,10 @@ ${mock}`;
         }
         if (
           scenario === "failed-label-readback-budget" ||
-          scenario === "failed-label-receipt-budget" ||
+          confirmedReceipt ||
           scenario === "failed-label-readback-rate-limit"
         ) {
-          const endpoint = scenario === "failed-label-receipt-budget" ? "issues" : "pulls";
+          const endpoint = confirmedReceipt ? "issues" : "pulls";
           mock = `{
             const fs = require("node:fs");
             if (fs.existsSync(${JSON.stringify(commandLog)}) &&
@@ -450,7 +451,7 @@ ${mock}`;
                 "--min-age-minutes",
                 "0",
                 ...(scenario.startsWith("exact-close") ? ["--exact-event-publication"] : []),
-                ...(labelBudget ? ["--max-runtime-ms", "15000"] : []),
+                ...(labelBudget || confirmedReceipt ? ["--max-runtime-ms", "15000"] : []),
                 ...(labelBudget || closeQuota
                   ? ["--cursor-trace", join(workspace.root, "cursor.json")]
                   : []),
@@ -507,7 +508,7 @@ ${mock}`;
           else if (closeQuota) apply(["--limit", "0"]);
           else
             apply(
-              cleanupFailure && !scenario.startsWith("failed-final-")
+              (cleanupFailure || confirmedReceipt) && !scenario.startsWith("failed-final-")
                 ? ["--processed-limit", "1"]
                 : [],
             );
@@ -554,6 +555,15 @@ ${mock}`;
           } else assert.equal(itemResults[0].commentMutationOccurred, true);
           assert.equal(itemResults[0].durableReviewSynced, true);
           assert.match(saved, /review_comment_id:/);
+        }
+        if (confirmedReceipt) {
+          const saved = readFileSync(report, "utf8");
+          assert.equal(result.length, 1);
+          assert.equal(result[0].action, "review_comment_synced");
+          assert.deepEqual(JSON.parse(saved.match(/^labels: (.+)$/m)![1]!), ["bug"]);
+          assert.match(saved, /^labels_synced_at:/m);
+          const receipt = JSON.parse(saved.match(/^oversized_activity_receipt: (.+)$/m)![1]!);
+          assert.equal(receipt.ownedLabelRemoval.event.event, "unlabeled");
         }
         if (closeQuota) {
           assert.deepEqual(
@@ -670,7 +680,8 @@ ${mock}`;
             scenario.startsWith("late-") ||
             scenario === "close-error" ||
             cleanupFailure ||
-            closeQuota
+            closeQuota ||
+            confirmedReceipt
           ) {
             assert.match(readFileSync(report, "utf8"), /oversized_activity_receipt: /);
             assert.equal(
