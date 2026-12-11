@@ -608,7 +608,7 @@ test("verified canonical corrections and durable successors take precedence over
   const successorResults: Array<Record<string, unknown>> = [];
   const successor = createApplyReviewGuards(
     {
-      staleReviewCommentSyncReason: () => hasSuccessor ? "verified successor" : null,
+      staleReviewCommentSyncReason: () => (hasSuccessor ? "verified successor" : null),
       newerDurableReviewTupleVerified: () => hasSuccessor,
       staleCanonicalPullRequestNumber,
       canonicalPullRequestCommentSyncBlock: () => block,
@@ -686,9 +686,15 @@ test("verified canonical corrections and durable successors take precedence over
   );
   hasSuccessor = false;
   sameCanonical = true;
-  assert.equal(successor.canonicalBoundStaleReviewReason(state.markdown, undefined, undefined, true), null);
+  assert.equal(
+    successor.canonicalBoundStaleReviewReason(state.markdown, undefined, undefined, true),
+    null,
+  );
   sameCanonical = false;
-  assert.match(successor.canonicalBoundStaleReviewReason(state.markdown, undefined, undefined, true)!, /not bound to stored canonical PR/);
+  assert.match(
+    successor.canonicalBoundStaleReviewReason(state.markdown, undefined, undefined, true)!,
+    /not bound to stored canonical PR/,
+  );
 });
 
 test("early and late CI changes return actual source-drift receipts without publication writes", (t) => {
