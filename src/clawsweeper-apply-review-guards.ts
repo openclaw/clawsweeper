@@ -1,4 +1,5 @@
-import { requiredCheckFailures } from "./required-check-readiness.js";
+import { asRecord } from "./value-coerce.js";
+import { requiredCheckAttempts } from "./required-check-readiness.js";
 import { pullRequestReviewReadinessFromReport } from "./clawsweeper-report-comment-helpers.js";
 import type { CreateApplyDecisionWorkflowDependencies } from "./clawsweeper-apply-dependencies.js";
 import type {
@@ -237,29 +238,36 @@ export function createApplyReviewGuards(
     comment: Record<string, unknown> | undefined,
     liveLease?: AcquiredReviewStartLease | null,
   ): string | null => {
-    if (
-      item.kind === "pull_request" &&
-      pullRequestReviewReadinessFromReport(sourceMarkdown).state === "ready"
-    ) {
+    if (item.kind === "pull_request") {
       let reviewedFailures: unknown = [];
       try {
         reviewedFailures = JSON.parse(
-          frontMatterValue(sourceMarkdown, "reviewed_required_check_failure_ids") ?? "[]",
+          frontMatterValue(sourceMarkdown, "reviewed_required_check_failures") ?? "[]",
         );
       } catch {
         reviewedFailures = [];
       }
-      const ids = new Set(
-        Array.isArray(reviewedFailures)
-          ? reviewedFailures.filter((value): value is string => typeof value === "string")
-          : [],
-      );
-      const currentFailures = requiredCheckFailures(
+      const recorded = Array.isArray(reviewedFailures) ? reviewedFailures.map(asRecord) : [];
+      const current = requiredCheckAttempts(
         currentItemContext().pullChecks,
         frontMatterValue(sourceMarkdown, "pull_head_sha") ?? "",
       );
-      if (currentFailures.some((failure) => !ids.has(failure.id)))
-        return "required checks failed since review";
+      const ready = pullRequestReviewReadinessFromReport(sourceMarkdown).state === "ready";
+      if (
+        (ready &&
+          current.some(
+            (attempt) => attempt.failed && !recorded.some((entry) => entry.id === attempt.id),
+          )) ||
+        recorded.some(
+          (entry) =>
+            entry.held === true &&
+            current.some(
+              (attempt) =>
+                attempt.key === entry.key && (!attempt.failed || attempt.id !== entry.id),
+            ),
+        )
+      )
+        return "required checks changed since review";
     }
     const staleReason = staleReviewCommentSyncReason(
       sourceMarkdown,
@@ -298,18 +306,20 @@ export function createApplyReviewGuards(
     reason: string,
     comment: Record<string, unknown> | undefined,
   ): boolean =>
-    getState().staleCanonicalCommentSyncPending
-      ? markApplySkipped(
-          "retry_stale_canonical_comment_sync",
-          `${reason}; stale canonical comment correction remains pending`,
-        )
-      : recordReviewGuardSkip(
-          "skipped_stale_review_comment_sync",
-          reason,
-          true,
-          undefined,
-          verifiedNewerReviewTuple(markdownBeforeApplyDecisionMutations, comment, reason),
-        );
+    exactEventPublication && isExactEventSourceRevisionChange(item.kind, reason)
+      ? markApplySkipped("skipped_changed_since_review", reason)
+      : getState().staleCanonicalCommentSyncPending
+        ? markApplySkipped(
+            "retry_stale_canonical_comment_sync",
+            `${reason}; stale canonical comment correction remains pending`,
+          )
+        : recordReviewGuardSkip(
+            "skipped_stale_review_comment_sync",
+            reason,
+            true,
+            undefined,
+            verifiedNewerReviewTuple(markdownBeforeApplyDecisionMutations, comment, reason),
+          );
 
   return {
     applyCanonicalCommentSyncGuard,

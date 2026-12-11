@@ -140,43 +140,47 @@ test("required checks preserve app-scoped history and exclude manual workflows",
       read: (paths) =>
         paths.map((path) => ({
           ok: true,
-          value: path.includes("/rules/")
-            ? [
-                {
-                  type: "required_status_checks",
-                  parameters: {
-                    required_status_checks: [
-                      { context: "gate", integration_id: 15368 },
-                      { context: "unbound" },
-                    ],
-                  },
-                },
-              ]
-            : path.includes("/protection/")
-              ? { checks: [] }
-              : path.includes("/statuses?")
-                ? [success, failure]
-                : path.includes("/actions/runs?")
-                  ? {
-                      total_count: 2,
-                      workflow_runs: [
-                        {
-                          id: 1,
-                          workflow_id: 1,
-                          check_suite_id: 100,
-                          event: "pull_request",
-                          head_sha: sha,
-                        },
-                        {
-                          id: 2,
-                          workflow_id: 1,
-                          check_suite_id: 101,
-                          event: "workflow_dispatch",
-                          head_sha: sha,
-                        },
-                      ],
-                    }
-                  : null,
+          value:
+            path.includes("/rules/") &&
+            (new URL("https://api.github.com/" + path).searchParams.get("page") ?? "1") === "1"
+              ? Array.from({ length: 100 }, () => ({ type: "creation" }))
+              : path.includes("/rules/")
+                ? [
+                    {
+                      type: "required_status_checks",
+                      parameters: {
+                        required_status_checks: [
+                          { context: "gate", integration_id: 15368 },
+                          { context: "unbound" },
+                        ],
+                      },
+                    },
+                  ]
+                : path.includes("/protection/")
+                  ? { checks: [] }
+                  : path.includes("/statuses?")
+                    ? [success, failure]
+                    : path.includes("/actions/runs?")
+                      ? {
+                          total_count: 2,
+                          workflow_runs: [
+                            {
+                              id: 1,
+                              workflow_id: 1,
+                              check_suite_id: 100,
+                              event: "pull_request",
+                              head_sha: sha,
+                            },
+                            {
+                              id: 2,
+                              workflow_id: 1,
+                              check_suite_id: 101,
+                              event: "workflow_dispatch",
+                              head_sha: sha,
+                            },
+                          ],
+                        }
+                      : null,
         })),
     },
   });

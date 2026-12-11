@@ -106,12 +106,21 @@ function readRequirements(
 ): Pick<CommitChecks, "requiredChecks" | "requiredChecksComplete" | "requiredStatusesComplete"> {
   const base = `repos/${repository}`;
   const [rulesRead, protectionRead] = read([
-    `${base}/rules/branches/${encodeURIComponent(branch)}`,
+    `${base}/rules/branches/${encodeURIComponent(branch)}?per_page=${COMMIT_CHECKS_PAGE_SIZE}&page=1`,
     `${base}/branches/${encodeURIComponent(branch)}/protection/required_status_checks`,
   ]);
   const rules = rulesRead?.ok && Array.isArray(rulesRead.value) ? rulesRead.value : null;
   const protection = protectionRead?.ok ? asRecord(protectionRead.value) : null;
-  let complete = rules !== null && protection !== null;
+  let rulesComplete = rules !== null && rules.length < COMMIT_CHECKS_PAGE_SIZE;
+  for (let page = 2; rules && !rulesComplete && page <= COMMIT_CHECKS_MAX_PAGES; page += 1) {
+    const [response] = read([
+      `${base}/rules/branches/${encodeURIComponent(branch)}?per_page=${COMMIT_CHECKS_PAGE_SIZE}&page=${page}`,
+    ]);
+    if (!response?.ok || !Array.isArray(response.value)) break;
+    rules.push(...response.value);
+    rulesComplete = response.value.length < COMMIT_CHECKS_PAGE_SIZE;
+  }
+  let complete = rulesComplete && protection !== null;
   const required = new Map<string, { name: string; appId: number | null; ruleset?: true }>();
   const add = (name: unknown, app: unknown, ruleset?: true) => {
     if (

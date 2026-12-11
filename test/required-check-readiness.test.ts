@@ -3,7 +3,7 @@ import { createApplyReviewGuards } from "../dist/clawsweeper-apply-review-guards
 import { isExactEventSourceRevisionChange } from "../dist/clawsweeper-source-revision.js";
 import test from "node:test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { verifyRetiredCheckFailures } from "../dist/required-check-readiness.js";
@@ -11,7 +11,15 @@ import { markdownFor } from "../dist/clawsweeper-report-document.js";
 import { renderReviewCommentFromReport } from "../dist/clawsweeper-report-comment-presentation.js";
 import { readReviewRecord } from "../dist/review-record.js";
 import { parseDecision } from "../dist/clawsweeper.js";
-import { closeDecision, item, reviewFinding } from "./helpers.ts";
+import {
+  closeDecision,
+  item,
+  reviewFinding,
+  promotionGhMock,
+  withMockGh,
+  runApplyDecisionsForTest,
+  readText,
+} from "./helpers.ts";
 
 const head = "a".repeat(40);
 const failed = {
@@ -257,7 +265,9 @@ for (const scenario of scenarios) {
     assert.equal(stored.retiredCheckFailures, undefined);
     assert.equal(stored.verifiedRetiredCheckFailures, undefined);
     assert.equal(stored.risks.length, scenario.pass ? 0 : 1);
-    if (scenario.name === "pending latest attempt" || scenario.name === "retired requirement") {
+    if (
+      ["pending latest attempt", "retired requirement", "omitted CI risk"].includes(scenario.name)
+    ) {
       const guard = createApplyReviewGuards(
         {
           staleReviewCommentSyncReason: () => null,
@@ -272,12 +282,70 @@ for (const scenario of scenarios) {
       assert.equal(guard.canonicalBoundStaleReviewReason(report, undefined), null);
       context.pullChecks.checkRuns = [{ ...failed, id: 999 }];
       const reason = guard.canonicalBoundStaleReviewReason(report, undefined);
-      assert.equal(reason, "required checks failed since review");
+      assert.equal(reason, "required checks changed since review");
       assert.equal(isExactEventSourceRevisionChange("pull_request", reason!), true);
       context.pullChecks.checkRuns = [
         { ...failed, id: 999, status: "in_progress", conclusion: null },
       ];
-      assert.equal(guard.canonicalBoundStaleReviewReason(report, undefined), null);
+      assert.equal(
+        guard.canonicalBoundStaleReviewReason(report, undefined),
+        scenario.name === "omitted CI risk" ? "required checks changed since review" : null,
+      );
+      if (scenario.name === "pending latest attempt") {
+        const dirs = Object.fromEntries(
+          ["items", "closed", "plans"].map((name) => {
+            const dir = join(checkout, name);
+            mkdirSync(dir);
+            return [name, dir];
+          }),
+        );
+        const reportPath = join(checkout, "apply-report.json");
+        writeFileSync(join(dirs.items, subject.number + ".md"), report);
+        const mock =
+          `
+{
+const raw=process.argv.slice(2);const args=raw[0]==="--repo"?raw.slice(2):raw;const route=args[1]??"";
+if(args.includes("--method")||args.includes("-X"))throw new Error("source-drift proof must not mutate");
+let data;
+if(route.includes("/rules/branches/"))data=[];
+else if(route.includes("/protection/required_status_checks"))data={checks:[{context:"required-build",app_id:null}]};
+else if(route.includes("/check-runs"))data={total_count:1,check_runs:[{id:999,name:"required-build",status:"completed",conclusion:"failure",head_sha:"${head}",started_at:"2026-12-10T00:00:00Z",app:{id:15368,slug:"github-actions"}}]};
+else if(route.includes("/status"))data={total_count:0,statuses:[]};
+if(data!==undefined){console.log(JSON.stringify(data));process.exit(0);}
+}
+` +
+          promotionGhMock({
+            number: subject.number,
+            title: subject.title,
+            itemUpdatedAt: subject.updatedAt,
+            headSha: head,
+            labels: [],
+            comment: "",
+          });
+        withMockGh(checkout, mock, () =>
+          runApplyDecisionsForTest({
+            targetRepo: subject.repo,
+            itemsDir: dirs.items,
+            closedDir: dirs.closed,
+            plansDir: dirs.plans,
+            reportPath,
+            extraArgs: [
+              "--dry-run",
+              "--sync-comments-only",
+              "--item-number",
+              String(subject.number),
+              "--comment-sync-min-age-days",
+              "0",
+              "--event-apply-proof",
+              "--exact-event-publication",
+            ],
+          }),
+        );
+        const [result] = JSON.parse(readText(reportPath));
+        assert.equal(result.action, "skipped_changed_since_review");
+        assert.equal(result.reason, "required checks changed since review");
+        assert.equal(result.sourceDriftVerified, true);
+      }
     }
   });
 }

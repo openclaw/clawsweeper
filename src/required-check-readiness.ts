@@ -2,10 +2,12 @@ import type { Decision } from "./clawsweeper-types.js";
 import { readReviewGit, reviewObjectId, safeReviewPath } from "./pr-review-evidence.js";
 import { asRecord } from "./value-coerce.js";
 
-export interface RequiredCheckFailure {
+export interface RequiredCheckAttempt {
   id: string;
   name: string;
   url: string | null;
+  key: string;
+  failed: boolean;
 }
 
 export function isFailedCheckRun(run: Record<string, unknown>): boolean {
@@ -14,7 +16,7 @@ export function isFailedCheckRun(run: Record<string, unknown>): boolean {
   );
 }
 
-export function requiredCheckFailures(value: unknown, headSha: string): RequiredCheckFailure[] {
+export function requiredCheckAttempts(value: unknown, headSha: string): RequiredCheckAttempt[] {
   const checks = asRecord(value);
   if (!headSha || checks.complete !== true || checks.headSha !== headSha) return [];
   const groups: {
@@ -88,7 +90,7 @@ export function requiredCheckFailures(value: unknown, headSha: string): Required
       } else if (entries.length) groups.push(entries);
     }
   }
-  const failures: RequiredCheckFailure[] = [];
+  const attempts: RequiredCheckAttempt[] = [];
   for (const entries of groups) {
     if (
       entries.some(
@@ -105,15 +107,25 @@ export function requiredCheckFailures(value: unknown, headSha: string): Required
       kind === "check-run"
         ? isFailedCheckRun(record)
         : record.state === "failure" || record.state === "error";
-    if (!failed) continue;
-    if (failures.some((failure) => failure.id === `${kind}:${Number(record.id)}`)) continue;
-    failures.push({
+    if (attempts.some((failure) => failure.id === `${kind}:${Number(record.id)}`)) continue;
+    attempts.push({
+      failed,
+      key: JSON.stringify([
+        kind,
+        kind === "check-run" ? record.name : record.context,
+        appId,
+        ruleset ? (record.workflowId ?? null) : null,
+      ]),
       id: `${kind}:${Number(record.id)}`,
       name: String(kind === "check-run" ? record.name : record.context),
       url: typeof record.url === "string" ? record.url : null,
     });
   }
-  return failures;
+  return attempts;
+}
+
+export function requiredCheckFailures(value: unknown, headSha: string): RequiredCheckAttempt[] {
+  return requiredCheckAttempts(value, headSha).filter((attempt) => attempt.failed);
 }
 
 /** Verify the cited main source, not the model's semantic retirement judgment. */
