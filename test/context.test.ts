@@ -1027,19 +1027,20 @@ console.log(JSON.stringify(value));
   });
 }
 
-githubTest(
-  "diagnostics keep required failures omitted by latest-only views without historical crowding",
-  (t) => {
-    const sha = "a".repeat(40);
-    const fixture = installGhFixture(
-      t,
-      `
+for (const requiredState of ["failure", "success"] as const) {
+  githubTest(
+    `diagnostics keep required failures and omit superseded runs: ${requiredState}`,
+    (t) => {
+      const sha = "a".repeat(40);
+      const fixture = installGhFixture(
+        t,
+        `
 const route=args.find(arg=>arg.startsWith("repos/"))||"";
 const app={id:15368,slug:"github-actions",html_url:"https://github.com/apps/github-actions"};
 const run=(id,name,issuer,status)=>({id,name,app:issuer,head_sha:"${sha}",check_suite:{id},
  status:"completed",conclusion:status,completed_at:"2026-12-10T00:00:00Z",
  output:{title:name,text:"x".repeat(64000),annotations_count:status==="failure"?1:0}});
-const required=run(1,"build",app,"failure"),manual=run(8,"build",app,"success"),
+const required=run(1,"build",app,${JSON.stringify(requiredState)}),manual=run(8,"build",app,"success"),
  optional=run(2,"optional",{id:7,slug:"ci"},"failure"),old=run(6,"optional",{id:7,slug:"ci"},"failure");
 let value;
 if(route.includes("/annotations"))value=[{annotation_level:"failure",message:"Current diagnostic for "+route}];
@@ -1052,34 +1053,41 @@ else if(route.includes("/status"))value={total_count:0,statuses:[]};
 else throw new Error("Unexpected route "+route);
 console.log(JSON.stringify(value));
 `,
-    );
-    const checks = hydration.pullChecksContext(123, sha, "main") as {
-      checkRuns: Record<string, unknown>[];
-    };
-    assert.equal(requiredCheckFailures(checks, sha)[0]?.id, "check-run:1");
-    const annotationIds = fixture
-      .requests()
-      .flatMap(({ args }) =>
-        args.flatMap((arg) => {
-          const match = arg.match(/check-runs\/(\d+)\/annotations/);
-          return match ? [Number(match[1])] : [];
-        }),
-      )
-      .sort((a, b) => a - b);
-    assert.deepEqual(annotationIds, [1, 2]);
-    assert.equal(checks.checkRuns.find((run) => run.id === 6)?.failureDetails, null);
-    for (const id of [1, 2]) {
-      const details = checks.checkRuns.find((run) => run.id === id)?.failureDetails as {
-        excerpt: string;
+      );
+      const checks = hydration.pullChecksContext(123, sha, "main") as {
+        checkRuns: Record<string, unknown>[];
       };
-      assert.match(details.excerpt, /Current diagnostic/);
-    }
-    assert.ok(
-      checks.checkRuns.reduce(
-        (sum, run) =>
-          sum + ((run.failureDetails as { excerpt: string } | null)?.excerpt.length ?? 0),
-        0,
-      ) <= 12000,
-    );
-  },
-);
+      assert.equal(
+        requiredCheckFailures(checks, sha)[0]?.id,
+        requiredState === "failure" ? "check-run:1" : undefined,
+      );
+      const annotationIds = fixture
+        .requests()
+        .flatMap(({ args }) =>
+          args.flatMap((arg) => {
+            const match = arg.match(/check-runs\/(\d+)\/annotations/);
+            return match ? [Number(match[1])] : [];
+          }),
+        )
+        .sort((a, b) => a - b);
+      assert.deepEqual(annotationIds, requiredState === "failure" ? [1, 2] : []);
+      assert.equal(checks.checkRuns.find((run) => run.id === 6)?.failureDetails, null);
+      for (const id of requiredState === "failure" ? [1, 2] : [2]) {
+        const details = checks.checkRuns.find((run) => run.id === id)?.failureDetails as {
+          excerpt: string;
+        };
+        assert.match(
+          details.excerpt,
+          requiredState === "failure" ? /Current diagnostic/ : /optional/,
+        );
+      }
+      assert.ok(
+        checks.checkRuns.reduce(
+          (sum, run) =>
+            sum + ((run.failureDetails as { excerpt: string } | null)?.excerpt.length ?? 0),
+          0,
+        ) <= 12000,
+      );
+    },
+  );
+}

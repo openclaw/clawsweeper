@@ -412,7 +412,7 @@ function pullChecksContext(
     };
     const currentFailures = requiredCheckFailures(context, headSha);
     let diagnosticRuns = checks.checkRuns;
-    if (includeFailureDetails && currentFailures.length > 0) {
+    if (includeFailureDetails && checks.checkRuns.some(isFailedCheckRun)) {
       const latest = readCommitChecks({ repository: targetRepo(), sha: headSha, readPages });
       if (latest.checkRunsComplete) {
         const ids = new Set([
@@ -421,25 +421,27 @@ function pullChecksContext(
         ]);
         diagnosticRuns = checks.checkRuns.filter((run) => ids.has(`check-run:${String(run.id)}`));
       }
-      const failed = diagnosticRuns.filter(
-        (run) =>
-          isFailedCheckRun(run) &&
-          Number.isSafeInteger(run.id) &&
-          Number(asRecord(run.output).annotations_count) > 0,
-      );
-      const reads = ghJsonEach<unknown>(
-        failed.map((run) => [
-          "api",
-          `repos/${targetRepo()}/check-runs/${Number(run.id)}/annotations?per_page=${COMMIT_CHECKS_PAGE_SIZE}`,
-        ]),
-      );
-      failed.forEach((run, index) => {
-        const read = reads[index];
-        const annotations = read?.ok && Array.isArray(read.value) ? read.value : null;
-        run.annotations = annotations;
-        run.annotationsComplete =
-          annotations !== null && annotations.length === asRecord(run.output).annotations_count;
-      });
+      if (currentFailures.length > 0) {
+        const failed = diagnosticRuns.filter(
+          (run) =>
+            isFailedCheckRun(run) &&
+            Number.isSafeInteger(run.id) &&
+            Number(asRecord(run.output).annotations_count) > 0,
+        );
+        const reads = ghJsonEach<unknown>(
+          failed.map((run) => [
+            "api",
+            `repos/${targetRepo()}/check-runs/${Number(run.id)}/annotations?per_page=${COMMIT_CHECKS_PAGE_SIZE}`,
+          ]),
+        );
+        failed.forEach((run, index) => {
+          const read = reads[index];
+          const annotations = read?.ok && Array.isArray(read.value) ? read.value : null;
+          run.annotations = annotations;
+          run.annotationsComplete =
+            annotations !== null && annotations.length === asRecord(run.output).annotations_count;
+        });
+      }
     }
     // Order by code unit, not locale collation: these feed pullChecksDigest, and
     // localeCompare returns 0 for distinct strings, which would leave GitHub's

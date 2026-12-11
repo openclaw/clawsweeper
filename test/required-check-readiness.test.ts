@@ -3,7 +3,7 @@ import { createApplyReviewGuards } from "../dist/clawsweeper-apply-review-guards
 import { isExactEventSourceRevisionChange } from "../dist/clawsweeper-source-revision.js";
 import test from "node:test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -516,7 +516,7 @@ test("a verified durable successor wins before CI reads and uses the successor r
   assert.equal(successorResults[0]?.sourceDriftVerified, undefined);
 });
 
-test("early and late CI changes return actual source-drift receipts without mutations", (t) => {
+test("early and late CI changes return actual source-drift receipts without publication writes", (t) => {
   const checkout = mkdtempSync(join(tmpdir(), "required-check-apply-"));
   t.after(() => rmSync(checkout, { recursive: true, force: true }));
   const { report, subject } = reviewFor(checks([failed, pending]));
@@ -532,6 +532,7 @@ test("early and late CI changes return actual source-drift receipts without muta
     writeFileSync(join(dirs.items, subject.number + ".md"), report);
     const readsPath = join(checkout, late ? "late-check-reads" : "early-check-reads");
     const boundaryPath = join(checkout, "publication-boundary");
+    const unexpectedWrites = join(checkout, "unexpected-writes-" + late);
     const comments = late
       ? [
           {
@@ -556,8 +557,13 @@ test("early and late CI changes return actual source-drift receipts without muta
       `
 {
 const raw=process.argv.slice(2);const args=raw[0]==="--repo"?raw.slice(2):raw;const route=args[1]??"";
-if(args.includes("--method")||args.includes("-X")||args[0]==="label"||["edit","close","comment"].includes(args[1]))throw new Error("source-drift proof must not mutate");
 const fs=require("node:fs"),file=${JSON.stringify(readsPath)},boundary=${JSON.stringify(boundaryPath)};
+const method=args.includes("--method")?args[args.indexOf("--method")+1]:args.includes("-X")?args[args.indexOf("-X")+1]:null;
+if(method||args[0]==="label"||["edit","close","comment","create","delete"].includes(args[1])){
+ if(${late}&&method==="DELETE"&&route==="repos/${subject.repo}/issues/comments/1"){console.log("");process.exit(0);}
+ fs.appendFileSync(${JSON.stringify(unexpectedWrites)},JSON.stringify(args)+"\\n");
+ throw new Error("source-drift proof must not publish");
+}
 let data;
 if(route.includes("/rules/branches/"))data=[];
 else if(route.includes("/protection/required_status_checks"))data={checks:[{context:"required-build",app_id:null}]};
@@ -598,6 +604,11 @@ if(data!==undefined){console.log(JSON.stringify(data));process.exit(0);}
           "--exact-event-publication",
         ],
       }),
+    );
+    assert.equal(
+      existsSync(unexpectedWrites),
+      false,
+      existsSync(unexpectedWrites) ? readText(unexpectedWrites) : "no unexpected writes",
     );
     const [result] = JSON.parse(readText(reportPath));
     assert.equal(result.action, "skipped_changed_since_review", JSON.stringify({ late, result }));
