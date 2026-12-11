@@ -1,6 +1,7 @@
 import { scheduledAdvisoryLabelHold } from "../clawsweeper-item-policy.js";
 import {
   isScheduledReadOnlyDecision,
+  isScheduledIssueRepeat,
   hasScheduledSecurityHold,
 } from "../scheduled-advisory-policy.js";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -12,6 +13,7 @@ import { issueSourceRevisionSha256 } from "./issue-source-guard.js";
 import { readExactReviewLiveItem } from "./exact-review-live-item.js";
 import {
   isExplicitReviewRequest,
+  legacyIssueMayRepeat,
   requiresMaintainerReviewRequest,
   verifiedMaintainerAuthorAssociation,
 } from "../maintainer-review-policy.js";
@@ -132,11 +134,14 @@ export function exactReviewAdmission(output: Output): void {
       );
     }
   }
+  const issueRepeat = isScheduledIssueRepeat(decision, repo, Number(number));
+  const repeatEligible =
+    issueRepeat && legacyIssueMayRepeat(issue, pullRequest ? "pull_request" : "issue");
   if (
     open &&
     !locked &&
-    requiresMaintainerReviewRequest(issue) &&
-    !isExplicitReviewRequest(decision)
+    !isExplicitReviewRequest(decision) &&
+    (issueRepeat ? !repeatEligible : requiresMaintainerReviewRequest(issue))
   ) {
     output({
       ...terminal,
