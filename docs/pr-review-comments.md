@@ -487,9 +487,13 @@ blocking checklist item. A latest completed failure of a currently required chec
 on the reviewed head is one such hold, including a paperwork or external failure,
 unless an existing finding already covers it. The producer verifies the effective
 requirement, check source, head, and latest attempt. Host check hydration includes
-GitHub’s per-PR `isRequired` classification, check identity and attempt metadata;
+GitHub’s per-PR [`isRequired` classification](https://docs.github.com/en/graphql/reference/interfaces#requirablebypullrequest)
+(schema checked 2026-12-11), check identity and attempt metadata;
 unknown classifications stay `null`. Prompt projection retains successful required
-attempts as well as failures, including when the agent cannot read GitHub. Pending,
+attempts as well as failures, including when the agent cannot read GitHub. When a
+required check failed, hydration also retains failed-check output and annotation
+read results for tracing aggregate failures; unavailable or truncated annotations
+are explicit, not evidence that an underlying requirement still applies. Pending,
 missing, unresolved,
 optional, stale-head, and superseded check evidence does not create this hold.
 Retired underlying requirements remain historical. The hold does not invent a

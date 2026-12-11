@@ -905,8 +905,9 @@ githubTest("host check hydration preserves required, optional and unknown identi
     `
 const route = args.find(arg => /^(repos\\/|graphql$)/.test(arg)) || "";
 let value;
-if (route.includes("/check-runs")) value = { total_count: 2, check_runs: [
-  { node_id: "required-run", id: 1, name: "build", head_sha: "${sha}", status: "completed", conclusion: "failure", app: { id: 15368, slug: "github-actions" }, html_url: "https://github.com/openclaw/openclaw/actions/runs/1", completed_at: "2026-12-10T00:00:00Z" },
+if (route.includes("/annotations")) value = [{ annotation_level: "failure", message: "The gate failed because the test-line allocation record is missing." }];
+else if (route.includes("/check-runs")) value = { total_count: 2, check_runs: [
+  { output: { title: "Baseline ratchets", annotations_count: 1 }, node_id: "required-run", id: 1, name: "build", head_sha: "${sha}", status: "completed", conclusion: "failure", app: { id: 15368, slug: "github-actions" }, html_url: "https://github.com/openclaw/openclaw/actions/runs/1", completed_at: "2026-12-10T00:00:00Z" },
   { node_id: "optional-run", id: 2, name: "build", status: "completed", conclusion: "failure" }
 ] };
 else if (route.includes("/status")) value = { total_count: 2, statuses: [
@@ -933,6 +934,18 @@ console.log(JSON.stringify(value));
   assert.equal(required.headSha, sha);
   assert.equal(required.url, "https://github.com/openclaw/openclaw/actions/runs/1");
   assert.equal(required.completedAt, "2026-12-10T00:00:00Z");
+  assert.deepEqual(required.failureDetails, {
+    title: "Baseline ratchets",
+    summary: null,
+    text: null,
+    annotations: [
+      {
+        annotation_level: "failure",
+        message: "The gate failed because the test-line allocation record is missing.",
+      },
+    ],
+    annotationsComplete: true,
+  });
   assert.equal(checks.checkRuns.find((run) => run.id === 2)?.isRequired, false);
   assert.equal(checks.statuses.find((status) => status.context === "gate")?.isRequired, true);
   assert.equal(

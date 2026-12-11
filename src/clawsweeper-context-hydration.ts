@@ -2,7 +2,7 @@ import { reviewBodyWithoutPreflight } from "./review-preflight-body.js";
 import { AgentInputScanError } from "./agent-input-scan.js";
 import { GitHubOperationDeadlineError } from "./clawsweeper-github-runtime.js";
 import { ghJson, ghJsonEach, ghJsonOnce } from "./clawsweeper-github-execution.js";
-import { readCommitChecks } from "./github-commit-checks.js";
+import { COMMIT_CHECKS_PAGE_SIZE, readCommitChecks } from "./github-commit-checks.js";
 import { targetProfile, targetRepo } from "./repository-profiles.js";
 import { fetchIssueReviewComments } from "./clawsweeper-review-comment-state.js";
 import { isSafeGitBranchName } from "./clawsweeper-review-core.js";
@@ -308,6 +308,16 @@ function compactCheckRun(value: unknown): unknown {
     completedAt: check.completed_at ?? null,
     url: check.html_url ?? check.details_url ?? null,
     isRequired: check.isRequired ?? null,
+    failureDetails:
+      check.conclusion === "failure"
+        ? {
+            title: asRecord(check.output).title ?? null,
+            summary: asRecord(check.output).summary ?? null,
+            text: asRecord(check.output).text ?? null,
+            annotations: check.annotations ?? null,
+            annotationsComplete: check.annotationsComplete ?? false,
+          }
+        : null,
   };
 }
 
@@ -346,6 +356,36 @@ function pullChecksContext(number: number, headSha: string): unknown {
         return Array.isArray(nodes) ? nodes : [];
       },
     });
+    const requiredFailure =
+      checks.checkRuns.some(
+        (run) =>
+          run.isRequired === true && run.status === "completed" && run.conclusion === "failure",
+      ) ||
+      checks.statuses.some(
+        (status) =>
+          status.isRequired === true && ["failure", "error"].includes(String(status.state)),
+      );
+    if (requiredFailure) {
+      const failed = checks.checkRuns.filter(
+        (run) =>
+          run.conclusion === "failure" &&
+          Number.isSafeInteger(run.id) &&
+          Number(asRecord(run.output).annotations_count) > 0,
+      );
+      const reads = ghJsonEach<unknown>(
+        failed.map((run) => [
+          "api",
+          `repos/${targetRepo()}/check-runs/${run.id}/annotations?per_page=${COMMIT_CHECKS_PAGE_SIZE}`,
+        ]),
+      );
+      failed.forEach((run, index) => {
+        const read = reads[index];
+        const annotations = read?.ok && Array.isArray(read.value) ? read.value : null;
+        run.annotations = annotations;
+        run.annotationsComplete =
+          annotations !== null && annotations.length === asRecord(run.output).annotations_count;
+      });
+    }
     // Order by code unit, not locale collation: these feed pullChecksDigest, and
     // localeCompare returns 0 for distinct strings, which would leave GitHub's
     // arbitrary response order in the digest.
