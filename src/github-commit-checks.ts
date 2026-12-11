@@ -345,21 +345,19 @@ function readRequirements(
       const source = repositories.get(rule.repositoryId);
       if (!source) continue;
       const path = `${source}/${rule.path}@${rule.sha || rule.ref}`;
-      const runs = workflows.filter(
-        (run) =>
-          run.head_sha === sha &&
-          run.path === path &&
-          ["pull_request", "pull_request_target", "merge_group"].includes(String(run.event)) &&
-          Array.isArray(run.pull_requests) &&
-          run.pull_requests.some((value) => {
-            const pull = asRecord(value);
-            return (
-              pull.number === pullNumber &&
-              asRecord(pull.base).ref === branch &&
-              asRecord(pull.head).sha === sha
-            );
-          }),
-      );
+      const runs = workflows
+        .filter((run) => run.head_sha === sha && run.path === path &&
+          ["pull_request", "pull_request_target", "merge_group"].includes(String(run.event)))
+        .flatMap((run) => {
+          const pulls = Array.isArray(run.pull_requests) ? run.pull_requests.map(asRecord) : [];
+          const matched = pulls.some((pull) => pull.number === pullNumber &&
+            asRecord(pull.base).ref === branch && asRecord(pull.head).sha === sha);
+          const foreign = pulls.length > 0 && pulls.every((pull) =>
+            (Number.isSafeInteger(pull.number) && Number(pull.number) > 0 && pull.number !== pullNumber) ||
+            (typeof asRecord(pull.base).ref === "string" && asRecord(pull.base).ref !== branch) ||
+            (typeof asRecord(pull.head).sha === "string" && asRecord(pull.head).sha !== sha));
+          return !matched && foreign ? [] : [{ ...run, pullRequestMatched: matched ? true : null }];
+        });
       if (
         !runs.length ||
         runs.some(
@@ -383,6 +381,7 @@ function readRequirements(
         status: run.status,
         conclusion: run.conclusion,
         runAttempt: run.run_attempt,
+        pullRequestMatched: run.pullRequestMatched,
         checkSuiteId: run.check_suite_id,
         url: run.html_url,
         createdAt: run.created_at,

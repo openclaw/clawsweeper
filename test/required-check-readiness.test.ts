@@ -415,6 +415,10 @@ test("workflow-only requirements gate aggregate failures and refresh their exist
       { ...workflowRun, run_attempt: 2, status: "queued", conclusion: null },
     ]),
     workflowChecks([workflowRun, { ...workflowRun, id: 12, conclusion: "success" }]),
+    ...["failure", "success", null].map((conclusion) => workflowChecks([
+      workflowRun, { ...workflowRun, id: 12, status: conclusion ? "completed" : "queued", conclusion, pull_requests: [] },
+    ])),
+    workflowChecks([workflowRun, { ...workflowRun, id: 12, pull_requests: [{ number: 123 }] }]),
     workflowChecks([], []),
   ]) {
     assert.equal(reviewFor(next).pass, true);

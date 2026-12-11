@@ -188,10 +188,11 @@ export function requiredCheckAttempts(value: unknown, headSha: string): Required
       key: run.key,
       name: String(run.name),
       url: typeof run.url === "string" ? run.url : null,
-      failed: isFailedCheckRun(run),
+      failed: run.pullRequestMatched === true && isFailedCheckRun(run),
       version: JSON.stringify([
         run.id,
         run.runAttempt,
+        run.pullRequestMatched,
         run.checkSuiteId,
         run.status,
         run.conclusion,
