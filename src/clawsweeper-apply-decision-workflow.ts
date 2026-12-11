@@ -2637,6 +2637,10 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           markdown = replaceFrontMatterValue(markdown, "labels", JSON.stringify(item.labels));
           rememberLabelMutationUpdatedAt();
           persistOversizedActivityReceipt();
+          if (!needsReviewCommentSync && closedCount >= limit) {
+            markApplySkipped("kept_open", "removed stale maintainer readiness; close limit reached");
+            break;
+          }
         }
       }
       if (needsReviewCommentSync && processedCount >= processedLimit) break;

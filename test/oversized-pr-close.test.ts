@@ -159,6 +159,7 @@ for (const scenario of [
   "close",
   "exact-close",
   "exact-close-existing-proposal",
+  "exact-close-existing-proposal-close-quota",
   "exact-close-interrupted-removal",
   "exact-close-request-continuation",
   "exact-close-finished-request",
@@ -182,6 +183,7 @@ for (const scenario of [
 ] as const) {
   test(`built review and apply size policy: ${scenario}`, () => {
     const cleanupFailure = scenario.endsWith("label-readback") || scenario === "failed-label-guard";
+    const closeQuota = scenario === "exact-close-existing-proposal-close-quota";
     withApplyTestWorkspace(join(process.env.TMPDIR || "/tmp", "oversized-pr-"), (workspace) => {
       const admissionPath = join(workspace.root, "admission.json");
       const reservedAt = new Date(Date.now() - 10_000).toISOString();
@@ -370,6 +372,7 @@ ${mock}`;
             });
           if (
             scenario === "exact-close-existing-proposal" ||
+            closeQuota ||
             scenario === "exact-close-interrupted-removal"
           ) {
             apply(["--processed-limit", "1"]);
@@ -379,7 +382,7 @@ ${mock}`;
             );
             const saved = readFileSync(report, "utf8");
             const receipt = JSON.parse(saved.match(/^oversized_activity_receipt: (.+)$/m)![1]!);
-            if (scenario === "exact-close-existing-proposal") {
+            if (scenario === "exact-close-existing-proposal" || closeQuota) {
               // Recreate a proposal published before readiness cleanup was implemented.
               delete receipt.ownedLabelRemoval;
               unlinkSync(join(workspace.root, `label-state-${pull.number}.json`));
@@ -400,6 +403,7 @@ ${mock}`;
             );
           }
           if (scenario === "close-error") assert.throws(apply);
+          else if (closeQuota) apply(["--limit", "0"]);
           else apply(cleanupFailure ? ["--processed-limit", "1"] : []);
         });
         const result = existsSync(workspace.reportPath)
@@ -420,6 +424,16 @@ ${mock}`;
           assert.equal(result[0].commentMutationOccurred, true);
           assert.equal(result[0].durableReviewSynced, true);
           assert.match(saved, /review_comment_id:/);
+        }
+        if (closeQuota) {
+          assert.deepEqual(
+            JSON.parse(
+              readFileSync(join(workspace.root, `label-state-${pull.number}.json`), "utf8"),
+            ).labels,
+            ["bug"],
+          );
+          assert.equal(result.length, 1, "label-only cleanup must appear once in the apply result");
+          assert.equal(result[0].action, "kept_open");
         }
         if (scenario === "durable-missing-lease") {
           assert.ok(
@@ -513,7 +527,12 @@ ${mock}`;
         } else {
           assert.ok(existsSync(report), JSON.stringify(result));
           assert.equal(existsSync(join(workspace.closedDir, `${pull.number}.md`)), false);
-          if (scenario.startsWith("late-") || scenario === "close-error" || cleanupFailure) {
+          if (
+            scenario.startsWith("late-") ||
+            scenario === "close-error" ||
+            cleanupFailure ||
+            closeQuota
+          ) {
             assert.match(readFileSync(report, "utf8"), /oversized_activity_receipt: /);
             assert.equal(
               mutations
