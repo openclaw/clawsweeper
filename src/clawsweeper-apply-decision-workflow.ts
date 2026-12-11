@@ -2459,6 +2459,8 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
             };
             if (!delayIssueLabelBatchForRecoveryCleanup) {
               flushIssueLabelBatchForDurableComment();
+            } else {
+              resetMutationGuardBoundary();
             }
             try {
               syncedComment = upsertReviewComment(

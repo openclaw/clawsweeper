@@ -14,6 +14,7 @@ import { verifyRetiredCheckFailures } from "../dist/required-check-readiness.js"
 import { markdownFor } from "../dist/clawsweeper-report-document.js";
 import { renderReviewCommentFromReport } from "../dist/clawsweeper-report-comment-presentation.js";
 import { readReviewRecord } from "../dist/review-record.js";
+import { replaceFrontMatterValue } from "../dist/report-front-matter.js";
 import { createReviewedPrActivityCursor } from "../dist/review-activity-cursor.js";
 import { parseDecision, renderReviewStartStatusComment } from "../dist/clawsweeper.js";
 import {
@@ -338,11 +339,20 @@ test("early and late CI changes return actual source-drift receipts without publ
     }),
   );
   const reportPath = join(checkout, "apply-report.json");
-  for (const late of [false, true]) {
-    writeFileSync(join(dirs.items, subject.number + ".md"), report);
-    const readsPath = join(checkout, late ? "late-check-reads" : "early-check-reads");
-    const boundaryPath = join(checkout, "publication-boundary");
-    const unexpectedWrites = join(checkout, "unexpected-writes-" + late);
+  for (const [late, recovery] of [
+    [false, false],
+    [true, false],
+    [true, true],
+  ]) {
+    const labels = recovery ? ["clawsweeper-recovery-stuck"] : [];
+    writeFileSync(
+      join(dirs.items, subject.number + ".md"),
+      replaceFrontMatterValue(report, "labels", JSON.stringify(labels)),
+    );
+    const scenario = `${late}-${recovery}`;
+    const readsPath = join(checkout, "check-reads-" + scenario);
+    const boundaryPath = join(checkout, "publication-boundary-" + scenario);
+    const unexpectedWrites = join(checkout, "unexpected-writes-" + scenario);
     const comments = late
       ? [
           {
@@ -374,6 +384,7 @@ if(method||args[0]==="label"||["edit","close","comment","create","delete"].inclu
  fs.appendFileSync(${JSON.stringify(unexpectedWrites)},JSON.stringify(args)+"\\n");
  throw new Error("source-drift proof must not publish");
 }
+if(${recovery}&&route.startsWith("repos/${subject.repo}/issues/${subject.number}/comments?")&&fs.existsSync(file)&&Number(fs.readFileSync(file,"utf8"))>=2&&!fs.existsSync(boundary))fs.writeFileSync(boundary,fs.readFileSync(file,"utf8"));
 let data;
 if(route==="graphql" && args.some(arg=>arg.startsWith("query=") && arg.includes("statusCheckRollup"))) {
  const reads=fs.existsSync(file)?Number(fs.readFileSync(file,"utf8"))+1:1;fs.writeFileSync(file,String(reads));
@@ -383,7 +394,7 @@ if(route==="graphql" && args.some(arg=>arg.startsWith("query=") && arg.includes(
 else if(route.includes("/rules/branches/"))data=[];
 else if(route.includes("/check-runs"))data={total_count:0,check_runs:[]};
 else if(route.includes("/status"))data={total_count:0,statuses:[]};
-else if(route.endsWith("/labels?per_page=100")){fs.writeFileSync(boundary,fs.readFileSync(file,"utf8"));data=[[]];}
+else if(route.endsWith("/labels?per_page=100")){if(!${recovery})fs.writeFileSync(boundary,fs.readFileSync(file,"utf8"));data=[${JSON.stringify(labels.map((name) => ({ name })))}];}
 if(data!==undefined){console.log(JSON.stringify(data));process.exit(0);}
 }
 ` +
@@ -392,7 +403,7 @@ if(data!==undefined){console.log(JSON.stringify(data));process.exit(0);}
         title: subject.title,
         itemUpdatedAt: subject.updatedAt,
         headSha: head,
-        labels: [],
+        labels,
         comment: "",
         comments,
       });
@@ -421,13 +432,17 @@ if(data!==undefined){console.log(JSON.stringify(data));process.exit(0);}
       existsSync(unexpectedWrites) ? readText(unexpectedWrites) : "no unexpected writes",
     );
     const [result] = JSON.parse(readText(reportPath));
-    assert.equal(result.action, "skipped_changed_since_review", JSON.stringify({ late, result }));
+    assert.equal(
+      result.action,
+      "skipped_changed_since_review",
+      JSON.stringify({ late, recovery, result }),
+    );
     assert.equal(result.reason, "required checks changed since review");
     assert.equal(result.sourceDriftVerified, true);
     if (late) {
       assert.ok(
         Number(readText(boundaryPath)) > 0,
-        "apply must reach post-lease label publication",
+        "apply must reach post-preflight publication preparation",
       );
       assert.ok(
         Number(readText(readsPath)) > Number(readText(boundaryPath)),
