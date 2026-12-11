@@ -185,11 +185,16 @@ for (const scenario of [
   "failed-label-readback-budget",
   "failed-label-receipt-budget",
   "failed-label-readback-rate-limit",
+  "failed-proposal-readback-rate-limit",
+  "failed-final-readback-rate-limit",
   "notice-error",
 ] as const) {
   test(`built review and apply size policy: ${scenario}`, () => {
     const cleanupFailure =
-      scenario.endsWith("label-readback") || scenario.startsWith("failed-label-");
+      scenario.endsWith("label-readback") ||
+      scenario.startsWith("failed-label-") ||
+      scenario === "failed-proposal-readback-rate-limit" ||
+      scenario === "failed-final-readback-rate-limit";
     const labelBudget = scenario.endsWith("-budget") || scenario.endsWith("-rate-limit");
     const closeQuota = scenario === "exact-close-existing-proposal-close-quota";
     withApplyTestWorkspace(join(process.env.TMPDIR || "/tmp", "oversized-pr-"), (workspace) => {
@@ -221,6 +226,7 @@ for (const scenario of [
       );
       const calls = join(workspace.root, "calls.log");
       const commandLog = join(workspace.root, "commands.log");
+      writeFileSync(commandLog, "");
       const previousLimit = process.env.CLAWSWEEPER_MAX_PR_CHANGED_LINES;
       const previousGate = process.env.CLAWSWEEPER_OVERSIZED_PR_CLOSE_ENABLED;
       const previousDecision = process.env.EXACT_REVIEW_DECISION;
@@ -356,6 +362,28 @@ ${mock}`;
           }
 ${mock}`;
         }
+        if (
+          scenario === "failed-proposal-readback-rate-limit" ||
+          scenario === "failed-final-readback-rate-limit"
+        ) {
+          const marker =
+            scenario === "failed-final-readback-rate-limit"
+              ? "^labels_synced_at:"
+              : '"ownedCommentId":\\d+';
+          const endpoint =
+            scenario === "failed-final-readback-rate-limit"
+              ? `issues/${pull.number}/timeline`
+              : `pulls/${pull.number}`;
+          mock = `{
+            const fs = require("node:fs");
+            if (new RegExp(${JSON.stringify(marker)}, "m").test(fs.readFileSync(${JSON.stringify(report)}, "utf8")) &&
+                process.argv.some((arg) => arg.startsWith("repos/openclaw/openclaw/${endpoint}"))) {
+              console.error("gh: API rate limit exceeded; retry-after: 60 (HTTP 403)");
+              process.exit(1);
+            }
+          }
+${mock}`;
+        }
         if (scenario === "failed-label-readback" || scenario === "failed-label-guard") {
           const failurePath = scenario === "failed-label-guard" ? report : commandLog;
           const failureMarker =
@@ -456,7 +484,12 @@ ${mock}`;
           }
           if (scenario === "close-error") assert.throws(apply);
           else if (closeQuota) apply(["--limit", "0"]);
-          else apply(cleanupFailure ? ["--processed-limit", "1"] : []);
+          else
+            apply(
+              cleanupFailure && scenario !== "failed-final-readback-rate-limit"
+                ? ["--processed-limit", "1"]
+                : [],
+            );
         });
         const result = existsSync(workspace.reportPath)
           ? JSON.parse(readFileSync(workspace.reportPath, "utf8"))
@@ -475,8 +508,13 @@ ${mock}`;
             "the published proposal consumes only one processed slot",
           );
           if (!labelBudget) assert.equal(result.length, 1);
-          assert.deepEqual(JSON.parse(saved.match(/^labels: (.+)$/m)![1]!), pull.labels);
-          assert.doesNotMatch(saved, /^labels_synced_at:/m);
+          assert.deepEqual(
+            JSON.parse(saved.match(/^labels: (.+)$/m)![1]!),
+            scenario === "failed-final-readback-rate-limit" ? ["bug"] : pull.labels,
+          );
+          if (scenario === "failed-final-readback-rate-limit")
+            assert.match(saved, /^labels_synced_at:/m);
+          else assert.doesNotMatch(saved, /^labels_synced_at:/m);
           assert.equal(itemResults[0].action, labelBudget ? "skipped_runtime_budget" : "kept_open");
           if (labelBudget) {
             assert.deepEqual(
@@ -538,6 +576,9 @@ ${mock}`;
           assert.equal(result[0].commentMutationOccurred, undefined);
         }
         const mutations = existsSync(calls) ? readFileSync(calls, "utf8") : "";
+        if (["dry-run", "comments-only", "disabled", "reason-disabled"].includes(scenario)) {
+          assert.doesNotMatch(readFileSync(commandLog, "utf8"), /--remove-label/);
+        }
         if (scenario === "issue-only-raised-limit") {
           const labelsPath = join(workspace.root, `label-state-${pull.number}.json`);
           assert.deepEqual(

@@ -594,6 +594,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       activeApplyItem = { repo, number, mutationOccurred: false };
       startApplyActionLedgerItem(applyLedger, entry);
       const applyItemResultStart = results.length;
+      let oversizedPublicationResult: ApplyResult | undefined;
       let applyItemFailed = false;
       let currentApplyMutationGuard: (() => string | null) | null = null;
       let postDeferredItemMutationLease: (() => string | null) | null = null;
@@ -2507,6 +2508,15 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
               );
               oversizedActivityGuard?.recordOwnComment(syncedComment);
               if (oversizedActivityGuard) {
+                oversizedPublicationResult = {
+                  number,
+                  action: "review_comment_synced",
+                  reason: "updated durable Codex review comment",
+                  commentMutationOccurred: true,
+                  ...(emitEventApplyProof ? { durableReviewSynced: true } : {}),
+                };
+                results.push(oversizedPublicationResult);
+                processedCount += 1;
                 markdown = updateReviewCommentMetadata(markdown, syncedComment, markedReviewComment);
                 // Persist the original baseline and exact write identity before any further reads.
                 persistOversizedActivityReceipt();
@@ -2591,7 +2601,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         }
         if (!isCloseProposal || syncCommentsOnly) flushIssueLabelBatch();
         if (!dryRun && !issueLabelBatchActive) writeReportMarkdown(path, markdown);
-        results.push({
+        const publicationResult: ApplyResult = {
           number,
           action: closeBlockedForCommentSync?.actionTaken ?? "review_comment_synced",
           reason: closeBlockedForCommentSync
@@ -2599,8 +2609,12 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
             : syncReasons.join("; "),
           commentMutationOccurred: !dryRun && needsReviewCommentBodySync,
           ...(emitEventApplyProof ? { durableReviewSynced: true } : {}),
-        });
-        processedCount += 1;
+        };
+        if (oversizedPublicationResult) Object.assign(oversizedPublicationResult, publicationResult);
+        else {
+          results.push(publicationResult);
+          processedCount += 1;
+        }
         maybeLogProgress(`synced review comment #${number}`);
       }
       if (oversizedActivityGuard && !dryRun) {
@@ -2634,17 +2648,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
                 /non-200 OK status code: 403 Forbidden body: .*Resource not accessible by (?:integration|personal access token)/i.test(mutationErrorMessage(error)))
             ) {
               block = "GitHub rejected oversized PR label removal with insufficient permissions";
-            } else {
-              if (
-                (error instanceof GitHubRuntimeBudgetError || error instanceof GitHubRateLimitError) &&
-                needsReviewCommentSync
-              ) {
-                const publication = results[results.length - 1]!;
-                publication.action = "skipped_runtime_budget";
-                publication.reason = [publication.reason, error.message].join("; ");
-              }
-              throw error;
-            }
+            } else throw error;
           }
           if (block) {
             persistOversizedActivityReceipt();
@@ -3057,6 +3061,13 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           discardIssueLabelBatch();
           if (recordApplyMutationGuardReason(error.message)) break;
           continue;
+        }
+        if (
+          oversizedPublicationResult &&
+          (error instanceof GitHubRuntimeBudgetError || error instanceof GitHubRateLimitError)
+        ) {
+          oversizedPublicationResult.action = "skipped_runtime_budget";
+          oversizedPublicationResult.reason = [oversizedPublicationResult.reason, error.message].join("; ");
         }
         applyItemFailed = true;
         if (error instanceof GitHubRateLimitError) {
