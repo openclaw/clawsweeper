@@ -348,7 +348,7 @@ function readRequirements(
       const runs = workflows
         .filter((run) => run.head_sha === sha && run.path === path &&
           ["pull_request", "pull_request_target", "merge_group"].includes(String(run.event)))
-        .flatMap((run) => {
+        .flatMap((run): Record<string, unknown>[] => {
           const pulls = Array.isArray(run.pull_requests) ? run.pull_requests.map(asRecord) : [];
           const matched = pulls.some((pull) => pull.number === pullNumber &&
             asRecord(pull.base).ref === branch && asRecord(pull.head).sha === sha);
