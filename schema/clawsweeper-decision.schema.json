@@ -796,7 +796,7 @@
                     "fault": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "The strongest attempted distinguishing fault: a plausible implementation change that could pass the remaining checks but fail this removed check. Do not choose a convenient fault already known to fail both."
+                      "description": "After establishing the coverage implication, give a representative narrow implementation fault that violates this removed promise. A fault caught by both checks illustrates the witness; it does not prove the implication."
                     },
                     "survivor": {
                       "description": "Use null when the remaining tests can pass, or the source does not establish a witness. A hypothetical replacement cannot count.",
@@ -824,7 +824,7 @@
                             "failure": {
                               "type": "string",
                               "minLength": 1,
-                              "description": "State the actual acceptance rules of the removed and surviving assertions and derive why the surviving path implies the removed path for every accepted value and effect. Refute the attempted distinguishing fault from those rules. If different predicates have unknown semantics or an unproved implication, use a null survivor."
+                              "description": "Derive why the surviving path implies the removed promise under the test-owned input and setup constraints, using the actual assertion acceptance rules. Rule out attempted distinguishing faults, then trace why this assertion fails for the recorded representative fault. Unknown predicate semantics or an unproved implication require a null survivor."
                             },
                             "inputs": {
                               "type": "array",
