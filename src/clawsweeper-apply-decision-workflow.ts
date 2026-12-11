@@ -99,6 +99,7 @@ import type {
 import { type DecisionPacketSubjectState, type MaintainerDecision } from "./decision-packets.js";
 import {
   GitHubRateLimitError,
+  isGitHubForbiddenError,
   isGitHubNotFoundError,
   isGitHubRequiresAuthenticationError,
   isLockedConversationCommentError,
@@ -2621,7 +2622,20 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
             if (error instanceof ApplyMutationReviewGuardError) block = error.message;
             else if (isGitHubRequiresAuthenticationError(error)) {
               block = "GitHub rejected oversized PR label removal with Requires authentication";
-            } else throw error;
+            } else if (
+              isGitHubForbiddenError(error) ||
+              (!(error instanceof GitHubRateLimitError) &&
+                /non-200 OK status code: 403 Forbidden body: .*Resource not accessible by (?:integration|personal access token)/i.test(mutationErrorMessage(error)))
+            ) {
+              block = "GitHub rejected oversized PR label removal with insufficient permissions";
+            } else {
+              if (error instanceof GitHubRuntimeBudgetError && needsReviewCommentSync) {
+                const publication = results[results.length - 1]!;
+                publication.action = "skipped_runtime_budget";
+                publication.reason = [publication.reason, error.message].join("; ");
+              }
+              throw error;
+            }
           }
           if (block) {
             persistOversizedActivityReceipt();

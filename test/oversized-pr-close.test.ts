@@ -180,11 +180,14 @@ for (const scenario of [
   "failed-label-readback",
   "failed-label-guard",
   "failed-label-auth",
+  "failed-label-permission",
+  "failed-label-budget",
   "notice-error",
 ] as const) {
   test(`built review and apply size policy: ${scenario}`, () => {
     const cleanupFailure =
       scenario.endsWith("label-readback") || scenario.startsWith("failed-label-");
+    const labelBudget = scenario === "failed-label-budget";
     const closeQuota = scenario === "exact-close-existing-proposal-close-quota";
     withApplyTestWorkspace(join(process.env.TMPDIR || "/tmp", "oversized-pr-"), (workspace) => {
       const admissionPath = join(workspace.root, "admission.json");
@@ -310,10 +313,20 @@ for (const scenario of [
           closeCommandLogPath: calls,
           closeCommandError: scenario === "close-error" ? "synthetic close rejection" : "",
         });
-        if (scenario === "failed-label-auth") {
+        if (
+          scenario === "failed-label-auth" ||
+          scenario === "failed-label-permission" ||
+          labelBudget
+        ) {
           mock = `{
             if (process.argv.includes("--remove-label")) {
-              console.error("gh: Requires authentication (HTTP 401)");
+              console.error(${JSON.stringify(
+                labelBudget
+                  ? "gh: Bad gateway (HTTP 502)"
+                  : scenario === "failed-label-permission"
+                    ? "gh: Resource not accessible by integration (HTTP 403)"
+                    : "gh: Requires authentication (HTTP 401)",
+              )});
               process.exit(1);
             }
           }
@@ -378,6 +391,14 @@ ${mock}`;
                 "--min-age-minutes",
                 "0",
                 ...(scenario.startsWith("exact-close") ? ["--exact-event-publication"] : []),
+                ...(labelBudget
+                  ? [
+                      "--max-runtime-ms",
+                      "15000",
+                      "--cursor-trace",
+                      join(workspace.root, "cursor.json"),
+                    ]
+                  : []),
                 ...extraArgs,
               ],
             });
@@ -427,13 +448,27 @@ ${mock}`;
           );
         if (cleanupFailure) {
           const saved = readFileSync(report, "utf8");
-          assert.equal(result.length, 1, "the published proposal consumes only one processed slot");
+          const itemResults = result.filter((entry: any) => entry.number === pull.number);
+          assert.equal(
+            itemResults.length,
+            1,
+            "the published proposal consumes only one processed slot",
+          );
+          if (!labelBudget) assert.equal(result.length, 1);
           assert.deepEqual(JSON.parse(saved.match(/^labels: (.+)$/m)![1]!), pull.labels);
           assert.doesNotMatch(saved, /^labels_synced_at:/m);
-          assert.equal(result[0].action, "kept_open");
-          assert.match(result[0].reason, /label removal|revalidation failed/);
-          assert.equal(result[0].commentMutationOccurred, true);
-          assert.equal(result[0].durableReviewSynced, true);
+          assert.equal(itemResults[0].action, labelBudget ? "skipped_runtime_budget" : "kept_open");
+          if (labelBudget) {
+            assert.deepEqual(
+              JSON.parse(readFileSync(join(workspace.root, "cursor.json"), "utf8"))
+                .examined_item_numbers,
+              [],
+            );
+          } else assert.match(itemResults[0].reason, /label removal|revalidation failed/);
+          if (labelBudget) {
+            assert.match(itemResults[0].reason, /updated durable Codex review comment/);
+          } else assert.equal(itemResults[0].commentMutationOccurred, true);
+          assert.equal(itemResults[0].durableReviewSynced, true);
           assert.match(saved, /review_comment_id:/);
         }
         if (closeQuota) {
