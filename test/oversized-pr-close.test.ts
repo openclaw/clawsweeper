@@ -187,6 +187,7 @@ for (const scenario of [
   "failed-label-readback-rate-limit",
   "failed-proposal-readback-rate-limit",
   "failed-final-readback-rate-limit",
+  "failed-final-metadata-rate-limit",
   "notice-error",
 ] as const) {
   test(`built review and apply size policy: ${scenario}`, () => {
@@ -194,7 +195,8 @@ for (const scenario of [
       scenario.endsWith("label-readback") ||
       scenario.startsWith("failed-label-") ||
       scenario === "failed-proposal-readback-rate-limit" ||
-      scenario === "failed-final-readback-rate-limit";
+      scenario === "failed-final-readback-rate-limit" ||
+      scenario === "failed-final-metadata-rate-limit";
     const labelBudget = scenario.endsWith("-budget") || scenario.endsWith("-rate-limit");
     const closeQuota = scenario === "exact-close-existing-proposal-close-quota";
     withApplyTestWorkspace(join(process.env.TMPDIR || "/tmp", "oversized-pr-"), (workspace) => {
@@ -364,12 +366,12 @@ ${mock}`;
         }
         if (
           scenario === "failed-proposal-readback-rate-limit" ||
-          scenario === "failed-final-readback-rate-limit"
+          scenario === "failed-final-readback-rate-limit" ||
+          scenario === "failed-final-metadata-rate-limit"
         ) {
-          const marker =
-            scenario === "failed-final-readback-rate-limit"
-              ? "^labels_synced_at:"
-              : '"ownedCommentId":\\d+';
+          const marker = scenario.startsWith("failed-final-")
+            ? "^labels_synced_at:"
+            : '"ownedCommentId":\\d+';
           const endpoint =
             scenario === "failed-final-readback-rate-limit"
               ? `issues/${pull.number}/timeline`
@@ -486,7 +488,7 @@ ${mock}`;
           else if (closeQuota) apply(["--limit", "0"]);
           else
             apply(
-              cleanupFailure && scenario !== "failed-final-readback-rate-limit"
+              cleanupFailure && !scenario.startsWith("failed-final-")
                 ? ["--processed-limit", "1"]
                 : [],
             );
@@ -510,10 +512,9 @@ ${mock}`;
           if (!labelBudget) assert.equal(result.length, 1);
           assert.deepEqual(
             JSON.parse(saved.match(/^labels: (.+)$/m)![1]!),
-            scenario === "failed-final-readback-rate-limit" ? ["bug"] : pull.labels,
+            scenario.startsWith("failed-final-") ? ["bug"] : pull.labels,
           );
-          if (scenario === "failed-final-readback-rate-limit")
-            assert.match(saved, /^labels_synced_at:/m);
+          if (scenario.startsWith("failed-final-")) assert.match(saved, /^labels_synced_at:/m);
           else assert.doesNotMatch(saved, /^labels_synced_at:/m);
           assert.equal(itemResults[0].action, labelBudget ? "skipped_runtime_budget" : "kept_open");
           if (labelBudget) {
@@ -589,7 +590,7 @@ ${mock}`;
             "an obsolete oversized proposal must retain readiness under the raised live limit",
           );
         }
-        if (scenario === "failed-label-guard")
+        if (scenario === "failed-label-guard" || scenario.startsWith("late-"))
           assert.doesNotMatch(readFileSync(commandLog, "utf8"), /--remove-label/);
         if (
           scenario === "close" ||

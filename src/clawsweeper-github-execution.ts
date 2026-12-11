@@ -2,7 +2,13 @@ import { spawnSync } from "node:child_process";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { resolveCommand } from "./command.js";
 import { ROOT } from "./clawsweeper-repository-paths.js";
-import { ghCommandError, ghRetryKind, ghRetryWaitMs, summarizeGhArgs } from "./github-retry.js";
+import {
+  GitHubRateLimitError,
+  ghCommandError,
+  ghRetryKind,
+  ghRetryWaitMs,
+  summarizeGhArgs,
+} from "./github-retry.js";
 import { parseGhJson, parseGhJsonLinesWithRetry, parseGhJsonWithRetry } from "./github-json.js";
 import type {
   GitHubDeadlineOptions,
@@ -101,7 +107,9 @@ export function ghWithRetry(
       // instead of probing the same exhausted credential again.
       const rateLimitError =
         retryKind === "throttle"
-          ? githubRateLimitError(error, args, activeEnv ?? {}, deadlineAt)
+          ? error instanceof GitHubRateLimitError
+            ? error
+            : githubRateLimitError(error, args, activeEnv ?? {}, deadlineAt)
           : null;
       if (deadlineAt !== undefined) {
         ensureGitHubRuntimeAvailable("after GitHub operation", deadlineAt);
@@ -122,7 +130,10 @@ export function ghWithRetry(
           lastError = fallbackError;
           const fallbackRetryKind = ghRetryKind(fallbackError);
           if (fallbackRetryKind === "throttle") {
-            const limited = githubRateLimitError(fallbackError, args, fallback.env, deadlineAt);
+            const limited =
+              fallbackError instanceof GitHubRateLimitError
+                ? fallbackError
+                : githubRateLimitError(fallbackError, args, fallback.env, deadlineAt);
             if (deadlineAt !== undefined) {
               ensureGitHubRuntimeAvailable("after GitHub operation", deadlineAt);
             }

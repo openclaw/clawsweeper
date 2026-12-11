@@ -7,6 +7,7 @@ import { githubTest as test, installGhFixture } from "./github-runtime-fixture.t
 import * as runtime from "../dist/clawsweeper-github-runtime.js";
 import * as execution from "../dist/clawsweeper-github-execution.js";
 import { activeGitHubRateLimitCircuit } from "../dist/github-rate-limit-circuit.js";
+import { GitHubRateLimitError } from "../dist/github-retry.js";
 
 function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "publication-quota-"));
@@ -50,6 +51,29 @@ function fixture(t: TestContext) {
     writeFileSync(observationPath, rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
   return { root, observationPath, metricsPath, now, env, observation, write };
 }
+
+test("mutation retry preserves the exhausted read credential scope", (t) => {
+  const f = fixture(t);
+  f.write(f.observation());
+  const observed = readFileSync(f.observationPath, "utf8");
+  const error = new GitHubRateLimitError("API rate limit exceeded; retry-after: 60", f.now, {
+    scope: "repository_actions",
+  });
+  assert.throws(
+    () =>
+      execution.ghWithRetry(["issue", "edit", "123", "--remove-label", "ready"], 1, {
+        request: () => {
+          throw error;
+        },
+      }),
+    (caught) => caught === error,
+  );
+  assert.equal(readFileSync(f.observationPath, "utf8"), observed);
+  assert.equal(
+    activeGitHubRateLimitCircuit(f.observationPath, "target_app", "openclaw", f.now),
+    null,
+  );
+});
 
 test("shared circuits respect scope, owner, expiry and partial observations", (t) => {
   const f = fixture(t);
