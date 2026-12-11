@@ -22,6 +22,8 @@ import { CLAWSWEEPER_APP_BOT_LOGINS } from "../src/clawsweeper-bot-identity.ts";
 import { exactReviewSourceRevisionMaterial } from "./exact-review-source-revision.ts";
 import { requiresVerifiedMaintainerReviewRequest } from "./maintainer-author.ts";
 import {
+  completedIssueReviewAt,
+  legacyIssueMayRepeat,
   isExplicitReviewRequest,
   requiresMaintainerReviewRequest,
 } from "../src/maintainer-review-policy.ts";
@@ -1865,6 +1867,8 @@ export class ExactReviewQueue {
         return json({ error: "reserved_delivery_id" }, 400);
       }
       if (!decision) return json({ error: "invalid_exact_review_item" }, 400);
+      if (decision.priorIssueReviewAt !== undefined && !decision.publication)
+        return json({ error: "queue_owned_issue_review_evidence" }, 400);
       const manualAdmission = decision.sourceAction === MANUAL_REVIEW_SOURCE_ACTION;
       if (manualAdmission) decision.sourceDeliveryId = deliveryId;
       if (
@@ -6353,10 +6357,29 @@ export class ExactReviewQueue {
                 first && second && stableJson(first) === stableJson(second) ? second : null,
             };
           }
-          return {
-            ...candidate,
-            state: await exactReviewTargetItemState(token, candidate.decision, this.env),
-          };
+          const state = await exactReviewTargetItemState(token, candidate.decision, this.env);
+          if (
+            state.state === "open" &&
+            state.legacyIssueMayRepeat &&
+            (candidate.queueState === "parked"
+              ? parkedCandidate?.parkedReason === "maintainer_request_required"
+              : exactReviewScheduledLane(candidate.decision))
+          ) {
+            const { targetRepo, itemNumber } = candidate.decision;
+            const record = await this.directPublicationStore.readExportRecordAsync(
+              targetRepo.toLowerCase().replaceAll("/", "-"),
+              "items",
+              String(itemNumber),
+            );
+            return {
+              ...candidate,
+              state,
+              priorIssueReviewAt: !record?.deleted
+                ? completedIssueReviewAt(record?.content, targetRepo, itemNumber)
+                : undefined,
+            };
+          }
+          return { ...candidate, state };
         } catch (error) {
           const failure = exactReviewAdmissionFailure(error);
           console.warn("exact-review admission target check failed", {
@@ -6521,10 +6544,29 @@ export class ExactReviewQueue {
         terminalCompleted += 1;
         continue;
       }
+      const priorIssueReviewAt = "priorIssueReviewAt" in candidate && candidate.priorIssueReviewAt;
+      if (
+        priorIssueReviewAt &&
+        !item.terminalFinalization &&
+        !exactReviewQueueHasCommandContext(item)
+      ) {
+        if (item.state === "parked" && item.parkedReason === "maintainer_request_required") {
+          // Do not dispatch an old event: a fresh due nomination must spend ordinary capacity.
+          delete checkedState.items[item.key];
+          continue;
+        }
+        if (item.state === "pending" && exactReviewScheduledLane(item.decision))
+          item.decision = {
+            ...item.decision,
+            priorIssueReviewAt,
+            publicationPolicy: "record_comment_only",
+          };
+      }
       if (
         item.state === "pending" &&
         candidate.state.state === "open" &&
         candidate.state.maintainerRequestRequired &&
+        !priorIssueReviewAt &&
         !item.terminalFinalization &&
         exactReviewHoldApplies("maintainer_request_required", item.decision)
       ) {
@@ -19764,7 +19806,12 @@ async function exactReviewTargetItemState(
               errorLabel: "author repository permission",
             }),
         ))
-          ? { maintainerRequestRequired: true as const }
+          ? {
+              maintainerRequestRequired: true as const,
+              ...(!item.pull_request && legacyIssueMayRepeat(item, decision.itemKind)
+                ? { legacyIssueMayRepeat: true as const }
+                : {}),
+            }
           : {};
       if (!readPullHead) return { state: "open", ...maintainer };
       const headSha = String(objectValue(objectValue(item).head).sha || "")
