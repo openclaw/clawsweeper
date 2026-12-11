@@ -180,7 +180,6 @@ function publicFindingsBlock(
   testingReview: TestingReview,
   proofBlocksMerge: boolean,
   maintainerDecisionPending: boolean,
-  scenarioInBeforeMerge: boolean,
 ): string {
   const findingLines = [
     ...reviewFindings.slice(0, 3).map(reviewFindingSummaryLine),
@@ -214,9 +213,7 @@ function publicFindingsBlock(
     }),
     ...(proofBlocksMerge && testingReview.missingE2e.trim()
       ? [
-          scenarioInBeforeMerge
-            ? "- Missing end-to-end proof: see [Before merge](#before-merge) for the requested scenario."
-            : `- Missing end-to-end proof: ${publicConditionalProofRequest(publicInlineText(testingReview.missingE2e), maintainerDecisionPending)}`,
+          `- Missing end-to-end proof: ${publicConditionalProofRequest(publicInlineText(testingReview.missingE2e), maintainerDecisionPending)}`,
         ]
       : []),
   ];
@@ -485,14 +482,9 @@ function renderKeepOpenCommentFromReport(
     if (decisionPacketBlock) {
       appendHeadingSection(lines, "Decision needed", decisionPacketBlock);
     }
-    const testingReview = reviewDecision.testingReview;
-    const beforeMergeBlock = publicBeforeMergeBlock(
-      beforeMergeItems,
-      testingReview.missingE2e,
-      reviewReadiness.maintainerDecisionPending,
-    );
-    appendHeadingSection(lines, "Before merge", beforeMergeBlock);
+    appendHeadingSection(lines, "Before merge", publicBeforeMergeBlock(beforeMergeItems));
     const provenance = reviewDecision.provenance;
+    const testingReview = reviewDecision.testingReview;
     if (!reviewFailed) {
       appendHeadingSection(
         lines,
@@ -504,7 +496,6 @@ function renderKeepOpenCommentFromReport(
           testingReview,
           proofPolicy.proofBlocksMerge,
           reviewReadiness.maintainerDecisionPending,
-          beforeMergeBlock.includes(publicChecklistText(testingReview.missingE2e)),
         ),
       );
     }

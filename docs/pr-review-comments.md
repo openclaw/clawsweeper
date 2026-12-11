@@ -398,11 +398,11 @@ open, the public proof checklist and missing end-to-end scenario explain that
 the requested scenario applies if the current proposal is chosen; otherwise,
 proof must cover the selected approach. This presentation does not change the
 review prompt, stored assessments, ratings, findings, provenance, or proof gates.
-Proof requests name the scenario rather than an internal field. If an older
-proof request refers to `missingE2e`, Before merge includes the recorded
-scenario and retains the assessment's additional instructions in plain language.
-Tests points to that request rather than repeating it. Commands, paths, and
-qualified source identifiers are not rewritten; stored reviews stay unchanged. Each
+The producer writes a self-contained public proof summary, including any
+compatibility-only or redaction requirements. The detailed scenario does not
+replace the summary. Internal output-field names are not public references;
+commands and source references remain literal. The renderer preserves the
+recorded requests rather than interpreting or rewriting their prose. Each
 `overrides_without_reason` provenance entry adds a needs-changes item asking the
 author to explain or restore the original intent. Low-value tests never block.
 The rating is the reviewer's judgement: the rules rubric tells the model how
