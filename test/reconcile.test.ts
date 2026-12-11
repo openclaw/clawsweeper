@@ -41,7 +41,7 @@ test("reconcile contains legacy decision failures across archive, reopen and sid
   writeFileSync(join(itemsDir, "4.md"), reportFrontMatter({ number: 4, current_state: "open" }));
   const ghMock = `
 const args = process.argv.slice(2);
-if (args[0] === "api" && args[1]?.includes("/issues?state=open")) {
+if (args[0] === "api" && args.some((arg) => arg.includes("/issues?state=open"))) {
   process.stdout.write(JSON.stringify({number:2,title:"Reopened",state:"open",user:{login:"fixture"},labels:[]}));
 } else { throw new Error("unexpected gh args: " + JSON.stringify(args)); }
 `;
@@ -355,7 +355,7 @@ test("reconcile reports every changed record tuple and cleans already-closed sid
   }));
   const ghMock = `
 const args = process.argv.slice(2);
-if (args[0] === "api" && args[1]?.includes("/issues?state=open")) {
+if (args[0] === "api" && args.some((arg) => arg.includes("/issues?state=open"))) {
   process.stdout.write(${JSON.stringify(openItems.map((item) => JSON.stringify(item)).join("\n"))});
 } else {
   process.stderr.write("unexpected gh args: " + JSON.stringify(args) + "\\n");

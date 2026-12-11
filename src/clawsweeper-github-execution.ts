@@ -363,7 +363,7 @@ export function ghJsonLinesPage<T>(
   path: string,
   jq: string,
 ): { items: T[]; nextPath: string | null } {
-  const args = ["api", path, "-i", "--jq", jq];
+  const args = ["api", "-i", path, "--jq", jq];
   let link: string | undefined;
   const items = parseGhJsonLinesWithRetry<T>(
     () => {
@@ -374,7 +374,7 @@ export function ghJsonLinesPage<T>(
     args,
     { onRetry: ghJsonLinesRetry(args) },
   );
-  return { items, nextPath: githubLinkNextPath(link) };
+  return { items, nextPath: githubLinkNextPath(link, path) };
 }
 
 function splitGhIncludedHeaders(output: string): { link: string | undefined; body: string } {
@@ -393,12 +393,21 @@ function splitGhIncludedHeaders(output: string): { link: string | undefined; bod
   return { link, body };
 }
 
-/** The `gh api` path (without the API origin) of a Link header's next page. */
-export function githubLinkNextPath(header: string | undefined): string | null {
+/**
+ * The next page of `requestPath` from a Link header. GitHub links name the
+ * repository by numeric id (`repositories/<id>/issues`); the cursor lives in
+ * the query, so it is carried over to the request's own named path. That keeps
+ * every page on the same endpoint the public-read credential policy checks.
+ */
+export function githubLinkNextPath(header: string | undefined, requestPath: string): string | null {
   const target = header?.match(/<([^>]+)>\s*;\s*rel="next"/)?.[1];
   if (!target) return null;
-  const url = new URL(target, "https://api.github.com/");
-  return `${url.pathname.replace(/^\/+/, "")}${url.search}`;
+  const next = new URL(target, "https://api.github.com/");
+  const requestPathname = requestPath.split("?", 1)[0] ?? requestPath;
+  if (next.pathname.split("/").at(-1) !== requestPathname.split("/").at(-1)) {
+    throw new Error(`GitHub next-page link ${next.pathname} does not continue ${requestPathname}.`);
+  }
+  return `${requestPathname}${next.search}`;
 }
 
 function ghJsonLinesRetry(args: string[]) {

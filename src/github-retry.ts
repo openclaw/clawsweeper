@@ -170,7 +170,10 @@ export function ghRetryWaitMs(kind: GhRetryKind, attempt: number): number {
 }
 
 export function summarizeGhArgs(args: readonly string[]): string {
-  if (args[0] === "api" && args[1]) return `gh api ${args[1]}`;
+  if (args[0] === "api") {
+    const endpoint = args[1] === "-i" ? args[2] : args[1];
+    if (endpoint) return `gh api ${endpoint}`;
+  }
   return `gh ${args.slice(0, 3).join(" ")}`;
 }
 
