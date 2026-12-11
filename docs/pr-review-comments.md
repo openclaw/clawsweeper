@@ -221,7 +221,9 @@ lease that last updated the original receipt. If an older Worker rejects the
 requested review's receipt binding, the original receipt is left unchanged;
 review publication and command completion continue without that cosmetic update.
 The receipt edit runs after the handoff, so a deleted or locked receipt cannot
-prevent delivery. Source-drift retries leave the original receipt unchanged.
+prevent delivery. Source drift detected before this refresh leaves the original
+receipt unchanged. A durable handoff does not mean publication has completed:
+the deferred publisher can still detect drift and retry afterward.
 
 When a deterministic input refusal (any non-retryable agent-input scan reason,
 or `source_incompatible`) stops an automatic review, ClawSweeper edits that exact trusted-bot
