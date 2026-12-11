@@ -10858,13 +10858,14 @@ export class ExactReviewQueue {
     if (effect)
       this.lifecycleProjectionStore.recordGithubEffect({ ...identity, ...effect, observedAt: now });
     const report =
-      commandOriginated && validated.operations.find((op) => op.section === "items" && op.content);
+      (commandOriginated || existingProjection?.admission.commandOriginated) &&
+      validated.operations.find((op) => op.section === "items" && op.content);
     const reviewHeadSha = report && frontMatterValue(report.content, "pull_head_sha");
     this.lifecycleProjectionStore.recordCanonicalReceipt({
       ...identity,
       outcome: accepted.outcome,
       producerRunId,
-      reviewHeadSha: commandOriginated ? reviewHeadSha || sourceDecision?.sourceHeadSha : undefined,
+      reviewHeadSha: reviewHeadSha || undefined,
       receiptId: `${publicationPath === "batch" ? "batch" : "direct-v2"}:${validated.fenceKey}:${validated.revision}:${accepted.outcome}`,
       observedAt: now,
     });
@@ -11022,14 +11023,9 @@ export class ExactReviewQueue {
       return json({ error: "invalid_lifecycle_canonical_receipt" }, 400);
     }
     try {
-      const publisher = this.readItemSync(identity.fenceKey);
-      const source =
-        publisher?.leaseRevision === identity.revision
-          ? publisher.leaseDecision?.publication?.producerDecision
-          : undefined;
       const projection = this.lifecycleProjectionStore.recordCanonicalReceipt({
         ...identity,
-        reviewHeadSha: source?.sourceHeadSha,
+        reviewHeadSha: typeof body.review_head_sha === "string" ? body.review_head_sha : undefined,
         producerRunId: typeof body.producer_run_id === "string" ? body.producer_run_id : undefined,
         outcome,
         receiptId,

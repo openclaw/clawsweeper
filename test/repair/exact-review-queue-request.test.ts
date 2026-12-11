@@ -140,9 +140,15 @@ test("lifecycle bodies name the target revision and the run that records them", 
     JSON.stringify({ ...target, receipt_id: "router:10:1" }),
   );
   assert.equal(
-    lifecycle(["canonical-receipt", "--outcome", "accepted", "--receipt-id-prefix", "fallback"])
-      .body,
-    JSON.stringify({ ...target, outcome: "accepted", receipt_id: "fallback:10:1" }),
+    lifecycle(["canonical-receipt", "--outcome", "accepted", "--receipt-id-prefix", "fallback"], {
+      REVIEW_HEAD_SHA: "a".repeat(40),
+    }).body,
+    JSON.stringify({
+      ...target,
+      review_head_sha: "a".repeat(40),
+      outcome: "accepted",
+      receipt_id: "fallback:10:1",
+    }),
   );
   assert.equal(
     lifecycle(["terminal-disposition", "--kind", "policy_noop"], { GITHUB_RUN_ID: "" }).body,

@@ -2514,6 +2514,7 @@ jobs:
         env:
           TARGET_REPO: ${{ steps.publication-context.outputs.target_repo }}
           ITEM_NUMBER: ${{ steps.publication-context.outputs.item_number }}
+          REVIEW_HEAD_SHA: ${{ steps.publish-event-result.outputs.review_head_sha }}
           PRODUCER_RUN_ID: ${{ steps.publication-context.outputs.producer_run_id }}
           FENCE_KEY: ${{ steps.publication-context.outputs.publisher_item_key }}
           REVISION: ${{ steps.publication-context.outputs.publisher_lease_revision }}
