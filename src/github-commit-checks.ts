@@ -346,16 +346,31 @@ function readRequirements(
       if (!source) continue;
       const path = `${source}/${rule.path}@${rule.sha || rule.ref}`;
       const runs = workflows
-        .filter((run) => run.head_sha === sha && run.path === path &&
-          ["pull_request", "pull_request_target", "merge_group"].includes(String(run.event)))
+        .filter(
+          (run) =>
+            run.head_sha === sha &&
+            run.path === path &&
+            ["pull_request", "pull_request_target", "merge_group"].includes(String(run.event)),
+        )
         .flatMap((run): Record<string, unknown>[] => {
           const pulls = Array.isArray(run.pull_requests) ? run.pull_requests.map(asRecord) : [];
-          const matched = pulls.some((pull) => pull.number === pullNumber &&
-            asRecord(pull.base).ref === branch && asRecord(pull.head).sha === sha);
-          const foreign = pulls.length > 0 && pulls.every((pull) =>
-            (Number.isSafeInteger(pull.number) && Number(pull.number) > 0 && pull.number !== pullNumber) ||
-            (typeof asRecord(pull.base).ref === "string" && asRecord(pull.base).ref !== branch) ||
-            (typeof asRecord(pull.head).sha === "string" && asRecord(pull.head).sha !== sha));
+          const matched = pulls.some(
+            (pull) =>
+              pull.number === pullNumber &&
+              asRecord(pull.base).ref === branch &&
+              asRecord(pull.head).sha === sha,
+          );
+          const foreign =
+            pulls.length > 0 &&
+            pulls.every(
+              (pull) =>
+                (Number.isSafeInteger(pull.number) &&
+                  Number(pull.number) > 0 &&
+                  pull.number !== pullNumber) ||
+                (typeof asRecord(pull.base).ref === "string" &&
+                  asRecord(pull.base).ref !== branch) ||
+                (typeof asRecord(pull.head).sha === "string" && asRecord(pull.head).sha !== sha),
+            );
           return !matched && foreign ? [] : [{ ...run, pullRequestMatched: matched ? true : null }];
         });
       if (
