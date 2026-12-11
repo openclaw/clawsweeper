@@ -1,0 +1,1 @@
+- Preserve distinct regression coverage in test-removal suggestions. Thanks @daniel-lxs.
