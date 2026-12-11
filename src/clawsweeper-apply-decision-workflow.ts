@@ -2612,6 +2612,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         };
         if (oversizedPublicationResult) Object.assign(oversizedPublicationResult, publicationResult);
         else {
+          if (oversizedActivityGuard) oversizedPublicationResult = publicationResult;
           results.push(publicationResult);
           processedCount += 1;
         }

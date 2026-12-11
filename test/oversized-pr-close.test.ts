@@ -185,6 +185,7 @@ for (const scenario of [
   "failed-label-readback-budget",
   "failed-label-receipt-budget",
   "failed-label-readback-rate-limit",
+  "failed-label-metadata-sync-rate-limit",
   "failed-proposal-readback-rate-limit",
   "failed-final-readback-rate-limit",
   "failed-final-metadata-rate-limit",
@@ -199,6 +200,7 @@ for (const scenario of [
       scenario === "failed-final-metadata-rate-limit";
     const labelBudget = scenario.endsWith("-budget") || scenario.endsWith("-rate-limit");
     const closeQuota = scenario === "exact-close-existing-proposal-close-quota";
+    const metadataOnlySync = scenario === "failed-label-metadata-sync-rate-limit";
     withApplyTestWorkspace(join(process.env.TMPDIR || "/tmp", "oversized-pr-"), (workspace) => {
       const admissionPath = join(workspace.root, "admission.json");
       const reservedAt = new Date(Date.now() - 10_000).toISOString();
@@ -327,16 +329,19 @@ for (const scenario of [
         if (
           scenario === "failed-label-auth" ||
           scenario === "failed-label-permission" ||
-          scenario === "failed-label-budget"
+          scenario === "failed-label-budget" ||
+          metadataOnlySync
         ) {
           mock = `{
             if (process.argv.includes("--remove-label")) {
               console.error(${JSON.stringify(
-                labelBudget
-                  ? "gh: Bad gateway (HTTP 502)"
-                  : scenario === "failed-label-permission"
-                    ? "gh: Resource not accessible by integration (HTTP 403)"
-                    : "gh: Requires authentication (HTTP 401)",
+                metadataOnlySync
+                  ? "gh: API rate limit exceeded; retry-after: 60 (HTTP 403)"
+                  : labelBudget
+                    ? "gh: Bad gateway (HTTP 502)"
+                    : scenario === "failed-label-permission"
+                      ? "gh: Resource not accessible by integration (HTTP 403)"
+                      : "gh: Requires authentication (HTTP 401)",
               )});
               process.exit(1);
             }
@@ -484,6 +489,20 @@ ${mock}`;
                 .replace(/^(labels_synced_at|automation_item_updated_at): .*\n/gm, ""),
             );
           }
+          if (metadataOnlySync) {
+            apply(["--processed-limit", "1"]);
+            const saved = readFileSync(report, "utf8");
+            assert.match(saved, /^review_comment_sha256:/m);
+            writeFileSync(
+              report,
+              saved.replace(
+                /^review_comment_sha256: .+$/m,
+                `review_comment_sha256: "${"0".repeat(64)}"`,
+              ),
+            );
+            writeFileSync(calls, "");
+            writeFileSync(commandLog, "");
+          }
           if (scenario === "close-error") assert.throws(apply);
           else if (closeQuota) apply(["--limit", "0"]);
           else
@@ -525,7 +544,13 @@ ${mock}`;
             );
           } else assert.match(itemResults[0].reason, /label removal|revalidation failed/);
           if (labelBudget) {
-            assert.match(itemResults[0].reason, /updated durable Codex review comment/);
+            assert.match(
+              itemResults[0].reason,
+              metadataOnlySync
+                ? /recorded existing durable comment metadata/
+                : /updated durable Codex review comment/,
+            );
+            if (metadataOnlySync) assert.equal(itemResults[0].commentMutationOccurred, undefined);
           } else assert.equal(itemResults[0].commentMutationOccurred, true);
           assert.equal(itemResults[0].durableReviewSynced, true);
           assert.match(saved, /review_comment_id:/);
@@ -652,9 +677,10 @@ ${mock}`;
               mutations
                 .split("\n")
                 .filter((line) => line.includes("comments") && line.includes("POST")).length,
-              1,
+              metadataOnlySync ? 0 : 1,
               mutations,
             );
+            if (metadataOnlySync) assert.doesNotMatch(mutations, /comments.*(?:POST|PATCH)/);
             if (scenario !== "close-error") assert.doesNotMatch(mutations, /pr close/);
             const currentComment = JSON.parse(
               readFileSync(join(workspace.root, `comment-state-${pull.number}.json`), "utf8"),
