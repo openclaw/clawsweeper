@@ -35,6 +35,7 @@ export function requiredCheckAttempts(value: unknown, headSha: string): Required
       !(requirement.appId === null || Number.isSafeInteger(requirement.appId))
     )
       continue;
+    const requiredName = requirement.name;
     for (const [kind, values] of [
       ["check-run", checks.checkRuns],
       ["status", checks.statuses],
@@ -45,7 +46,10 @@ export function requiredCheckAttempts(value: unknown, headSha: string): Required
           checks.requiredStatusesComplete === false &&
           requirements.some((value) => {
             const rule = asRecord(value);
-            return rule.name === requirement.name && rule.appId !== null;
+            return (
+              String(rule.name).toLowerCase() === String(requirement.name).toLowerCase() &&
+              rule.appId !== null
+            );
           }))
       )
         continue;
@@ -55,13 +59,15 @@ export function requiredCheckAttempts(value: unknown, headSha: string): Required
           if (record.headSha && record.headSha !== headSha) return false;
           if (
             kind === "check-run" &&
-            requirement.ruleset &&
-            record.requiredWorkflowEligible === false
+            (requirement.ruleset ? record.requiredWorkflowEligible : record.latestWorkflowSuite) ===
+              false
           )
             return false;
           const name = kind === "check-run" ? record.name : record.context;
           return (
-            name === requirement.name &&
+            (kind === "status"
+              ? String(name).toLowerCase() === requiredName.toLowerCase()
+              : name === requirement.name) &&
             (requirement.appId === null ||
               record.appId === null ||
               record.appId === undefined ||
@@ -79,7 +85,7 @@ export function requiredCheckAttempts(value: unknown, headSha: string): Required
             ),
           ),
         }));
-      if (kind === "check-run" && requirement.ruleset) {
+      if (kind === "check-run") {
         const workflows = new Map<unknown, typeof entries>();
         for (const entry of entries) {
           const key = entry.record.workflowId ?? null;
@@ -104,7 +110,11 @@ export function requiredCheckAttempts(value: unknown, headSha: string): Required
     if (!pendingOnly && entries.some(({ time }) => !Number.isFinite(time))) continue;
     entries.sort((a, b) => b.time - a.time || Number(b.record.id) - Number(a.record.id));
     const { record, kind, appId, ruleset } = entries[0]!;
-    if (kind === "check-run" && ruleset && record.requiredWorkflowEligible !== true) continue;
+    if (
+      kind === "check-run" &&
+      (ruleset ? record.requiredWorkflowEligible : record.latestWorkflowSuite) !== true
+    )
+      continue;
     if (appId !== null && record.appId !== appId) continue;
     const failed =
       kind === "check-run"
@@ -122,9 +132,9 @@ export function requiredCheckAttempts(value: unknown, headSha: string): Required
       ]),
       key: JSON.stringify([
         kind,
-        kind === "check-run" ? record.name : record.context,
+        kind === "check-run" ? record.name : String(record.context).toLowerCase(),
         appId,
-        ruleset ? (record.workflowId ?? null) : null,
+        kind === "check-run" ? (record.workflowId ?? null) : null,
       ]),
       id: `${kind}:${Number(record.id)}`,
       name: String(kind === "check-run" ? record.name : record.context),

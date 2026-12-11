@@ -1,3 +1,4 @@
+import { isGitHubUnprotectedBranchError } from "./github-retry.js";
 import { asRecord } from "./value-coerce.js";
 
 // GitHub returns at most 100 check runs or statuses per page. openclaw/openclaw
@@ -110,7 +111,11 @@ function readRequirements(
     `${base}/branches/${encodeURIComponent(branch)}/protection/required_status_checks`,
   ]);
   const rules = rulesRead?.ok && Array.isArray(rulesRead.value) ? rulesRead.value : null;
-  const protection = protectionRead?.ok ? asRecord(protectionRead.value) : null;
+  const protection = protectionRead?.ok
+    ? asRecord(protectionRead.value)
+    : protectionRead && isGitHubUnprotectedBranchError(protectionRead.error)
+      ? { checks: [] }
+      : null;
   let rulesComplete = rules !== null && rules.length < COMMIT_CHECKS_PAGE_SIZE;
   for (let page = 2; rules && !rulesComplete && page <= COMMIT_CHECKS_MAX_PAGES; page += 1) {
     const [response] = read([
@@ -155,7 +160,7 @@ function readRequirements(
     if (Array.isArray(protection.checks)) {
       for (const value of protection.checks) {
         const check = asRecord(value);
-        add(check.context, check.app_id);
+        add(check.context, check.app_id ?? null);
       }
     } else if (!Object.hasOwn(protection, "checks") && Array.isArray(protection.contexts)) {
       for (const context of protection.contexts) add(context, null);
@@ -173,7 +178,7 @@ function readRequirements(
       apps.set(app.html_url, Number(app.id));
   }
   const pinnedContexts = new Set(
-    requiredChecks.filter((rule) => rule.appId !== null).map((rule) => rule.name),
+    requiredChecks.filter((rule) => rule.appId !== null).map((rule) => rule.name.toLowerCase()),
   );
   const history: Record<string, unknown>[] = [];
   let requiredStatusesComplete = pinnedContexts.size === 0;
@@ -185,7 +190,7 @@ function readRequirements(
     history.push(
       ...response.value
         .map(asRecord)
-        .filter((status) => pinnedContexts.has(String(status.context))),
+        .filter((status) => pinnedContexts.has(String(status.context).toLowerCase())),
     );
     if (response.value.length < COMMIT_CHECKS_PAGE_SIZE) {
       requiredStatusesComplete = true;
@@ -196,11 +201,16 @@ function readRequirements(
     statuses.splice(
       0,
       statuses.length,
-      ...statuses.filter((status) => !pinnedContexts.has(String(status.context))),
+      ...statuses.filter((status) => !pinnedContexts.has(String(status.context).toLowerCase())),
       ...history,
     );
   for (const status of statuses) {
-    if (!requiredChecks.some((rule) => rule.name === status.context && rule.appId !== null))
+    if (
+      !requiredChecks.some(
+        (rule) =>
+          rule.name.toLowerCase() === String(status.context).toLowerCase() && rule.appId !== null,
+      )
+    )
       continue;
     const creator = asRecord(status.creator);
     const url =
@@ -213,15 +223,13 @@ function readRequirements(
     }
     status.sourceAppId = apps.get(url) ?? null;
   }
-  if (requiredChecks.some((rule) => rule.ruleset)) {
+  if (requiredChecks.length) {
     const actionChecks = checkRuns.filter(
       (run) =>
         asRecord(run.app).slug === "github-actions" &&
         requiredChecks.some(
           (rule) =>
-            rule.ruleset &&
-            rule.name === run.name &&
-            (rule.appId === null || rule.appId === asRecord(run.app).id),
+            rule.name === run.name && (rule.appId === null || rule.appId === asRecord(run.app).id),
         ),
     );
     const workflows: Record<string, unknown>[] = [];
@@ -254,6 +262,7 @@ function readRequirements(
     for (const check of checkRuns) {
       const app = asRecord(check.app);
       check.requiredWorkflowEligible = app.slug && app.slug !== "github-actions" ? true : null;
+      check.latestWorkflowSuite = check.requiredWorkflowEligible;
       if (!actionChecks.includes(check) || !workflowsComplete) continue;
       const suiteId = asRecord(check.check_suite).id;
       const workflow = workflows.find((run) => run.check_suite_id === suiteId);
@@ -262,6 +271,14 @@ function readRequirements(
         eligible.includes(workflow) &&
         !eligible.some(
           (run) => run.workflow_id === workflow.workflow_id && Number(run.id) > Number(workflow.id),
+        );
+      check.latestWorkflowSuite =
+        workflow.head_sha === sha &&
+        !workflows.some(
+          (run) =>
+            run.head_sha === sha &&
+            run.workflow_id === workflow.workflow_id &&
+            Number(run.id) > Number(workflow.id),
         );
       check.workflowId = workflow.workflow_id;
     }
@@ -274,16 +291,22 @@ function readRequirements(
       const name = kind === "check" ? entry.name : entry.context;
       const appId = kind === "check" ? asRecord(entry.app).id : entry.sourceAppId;
       const matches = requiredChecks.filter(
-        (rule) => rule.name === name && (rule.appId === null || rule.appId === appId),
+        (rule) =>
+          (kind === "status"
+            ? rule.name.toLowerCase() === String(name).toLowerCase()
+            : rule.name === name) &&
+          (rule.appId === null || rule.appId === appId),
       );
-      entry.isRequired = matches.some(
-        (rule) => !rule.ruleset || kind === "status" || entry.requiredWorkflowEligible === true,
-      )
+      const eligibility = matches.map((rule) =>
+        kind === "status"
+          ? true
+          : rule.ruleset
+            ? entry.requiredWorkflowEligible
+            : entry.latestWorkflowSuite,
+      );
+      entry.isRequired = eligibility.includes(true)
         ? true
-        : matches.some(
-              (rule) =>
-                rule.ruleset && kind === "check" && entry.requiredWorkflowEligible !== false,
-            )
+        : eligibility.some((value) => value !== false)
           ? null
           : complete
             ? false

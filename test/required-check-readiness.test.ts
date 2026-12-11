@@ -29,6 +29,7 @@ const failed = {
   id: 1,
   name: "required-build",
   appId: 15368,
+  latestWorkflowSuite: true,
   headSha: head,
   startedAt: "2026-12-10T00:00:00Z",
   completedAt: "2026-12-10T00:01:00Z",
@@ -356,7 +357,7 @@ if(args.includes("--method")||args.includes("-X"))throw new Error("source-drift 
 let data;
 if(route.includes("/rules/branches/"))data=[];
 else if(route.includes("/protection/required_status_checks"))data={checks:[{context:"required-build",app_id:null}]};
-else if(route.includes("/check-runs"))data={total_count:1,check_runs:[{id:999,name:"required-build",status:"completed",conclusion:"failure",head_sha:"${head}",started_at:"2026-12-10T00:00:00Z",app:{id:15368,slug:"github-actions"}}]};
+else if(route.includes("/check-runs"))data={total_count:1,check_runs:[{id:999,name:"required-build",status:"completed",conclusion:"failure",head_sha:"${head}",started_at:"2026-12-10T00:00:00Z",app:{id:15368,slug:"fixture-app"}}]};
 else if(route.includes("/status"))data={total_count:0,statuses:[]};
 if(data!==undefined){console.log(JSON.stringify(data));process.exit(0);}
 }

@@ -94,14 +94,14 @@ test("required checks preserve app-scoped history and exclude manual workflows",
   const failure = {
     id: 1,
     node_id: "failure",
-    context: "gate",
+    context: "ci/build",
     state: "failure",
     creator: { type: "Bot", html_url: actions.html_url },
   };
   const success = {
     id: 2,
     node_id: "success",
-    context: "gate",
+    context: "ci/build",
     state: "success",
     creator: { type: "Bot", html_url: other.html_url },
   };
@@ -112,7 +112,7 @@ test("required checks preserve app-scoped history and exclude manual workflows",
       paths.map((path) =>
         path.includes("/check-runs")
           ? {
-              total_count: 3,
+              total_count: 4,
               check_runs: [
                 {
                   id: 10,
@@ -129,6 +129,14 @@ test("required checks preserve app-scoped history and exclude manual workflows",
                   check_suite: { id: 101 },
                   status: "completed",
                   conclusion: "success",
+                },
+                {
+                  id: 13,
+                  name: "legacy",
+                  app: actions,
+                  check_suite: { id: 200 },
+                  status: "completed",
+                  conclusion: "failure",
                 },
                 { id: 12, name: "unbound", app: other, status: "completed", conclusion: "failure" },
               ],
@@ -152,18 +160,33 @@ test("required checks preserve app-scoped history and exclude manual workflows",
                         required_status_checks: [
                           { context: "gate", integration_id: 15368 },
                           { context: "unbound" },
+                          { context: "CI/Build", integration_id: 15368 },
                         ],
                       },
                     },
                   ]
                 : path.includes("/protection/")
-                  ? { checks: [] }
+                  ? { checks: [{ context: "legacy", app_id: 15368 }] }
                   : path.includes("/statuses?")
                     ? [success, failure]
                     : path.includes("/actions/runs?")
                       ? {
-                          total_count: 2,
+                          total_count: 4,
                           workflow_runs: [
+                            {
+                              id: 3,
+                              workflow_id: 2,
+                              check_suite_id: 200,
+                              event: "push",
+                              head_sha: sha,
+                            },
+                            {
+                              id: 4,
+                              workflow_id: 2,
+                              check_suite_id: 201,
+                              event: "push",
+                              head_sha: sha,
+                            },
                             {
                               id: 1,
                               workflow_id: 1,
@@ -191,4 +214,34 @@ test("required checks preserve app-scoped history and exclude manual workflows",
   assert.equal(checks.checkRuns.find((run) => run.id === 10)?.isRequired, true);
   assert.equal(checks.checkRuns.find((run) => run.id === 11)?.isRequired, false);
   assert.equal(checks.checkRuns.find((run) => run.id === 12)?.isRequired, true);
+  assert.equal(checks.checkRuns.find((run) => run.id === 13)?.isRequired, false);
+});
+
+test("explicit unprotected absence completes rule authority, unlike ambiguous errors", () => {
+  for (const [message, complete] of [
+    ["gh: Branch not protected (HTTP 404)", true],
+    ["gh: Not Found (HTTP 404)", false],
+    ["gh: Resource not accessible by integration (HTTP 403)", false],
+  ] as const) {
+    const result = readCommitChecks({
+      repository: "openclaw/openclaw",
+      sha: "a".repeat(40),
+      readPages: (paths) =>
+        paths.map((path) =>
+          path.includes("/check-runs")
+            ? { total_count: 0, check_runs: [] }
+            : { total_count: 0, statuses: [] },
+        ),
+      requiredForBranch: {
+        branch: "main",
+        read: (paths) =>
+          paths.map((path) =>
+            path.includes("/rules/")
+              ? { ok: true, value: [] }
+              : { ok: false, error: new Error(message) },
+          ),
+      },
+    });
+    assert.equal(result.requiredChecksComplete, complete, message);
+  }
 });

@@ -342,6 +342,7 @@ function compactCheckRun(
     checkSuiteId: asRecord(check.check_suite).id ?? null,
     workflowId: check.workflowId ?? null,
     requiredWorkflowEligible: check.requiredWorkflowEligible ?? null,
+    latestWorkflowSuite: check.latestWorkflowSuite ?? null,
     startedAt: check.started_at ?? null,
     completedAt: check.completed_at ?? null,
     url: check.html_url ?? check.details_url ?? null,

@@ -266,10 +266,13 @@ export function createApplyReviewGuards(
         )
           return false;
         try {
-          const [, name, appId] = JSON.parse(entry.key) as unknown[];
+          const [kind, name, appId] = JSON.parse(entry.key) as unknown[];
           return !checks.requiredChecks.some((value) => {
             const rule = asRecord(value);
-            return rule.name === name && rule.appId === appId;
+            return (
+              (kind === "status" ? String(rule.name).toLowerCase() === name : rule.name === name) &&
+              rule.appId === appId
+            );
           });
         } catch {
           return false;

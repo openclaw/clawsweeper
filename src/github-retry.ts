@@ -153,6 +153,11 @@ export function isGitHubForbiddenError(error: unknown): boolean {
   );
 }
 
+export function isGitHubUnprotectedBranchError(error: unknown): boolean {
+  const diagnostic = ghRetryDiagnostic(error);
+  return hasGitHubStatus(diagnostic, [404]) && /\bBranch not protected\b/i.test(diagnostic);
+}
+
 export function isGitHubNotFoundError(error: unknown): boolean {
   const message = ghErrorText(error);
   return /\b(?:HTTP\s*)?404\b/i.test(message) && /\bnot found\b/i.test(message);
