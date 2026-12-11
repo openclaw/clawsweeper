@@ -10,11 +10,14 @@ export const COMMIT_CHECKS_MAX_PAGES = 10;
 export type CommitChecks = {
   checkRuns: Record<string, unknown>[];
   statuses: Record<string, unknown>[];
+  combinedStatuses?: Record<string, unknown>[];
   combinedState: string | null;
   complete: boolean;
   requiredChecks?: { name: string; appId: number | null; ruleset?: true }[];
   requiredStatusesComplete?: boolean;
   requiredChecksComplete?: boolean;
+  rulesetChecksComplete?: boolean;
+  classicChecksComplete?: boolean;
 };
 
 type MetadataResult = { ok: true; value: unknown } | { ok: false; error?: unknown };
@@ -86,12 +89,22 @@ export function readCommitChecks({
     statuses.total !== null &&
     checkRuns.length === checks.total &&
     statusEntries.length === statuses.total;
+  const combinedStatuses = statusEntries.map((status) => ({ ...status }));
   const requirements = requiredForBranch
     ? readRequirements(repository, sha, checkRuns, statusEntries, requiredForBranch)
     : undefined;
+  for (const status of combinedStatuses) {
+    status.isRequired = requirements?.requiredChecks?.some(
+      (rule) =>
+        rule.appId === null && rule.name.toLowerCase() === String(status.context).toLowerCase(),
+    )
+      ? true
+      : null;
+  }
   return {
     checkRuns,
     statuses: statusEntries,
+    ...(requiredForBranch ? { combinedStatuses } : {}),
     ...requirements,
     combinedState: typeof statuses.state === "string" ? statuses.state : null,
     complete,
@@ -104,7 +117,14 @@ function readRequirements(
   checkRuns: Record<string, unknown>[],
   statuses: Record<string, unknown>[],
   { branch, read }: RequiredBranch,
-): Pick<CommitChecks, "requiredChecks" | "requiredChecksComplete" | "requiredStatusesComplete"> {
+): Pick<
+  CommitChecks,
+  | "requiredChecks"
+  | "requiredChecksComplete"
+  | "requiredStatusesComplete"
+  | "rulesetChecksComplete"
+  | "classicChecksComplete"
+> {
   const base = `repos/${repository}`;
   const [rulesRead, protectionRead] = read([
     `${base}/rules/branches/${encodeURIComponent(branch)}?per_page=${COMMIT_CHECKS_PAGE_SIZE}&page=1`,
@@ -125,7 +145,8 @@ function readRequirements(
     rules.push(...response.value);
     rulesComplete = response.value.length < COMMIT_CHECKS_PAGE_SIZE;
   }
-  let complete = rulesComplete && protection !== null;
+  let rulesetChecksComplete = rulesComplete;
+  let classicChecksComplete = protection !== null;
   const required = new Map<string, { name: string; appId: number | null; ruleset?: true }>();
   const add = (name: unknown, app: unknown, ruleset?: true) => {
     if (
@@ -133,7 +154,8 @@ function readRequirements(
       !name ||
       !(app === null || app === -1 || (Number.isSafeInteger(app) && Number(app) > 0))
     ) {
-      complete = false;
+      if (ruleset) rulesetChecksComplete = false;
+      else classicChecksComplete = false;
       return;
     }
     const rule = {
@@ -148,7 +170,7 @@ function readRequirements(
     if (rule.type !== "required_status_checks") continue;
     const checks = asRecord(rule.parameters).required_status_checks;
     if (!Array.isArray(checks)) {
-      complete = false;
+      rulesetChecksComplete = false;
       continue;
     }
     for (const value of checks) {
@@ -164,7 +186,7 @@ function readRequirements(
       }
     } else if (!Object.hasOwn(protection, "checks") && Array.isArray(protection.contexts)) {
       for (const context of protection.contexts) add(context, null);
-    } else complete = false;
+    } else classicChecksComplete = false;
   }
   const requiredChecks = [...required.values()].sort((a, b) => {
     const left = JSON.stringify(a),
@@ -308,10 +330,16 @@ function readRequirements(
         ? true
         : eligibility.some((value) => value !== false)
           ? null
-          : complete
+          : rulesetChecksComplete && classicChecksComplete
             ? false
             : null;
     }
   }
-  return { requiredChecks, requiredChecksComplete: complete, requiredStatusesComplete };
+  return {
+    requiredChecks,
+    requiredChecksComplete: rulesetChecksComplete && classicChecksComplete,
+    rulesetChecksComplete,
+    classicChecksComplete,
+    requiredStatusesComplete,
+  };
 }

@@ -38,19 +38,18 @@ export function requiredCheckAttempts(value: unknown, headSha: string): Required
     const requiredName = requirement.name;
     for (const [kind, values] of [
       ["check-run", checks.checkRuns],
-      ["status", checks.statuses],
+      [
+        "status",
+        requirement.appId === null && Array.isArray(checks.combinedStatuses)
+          ? checks.combinedStatuses
+          : checks.statuses,
+      ],
     ] as const) {
       if (
         !Array.isArray(values) ||
         (kind === "status" &&
-          checks.requiredStatusesComplete === false &&
-          requirements.some((value) => {
-            const rule = asRecord(value);
-            return (
-              String(rule.name).toLowerCase() === String(requirement.name).toLowerCase() &&
-              rule.appId !== null
-            );
-          }))
+          requirement.appId !== null &&
+          checks.requiredStatusesComplete === false)
       )
         continue;
       const entries = values

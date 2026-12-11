@@ -436,6 +436,11 @@ function pullChecksContext(number: number, headSha: string, baseRef?: string): u
       headSha,
       requiredChecks: checks.requiredChecks ?? [],
       requiredChecksComplete: checks.requiredChecksComplete ?? false,
+      rulesetChecksComplete: checks.rulesetChecksComplete ?? false,
+      classicChecksComplete: checks.classicChecksComplete ?? false,
+      combinedStatuses: (checks.combinedStatuses ?? [])
+        .map(compactCommitStatus)
+        .sort((left, right) => compareCodeUnits(stableJson(left), stableJson(right))),
       requiredStatusesComplete: checks.requiredStatusesComplete ?? false,
       checkRuns,
       checkRunsTruncated: !checks.complete,

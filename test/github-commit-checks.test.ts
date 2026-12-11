@@ -245,3 +245,28 @@ test("explicit unprotected absence completes rule authority, unlike ambiguous er
     assert.equal(result.requiredChecksComplete, complete, message);
   }
 });
+
+test("ruleset authority remains complete when classic protection is unreadable", () => {
+  const result = readCommitChecks({
+    repository: "openclaw/openclaw",
+    sha: "a".repeat(40),
+    readPages: (paths) =>
+      paths.map((path) =>
+        path.includes("/check-runs")
+          ? { total_count: 0, check_runs: [] }
+          : { total_count: 0, statuses: [] },
+      ),
+    requiredForBranch: {
+      branch: "main",
+      read: (paths) =>
+        paths.map((path) =>
+          path.includes("/rules/")
+            ? { ok: true, value: [] }
+            : { ok: false, error: new Error("gh: Not Found (HTTP 404)") },
+        ),
+    },
+  });
+  assert.equal(result.rulesetChecksComplete, true);
+  assert.equal(result.classicChecksComplete, false);
+  assert.equal(result.requiredChecksComplete, false);
+});

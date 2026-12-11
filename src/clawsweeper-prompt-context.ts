@@ -41,6 +41,11 @@ function checksOutline(value: unknown, headSha: string): unknown {
     headSha: checks.headSha,
     requiredChecks: checks.requiredChecks,
     requiredChecksComplete: checks.requiredChecksComplete,
+    rulesetChecksComplete: checks.rulesetChecksComplete,
+    classicChecksComplete: checks.classicChecksComplete,
+    requiredCombinedStatuses: Array.isArray(checks.combinedStatuses)
+      ? checks.combinedStatuses.map(asRecord).filter((status) => status.isRequired === true)
+      : [],
     requiredStatusesComplete: checks.requiredStatusesComplete,
     checkRunsTruncated: checks.checkRunsTruncated,
     statusesTruncated: checks.statusesTruncated,

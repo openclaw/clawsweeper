@@ -240,6 +240,15 @@ export function createApplyReviewGuards(
     comment: Record<string, unknown> | undefined,
     liveLease?: AcquiredReviewStartLease | null,
   ): string | null => {
+    const staleReason = staleReviewCommentSyncReason(
+      sourceMarkdown,
+      comment,
+      number,
+      item.kind === "pull_request" ? currentItemContext() : undefined,
+      liveLease,
+    );
+    if (staleReason && newerDurableReviewTupleVerified(sourceMarkdown, comment, number))
+      return staleReason;
     if (
       item.kind === "pull_request" &&
       reportReviewDecision(sourceMarkdown).decision === "keep_open"
@@ -268,7 +277,8 @@ export function createApplyReviewGuards(
         try {
           const [kind, name, appId, workflowId, policy] = JSON.parse(entry.key) as unknown[];
           if (
-            checks.requiredChecksComplete === true &&
+            (policy === "ruleset" ? checks.rulesetChecksComplete : checks.classicChecksComplete) ===
+              true &&
             Array.isArray(checks.requiredChecks) &&
             !checks.requiredChecks.some((value) => {
               const rule = asRecord(value);
@@ -320,13 +330,6 @@ export function createApplyReviewGuards(
       )
         return "required checks changed since review";
     }
-    const staleReason = staleReviewCommentSyncReason(
-      sourceMarkdown,
-      comment,
-      number,
-      item.kind === "pull_request" ? currentItemContext() : undefined,
-      liveLease,
-    );
     const pendingCanonicalNumber = staleCanonicalPullRequestNumber(getState().markdown);
     if (!staleCanonicalClosedUnmergedValidated || pendingCanonicalNumber === null)
       return staleReason;
@@ -356,6 +359,7 @@ export function createApplyReviewGuards(
   const recordRefreshedReviewStaleReason = (
     reason: string,
     comment: Record<string, unknown> | undefined,
+    restoreOriginal = true,
   ): boolean =>
     exactEventPublication && isExactEventSourceRevisionChange(item.kind, reason)
       ? markApplySkipped("skipped_changed_since_review", reason)
@@ -367,9 +371,13 @@ export function createApplyReviewGuards(
         : recordReviewGuardSkip(
             "skipped_stale_review_comment_sync",
             reason,
-            true,
+            restoreOriginal,
             undefined,
-            verifiedNewerReviewTuple(markdownBeforeApplyDecisionMutations, comment, reason),
+            verifiedNewerReviewTuple(
+              restoreOriginal ? markdownBeforeApplyDecisionMutations : getState().markdown,
+              comment,
+              reason,
+            ),
           );
 
   return {

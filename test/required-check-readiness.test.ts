@@ -49,6 +49,12 @@ const later = {
 const scenarios = [
   { name: "omitted CI risk", runs: [failed], pass: false },
   {
+    name: "ruleset hold with unreadable classic authority",
+    runs: [{ ...failed, requiredWorkflowEligible: true }],
+    requirements: [{ name: "required-build", appId: 15368, ruleset: true }],
+    pass: false,
+  },
+  {
     name: "layered workflow requirements",
     runs: [
       { ...failed, workflowId: 7, requiredWorkflowEligible: true, latestWorkflowSuite: false },
@@ -322,6 +328,16 @@ for (const scenario of scenarios) {
       } as never,
     );
     assert.equal(guard.canonicalBoundStaleReviewReason(report, undefined), null);
+    if (scenario.name === "ruleset hold with unreadable classic authority") {
+      context.pullChecks.requiredChecks = [];
+      context.pullChecks.requiredChecksComplete = false;
+      context.pullChecks.rulesetChecksComplete = true;
+      context.pullChecks.classicChecksComplete = false;
+      assert.equal(
+        guard.canonicalBoundStaleReviewReason(report, undefined),
+        "required checks changed since review",
+      );
+    }
     if (
       [
         "pending latest attempt",
@@ -377,14 +393,57 @@ for (const scenario of scenarios) {
         assert.equal(guard.canonicalBoundStaleReviewReason(report, undefined), null);
         context.pullChecks.requiredChecks = [];
         context.pullChecks.requiredChecksComplete = false;
+        context.pullChecks.classicChecksComplete = false;
         assert.equal(guard.canonicalBoundStaleReviewReason(report, undefined), null);
-        context.pullChecks.requiredChecksComplete = true;
+        context.pullChecks.requiredChecksComplete = false;
+        context.pullChecks.classicChecksComplete = true;
         assert.equal(
           guard.canonicalBoundStaleReviewReason(report, undefined),
           "required checks changed since review",
         );
       }
       if (scenario.name === "pending latest attempt") {
+        const successorResults: Array<Record<string, unknown>> = [];
+        const successor = createApplyReviewGuards(
+          {
+            staleReviewCommentSyncReason: () => "verified successor",
+            newerDurableReviewTupleVerified: () => true,
+            staleCanonicalPullRequestNumber: () => null,
+            isExactEventSourceRevisionChange,
+          } as never,
+          {
+            item: subject,
+            number: subject.number,
+            currentItemContext: () => context,
+            currentPullChecks: () => {
+              throw new Error("a verified successor must win before CI reads");
+            },
+            getState: () => ({ markdown: report, staleCanonicalCommentSyncPending: false }),
+            setState: () => {},
+            dryRun: true,
+            emitEventApplyProof: true,
+            exactEventPublication: true,
+            markdownBeforeApplyDecisionMutations: report,
+            results: successorResults,
+            getProcessedCount: () => 0,
+            setProcessedCount: () => {},
+            processedLimit: 1,
+            maybeLogProgress: () => {},
+            markApplySkipped: () => {
+              throw new Error("do not requeue an already superseded review");
+            },
+          } as never,
+        );
+        const successorReason = successor.canonicalBoundStaleReviewReason(report, undefined, {
+          owner: "fixture",
+          commentId: 1,
+          headSha: head,
+        });
+        assert.equal(successorReason, "verified successor");
+        successor.recordRefreshedReviewStaleReason(successorReason!, undefined);
+        assert.equal(successorResults[0]?.action, "skipped_stale_review_comment_sync");
+        assert.equal(successorResults[0]?.newerReviewTupleVerified, true);
+        assert.equal(successorResults[0]?.sourceDriftVerified, undefined);
         const dirs = Object.fromEntries(
           ["items", "closed", "plans"].map((name) => {
             const dir = join(checkout, name);
@@ -503,4 +562,27 @@ test("a shared replacement keeps every required source binding", () => {
   );
   assert.equal(new Set(attempts.map((attempt) => attempt.key)).size, 2);
   assert.ok(attempts.every((attempt) => attempt.id === "status:3" && !attempt.failed));
+});
+
+test("a combined any-source failure survives incomplete app-bound history", () => {
+  const current = requiredCheckAttempts(
+    {
+      complete: true,
+      headSha: head,
+      requiredStatusesComplete: false,
+      requiredChecks: [
+        { name: "gate", appId: null },
+        { name: "gate", appId: 15368, ruleset: true },
+      ],
+      combinedStatuses: [
+        { id: 4, context: "gate", state: "failure", createdAt: "2026-12-11T00:00:00Z" },
+      ],
+      statuses: [],
+      checkRuns: [],
+    },
+    head,
+  );
+  assert.equal(current.length, 1);
+  assert.equal(current[0].id, "status:4");
+  assert.equal(current[0].failed, true);
 });
