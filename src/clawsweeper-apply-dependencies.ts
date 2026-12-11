@@ -114,12 +114,7 @@ export interface CreateApplyDecisionWorkflowDependencies {
   closeReasonFilterText: (filter: ReadonlySet<CloseReason> | null) => string;
   closeReasonsArg: (value: string | boolean | string[] | undefined) => Set<CloseReason> | null;
   closingPullRequestsForIssue: (number: number) => unknown[];
-  pullChecksContext: (
-    number: number,
-    headSha: string,
-    baseRef?: string,
-    includeFailureDetails?: boolean,
-  ) => unknown;
+  pullChecksContext: (number: number, headSha: string, baseRef?: string) => unknown;
   collectItemContext: (
     item: Item,
     options?: {

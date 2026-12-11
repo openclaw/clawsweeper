@@ -83,240 +83,180 @@ test("close guards see check activity beyond the first page of check runs", () =
   assert.equal(live.headStatusActivityAtMs, Date.parse(recent));
 });
 
-test("required checks preserve app-scoped history and exclude manual workflows", () => {
-  const sha = "a".repeat(40);
-  const actions = {
-    id: 15368,
-    slug: "github-actions",
-    html_url: "https://github.com/apps/github-actions",
-  };
-  const other = { id: 7, slug: "other", html_url: "https://github.com/apps/other" };
-  const status = (id, state, app) => ({
-    id,
-    node_id: state,
-    context: "ci/build",
-    state,
-    creator: { type: "Bot", html_url: app.html_url },
-  });
-  const check = (id, name, app, conclusion, suite?) => ({
-    id,
-    name,
-    app,
-    status: "completed",
-    conclusion,
-    ...(suite === undefined ? {} : { check_suite: { id: suite } }),
-  });
-  const workflow = (id, workflow_id, check_suite_id, event) => ({
-    id,
-    workflow_id,
-    check_suite_id,
-    event,
-    head_sha: sha,
-  });
-  const failure = status(1, "failure", actions);
-  const success = status(2, "success", other);
-  const checks = readCommitChecks({
-    repository: "openclaw/openclaw",
-    sha,
-    readPages: (paths) =>
-      paths.map((path) => {
-        if (!path.includes("/check-runs")) return { total_count: 1, statuses: [success] };
-        const runs = [
-          check(10, "gate", actions, "failure", 100),
-          check(11, "gate", actions, "success", 101),
-          check(13, "legacy", actions, "failure", 200),
-          check(12, "unbound", other, "failure"),
-        ];
-        const selected = path.includes("filter=all") ? runs : runs.filter((run) => run.id !== 10);
-        return { total_count: selected.length, check_runs: selected };
-      }),
+const head = "a".repeat(40);
+const run = {
+  id: 1,
+  name: "build",
+  head_sha: head,
+  app: { id: 7, slug: "github-actions" },
+  check_suite: { id: 10 },
+  status: "completed",
+  conclusion: "failure",
+};
+const workflow = {
+  id: 11,
+  workflow_id: 3,
+  run_attempt: 1,
+  check_suite_id: 10,
+  head_sha: head,
+  path: "policy/checks/.github/workflows/required.yml@main",
+  event: "pull_request",
+  status: "completed",
+  conclusion: "failure",
+  pull_requests: [{ number: 123, base: { ref: "main" }, head: { sha: head } }],
+};
+function required({
+  native = [],
+  latest = [run],
+  workflows = [workflow],
+  rules = [],
+  nativeComplete = true,
+  rulesAvailable = true,
+  checkFeedAvailable = true,
+} = {}) {
+  const read = (path) =>
+    path.includes("/rules/")
+      ? rulesAvailable
+        ? rules
+        : null
+      : path === "repositories/7"
+        ? { id: 7, full_name: "policy/checks" }
+        : path.includes("/actions/runs?")
+          ? { total_count: workflows.length, workflow_runs: workflows }
+          : path.includes("/check-runs")
+            ? { total_count: latest.length, check_runs: latest }
+            : path.includes("/status?")
+              ? { total_count: 0, statuses: [] }
+              : null;
+  return readCommitChecks({
+    repository: "target/repo",
+    sha: head,
+    readPages: (paths) => paths.map((path) => (checkFeedAvailable ? read(path) : null)),
     requiredForBranch: {
       branch: "main",
-      read: (paths) =>
-        paths.map((path) => ({
-          ok: true,
-          value:
-            path.includes("/rules/") &&
-            (new URL("https://api.github.com/" + path).searchParams.get("page") ?? "1") === "1"
-              ? Array.from({ length: 100 }, () => ({ type: "creation" }))
-              : path.includes("/rules/")
-                ? [
-                    {
-                      type: "required_status_checks",
-                      parameters: {
-                        required_status_checks: [
-                          { context: "gate", integration_id: 15368 },
-                          { context: "unbound" },
-                          { context: "CI/Build", integration_id: 15368 },
-                        ],
-                      },
-                    },
-                  ]
-                : path.includes("/protection/")
-                  ? { checks: [{ context: "legacy", app_id: 15368 }] }
-                  : path.includes("/statuses?")
-                    ? [success, failure]
-                    : path.includes("/actions/runs?")
-                      ? {
-                          total_count: 4,
-                          workflow_runs: [
-                            workflow(3, 2, 200, "push"),
-                            workflow(4, 2, 201, "push"),
-                            workflow(1, 1, 100, "pull_request"),
-                            workflow(2, 1, 101, "workflow_dispatch"),
-                          ],
-                        }
-                      : null,
-        })),
+      pullNumber: 123,
+      read: (paths) => paths.map((path) => ({ ok: true, value: read(path) })),
+      readGraphql: () => ({
+        data: {
+          repository: {
+            object: {
+              oid: head,
+              statusCheckRollup: {
+                contexts: { nodes: native, pageInfo: { hasNextPage: !nativeComplete } },
+              },
+            },
+          },
+        },
+      }),
     },
-  });
-  assert.equal(checks.complete, true);
-  assert.equal(checks.requiredStatusesComplete, true);
-  assert.equal(checks.statuses.find((status) => status.id === 1)?.isRequired, true);
-  assert.equal(checks.statuses.find((status) => status.id === 2)?.isRequired, false);
-  assert.equal(checks.checkRuns.find((run) => run.id === 10)?.isRequired, false);
-  assert.equal(checks.checkRuns.find((run) => run.id === 11)?.isRequired, false);
-  assert.equal(checks.checkRuns.find((run) => run.id === 12)?.isRequired, true);
-  assert.equal(checks.checkRuns.find((run) => run.id === 13)?.isRequired, false);
-});
+  }).requiredChecks;
+}
+const nativeRun = {
+  databaseId: 1,
+  name: "build",
+  isRequired: true,
+  checkSuite: {
+    databaseId: 10,
+    app: { databaseId: 7, slug: "github-actions" },
+    commit: { oid: head },
+  },
+};
+const nativeStatus = { id: "status-node", context: "gate", state: "FAILURE", isRequired: true };
 
-test("explicit required-check absence completes rule authority, unlike ambiguous errors", () => {
-  for (const [message, complete] of [
-    ["gh: Branch not protected (HTTP 404)", true],
-    ["gh: Required status checks not enabled (HTTP 404)", true],
-    ["gh: Required status checks not enabled (HTTP 403)", false],
-    ["gh: Not Found (HTTP 404)", false],
-    ["gh: Resource not accessible by integration (HTTP 403)", false],
-  ] as const) {
-    const result = readCommitChecks({
-      repository: "openclaw/openclaw",
-      sha: "a".repeat(40),
-      readPages: (paths) =>
-        paths.map((path) =>
-          path.includes("/check-runs")
-            ? { total_count: 0, check_runs: [] }
-            : { total_count: 0, statuses: [] },
-        ),
-      requiredForBranch: {
-        branch: "main",
-        read: (paths) =>
-          paths.map((path) =>
-            path.includes("/rules/")
-              ? { ok: true, value: [] }
-              : { ok: false, error: new Error(message) },
-          ),
-      },
-    });
-    assert.equal(result.classicChecksComplete, complete, message);
+test("native requiredness and suite latest state distinguish failures, retries and unknown evidence", () => {
+  for (const [node, latest, workflows, blocked] of [
+    [nativeRun, [run], [workflow], true],
+    [{ ...nativeRun, isRequired: false }, [run], [workflow], false],
+    [{ ...nativeRun, isRequired: null }, [run], [workflow], false],
+    [nativeRun, [{ ...run, id: 2, status: "queued", conclusion: null }], [workflow], false],
+    [nativeRun, [{ ...run, conclusion: "success" }], [workflow], false],
+    [nativeRun, [{ ...run, conclusion: "timed_out" }], [workflow], true],
+    [nativeRun, [{ ...run, conclusion: "action_required" }], [workflow], false],
+    [nativeRun, [{ ...run, head_sha: "b".repeat(40) }], [workflow], false],
+    [nativeRun, [{ ...run, app: { id: 8 } }], [workflow], false],
+    [nativeRun, [], [workflow], false],
+    [nativeRun, [run], [workflow, { ...workflow, id: 12, check_suite_id: 20 }], false],
+  ]) {
+    assert.equal(
+      required({ native: [node], latest, workflows }).attempts.some((a) => a.failed),
+      blocked,
+    );
   }
+  assert.equal(
+    required({ native: [nativeStatus], checkFeedAvailable: false }).attempts[0].failed,
+    true,
+  );
+  assert.equal(required({ native: [nativeStatus], nativeComplete: false }).attempts.length, 0);
+  assert.equal(
+    required({ native: [{ ...nativeStatus, state: "PENDING" }] }).attempts[0].failed,
+    false,
+  );
 });
 
-test("ruleset authority remains complete when classic protection is unreadable", () => {
+test("native authority follows pagination rather than dropping required statuses after the first page", () => {
+  let page = 0;
   const result = readCommitChecks({
-    repository: "openclaw/openclaw",
-    sha: "a".repeat(40),
+    repository: "target/repo",
+    sha: head,
     readPages: (paths) =>
       paths.map((path) =>
-        path.includes("/check-runs")
+        path.includes("check-runs")
           ? { total_count: 0, check_runs: [] }
           : { total_count: 0, statuses: [] },
       ),
     requiredForBranch: {
       branch: "main",
-      read: (paths) =>
-        paths.map((path) =>
-          path.includes("/rules/")
-            ? { ok: true, value: [] }
-            : { ok: false, error: new Error("gh: Not Found (HTTP 404)") },
-        ),
+      pullNumber: 123,
+      read: (paths) => paths.map(() => ({ ok: true, value: [] })),
+      readGraphql: () => ({
+        data: {
+          repository: {
+            object: {
+              oid: head,
+              statusCheckRollup: {
+                contexts:
+                  ++page === 1
+                    ? { nodes: [], pageInfo: { hasNextPage: true, endCursor: "next" } }
+                    : { nodes: [nativeStatus], pageInfo: { hasNextPage: false } },
+              },
+            },
+          },
+        },
+      }),
     },
   });
-  assert.equal(result.rulesetChecksComplete, true);
-  assert.equal(result.classicChecksComplete, false);
+  assert.equal(result.requiredChecks.attempts[0].failed, true);
 });
 
-test("unresolved App metadata is read once per snapshot without resolving its issuer", () => {
-  let appReads = 0;
-  const rows = [3, 2, 1].map((id) => ({
-    id,
-    node_id: "status-" + id,
-    context: "gate",
-    state: "failure",
-    created_at: "2026-12-11T00:00:0" + id + "Z",
-    creator: { type: "Bot", html_url: "https://github.com/apps/unresolved" },
-  }));
-  const result = readCommitChecks({
-    repository: "openclaw/openclaw",
-    sha: "a".repeat(40),
-    readPages: (paths) =>
-      paths.map((path) =>
-        path.includes("/check-runs")
-          ? { total_count: 0, check_runs: [] }
-          : { total_count: 1, statuses: [rows[0]] },
-      ),
-    requiredForBranch: {
-      branch: "main",
-      read: (paths) =>
-        paths.map((path) => {
-          if (path.startsWith("apps/")) {
-            appReads += 1;
-            return { ok: false, error: new Error("gh: Not Found (HTTP 404)") };
-          }
-          return {
-            ok: true,
-            value: path.includes("/rules/")
-              ? []
-              : path.includes("/protection/")
-                ? { checks: [{ context: "gate", app_id: 15368 }] }
-                : rows,
-          };
-        }),
-    },
-  });
-  assert.equal(appReads, 1);
-  assert.ok(
-    result.statuses.every((status) => status.sourceAppId === null && status.isRequired === null),
-  );
-});
-
-test("classic required sources are not inferred from bare context names", () => {
-  for (const [protection, complete, required] of [
-    [{ contexts: ["gate"] }, false, null],
-    [{ checks: [{ context: "gate" }] }, false, null],
-    [{ checks: [{ context: "gate", app_id: null }] }, true, true],
-    [{ checks: [{ context: "gate", app_id: 7 }] }, true, false],
-    [{ checks: [{ context: "gate", app_id: 9 }] }, true, true],
-  ] as const) {
-    const result = readCommitChecks({
-      repository: "target/repo",
-      sha: "a".repeat(40),
-      readPages: (paths) =>
-        paths.map((path) =>
-          path.includes("/check-runs")
-            ? {
-                total_count: 1,
-                check_runs: [
-                  {
-                    id: 1,
-                    name: "gate",
-                    status: "completed",
-                    conclusion: "failure",
-                    app: { id: 9, slug: "other-app" },
-                  },
-                ],
-              }
-            : { total_count: 0, statuses: [] },
-        ),
-      requiredForBranch: {
-        branch: "main",
-        read: (paths) =>
-          paths.map((path) => ({
-            ok: true,
-            value: path.includes("/protection/") ? protection : [],
-          })),
+test("workflow-only rules require exact source, head and PR, and use the newest associated attempt", () => {
+  const rules = [
+    {
+      type: "workflows",
+      parameters: {
+        workflows: [{ repository_id: 7, path: ".github/workflows/required.yml", ref: "main" }],
       },
-    });
-    assert.equal(result.classicChecksComplete, complete);
-    assert.equal(result.checkRuns[0]?.isRequired, required);
+    },
+  ];
+  for (const [changes, blocked] of [
+    [{}, true],
+    [{ conclusion: "success" }, false],
+    [{ status: "queued", conclusion: null }, false],
+    [{ pull_requests: [] }, false],
+    [{ head_sha: "b".repeat(40) }, false],
+    [{ path: "other/path@main" }, false],
+    [{ event: "workflow_dispatch" }, false],
+  ]) {
+    assert.equal(
+      required({ rules, workflows: [{ ...workflow, ...changes }] }).attempts.some((a) => a.failed),
+      blocked,
+    );
+  }
+  const other = { ...workflow, id: 12, conclusion: "success", pull_requests: [{ number: 124 }] };
+  assert.equal(required({ rules, workflows: [workflow, other] }).attempts[0].failed, true);
+  for (const newer of [
+    { ...other, pull_requests: [] },
+    { ...workflow, run_attempt: 2, status: "queued" },
+  ]) {
+    assert.equal(required({ rules, workflows: [workflow, newer] }).attempts[0].failed, false);
   }
 });

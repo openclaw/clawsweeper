@@ -6,16 +6,11 @@ import {
 import { createApplyReviewGuards } from "../dist/clawsweeper-apply-review-guards.js";
 import { isExactEventSourceRevisionChange } from "../dist/clawsweeper-source-revision.js";
 import test from "node:test";
-import { readCommitChecks } from "../dist/github-commit-checks.js";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  requiredCheckAttempts,
-  requiredCheckFailures,
-  verifyRetiredCheckFailures,
-} from "../dist/required-check-readiness.js";
+import { verifyRetiredCheckFailures } from "../dist/required-check-readiness.js";
 import { markdownFor } from "../dist/clawsweeper-report-document.js";
 import { renderReviewCommentFromReport } from "../dist/clawsweeper-report-comment-presentation.js";
 import { readReviewRecord } from "../dist/review-record.js";
@@ -33,189 +28,18 @@ import {
 
 const head = "a".repeat(40);
 const failed = {
-  id: 1,
+  id: "check-run:1",
+  key: "required-build",
   name: "required-build",
-  appId: 15368,
-  latestWorkflowSuite: true,
-  headSha: head,
-  startedAt: "2026-12-10T00:00:00Z",
-  completedAt: "2026-12-10T00:01:00Z",
-  status: "completed",
-  conclusion: "failure",
-  isRequired: true,
-  failureDetails: { excerpt: "Build failed", truncated: false, annotationsComplete: true },
+  failed: true,
+  version: "1",
   url: "https://github.com/openclaw/openclaw/actions/runs/1",
 };
-const later = {
-  ...failed,
-  id: 2,
-  startedAt: "2026-12-11T00:00:00Z",
-  completedAt: "2026-12-11T00:01:00Z",
-};
-
-const requiredBuild = { name: "required-build", appId: 15368 };
-const pending = {
-  ...later,
-  status: "queued",
-  conclusion: null,
-  startedAt: null,
-  completedAt: null,
-};
+const pending = { ...failed, failed: false, version: "pending" };
 const drift = "required checks changed since review";
-const status = (id, state, fields = {}) => ({
-  id,
-  context: "gate",
-  state,
-  createdAt: "2026-12-11T00:00:00Z",
-  ...fields,
-});
-function checks(runs = [failed], fields = {}) {
-  return {
-    complete: true,
-    headSha: head,
-    requiredChecks: [requiredBuild],
-    checkRuns: runs,
-    statuses: [],
-    requiredStatusesComplete: true,
-    ...fields,
-  };
+function checks(attempts = [failed], complete = true) {
+  return { headSha: head, requiredChecks: { attempts, complete }, checkRuns: [], statuses: [] };
 }
-const selectorCases = [
-  { name: "omitted CI risk", runs: [failed], pass: false },
-  {
-    name: "confirmed check despite incomplete statuses",
-    runs: [failed],
-    complete: false,
-    checkRunsComplete: true,
-    statusesComplete: false,
-    pass: false,
-  },
-  {
-    name: "ruleset hold with unreadable classic authority",
-    runs: [{ ...failed, requiredWorkflowEligible: true }],
-    requirements: [{ name: "required-build", appId: 15368, ruleset: true }],
-    pass: false,
-  },
-  {
-    name: "same check matches two requirements",
-    runs: [failed],
-    requirements: [
-      { name: "required-build", appId: 15368 },
-      { name: "required-build", appId: null },
-    ],
-    pass: false,
-  },
-  {
-    name: "last completed failure wins overlapping completed runs",
-    runs: [
-      { ...failed, completedAt: "2026-12-12T00:00:00Z" },
-      { ...later, conclusion: "success" },
-    ],
-    pass: false,
-  },
-  {
-    name: "newest pending attempt supersedes an overlapping completed failure",
-    runs: [
-      { ...failed, completedAt: "2026-12-12T00:00:00Z" },
-      { ...later, status: "in_progress", conclusion: null, completedAt: null },
-    ],
-    pass: true,
-  },
-  { name: "completed timeout", runs: [{ ...failed, conclusion: "timed_out" }], pass: false },
-  {
-    name: "newer ineligible suite supersedes the failed suite",
-    runs: [
-      { ...failed, requiredWorkflowEligible: false, workflowId: 1 },
-      { ...later, conclusion: "success", requiredWorkflowEligible: false, workflowId: 1 },
-    ],
-    requirements: [{ name: "required-build", appId: 15368, ruleset: true }],
-    pass: true,
-  },
-  {
-    name: "failed manual workflow ignored",
-    runs: [
-      { ...failed, conclusion: "success", requiredWorkflowEligible: true, workflowId: 1 },
-      { ...later, requiredWorkflowEligible: false, workflowId: 1 },
-    ],
-    requirements: [{ name: "required-build", appId: 15368, ruleset: true }],
-    pass: true,
-  },
-  {
-    name: "action-required is not a failed execution",
-    runs: [{ ...failed, conclusion: "action_required" }],
-    pass: true,
-  },
-  {
-    name: "pending latest attempt",
-    runs: [failed, { ...later, status: "in_progress", conclusion: null, completedAt: null }],
-    pass: true,
-  },
-  {
-    name: "successful latest attempt",
-    runs: [failed, { ...later, conclusion: "success" }],
-    pass: true,
-  },
-  { name: "optional failure", runs: [failed], requirements: [], pass: true },
-  { name: "unknown requirement", runs: [failed], requirements: undefined, pass: true },
-  { name: "wrong check app", runs: [{ ...failed, appId: 7, isRequired: true }], pass: true },
-  { name: "unknown check app", runs: [{ ...failed, appId: null }], pass: true },
-  {
-    name: "any-app requirement",
-    runs: [{ ...failed, appId: 7 }],
-    requirements: [{ name: "required-build", appId: null }],
-    pass: false,
-  },
-  {
-    name: "newer wrong-app success",
-    runs: [failed, { ...later, appId: 7, conclusion: "success" }],
-    pass: false,
-  },
-  { name: "other head", runs: [{ ...failed, headSha: "b".repeat(40) }], pass: true },
-  { name: "incomplete attempts", runs: [failed], complete: false, pass: true },
-  {
-    name: "missing diagnostics for a confirmed failure",
-    runs: [
-      { ...failed, failureDetails: { excerpt: "", truncated: true, annotationsComplete: false } },
-    ],
-    pass: false,
-  },
-  {
-    name: "required commit status despite unrelated missing app history",
-    requirements: [
-      { name: "required-gate", appId: null },
-      { name: "different-context", appId: 15368 },
-    ],
-    historyComplete: false,
-    runs: [],
-    statuses: [
-      {
-        id: 3,
-        appId: 15368,
-        context: "required-gate",
-        state: "failure",
-        createdAt: "2026-12-10T00:00:00Z",
-        isRequired: true,
-      },
-    ],
-    pass: false,
-  },
-];
-for (const scenario of selectorCases) {
-  test(`required-check selection: ${scenario.name}`, () => {
-    const value = checks(scenario.runs, {
-      complete: scenario.complete ?? true,
-      checkRunsComplete: scenario.checkRunsComplete,
-      statusesComplete: scenario.statusesComplete,
-      requiredChecks: Object.hasOwn(scenario, "requirements")
-        ? scenario.requirements
-        : [requiredBuild],
-      statuses: scenario.statuses ?? [],
-      requiredStatusesComplete: scenario.historyComplete ?? true,
-    });
-    assert.equal(requiredCheckFailures(value, head).length > 0, !scenario.pass);
-  });
-}
-
 function reviewFor(pullChecks, overrides = {}, source?: { dir: string; sha: string }) {
   const subject = item({ kind: "pull_request" });
   const decision = parseDecision(
@@ -317,131 +141,46 @@ function guardFor(review, currentPullChecks = () => review.context.pullChecks) {
   );
 }
 
-test("report readiness preserves review judgments and deduplicates shared CI holds", () => {
-  const blocked = reviewFor(
-    checks([failed], { requiredChecks: [requiredBuild, { ...requiredBuild, appId: null }] }),
-  );
-  assert.equal(blocked.pass, false);
-  assert.equal(blocked.stored.risks.length, 1);
-  assert.match(blocked.comment, /clawsweeper-review-state:blocked/);
-  assert.equal(guardFor(blocked).canonicalBoundStaleReviewReason(blocked.report, undefined), null);
-  const ready = reviewFor(checks([failed, pending]));
-  assert.equal(ready.pass, true);
-  assert.equal(ready.stored.risks.length, 0);
-  assert.match(ready.comment, /clawsweeper-review-state:ready/);
+test("confirmed failures use existing blocked readiness without changing source judgments", () => {
+  for (const [attempts, pass] of [
+    [[failed], false],
+    [[pending], true],
+    [[], true],
+  ]) {
+    const review = reviewFor(checks(attempts));
+    assert.equal(review.pass, pass);
+    assert.equal(review.stored.risks.length, pass ? 0 : 1);
+    assert.match(
+      review.comment,
+      pass ? /clawsweeper-review-state:ready/ : /clawsweeper-review-state:blocked/,
+    );
+  }
+  assert.equal(reviewFor({ ...checks(), headSha: "b".repeat(40) }).pass, true);
 });
 
-const workflowRule = { repository_id: 7, path: ".github/workflows/required.yml", ref: "main" };
-const workflowRun = {
-  id: 11,
-  run_attempt: 1,
-  check_suite_id: 101,
-  head_sha: head,
-  path: "policy/checks/.github/workflows/required.yml@main",
-  event: "pull_request",
-  status: "completed",
-  conclusion: "failure",
-  html_url: "https://github.com/target/repo/actions/runs/11",
-  pull_requests: [{ number: 123, base: { ref: "main" }, head: { sha: head } }],
-};
-function workflowChecks(runs = [workflowRun], rules = [workflowRule]) {
-  const read = (path: string) => {
-    if (path.includes("/rules/branches/"))
-      return [{ type: "workflows", parameters: { workflows: rules } }];
-    if (path.includes("/protection/")) return { checks: [] };
-    if (path === "repositories/7") return { id: 7, full_name: "policy/checks" };
-    if (path.includes("/actions/runs?")) return { total_count: runs.length, workflow_runs: runs };
-    if (path.includes("/check-runs?"))
-      return {
-        total_count: 1,
-        check_runs: [
-          { id: 99, name: "optional failed job", status: "completed", conclusion: "failure" },
-        ],
-      };
-    if (path.includes("/status?")) return { total_count: 0, statuses: [] };
-    throw new Error(`Unexpected workflow read: ${path}`);
-  };
-  return {
-    ...readCommitChecks({
-      repository: "target/repo",
-      sha: head,
-      readPages: (paths) => paths.map(read),
-      requiredForBranch: {
-        branch: "main",
-        pullNumber: 123,
-        read: (paths) => paths.map((path) => ({ ok: true, value: read(path) })),
-      },
-    }),
-    headSha: head,
-  };
-}
-
-test("workflow-only requirements gate aggregate failures and refresh their existing report", () => {
-  const unrelated = {
-    ...workflowRun,
-    id: 100,
-    path: "other/repo/.github/workflows/required.yml@main",
-  };
-  for (const [fields, pass] of [
-    [{}, false],
-    [{ conclusion: "timed_out" }, false],
-    [{ conclusion: "success" }, true],
-    [{ status: "queued", conclusion: null }, true],
-    [{ event: "merge_group" }, false],
-    [{ event: "pull_request_target" }, false],
-    [{ event: "workflow_dispatch" }, true],
-    [{ head_sha: "b".repeat(40) }, true],
-    [{ pull_requests: [] }, true],
-    [{ pull_requests: [{ number: 123, base: { ref: "other" }, head: { sha: head } }] }, true],
-    [{ path: ".github/workflows/required.yml" }, true],
-    [{ path: "policy/checks/.github/workflows/required.yml@other" }, true],
-  ] as const) {
-    const review = reviewFor(workflowChecks([{ ...workflowRun, ...fields }, unrelated]));
-    assert.equal(review.pass, pass, JSON.stringify(fields));
-    assert.equal(review.stored.risks.length, pass ? 0 : 1);
-    assert.equal(guardFor(review).canonicalBoundStaleReviewReason(review.report, undefined), null);
-  }
-  const foreignSuccess = {
-    ...workflowRun,
-    id: 12,
-    conclusion: "success",
-    pull_requests: [{ number: 124, base: { ref: "other" }, head: { sha: head } }],
-  };
-  assert.equal(reviewFor(workflowChecks([workflowRun, foreignSuccess])).pass, false);
-  const blocked = reviewFor(workflowChecks());
-  for (const next of [
-    workflowChecks([
-      workflowRun,
-      { ...workflowRun, run_attempt: 2, status: "queued", conclusion: null },
-    ]),
-    workflowChecks([workflowRun, { ...workflowRun, id: 12, conclusion: "success" }]),
-    ...["failure", "success", null].map((conclusion) =>
-      workflowChecks([
-        workflowRun,
-        {
-          ...workflowRun,
-          id: 12,
-          status: conclusion ? "completed" : "queued",
-          conclusion,
-          pull_requests: [],
-        },
-      ]),
-    ),
-    workflowChecks([workflowRun, { ...workflowRun, id: 12, pull_requests: [{ number: 123 }] }]),
-    workflowChecks([], []),
-  ]) {
-    assert.equal(reviewFor(next).pass, true);
-    blocked.context.pullChecks = next;
+test("publication refreshes new failures and confirmed replacements, not unknown or pending-only changes", () => {
+  for (const risks of [[], ["Existing non-CI hold."]]) {
+    const review = reviewFor(checks([pending]), { risks });
+    const guard = guardFor(review, () => checks());
+    assert.equal(guard.canonicalBoundStaleReviewReason(review.report, undefined), null);
     assert.equal(
-      guardFor(blocked).canonicalBoundStaleReviewReason(blocked.report, undefined),
+      guard.canonicalBoundStaleReviewReason(review.report, undefined, undefined, true),
       drift,
     );
   }
-  const pending = reviewFor(
-    workflowChecks([{ ...workflowRun, status: "in_progress", conclusion: null }]),
-  );
-  pending.context.pullChecks = workflowChecks();
-  assert.equal(guardFor(pending).canonicalBoundStaleReviewReason(pending.report, undefined), drift);
+  const review = reviewFor(checks()),
+    guard = guardFor(review);
+  for (const [next, expected] of [
+    [checks(), null],
+    [checks([pending]), drift],
+    [checks([]), drift],
+    [checks([], false), null],
+    [checks([{ ...failed, version: "retry" }]), drift],
+  ]) {
+    review.context.pullChecks = next;
+    assert.equal(guard.canonicalBoundStaleReviewReason(review.report, undefined), expected);
+  }
+  assert.equal(isExactEventSourceRevisionChange("pull_request", drift), true);
 });
 
 test("retirement claims use one verified source fixture and remain attempt/requirement bound", (t) => {
@@ -488,124 +227,13 @@ test("retirement claims use one verified source fixture and remain attempt/requi
     assert.equal(review.stored.risks.length, pass ? 0 : 1, name);
     if (pass) valid = review;
   }
-  const retiredWorkflow = reviewFor(
-    workflowChecks(),
-    {
-      retiredCheckFailures: [{ ...claim, checkId: "workflow-run:11" }],
-    },
-    source,
-  );
-  assert.equal(retiredWorkflow.pass, true);
-  assert.equal(
-    guardFor(retiredWorkflow).canonicalBoundStaleReviewReason(retiredWorkflow.report, undefined),
-    null,
-  );
-  retiredWorkflow.context.pullChecks = workflowChecks([{ ...workflowRun, run_attempt: 2 }]);
-  assert.equal(
-    guardFor(retiredWorkflow).canonicalBoundStaleReviewReason(retiredWorkflow.report, undefined),
-    drift,
-  );
   assert.ok(valid);
   const guard = guardFor(valid);
   assert.equal(guard.canonicalBoundStaleReviewReason(valid.report, undefined), null);
-  valid.context.pullChecks.requiredChecks = [{ ...requiredBuild, appId: null }];
+  valid.context.pullChecks = checks([{ ...failed, version: "retried" }]);
   assert.equal(guard.canonicalBoundStaleReviewReason(valid.report, undefined), drift);
-  valid.context.pullChecks.requiredChecks = [requiredBuild];
-  valid.context.pullChecks.checkRuns = [{ ...failed, completedAt: "2026-12-11T00:01:00Z" }];
-  assert.equal(guard.canonicalBoundStaleReviewReason(valid.report, undefined), drift);
-  valid.context.pullChecks.checkRuns = [{ ...failed, id: 999 }];
-  assert.equal(guard.canonicalBoundStaleReviewReason(valid.report, undefined), drift);
-  valid.context.pullChecks.checkRuns = [pending];
+  valid.context.pullChecks = checks([pending]);
   assert.equal(guard.canonicalBoundStaleReviewReason(valid.report, undefined), null);
-});
-
-test("fresh required failures refresh both ready and already-held reviews", () => {
-  for (const risks of [[], ["An existing non-CI hold."]]) {
-    const review = reviewFor(checks([failed, pending]), { risks });
-    assert.equal(review.pass, risks.length === 0);
-    let freshChecks = review.context.pullChecks;
-    let freshReads = 0;
-    const guard = guardFor(review, () => {
-      freshReads += 1;
-      return freshChecks;
-    });
-    assert.equal(guard.canonicalBoundStaleReviewReason(review.report, undefined), null);
-    freshChecks = checks([{ ...failed, id: 999 }]);
-    const lease = { owner: "fixture", commentId: 1, headSha: head };
-    assert.equal(guard.canonicalBoundStaleReviewReason(review.report, undefined, lease), null);
-    assert.equal(freshReads, 0);
-    assert.equal(
-      guard.canonicalBoundStaleReviewReason(review.report, undefined, lease, true),
-      drift,
-    );
-    assert.equal(freshReads, 1);
-    review.context.pullChecks = freshChecks;
-    assert.equal(guard.canonicalBoundStaleReviewReason(review.report, undefined), drift);
-    review.context.pullChecks = checks([pending]);
-    assert.equal(guard.canonicalBoundStaleReviewReason(review.report, undefined), null);
-  }
-  assert.equal(isExactEventSourceRevisionChange("pull_request", drift), true);
-});
-
-test("stored CI holds refresh only for confirmed replacements or supersession", () => {
-  const review = reviewFor(checks()),
-    guard = guardFor(review);
-  assert.equal(guard.canonicalBoundStaleReviewReason(review.report, undefined), null);
-  for (const [run, expected] of [
-    [{ ...failed, id: 999 }, drift],
-    [pending, drift],
-    [{ ...later, conclusion: "success" }, drift],
-    [{ ...failed, latestWorkflowSuite: false }, drift],
-    [{ ...failed, latestWorkflowSuite: null }, null],
-  ]) {
-    review.context.pullChecks.checkRuns = [run];
-    assert.equal(guard.canonicalBoundStaleReviewReason(review.report, undefined), expected);
-  }
-  review.context.pullChecks.checkRuns = [
-    { ...failed, checkSuiteId: 44, latestAttemptInSuite: false },
-    { ...pending, checkSuiteId: 44, latestAttemptInSuite: true },
-  ];
-  assert.equal(guard.canonicalBoundStaleReviewReason(review.report, undefined), drift);
-  for (const run of review.context.pullChecks.checkRuns) run.latestAttemptInSuite = null;
-  assert.equal(guard.canonicalBoundStaleReviewReason(review.report, undefined), null);
-});
-
-test("positive requirement removal uses the recorded policy layer", () => {
-  for (const ruleset of [false, true]) {
-    const review = reviewFor(
-        checks([{ ...failed, requiredWorkflowEligible: true }], {
-          requiredChecks: [{ ...requiredBuild, ...(ruleset ? { ruleset: true } : {}) }],
-        }),
-      ),
-      guard = guardFor(review);
-    assert.equal(guard.canonicalBoundStaleReviewReason(review.report, undefined), null);
-    review.context.pullChecks.requiredChecks = [];
-    review.context.pullChecks.rulesetChecksComplete = false;
-    review.context.pullChecks.classicChecksComplete = false;
-    assert.equal(guard.canonicalBoundStaleReviewReason(review.report, undefined), null);
-    review.context.pullChecks[ruleset ? "rulesetChecksComplete" : "classicChecksComplete"] = true;
-    assert.equal(guard.canonicalBoundStaleReviewReason(review.report, undefined), drift);
-  }
-});
-
-test("unchanged classic and ruleset results do not cause a publication loop", () => {
-  const review = reviewFor(
-    checks(
-      [
-        { ...failed, workflowId: 7, requiredWorkflowEligible: true, latestWorkflowSuite: false },
-        {
-          ...later,
-          conclusion: "success",
-          workflowId: 7,
-          requiredWorkflowEligible: false,
-          latestWorkflowSuite: true,
-        },
-      ],
-      { requiredChecks: [{ ...requiredBuild, ruleset: true }, requiredBuild] },
-    ),
-  );
-  assert.equal(review.pass, false);
-  assert.equal(guardFor(review).canonicalBoundStaleReviewReason(review.report, undefined), null);
 });
 
 test("verified canonical corrections and durable successors take precedence over CI", () => {
@@ -618,7 +246,6 @@ test("verified canonical corrections and durable successors take precedence over
     number: 400,
     reason: "The canonical PR is closed without merge.",
   };
-  const successorResults: Array<Record<string, unknown>> = [];
   const successor = createApplyReviewGuards(
     {
       staleReviewCommentSyncReason: () => (hasSuccessor ? "verified successor" : null),
@@ -647,14 +274,6 @@ test("verified canonical corrections and durable successors take precedence over
       emitEventApplyProof: true,
       exactEventPublication: true,
       markdownBeforeApplyDecisionMutations: report,
-      results: successorResults,
-      getProcessedCount: () => 0,
-      setProcessedCount: () => {},
-      processedLimit: 1,
-      maybeLogProgress: () => {},
-      markApplySkipped: () => {
-        throw new Error("do not requeue an already superseded review");
-      },
     } as never,
   );
   const successorReason = successor.canonicalBoundStaleReviewReason(
@@ -668,10 +287,6 @@ test("verified canonical corrections and durable successors take precedence over
     true,
   );
   assert.equal(successorReason, "verified successor");
-  successor.recordRefreshedReviewStaleReason(successorReason!, undefined);
-  assert.equal(successorResults[0]?.action, "skipped_stale_review_comment_sync");
-  assert.equal(successorResults[0]?.newerReviewTupleVerified, true);
-  assert.equal(successorResults[0]?.sourceDriftVerified, undefined);
   state = {
     markdown: applyClosedUnmergedCanonicalBlockedReport(
       report,
@@ -713,7 +328,7 @@ test("verified canonical corrections and durable successors take precedence over
 test("early and late CI changes return actual source-drift receipts without publication writes", (t) => {
   const checkout = mkdtempSync(join(tmpdir(), "required-check-apply-"));
   t.after(() => rmSync(checkout, { recursive: true, force: true }));
-  const { report, subject } = reviewFor(checks([failed, pending]));
+  const { report, subject } = reviewFor(checks([pending]));
   const dirs = Object.fromEntries(
     ["items", "closed", "plans"].map((name) => {
       const dir = join(checkout, name);
@@ -759,13 +374,13 @@ if(method||args[0]==="label"||["edit","close","comment","create","delete"].inclu
  throw new Error("source-drift proof must not publish");
 }
 let data;
-if(route.includes("/rules/branches/"))data=[];
-else if(route.includes("/protection/required_status_checks"))data={checks:[{context:"required-build",app_id:null}]};
-else if(route.includes("/check-runs")) {
+if(route==="graphql") {
  const reads=fs.existsSync(file)?Number(fs.readFileSync(file,"utf8"))+1:1;fs.writeFileSync(file,String(reads));
  const pending=${late}&&!fs.existsSync(boundary);
- data={total_count:1,check_runs:[{id:999,name:"required-build",status:pending?"in_progress":"completed",conclusion:pending?null:"failure",head_sha:"${head}",started_at:"2026-12-10T00:00:00Z",app:{id:7,slug:"fixture-app"}}]};
+ data={data:{repository:{object:{oid:"${head}",statusCheckRollup:{contexts:{nodes:[{id:"fresh-status",context:"required-build",state:pending?"PENDING":"FAILURE",isRequired:true}],pageInfo:{hasNextPage:false}}}}}}};
 }
+else if(route.includes("/rules/branches/"))data=[];
+else if(route.includes("/check-runs"))data={total_count:0,check_runs:[]};
 else if(route.includes("/status"))data={total_count:0,statuses:[]};
 else if(route.endsWith("/labels?per_page=100")){fs.writeFileSync(boundary,fs.readFileSync(file,"utf8"));data=[[]];}
 if(data!==undefined){console.log(JSON.stringify(data));process.exit(0);}
@@ -818,100 +433,5 @@ if(data!==undefined){console.log(JSON.stringify(data));process.exit(0);}
         "the write guard must refresh checks after publication preparation",
       );
     }
-  }
-});
-
-test("a shared replacement keeps every required source binding", () => {
-  const attempts = requiredCheckAttempts(
-    checks([], {
-      requiredChecks: [
-        { name: "gate", appId: 15368 },
-        { name: "gate", appId: null },
-      ],
-      statuses: [
-        status(3, "success", { appId: 15368, createdAt: "2026-12-11T03:00:00Z" }),
-        status(2, "failure", { appId: 7, createdAt: "2026-12-11T02:00:00Z" }),
-      ],
-    }),
-    head,
-  );
-  assert.equal(new Set(attempts.map((attempt) => attempt.key)).size, 2);
-  assert.ok(attempts.every((attempt) => attempt.id === "status:3" && !attempt.failed));
-});
-
-test("a combined any-source failure survives incomplete app-bound history", () => {
-  const current = requiredCheckAttempts(
-    checks([], {
-      requiredStatusesComplete: false,
-      requiredChecks: [
-        { name: "gate", appId: null },
-        { name: "gate", appId: 15368, ruleset: true },
-      ],
-      combinedStatuses: [status(4, "failure")],
-    }),
-    head,
-  );
-  assert.equal(current.length, 1);
-  assert.equal(current[0].id, "status:4");
-  assert.equal(current[0].failed, true);
-});
-
-test("a confirmed required status survives an incomplete check-run feed", () => {
-  const attempts = requiredCheckAttempts(
-    checks([], {
-      complete: false,
-      checkRunsComplete: false,
-      statusesComplete: true,
-      requiredChecks: [{ name: "gate", appId: null }],
-      combinedStatuses: [status(7, "failure")],
-    }),
-    head,
-  );
-  assert.equal(attempts[0]?.id, "status:7");
-  assert.equal(attempts[0]?.failed, true);
-});
-
-test("duplicate retirement IDs are rejected before source verification", () => {
-  const entry = {
-    checkId: "check-run:1",
-    reason: "retired",
-    headSha: head,
-    source: { sha: "b".repeat(40), file: "policy.md", line: 1, quote: "retired" },
-  };
-  assert.throws(
-    () =>
-      parseDecision(
-        closeDecision({
-          retiredCheckFailures: [
-            entry,
-            { ...entry, source: { ...entry.source, quote: "incorrect" } },
-          ],
-        }),
-      ),
-    /distinct observed failure/,
-  );
-});
-
-test("a distinguishable different issuer cannot mask the pinned App failure", () => {
-  for (const [extra, blocked] of [
-    [{ appUrl: "https://github.com/apps/different" }, true],
-    [{}, false],
-  ] as const) {
-    const attempts = requiredCheckAttempts(
-      checks([], {
-        requiredChecks: [
-          { name: "gate", appId: 15368, appUrls: ["https://github.com/apps/github-actions"] },
-        ],
-        statuses: [
-          status(1, "failure", { appId: 15368, createdAt: "2026-12-10T00:00:00Z" }),
-          status(2, "success", { appId: null, ...extra }),
-        ],
-      }),
-      head,
-    );
-    assert.equal(
-      attempts.some((attempt) => attempt.failed),
-      blocked,
-    );
   }
 });

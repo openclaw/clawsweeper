@@ -1019,10 +1019,7 @@ export function createDecisionParser({
                 path,
               );
               const checkId = requireSingleLineString(entry.checkId, `${path}.checkId`);
-              if (
-                !/^(check-run|status|workflow-run):[1-9][0-9]*$/.test(checkId) ||
-                seen.has(checkId)
-              )
+              if (!/^(check-run|status|workflow-run):[^\s]+$/.test(checkId) || seen.has(checkId))
                 throw new Error(`${path}.checkId must identify one distinct observed failure`);
               seen.add(checkId);
               const reason = requireReportText(entry.reason, `${path}.reason`).trim();

@@ -1,4 +1,3 @@
-import { isGitHubMissingRequiredChecksError } from "./github-retry.js";
 import { asRecord } from "./value-coerce.js";
 
 // GitHub returns at most 100 check runs or statuses per page. openclaw/openclaw
@@ -10,30 +9,27 @@ export const COMMIT_CHECKS_MAX_PAGES = 10;
 export type CommitChecks = {
   checkRuns: Record<string, unknown>[];
   statuses: Record<string, unknown>[];
-  combinedStatuses?: Record<string, unknown>[];
   combinedState: string | null;
   complete: boolean;
   checkRunsComplete: boolean;
   statusesComplete: boolean;
-  requiredChecks?: { name: string; appId: number | null; ruleset?: true; appUrls?: string[] }[];
-  requiredWorkflows?: {
-    key: string;
-    repositoryId: number;
-    path: string;
-    ref: string | null;
-    sha: string | null;
-  }[];
-  requiredWorkflowRuns?: Record<string, unknown>[];
-  requiredStatusesComplete?: boolean;
-  rulesetChecksComplete?: boolean;
-  classicChecksComplete?: boolean;
+  requiredChecks?: { complete: boolean; attempts: RequiredCheckAttempt[] };
 };
 
-type MetadataResult = { ok: true; value: unknown } | { ok: false; error?: unknown };
+export interface RequiredCheckAttempt {
+  id: string;
+  key: string;
+  name: string;
+  url: string | null;
+  failed: boolean;
+  version: string;
+}
+
 type RequiredBranch = {
   branch: string;
-  pullNumber?: number;
-  read: (paths: string[]) => MetadataResult[];
+  pullNumber: number;
+  read: (paths: string[]) => ({ ok: true; value: unknown } | { ok: false; error?: unknown })[];
+  readGraphql: (query: string) => unknown;
 };
 
 type Page = { items: Record<string, unknown>[]; total: number | null; state?: unknown };
@@ -55,7 +51,7 @@ function statusesPage(value: unknown): Page {
 }
 
 /**
- * Reads every check run and, by default, commit statuses for one commit. `readPages` takes
+ * Reads every check run and commit status for one commit. `readPages` takes
  * request paths and returns their JSON in order, so callers may run a batch
  * concurrently. The first page of each list gives its total; only the
  * remaining pages are requested after that.
@@ -65,22 +61,18 @@ export function readCommitChecks({
   sha,
   readPages,
   requiredForBranch,
-  includeStatuses = true,
 }: {
   repository: string;
   sha: string;
   readPages: (paths: string[]) => unknown[];
   requiredForBranch?: RequiredBranch;
-  includeStatuses?: boolean;
 }): CommitChecks {
   const root = `repos/${repository}/commits/${sha}`;
   const checksPath = (page: number) =>
-    `${root}/check-runs?per_page=${COMMIT_CHECKS_PAGE_SIZE}&page=${page}${requiredForBranch ? "&filter=all" : ""}`;
+    `${root}/check-runs?per_page=${COMMIT_CHECKS_PAGE_SIZE}&page=${page}`;
   const statusPath = (page: number) =>
     `${root}/status?per_page=${COMMIT_CHECKS_PAGE_SIZE}&page=${page}`;
-  const [firstChecks, firstStatuses] = readPages(
-    includeStatuses ? [checksPath(1), statusPath(1)] : [checksPath(1)],
-  );
+  const [firstChecks, firstStatuses] = readPages([checksPath(1), statusPath(1)]);
   const checks = checkRunsPage(firstChecks);
   const statuses = statusesPage(firstStatuses);
   const remaining = (total: number | null) =>
@@ -103,466 +95,288 @@ export function readCommitChecks({
   ];
   const checkRunsComplete = checks.total !== null && checkRuns.length === checks.total;
   const statusesComplete = statuses.total !== null && statusEntries.length === statuses.total;
-  const complete = checkRunsComplete && statusesComplete;
-  const combinedStatuses = statusEntries.map((status) => ({ ...status }));
-  const requirements = requiredForBranch
-    ? readRequirements(repository, sha, checkRuns, statusEntries, requiredForBranch)
-    : undefined;
-  for (const status of combinedStatuses) {
-    status.isRequired = requirements?.requiredChecks?.some(
-      (rule) =>
-        rule.appId === null && rule.name.toLowerCase() === String(status.context).toLowerCase(),
-    )
-      ? true
-      : null;
-  }
   return {
     checkRuns,
     statuses: statusEntries,
-    ...(requiredForBranch ? { combinedStatuses } : {}),
-    ...requirements,
     combinedState: typeof statuses.state === "string" ? statuses.state : null,
-    complete,
+    complete: checkRunsComplete && statusesComplete,
     checkRunsComplete,
     statusesComplete,
+    ...(requiredForBranch
+      ? { requiredChecks: readRequirements(repository, sha, requiredForBranch) }
+      : {}),
   };
 }
 
 function readRequirements(
   repository: string,
   sha: string,
-  checkRuns: Record<string, unknown>[],
-  statuses: Record<string, unknown>[],
-  { branch, pullNumber, read }: RequiredBranch,
-): Pick<
-  CommitChecks,
-  | "requiredChecks"
-  | "requiredWorkflows"
-  | "requiredWorkflowRuns"
-  | "requiredStatusesComplete"
-  | "rulesetChecksComplete"
-  | "classicChecksComplete"
-> {
-  const base = `repos/${repository}`;
-  const [rulesRead, protectionRead] = read([
-    `${base}/rules/branches/${encodeURIComponent(branch)}?per_page=${COMMIT_CHECKS_PAGE_SIZE}&page=1`,
-    `${base}/branches/${encodeURIComponent(branch)}/protection/required_status_checks`,
-  ]);
-  const rules = rulesRead?.ok && Array.isArray(rulesRead.value) ? rulesRead.value : null;
-  const protection = protectionRead?.ok
-    ? asRecord(protectionRead.value)
-    : protectionRead && isGitHubMissingRequiredChecksError(protectionRead.error)
-      ? { checks: [] }
-      : null;
-  let rulesComplete = rules !== null && rules.length < COMMIT_CHECKS_PAGE_SIZE;
-  for (let page = 2; rules && !rulesComplete && page <= COMMIT_CHECKS_MAX_PAGES; page += 1) {
-    const [response] = read([
-      `${base}/rules/branches/${encodeURIComponent(branch)}?per_page=${COMMIT_CHECKS_PAGE_SIZE}&page=${page}`,
-    ]);
-    if (!response?.ok || !Array.isArray(response.value)) break;
-    rules.push(...response.value);
-    rulesComplete = response.value.length < COMMIT_CHECKS_PAGE_SIZE;
-  }
-  let rulesetChecksComplete = rulesComplete;
-  let classicChecksComplete = protection !== null;
-  const requiredWorkflows: NonNullable<CommitChecks["requiredWorkflows"]> = [];
-  const requiredWorkflowRuns: Record<string, unknown>[] = [];
-  const required = new Map<string, { name: string; appId: number | null; ruleset?: true }>();
-  const add = (name: unknown, app: unknown, ruleset?: true) => {
-    if (
-      typeof name !== "string" ||
-      !name ||
-      !(app === null || app === -1 || (Number.isSafeInteger(app) && Number(app) > 0))
-    ) {
-      if (ruleset) rulesetChecksComplete = false;
-      else classicChecksComplete = false;
-      return;
-    }
-    const rule = {
-      name,
-      appId: app === null || app === -1 ? null : Number(app),
-      ...(ruleset ? { ruleset } : {}),
-    };
-    required.set(JSON.stringify(rule), rule);
-  };
-  for (const value of rules ?? []) {
-    const rule = asRecord(value);
-    if (rule.type === "workflows") {
-      const workflows = asRecord(rule.parameters).workflows;
-      if (!Array.isArray(workflows)) rulesetChecksComplete = false;
-      for (const value of Array.isArray(workflows) ? workflows : []) {
-        const workflow = asRecord(value);
-        if (
-          !Number.isSafeInteger(workflow.repository_id) ||
-          Number(workflow.repository_id) <= 0 ||
-          typeof workflow.path !== "string" ||
-          !workflow.path ||
-          (workflow.ref != null && typeof workflow.ref !== "string") ||
-          (workflow.sha != null && typeof workflow.sha !== "string")
-        ) {
-          rulesetChecksComplete = false;
-          continue;
+  { branch, pullNumber, read, readGraphql }: RequiredBranch,
+): NonNullable<CommitChecks["requiredChecks"]> {
+  const [owner, name] = repository.split("/");
+  const root = `repos/${repository}`;
+  const attempts: RequiredCheckAttempt[] = [];
+  const native: Record<string, unknown>[] = [];
+  let nativeComplete = false;
+  let cursor: string | null = null;
+  // GitHub owns status-check requiredness, including the configured source App.
+  // https://docs.github.com/en/graphql/reference/checks#checkrun (checked 2026-12-11).
+  for (let page = 0; page < COMMIT_CHECKS_MAX_PAGES; page += 1) {
+    try {
+      const response = asRecord(
+        readGraphql(`query {
+        repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) {
+          object(oid: ${JSON.stringify(sha)}) { ... on Commit { oid statusCheckRollup {
+            contexts(first: 100, after: ${JSON.stringify(cursor)}) {
+              pageInfo { hasNextPage endCursor }
+              nodes {
+                ... on CheckRun { databaseId name status conclusion
+                  isRequired(pullRequestNumber: ${pullNumber})
+                  checkSuite { databaseId app { databaseId slug } commit { oid } } }
+                ... on StatusContext { id context state targetUrl createdAt
+                  isRequired(pullRequestNumber: ${pullNumber}) }
+              }
+            }
+          } } }
         }
-        const ref = typeof workflow.ref === "string" ? workflow.ref : null;
-        const sha = typeof workflow.sha === "string" ? workflow.sha : null;
-        const key = JSON.stringify([
-          "workflow-run",
-          workflow.repository_id,
-          workflow.path,
-          ref,
-          sha,
-          pullNumber ?? null,
-          branch,
-        ]);
-        if (!requiredWorkflows.some((rule) => rule.key === key))
-          requiredWorkflows.push({
-            key,
-            repositoryId: Number(workflow.repository_id),
-            path: workflow.path,
-            ref,
-            sha,
-          });
+      }`),
+      );
+      const commit = asRecord(asRecord(asRecord(response.data).repository).object);
+      const contexts = asRecord(asRecord(commit.statusCheckRollup).contexts);
+      if (response.errors || commit.oid !== sha || !Array.isArray(contexts.nodes)) break;
+      native.push(...contexts.nodes.map(asRecord));
+      const pageInfo = asRecord(contexts.pageInfo);
+      if (pageInfo.hasNextPage === false) {
+        nativeComplete = true;
+        break;
       }
-      continue;
-    }
-    if (rule.type !== "required_status_checks") continue;
-    const checks = asRecord(rule.parameters).required_status_checks;
-    if (!Array.isArray(checks)) {
-      rulesetChecksComplete = false;
-      continue;
-    }
-    for (const value of checks) {
-      const check = asRecord(value);
-      add(check.context, check.integration_id ?? null, true);
-    }
-  }
-  if (protection) {
-    if (Array.isArray(protection.checks)) {
-      for (const value of protection.checks) {
-        const check = asRecord(value);
-        add(check.context, check.app_id);
-      }
-    } else classicChecksComplete = false;
-  }
-  const requiredChecks = [...required.values()].sort((a, b) => {
-    const left = JSON.stringify(a),
-      right = JSON.stringify(b);
-    return left < right ? -1 : left > right ? 1 : 0;
-  });
-  const apps = new Map<string, number>();
-  for (const run of checkRuns) {
-    const app = asRecord(run.app);
-    if (typeof app.html_url === "string" && Number.isSafeInteger(app.id))
-      apps.set(app.html_url, Number(app.id));
-  }
-  const pinnedContexts = new Set(
-    requiredChecks.filter((rule) => rule.appId !== null).map((rule) => rule.name.toLowerCase()),
-  );
-  const history: Record<string, unknown>[] = [];
-  let requiredStatusesComplete = pinnedContexts.size === 0;
-  for (let page = 1; pinnedContexts.size && page <= COMMIT_CHECKS_MAX_PAGES; page += 1) {
-    const [response] = read([
-      `${base}/commits/${sha}/statuses?per_page=${COMMIT_CHECKS_PAGE_SIZE}&page=${page}`,
-    ]);
-    if (!response?.ok || !Array.isArray(response.value)) break;
-    history.push(
-      ...response.value
-        .map(asRecord)
-        .filter((status) => pinnedContexts.has(String(status.context).toLowerCase())),
-    );
-    if (response.value.length < COMMIT_CHECKS_PAGE_SIZE) {
-      requiredStatusesComplete = true;
+      if (typeof pageInfo.endCursor !== "string" || pageInfo.endCursor === cursor) break;
+      cursor = pageInfo.endCursor;
+    } catch {
       break;
     }
   }
-  if (pinnedContexts.size)
-    statuses.splice(
-      0,
-      statuses.length,
-      ...statuses.filter((status) => !pinnedContexts.has(String(status.context).toLowerCase())),
-      ...history,
+  const readOne = (path: string) => {
+    const response = read([path])[0];
+    return response?.ok ? response.value : null;
+  };
+  const rules: Record<string, unknown>[] = [];
+  let rulesComplete = false;
+  for (let page = 1; page <= COMMIT_CHECKS_MAX_PAGES; page += 1) {
+    const values = readOne(
+      `${root}/rules/branches/${encodeURIComponent(branch)}?per_page=100&page=${page}`,
     );
-  const attemptedApps = new Set<string>();
-  for (const status of statuses) {
-    if (
-      !requiredChecks.some(
-        (rule) =>
-          rule.name.toLowerCase() === String(status.context).toLowerCase() && rule.appId !== null,
-      )
-    )
-      continue;
-    const creator = asRecord(status.creator);
-    const url =
-      creator.type === "Bot" && typeof creator.html_url === "string" ? creator.html_url : "";
-    const slug = /^https:\/\/github\.com\/apps\/([a-zA-Z0-9-]+)$/.exec(url)?.[1];
-    status.sourceAppUrl = slug ? url : null;
-    if (slug && !apps.has(url) && !attemptedApps.has(url)) {
-      attemptedApps.add(url);
-      const [response] = read([`apps/${slug}`]);
-      const app = response?.ok ? asRecord(response.value) : {};
-      if (app.html_url === url && Number.isSafeInteger(app.id)) apps.set(url, Number(app.id));
+    if (!Array.isArray(values)) break;
+    rules.push(...values.map(asRecord));
+    if (values.length < 100) {
+      rulesComplete = true;
+      break;
     }
-    status.sourceAppId = apps.get(url) ?? null;
   }
-  if (requiredChecks.length || requiredWorkflows.length) {
-    const actionChecks = checkRuns.filter(
-      (run) =>
-        asRecord(run.app).slug === "github-actions" &&
-        requiredChecks.some(
-          (rule) =>
-            rule.name === run.name && (rule.appId === null || rule.appId === asRecord(run.app).id),
-        ),
+  const workflowRules = rules
+    .filter((rule) => rule.type === "workflows")
+    .flatMap((rule) => {
+      const values = asRecord(rule.parameters).workflows;
+      if (!Array.isArray(values)) {
+        rulesComplete = false;
+        return [];
+      }
+      return values.map(asRecord);
+    });
+  const requiredRuns = nativeComplete
+    ? native.filter((node) => node.isRequired === true && typeof node.name === "string")
+    : [];
+  const needsWorkflows =
+    workflowRules.length > 0 ||
+    requiredRuns.some((run) => asRecord(asRecord(run.checkSuite).app).slug === "github-actions");
+  const workflows: Record<string, unknown>[] = [];
+  let workflowsComplete = !needsWorkflows;
+  for (let page = 1; needsWorkflows && page <= COMMIT_CHECKS_MAX_PAGES; page += 1) {
+    const value = asRecord(
+      readOne(`${root}/actions/runs?head_sha=${sha}&per_page=100&page=${page}`),
     );
-    const workflows: Record<string, unknown>[] = [];
-    const needsWorkflows = actionChecks.length > 0 || requiredWorkflows.length > 0;
-    let workflowsComplete = !needsWorkflows;
-    for (let page = 1; needsWorkflows && page <= COMMIT_CHECKS_MAX_PAGES; page += 1) {
-      const [response] = read([
-        `${base}/actions/runs?head_sha=${sha}&per_page=${COMMIT_CHECKS_PAGE_SIZE}&page=${page}`,
-      ]);
-      const data = response?.ok ? asRecord(response.value) : {};
-      if (!Array.isArray(data.workflow_runs)) break;
-      workflows.push(...data.workflow_runs.map(asRecord));
-      if (Number.isSafeInteger(data.total_count) && workflows.length === data.total_count) {
-        workflowsComplete = true;
-        break;
-      }
+    if (!Array.isArray(value.workflow_runs)) break;
+    workflows.push(...value.workflow_runs.map(asRecord));
+    if (count(value.total_count) === workflows.length) {
+      workflowsComplete = true;
+      break;
     }
-    const repositories = new Map<number, string | null>();
-    for (const rule of requiredWorkflows) {
-      if (!workflowsComplete || !(rule.sha || rule.ref) || !Number.isSafeInteger(pullNumber))
-        continue;
-      if (!repositories.has(rule.repositoryId)) {
-        const [response] = read([`repositories/${rule.repositoryId}`]);
-        const source = response?.ok ? asRecord(response.value) : {};
-        repositories.set(
-          rule.repositoryId,
-          source.id === rule.repositoryId && typeof source.full_name === "string"
-            ? source.full_name
-            : null,
-        );
-      }
-      const source = repositories.get(rule.repositoryId);
-      if (!source) continue;
-      const path = `${source}/${rule.path}@${rule.sha || rule.ref}`;
-      const runs = workflows
-        .filter(
-          (run) =>
-            run.head_sha === sha &&
-            run.path === path &&
-            ["pull_request", "pull_request_target", "merge_group"].includes(String(run.event)),
-        )
-        .flatMap((run): Record<string, unknown>[] => {
-          const pulls = Array.isArray(run.pull_requests) ? run.pull_requests.map(asRecord) : [];
-          const matched = pulls.some(
-            (pull) =>
-              pull.number === pullNumber &&
-              asRecord(pull.base).ref === branch &&
-              asRecord(pull.head).sha === sha,
-          );
-          const foreign =
-            pulls.length > 0 &&
-            pulls.every(
-              (pull) =>
-                (Number.isSafeInteger(pull.number) &&
-                  Number(pull.number) > 0 &&
-                  pull.number !== pullNumber) ||
-                (typeof asRecord(pull.base).ref === "string" &&
-                  asRecord(pull.base).ref !== branch) ||
-                (typeof asRecord(pull.head).sha === "string" && asRecord(pull.head).sha !== sha),
-            );
-          return !matched && foreign ? [] : [{ ...run, pullRequestMatched: matched ? true : null }];
-        });
+  }
+  let complete = nativeComplete && rulesComplete && workflowsComplete;
+  const add = (
+    kind: string,
+    id: unknown,
+    key: unknown[],
+    name: unknown,
+    url: unknown,
+    failed: boolean,
+    version: unknown[],
+  ) => {
+    if (!(typeof id === "string" || Number.isSafeInteger(id)) || typeof name !== "string") {
+      complete = false;
+      return;
+    }
+    attempts.push({
+      id: `${kind}:${String(id)}`,
+      key: JSON.stringify([kind, ...key]),
+      name,
+      url: typeof url === "string" ? url : null,
+      failed,
+      version: JSON.stringify(version),
+    });
+  };
+  for (const node of nativeComplete ? native : []) {
+    if (node.isRequired !== true || typeof node.context !== "string") continue;
+    add(
+      "status",
+      node.id,
+      [node.context],
+      node.context,
+      node.targetUrl,
+      node.state === "FAILURE" || node.state === "ERROR",
+      [node.id, node.createdAt, node.state],
+    );
+  }
+  for (const node of requiredRuns) {
+    const suite = asRecord(node.checkSuite),
+      app = asRecord(suite.app);
+    if (
+      asRecord(suite.commit).oid !== sha ||
+      !Number.isSafeInteger(suite.databaseId) ||
+      !Number.isSafeInteger(app.databaseId)
+    ) {
+      complete = false;
+      continue;
+    }
+    let workflowId: unknown = null;
+    if (app.slug === "github-actions") {
+      const workflow = workflows.find((value) => value.check_suite_id === suite.databaseId);
       if (
-        !runs.length ||
-        runs.some(
-          (run) =>
-            !Number.isSafeInteger(run.id) ||
-            Number(run.id) <= 0 ||
-            !Number.isSafeInteger(run.run_attempt) ||
-            Number(run.run_attempt) <= 0,
+        !workflowsComplete ||
+        !workflow ||
+        workflow.head_sha !== sha ||
+        !Number.isSafeInteger(workflow.id) ||
+        !Number.isSafeInteger(workflow.workflow_id)
+      ) {
+        complete = false;
+        continue;
+      }
+      workflowId = workflow.workflow_id;
+      if (
+        workflows.some(
+          (value) =>
+            value.head_sha === sha &&
+            value.workflow_id === workflowId &&
+            Number(value.id) > Number(workflow.id),
         )
       )
         continue;
-      runs.sort(
-        (a, b) => Number(b.id) - Number(a.id) || Number(b.run_attempt) - Number(a.run_attempt),
-      );
-      const run = runs[0]!;
-      requiredWorkflowRuns.push({
-        id: run.id,
-        key: rule.key,
-        name: path,
-        headSha: sha,
-        status: run.status,
-        conclusion: run.conclusion,
-        runAttempt: run.run_attempt,
-        pullRequestMatched: run.pullRequestMatched,
-        checkSuiteId: run.check_suite_id,
-        url: run.html_url,
-        createdAt: run.created_at,
-        updatedAt: run.updated_at,
-      });
     }
-    // Ruleset workflow eligibility, checked 2026-12-11:
-    // https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks
-    const events = new Set([
-      "push",
-      "pull_request",
-      "pull_request_review",
-      "pull_request_target",
-      "deployment",
-      "deployment_status",
-    ]);
-    const eligible = workflows.filter(
-      (run) => run.head_sha === sha && events.has(String(run.event)),
+    const latest = asRecord(
+      readOne(
+        `${root}/check-suites/${String(suite.databaseId)}/check-runs?check_name=${encodeURIComponent(String(node.name))}&filter=latest&per_page=100`,
+      ),
     );
-    for (const check of checkRuns) {
-      const app = asRecord(check.app);
-      check.requiredWorkflowEligible = app.slug && app.slug !== "github-actions" ? true : null;
-      check.latestWorkflowSuite = check.requiredWorkflowEligible;
-      if (!actionChecks.includes(check) || !workflowsComplete) continue;
-      const suiteId = asRecord(check.check_suite).id;
-      const workflow = workflows.find((run) => run.check_suite_id === suiteId);
-      if (!workflow) continue;
-      check.latestWorkflowSuite =
-        workflow.head_sha === sha &&
-        !workflows.some(
-          (run) =>
-            run.head_sha === sha &&
-            run.workflow_id === workflow.workflow_id &&
-            Number(run.id) > Number(workflow.id),
-        );
-      check.requiredWorkflowEligible = eligible.includes(workflow) && check.latestWorkflowSuite;
-      check.workflowId = workflow.workflow_id;
-    }
-  }
-  for (const [kind, entries] of [
-    ["check", checkRuns],
-    ["status", statuses],
-  ] as const) {
-    for (const entry of entries) {
-      const name = kind === "check" ? entry.name : entry.context;
-      const appId = kind === "check" ? asRecord(entry.app).id : entry.sourceAppId;
-      const matches = requiredChecks.filter(
-        (rule) =>
-          (kind === "status"
-            ? rule.name.toLowerCase() === String(name).toLowerCase()
-            : rule.name === name) &&
-          (rule.appId === null || rule.appId === appId),
-      );
-      const eligibility = matches.map((rule) =>
-        kind === "status"
-          ? true
-          : rule.ruleset
-            ? entry.requiredWorkflowEligible
-            : entry.latestWorkflowSuite,
-      );
-      entry.isRequired = eligibility.includes(true)
-        ? true
-        : eligibility.some((value) => value !== false)
-          ? null
-          : kind === "status" &&
-              appId == null &&
-              requiredChecks.some(
-                (rule) =>
-                  rule.appId !== null && rule.name.toLowerCase() === String(name).toLowerCase(),
-              )
-            ? null
-            : rulesetChecksComplete && classicChecksComplete
-              ? false
-              : null;
-    }
-  }
-  const suiteReads = new Map<string, Record<string, unknown> | null>();
-  const initialCheckRuns = checkRuns.slice();
-  for (const check of initialCheckRuns) {
-    const suite = asRecord(check.check_suite).id;
-    const appId = asRecord(check.app).id;
+    const run =
+      Array.isArray(latest.check_runs) && latest.total_count === 1 && latest.check_runs.length === 1
+        ? asRecord(latest.check_runs[0])
+        : {};
     if (
-      check.isRequired !== true ||
-      !["queued", "in_progress", "waiting", "pending", "requested"].includes(
-        String(check.status),
-      ) ||
-      check.started_at ||
-      check.completed_at ||
-      !Number.isSafeInteger(suite) ||
-      Number(suite) <= 0 ||
-      !checkRuns.some(
-        (other) =>
-          other.id !== check.id &&
-          asRecord(other.check_suite).id === suite &&
-          other.name === check.name &&
-          asRecord(other.app).id === appId,
-      )
-    )
+      run.head_sha !== sha ||
+      run.name !== node.name ||
+      asRecord(run.app).id !== app.databaseId ||
+      asRecord(run.check_suite).id !== suite.databaseId
+    ) {
+      complete = false;
       continue;
-    const key = JSON.stringify([suite, check.name, appId]);
-    if (!suiteReads.has(key)) {
-      const [response] = read([
-        `${base}/check-suites/${Number(suite)}/check-runs?check_name=${encodeURIComponent(String(check.name))}&filter=latest&per_page=${COMMIT_CHECKS_PAGE_SIZE}`,
-      ]);
-      const page = response?.ok ? checkRunsPage(response.value) : null;
-      const latest = page?.total === 1 && page.items.length === 1 ? page.items[0]! : null;
-      suiteReads.set(
-        key,
-        latest &&
-          latest.head_sha === sha &&
-          latest.name === check.name &&
-          asRecord(latest.app).id === appId &&
-          asRecord(latest.check_suite).id === suite &&
-          Number.isSafeInteger(latest.id) &&
-          Number(latest.id) > 0
-          ? latest
+    }
+    add(
+      "check-run",
+      run.id,
+      [run.name, app.databaseId, workflowId],
+      run.name,
+      run.html_url ?? run.details_url,
+      run.status === "completed" && ["failure", "timed_out"].includes(String(run.conclusion)),
+      [run.id, run.started_at, run.completed_at, run.status, run.conclusion],
+    );
+  }
+  // Workflow-only rules need an exact source and PR association; job names are not authority.
+  const repositories = new Map<number, string | null>();
+  for (const rule of workflowRules) {
+    if (
+      !Number.isSafeInteger(rule.repository_id) ||
+      typeof rule.path !== "string" ||
+      !(typeof rule.sha === "string" || typeof rule.ref === "string") ||
+      !workflowsComplete
+    ) {
+      complete = false;
+      continue;
+    }
+    const repositoryId = Number(rule.repository_id);
+    if (!repositories.has(repositoryId)) {
+      const source = asRecord(readOne(`repositories/${repositoryId}`));
+      repositories.set(
+        repositoryId,
+        source.id === repositoryId && typeof source.full_name === "string"
+          ? source.full_name
           : null,
       );
     }
-    const latest = suiteReads.get(key);
-    if (!latest) continue;
-    let current = checkRuns.find((run) => run.id === latest.id);
-    if (current) {
-      for (const field of [
-        "status",
-        "conclusion",
-        "started_at",
-        "completed_at",
-        "output",
-        "html_url",
-        "details_url",
-      ])
-        if (Object.hasOwn(latest, field)) current[field] = latest[field];
-    } else {
-      current = {
-        ...latest,
-        workflowId: check.workflowId,
-        requiredWorkflowEligible: check.requiredWorkflowEligible,
-        latestWorkflowSuite: check.latestWorkflowSuite,
-        isRequired: check.isRequired,
-      };
-      checkRuns.push(current);
+    const source = repositories.get(repositoryId);
+    if (!source) {
+      complete = false;
+      continue;
     }
-    for (const run of checkRuns)
-      if (
-        asRecord(run.check_suite).id === suite &&
-        run.name === check.name &&
-        asRecord(run.app).id === appId
+    const path = `${source}/${rule.path}@${rule.sha || rule.ref}`;
+    const candidates = workflows
+      .filter(
+        (run) =>
+          run.head_sha === sha &&
+          run.path === path &&
+          ["pull_request", "pull_request_target", "merge_group"].includes(String(run.event)),
       )
-        run.latestAttemptInSuite = run.id === latest.id;
+      .flatMap((run): (Record<string, unknown> & { matched: boolean })[] => {
+        const pulls = Array.isArray(run.pull_requests) ? run.pull_requests.map(asRecord) : [];
+        const matched = pulls.some(
+          (pull) =>
+            pull.number === pullNumber &&
+            asRecord(pull.base).ref === branch &&
+            asRecord(pull.head).sha === sha,
+        );
+        const foreign =
+          pulls.length > 0 &&
+          pulls.every(
+            (pull) =>
+              (Number.isSafeInteger(pull.number) && pull.number !== pullNumber) ||
+              (typeof asRecord(pull.base).ref === "string" && asRecord(pull.base).ref !== branch) ||
+              (typeof asRecord(pull.head).sha === "string" && asRecord(pull.head).sha !== sha),
+          );
+        return !matched && foreign ? [] : [{ ...run, matched }];
+      });
+    if (
+      candidates.some(
+        (run) => !Number.isSafeInteger(run.id) || !Number.isSafeInteger(run.run_attempt),
+      )
+    ) {
+      complete = false;
+      continue;
+    }
+    candidates.sort(
+      (a, b) => Number(b.id) - Number(a.id) || Number(b.run_attempt) - Number(a.run_attempt),
+    );
+    const run = candidates[0];
+    if (!run) continue;
+    add(
+      "workflow-run",
+      run.id,
+      [repositoryId, path, pullNumber, branch],
+      path,
+      run.html_url,
+      run.matched &&
+        run.status === "completed" &&
+        ["failure", "timed_out"].includes(String(run.conclusion)),
+      [run.id, run.run_attempt, run.matched, run.status, run.conclusion],
+    );
   }
-  return {
-    requiredChecks: requiredChecks.map((rule) => ({
-      ...rule,
-      appUrls:
-        rule.appId === null
-          ? []
-          : [...apps.entries()]
-              .filter(([, id]) => id === rule.appId)
-              .map(([url]) => url)
-              .sort(),
-    })),
-    requiredWorkflows,
-    requiredWorkflowRuns,
-    rulesetChecksComplete,
-    classicChecksComplete,
-    requiredStatusesComplete,
-  };
+  return { complete, attempts };
 }

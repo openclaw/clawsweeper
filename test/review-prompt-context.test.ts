@@ -696,58 +696,6 @@ test("review prompt counts passing checks and lists only the ones that did not p
   assert.equal(rendered.pullChecks.complete, true);
 });
 
-test("offline review retains successful required attempts beside failed and unknown checks", () => {
-  const oldFailure = {
-    id: 1,
-    name: "build",
-    isRequired: true,
-    status: "completed",
-    conclusion: "failure",
-    completedAt: "2026-12-10T00:00:00Z",
-  };
-  const latestSuccess = {
-    ...oldFailure,
-    id: 2,
-    conclusion: "success",
-    completedAt: "2026-12-11T00:00:00Z",
-    appId: 15368,
-    url: "https://github.com/openclaw/openclaw/actions/runs/2",
-  };
-  const optionalFailure = { ...oldFailure, id: 3, isRequired: false };
-  const unknownFailure = { ...oldFailure, id: 4, isRequired: null };
-  const requiredStatus = {
-    context: "gate",
-    state: "success",
-    isRequired: true,
-    url: "https://github.com/openclaw/openclaw/actions/runs/3",
-  };
-  const context = {
-    issue: {},
-    comments: [],
-    timeline: [],
-    pullChecks: {
-      complete: true,
-      headSha: "a".repeat(40),
-      checkRuns: [oldFailure, latestSuccess, optionalFailure, unknownFailure],
-      statuses: [requiredStatus],
-    },
-  };
-  const prompt = reviewPromptForTest(item({ kind: "pull_request" }), context, git, "", {
-    networkCapability: "none",
-  });
-  const rendered = JSON.parse(
-    prompt.split("## GitHub Context\n")[1]!.match(/```json\n([\s\S]*?)\n```/)![1]!,
-  );
-  assert.equal(rendered.pullChecks.headSha, context.pullChecks.headSha);
-  assert.deepEqual(rendered.pullChecks.requiredCheckRuns, [oldFailure, latestSuccess]);
-  assert.deepEqual(rendered.pullChecks.requiredStatuses, [requiredStatus]);
-  assert.deepEqual(rendered.pullChecks.checkRunsNotPassed, [
-    oldFailure,
-    optionalFailure,
-    unknownFailure,
-  ]);
-});
-
 test("review prompt includes merge state and guards clean behind-branch drift", () => {
   const pullRequest = compactPullRequest({
     number: 123,
@@ -934,4 +882,28 @@ test("public planning policy changes when a review prompt template changes", () 
   assert.match(original, /^[0-9a-f]{16}$/);
   assert.equal(planPolicy(preload("")), original);
   assert.notEqual(planPolicy(preload("\nOne more rule.\n")), original);
+});
+
+test("offline prompts retain the confirmed required failure for retirement assessment", () => {
+  const head = "a".repeat(40),
+    failure = { id: "status:gate", name: "gate", failed: true };
+  const context = {
+    issue: {},
+    comments: [],
+    timeline: [],
+    pullRequest: { head: { sha: head } },
+    pullChecks: {
+      headSha: head,
+      requiredChecks: { attempts: [failure] },
+      checkRuns: [],
+      statuses: [],
+    },
+  };
+  const prompt = reviewPromptForTest(item({ kind: "pull_request" }), context, git, "", {
+    networkCapability: "none",
+  });
+  const rendered = JSON.parse(
+    prompt.split("## GitHub Context\n")[1].match(/```json\n([\s\S]*?)\n```/)[1],
+  );
+  assert.deepEqual(rendered.pullChecks.currentRequiredFailures, [failure]);
 });

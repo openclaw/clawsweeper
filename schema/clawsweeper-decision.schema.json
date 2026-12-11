@@ -1243,7 +1243,7 @@
         "properties": {
           "checkId": {
             "type": "string",
-            "pattern": "^(check-run|status|workflow-run):[1-9][0-9]*$"
+            "pattern": "^(check-run|status|workflow-run):[^\\s]+$"
           },
           "reason": {
             "type": "string",

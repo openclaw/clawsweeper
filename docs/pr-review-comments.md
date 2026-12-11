@@ -473,9 +473,8 @@ readiness state, and repair-loop pass eligibility. Explicit none suppresses only
 the derived next-step item, while required actions survive
 negation, contrast, routine-sounding prose, or lack of action keywords. Legacy
 required actions are not reclassified by English wording; fresh producer output
-must record maintainer ownership. Maintainer-only actions may remain even when `workCandidate` is none. Code does not remove or rewrite model findings, next steps, correctness, or
-ratings. The report writer adds required-check publication holds to the existing
-risks list independently of whether the model remembers to list them.
+must record maintainer ownership. Maintainer-only actions may remain even when `workCandidate` is none. Code does not remove or rewrite model findings, next steps, correctness, or ratings.
+The report writer adds confirmed required-check failures to the existing blocking risks.
 
 Historical decisions may omit the assessment, and reports are not migrated or
 rewritten. Missing typed next-step intent requires a fresh review; malformed or
@@ -484,35 +483,27 @@ field, body prose, and fenced examples cannot supply or override the typed
 record. This compatibility limit means old false-positive prose needs a fresh
 producer assessment, not a guess from its summary, rating, or automation markers.
 The producer keeps only unresolved concerns in `risks`: each entry becomes a
-blocking checklist item. This CI hold classifies completed check conclusions
-`failure`/`timed_out` and commit-status states `failure`/`error`, not every
-non-success conclusion. `action_required` is a separate action/approval result,
-not a failed execution for this rule. GitHub also uses that conclusion before
-approval-gated workflows start jobs ([GitHub Actions notice](https://github.blog/changelog/2025-04-15-upcoming-breaking-changes-and-releases-for-github-actions/);
-[check conclusions](https://docs.github.com/en/pull-requests/reference/status-checks#check-statuses-and-conclusions),
-checked 2026-12-11). A latest completed failure of a currently required check
-on the reviewed head is one such hold, including a paperwork or external failure,
-even when the model returned an empty risk list. The host verifies the effective
-requirement, check source, head, and latest attempt. This is a reviewed-head publication rule, not a mirror of GitHub’s merge eligibility or a waiver based on results for a different test-merge commit. Host check hydration includes
-effective [branch rules](https://docs.github.com/en/rest/repos/rules#get-rules-for-a-branch)
-and legacy required status checks (API checked 2026-12-11), their configured App
-IDs, and check identity and attempt metadata. App-bound commit statuses use the
-GitHub bot's App URL and verified App metadata, not an avatar or display name;
-unknown classifications stay `null`. Active workflow rules retain source repository, path and ref/SHA identity. A qualified latest workflow aggregate associated with the reviewed PR, base branch and head can supply a failure; individual jobs and referenced reusable workflows do not establish that requirement. Pending or ambiguous workflow joins stay non-blocking. A newer run with unknown PR association invalidates an older held failure without being classified as a successful run. A verified different App URL is excluded before selecting the pinned App’s latest result, even if the other App’s numeric ID cannot be read. Check-run, combined-status, and app-history evidence completeness are independent, so one unavailable feed cannot erase another confirmed failure. Ruleset and classic evidence completeness are tracked independently, and an observed latest combined status remains available to any-source requirements even if other contexts or app-specific history cannot be completed. App-bound statuses retain a newest-first history prefix before source matching; a failed older-page read cannot erase a latest match already established by that prefix ([status ordering](https://docs.github.com/en/rest/commits/statuses#list-commit-statuses-for-a-reference), checked 2026-12-11); a newer status from another app cannot hide the required app's failure. Required-check reads request full check-run history before selecting eligible workflow suites and attempts; GitHub’s default latest-only view can omit an older eligible suite after a manual run. Classic protection also evaluates the latest suite for each workflow. Completed check runs use completion time ([check-run filter](https://docs.github.com/en/rest/checks/runs#list-check-runs-for-a-git-reference), checked 2026-12-11); a newest-started pending replacement remains pending rather than inheriting an overlapping failure. Commit-status contexts are matched case-insensitively. An explicit unprotected-branch or required-status-checks-disabled response completes classic-rule absence; ambiguous 404s stay unresolved. Ruleset workflow jobs must belong to the latest eligible suite for their workflow; manual dispatch does not satisfy these requirements ([GitHub eligibility](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks), checked 2026-12-11). Prompt projection retains successful required
-attempts as well as failures, including when the agent cannot read GitHub. When the latest eligible attempt of a
-required check failed, hydration retains selected failed-check output and annotation
-messages within a shared 12,000-character excerpt budget for tracing aggregate
-failures. Diagnostic reads use GitHub’s latest-check view plus every confirmed required failure, including eligible failures hidden by that view; an incomplete latest view keeps the available context rather than asserting supersession. Historical attempt metadata remains available. Each selected failed run has a share, with a separate annotation allowance so verbose output cannot hide it;
-unavailable or truncated detail is explicit. Missing diagnostics do not clear a
-confirmed failed check.
-The generation-only `retiredCheckFailures` field names exact failure IDs whose underlying
-requirements are all retired, with the reviewer's source-backed reason and an exact main-source citation bound to the reviewed head. The host verifies the cited bytes in the fetched-main Git object before accepting that exemption; this verifies provenance, not the model's semantic judgment. Other confirmed latest required failures become blocking
-risks in the report writer. Exception reasons remain in ordinary evidence; the
-transient field is omitted from canonical review records, so record and automation-marker
-versions do not change. The host also records `reviewed_required_check_failures` as additive report metadata. A verified newer durable review takes precedence over requeuing an older report for CI drift, without preventing the existing verified correction of a close recommendation bound to a closed, unmerged canonical PR. All CI-drift exits share the same exact-event receipt writer. Preliminary comparisons reuse the initial check snapshot. The final guarded write explicitly refreshes PR identity and check state through the same reader, without reusing the initial apply snapshot or downloading model-only failure annotations. Classic and ruleset eligibility remain distinct in the receipt. The existing pre-publication guard refreshes a kept-open report if a new completed required failure appears on that head, even without a PR timestamp change. Already reviewed retired failures and pending changes do not create that hold. The exact requirement key binds any historical exemption; attempt timestamps distinguish an in-place retry from the historical failure, and an undated queued retry alongside older attempts is resolved only by a unique latest result for the same check suite, head, name, and App ([suite checks](https://docs.github.com/en/rest/checks/runs#list-check-runs-in-a-check-suite), checked 2026-12-11). A completion observed in that response refreshes the queued snapshot; unavailable or ambiguous reads remain unresolved. A positively observed replacement, suite supersession, or confirmed removal of a stored CI requirement also refreshes the report, so a passed or pending rerun does not publish an obsolete checklist; exact-event publication uses its existing source-drift retry. Pending, missing, unresolved, optional, stale-head, and superseded
-check evidence does not create this hold.
-Retired underlying requirements remain historical. The hold does not invent a
-source defect or change the scores. Explicit maintainer acceptance resolves only the
+blocking checklist item. A completed failed required check on the reviewed head
+is a hold even when the model omits it. Pending, optional, unknown, other-head,
+and superseded checks do not create this hold. Check conclusions `failure` and
+`timed_out`, and status states `failure` and `error`, count as failed executions;
+approval/action-required states do not. The host uses GitHub's
+[`isRequired` API](https://docs.github.com/en/graphql/reference/checks#checkrun)
+and [suite-scoped latest checks](https://docs.github.com/en/rest/checks/runs#list-check-runs-in-a-check-suite)
+(checked 2026-12-11), rather than guessing requiredness from a name or issuer.
+Workflow-only branch rules retain exact source repository/path/ref, PR/base/head,
+and latest aggregate-attempt matching; ambiguous associations stay unknown.
+
+The generation-only `retiredCheckFailures` field exempts exact failure IDs only
+with the reviewer's reason and a main-source quote bound to the reviewed head.
+The host verifies the quoted Git bytes, not the semantic retirement judgment.
+Reasons remain ordinary evidence; transient fields do not enter canonical
+records. `reviewed_required_check_failures` binds publication to the reviewed
+attempts. The existing final write guard refreshes through the same reader and
+requeues changed failures or confirmed replacements/removals. It preserves
+verified durable successors and the existing blocked canonical correction.
+Source findings, ratings, record versions and marker versions do not change.
+Explicit maintainer acceptance resolves only the
 specific tradeoff it covers at the reviewed change. The limitation and cited
 decision remain visible in evidence and any applicable merge-risk label rationale;
 they do not reopen the same decision or populate `mergeRiskOptions`. A nonempty

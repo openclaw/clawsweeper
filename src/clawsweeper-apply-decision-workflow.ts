@@ -1369,7 +1369,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           const head = asRecord(pull.head).sha;
           const base = asRecord(pull.base).ref;
           return typeof head === "string" && typeof base === "string"
-            ? pullChecksContext(number, head, base, false) : null;
+            ? pullChecksContext(number, head, base) : null;
         },
         decision,
         dryRun,

@@ -1,9 +1,8 @@
-import { isFailedCheckRun, requiredCheckFailures } from "./required-check-readiness.js";
 import { reviewBodyWithoutPreflight } from "./review-preflight-body.js";
 import { AgentInputScanError } from "./agent-input-scan.js";
 import { GitHubOperationDeadlineError } from "./clawsweeper-github-runtime.js";
 import { ghJson, ghJsonEach, ghJsonOnce } from "./clawsweeper-github-execution.js";
-import { COMMIT_CHECKS_PAGE_SIZE, readCommitChecks } from "./github-commit-checks.js";
+import { readCommitChecks } from "./github-commit-checks.js";
 import { targetProfile, targetRepo } from "./repository-profiles.js";
 import { fetchIssueReviewComments } from "./clawsweeper-review-comment-state.js";
 import { isSafeGitBranchName } from "./clawsweeper-review-core.js";
@@ -294,56 +293,13 @@ function compactPullRequest(value: unknown): unknown {
   };
 }
 
-function compactCheckRun(value: unknown, limit: number | undefined): unknown {
+function compactCheckRun(value: unknown): unknown {
   const check = asRecord(value);
-  let failureDetails: unknown = null;
-  if (limit !== undefined && isFailedCheckRun(check)) {
-    const output = asRecord(check.output);
-    const annotations = Array.isArray(check.annotations)
-      ? check.annotations.map((value) => {
-          const annotation = asRecord(value);
-          return {
-            path: annotation.path,
-            line: annotation.start_line,
-            level: annotation.annotation_level,
-            message: annotation.message,
-          };
-        })
-      : null;
-    const outputText = JSON.stringify({
-      title: output.title ?? null,
-      summary: output.summary ?? null,
-      text: output.text ?? null,
-    });
-    const annotationText = JSON.stringify({ annotations });
-    const outputLimit = annotations?.length ? Math.floor(limit / 2) : limit;
-    const excerpt =
-      outputText.slice(0, outputLimit) +
-      annotationText.slice(0, Math.max(0, limit - Math.min(outputText.length, outputLimit)));
-    failureDetails = {
-      excerpt,
-      truncated: excerpt.length !== outputText.length + annotationText.length,
-      annotationsComplete: check.annotationsComplete === true || output.annotations_count === 0,
-    };
-  }
   return {
     name: check.name ?? null,
     status: check.status ?? null,
     conclusion: check.conclusion ?? null,
     app: asRecord(check.app).slug ?? null,
-    appId: asRecord(check.app).id ?? null,
-    id: check.id ?? null,
-    headSha: check.head_sha ?? null,
-    checkSuiteId: asRecord(check.check_suite).id ?? null,
-    workflowId: check.workflowId ?? null,
-    requiredWorkflowEligible: check.requiredWorkflowEligible ?? null,
-    latestWorkflowSuite: check.latestWorkflowSuite ?? null,
-    latestAttemptInSuite: check.latestAttemptInSuite ?? null,
-    startedAt: check.started_at ?? null,
-    completedAt: check.completed_at ?? null,
-    url: check.html_url ?? check.details_url ?? null,
-    isRequired: check.isRequired ?? null,
-    failureDetails,
   };
 }
 
@@ -353,125 +309,53 @@ function compactCommitStatus(value: unknown): unknown {
     context: status.context ?? null,
     state: status.state ?? null,
     description: status.description ?? null,
-    id: status.id ?? null,
-    createdAt: status.created_at ?? null,
-    updatedAt: status.updated_at ?? null,
-    url: status.target_url ?? null,
-    isRequired: status.isRequired ?? null,
-    appId: status.sourceAppId ?? null,
-    appUrl: status.sourceAppUrl ?? null,
   };
 }
 
-function pullChecksContext(
-  number: number,
-  headSha: string,
-  baseRef?: string,
-  includeFailureDetails = true,
-): unknown {
+function pullChecksContext(number: number, headSha: string, baseRef?: string): unknown {
   try {
-    // Keep independent successful feeds when another read is unavailable.
-    const readPages = (paths: string[]): unknown[] =>
-      ghJsonEach<unknown>(paths.map((path) => ["api", path])).map((read, index) => {
-        if (!read.ok) {
-          console.error(`[review] check-feed=unavailable #${number}: ${paths[index]}`);
-          return null;
-        }
-        return read.value;
-      });
     const checks = readCommitChecks({
       repository: targetRepo(),
       sha: headSha,
-      readPages,
+      readPages: (paths) =>
+        ghJsonEach<unknown>(paths.map((path) => ["api", path])).map((read) =>
+          read.ok ? read.value : null,
+        ),
       ...(baseRef
         ? {
             requiredForBranch: {
               branch: baseRef,
               pullNumber: number,
               read: (paths: string[]) => ghJsonEach<unknown>(paths.map((path) => ["api", path])),
+              readGraphql: (query: string) => ghJson(["api", "graphql", "-f", `query=${query}`]),
             },
           }
         : {}),
     });
-    const context = {
-      complete: checks.complete,
-      checkRunsComplete: checks.checkRunsComplete,
-      statusesComplete: checks.statusesComplete,
+    // Order by code unit: these feed pullChecksDigest, independent of API response order.
+    return {
       headSha,
-      requiredChecks: checks.requiredChecks ?? [],
-      requiredWorkflows: checks.requiredWorkflows,
-      requiredWorkflowRuns: checks.requiredWorkflowRuns,
-      rulesetChecksComplete: checks.rulesetChecksComplete ?? false,
-      classicChecksComplete: checks.classicChecksComplete ?? false,
-      combinedStatuses: (checks.combinedStatuses ?? [])
-        .map(compactCommitStatus)
-        .sort((left, right) => compareCodeUnits(stableJson(left), stableJson(right))),
-      requiredStatusesComplete: checks.requiredStatusesComplete ?? false,
-      checkRuns: checks.checkRuns.map((check) => compactCheckRun(check, undefined)),
+      requiredChecks: checks.requiredChecks
+        ? {
+            ...checks.requiredChecks,
+            attempts: checks.requiredChecks.attempts.sort((a, b) =>
+              compareCodeUnits(stableJson(a), stableJson(b)),
+            ),
+          }
+        : undefined,
+      complete: checks.complete,
+      checkRuns: checks.checkRuns
+        .map(compactCheckRun)
+        .sort((a, b) => compareCodeUnits(stableJson(a), stableJson(b))),
       checkRunsTruncated: !checks.checkRunsComplete,
       statuses: checks.statuses
         .map(compactCommitStatus)
-        .sort((left, right) => compareCodeUnits(stableJson(left), stableJson(right))),
-      statusesTruncated: !checks.statusesComplete || checks.requiredStatusesComplete === false,
+        .sort((a, b) => compareCodeUnits(stableJson(a), stableJson(b))),
+      statusesTruncated: !checks.statusesComplete,
     };
-    const currentFailures = requiredCheckFailures(context, headSha);
-    let diagnosticRuns = checks.checkRuns;
-    if (includeFailureDetails && checks.checkRuns.some(isFailedCheckRun)) {
-      const latest = readCommitChecks({
-        repository: targetRepo(),
-        sha: headSha,
-        readPages,
-        includeStatuses: false,
-      });
-      if (latest.checkRunsComplete) {
-        const ids = new Set([
-          ...latest.checkRuns.map((run) => `check-run:${String(run.id)}`),
-          ...currentFailures.map((failure) => failure.id),
-        ]);
-        diagnosticRuns = checks.checkRuns.filter((run) => ids.has(`check-run:${String(run.id)}`));
-      }
-      if (currentFailures.length > 0) {
-        const failed = diagnosticRuns.filter(
-          (run) =>
-            isFailedCheckRun(run) &&
-            Number.isSafeInteger(run.id) &&
-            Number(asRecord(run.output).annotations_count) > 0,
-        );
-        const reads = ghJsonEach<unknown>(
-          failed.map((run) => [
-            "api",
-            `repos/${targetRepo()}/check-runs/${Number(run.id)}/annotations?per_page=${COMMIT_CHECKS_PAGE_SIZE}`,
-          ]),
-        );
-        failed.forEach((run, index) => {
-          const read = reads[index];
-          const annotations = read?.ok && Array.isArray(read.value) ? read.value : null;
-          run.annotations = annotations;
-          run.annotationsComplete =
-            annotations !== null && annotations.length === asRecord(run.output).annotations_count;
-        });
-      }
-    }
-    // Order by code unit, not locale collation: these feed pullChecksDigest, and
-    // localeCompare returns 0 for distinct strings, which would leave GitHub's
-    // arbitrary response order in the digest.
-    const perFailure = Math.floor(
-      12000 / Math.max(1, diagnosticRuns.filter(isFailedCheckRun).length),
-    );
-    context.checkRuns = checks.checkRuns
-      .map((check) =>
-        compactCheckRun(
-          check,
-          includeFailureDetails && diagnosticRuns.includes(check) ? perFailure : undefined,
-        ),
-      )
-      .sort((left, right) => compareCodeUnits(stableJson(left), stableJson(right)));
-    return context;
   } catch (error) {
     console.error(
-      `[review] ${new Date().toISOString()} check-state=unavailable #${number}: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
+      `[review] ${new Date().toISOString()} check-state=unavailable #${number}: ${error instanceof Error ? error.message : String(error)}`,
     );
     return {
       complete: false,

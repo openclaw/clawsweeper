@@ -285,56 +285,6 @@ export function createApplyReviewGuards(
         checks,
         frontMatterValue(sourceMarkdown, "pull_head_sha") ?? "",
       );
-      const noLongerApplicable = (entry: Record<string, unknown>): boolean => {
-        if (
-          entry.held !== true ||
-          checks.headSha !== frontMatterValue(sourceMarkdown, "pull_head_sha") ||
-          typeof entry.key !== "string"
-        )
-          return false;
-        try {
-          const [kind, name, appId, workflowId, policy] = JSON.parse(entry.key) as unknown[];
-          if (kind === "workflow-run")
-            return (
-              checks.rulesetChecksComplete === true &&
-              Array.isArray(checks.requiredWorkflows) &&
-              !checks.requiredWorkflows.some((rule) => asRecord(rule).key === entry.key)
-            );
-          if (
-            (policy === "ruleset" ? checks.rulesetChecksComplete : checks.classicChecksComplete) ===
-              true &&
-            Array.isArray(checks.requiredChecks) &&
-            !checks.requiredChecks.some((value) => {
-              const rule = asRecord(value);
-              return (
-                (kind === "status"
-                  ? String(rule.name).toLowerCase() === name
-                  : rule.name === name) &&
-                rule.appId === appId &&
-                (rule.ruleset === true) === (policy === "ruleset")
-              );
-            })
-          )
-            return true;
-          return (
-            kind === "check-run" &&
-            Array.isArray(checks.checkRuns) &&
-            checks.checkRuns.some((value) => {
-              const run = asRecord(value);
-              return (
-                `check-run:${String(run.id)}` === entry.id &&
-                run.name === name &&
-                (appId === null || run.appId === appId) &&
-                (run.workflowId ?? null) === workflowId &&
-                (policy === "ruleset" ? run.requiredWorkflowEligible : run.latestWorkflowSuite) ===
-                  false
-              );
-            })
-          );
-        } catch {
-          return false;
-        }
-      };
       if (
         current.some(
           (attempt) =>
@@ -355,7 +305,13 @@ export function createApplyReviewGuards(
                 (!attempt.failed || attempt.id !== entry.id || attempt.version !== entry.version),
             ),
         ) ||
-        recorded.some(noLongerApplicable)
+        (checks.headSha === frontMatterValue(sourceMarkdown, "pull_head_sha") &&
+          asRecord(checks.requiredChecks).complete === true &&
+          recorded.some(
+            (entry) =>
+              entry.held === true &&
+              !current.some((attempt) => attempt.key === entry.key && attempt.failed),
+          ))
       )
         return "required checks changed since review";
     }

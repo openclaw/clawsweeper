@@ -1,5 +1,5 @@
 import { requiredCheckFailures } from "./required-check-readiness.js";
-import { asRecord, nonBlankStringOrUndefined } from "./value-coerce.js";
+import { asRecord } from "./value-coerce.js";
 import { primaryBodySourceSha256 } from "./clawsweeper-primary-body.js";
 import type { ItemContext } from "./clawsweeper-types.js";
 
@@ -38,28 +38,9 @@ function checksOutline(value: unknown, headSha: string): unknown {
   const statusOutcome = (status: Record<string, unknown>) => outcome(status.state);
   return {
     complete: checks.complete,
-    checkRunsComplete: checks.checkRunsComplete,
-    statusesComplete: checks.statusesComplete,
-    headSha: checks.headSha,
-    requiredChecks: checks.requiredChecks,
-    requiredWorkflows: checks.requiredWorkflows,
-    requiredWorkflowRuns: checks.requiredWorkflowRuns,
-    rulesetChecksComplete: checks.rulesetChecksComplete,
-    classicChecksComplete: checks.classicChecksComplete,
-    requiredCombinedStatuses: Array.isArray(checks.combinedStatuses)
-      ? checks.combinedStatuses.map(asRecord).filter((status) => status.isRequired === true)
-      : [],
-    requiredStatusesComplete: checks.requiredStatusesComplete,
+    currentRequiredFailures: requiredCheckFailures(value, headSha),
     checkRunsTruncated: checks.checkRunsTruncated,
     statusesTruncated: checks.statusesTruncated,
-    currentRequiredFailures: requiredCheckFailures(value, headSha),
-    requiredCheckRuns: checkRuns
-      .filter((run) => run.isRequired === true)
-      .map((run) => {
-        const { failureDetails: _failureDetails, ...identity } = run;
-        return identity;
-      }),
-    requiredStatuses: statuses.filter((status) => status.isRequired === true),
     checkRunCounts: countBy(checkRuns.map(runOutcome)),
     checkRunsNotPassed: checkRuns.filter((run) => !PASSED_CHECK_OUTCOMES.has(runOutcome(run))),
     statusCounts: countBy(statuses.map(statusOutcome)),
@@ -86,7 +67,7 @@ export function reviewPromptContext(
   if (context.pullChecks !== undefined)
     view.pullChecks = checksOutline(
       context.pullChecks,
-      nonBlankStringOrUndefined(asRecord(pullRequest.head).sha) ?? "",
+      String(asRecord(pullRequest.head).sha ?? ""),
     );
   if (options.agentCanReadGitHub) {
     for (const key of LINKED_ITEM_KEYS) {
