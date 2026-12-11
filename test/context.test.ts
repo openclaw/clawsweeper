@@ -1047,7 +1047,7 @@ if(route.includes("/annotations"))value=[{annotation_level:"failure",message:"Cu
 else if(route.includes("/check-runs")){const runs=route.includes("filter=all")?[required,manual,optional,old]:[manual,optional];value={total_count:runs.length,check_runs:runs};}
 else if(route.includes("/rules/branches/"))value=[{type:"required_status_checks",parameters:{required_status_checks:[{context:"build",integration_id:15368}]}}];
 else if(route.includes("/protection/"))value={checks:[]};
-else if(route.includes("/actions/runs?"))value={total_count:2,workflow_runs:[{id:1,workflow_id:1,check_suite_id:1,event:"pull_request",head_sha:"${sha}"},{id:8,workflow_id:1,check_suite_id:8,event:"workflow_dispatch",head_sha:"${sha}"}]};
+else if(route.includes("/actions/runs?"))value={total_count:2,workflow_runs:[{id:1,workflow_id:1,check_suite_id:1,event:"pull_request",head_sha:"${sha}"},{id:8,workflow_id:2,check_suite_id:8,event:"workflow_dispatch",head_sha:"${sha}"}]};
 else if(route.includes("/statuses?"))value=[];
 else if(route.includes("/status"))value={total_count:0,statuses:[]};
 else throw new Error("Unexpected route "+route);

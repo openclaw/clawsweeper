@@ -396,11 +396,6 @@ function readRequirements(
       const suiteId = asRecord(check.check_suite).id;
       const workflow = workflows.find((run) => run.check_suite_id === suiteId);
       if (!workflow) continue;
-      check.requiredWorkflowEligible =
-        eligible.includes(workflow) &&
-        !eligible.some(
-          (run) => run.workflow_id === workflow.workflow_id && Number(run.id) > Number(workflow.id),
-        );
       check.latestWorkflowSuite =
         workflow.head_sha === sha &&
         !workflows.some(
@@ -409,6 +404,7 @@ function readRequirements(
             run.workflow_id === workflow.workflow_id &&
             Number(run.id) > Number(workflow.id),
         );
+      check.requiredWorkflowEligible = eligible.includes(workflow) && check.latestWorkflowSuite;
       check.workflowId = workflow.workflow_id;
     }
   }

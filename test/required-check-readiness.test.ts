@@ -123,13 +123,13 @@ const selectorCases = [
   },
   { name: "completed timeout", runs: [{ ...failed, conclusion: "timed_out" }], pass: false },
   {
-    name: "manual workflow ignored",
+    name: "newer ineligible suite supersedes the failed suite",
     runs: [
-      { ...failed, requiredWorkflowEligible: true, workflowId: 1 },
+      { ...failed, requiredWorkflowEligible: false, workflowId: 1 },
       { ...later, conclusion: "success", requiredWorkflowEligible: false, workflowId: 1 },
     ],
     requirements: [{ name: "required-build", appId: 15368, ruleset: true }],
-    pass: false,
+    pass: true,
   },
   {
     name: "failed manual workflow ignored",

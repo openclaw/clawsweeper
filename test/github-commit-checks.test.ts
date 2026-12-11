@@ -174,7 +174,7 @@ test("required checks preserve app-scoped history and exclude manual workflows",
   assert.equal(checks.requiredStatusesComplete, true);
   assert.equal(checks.statuses.find((status) => status.id === 1)?.isRequired, true);
   assert.equal(checks.statuses.find((status) => status.id === 2)?.isRequired, false);
-  assert.equal(checks.checkRuns.find((run) => run.id === 10)?.isRequired, true);
+  assert.equal(checks.checkRuns.find((run) => run.id === 10)?.isRequired, false);
   assert.equal(checks.checkRuns.find((run) => run.id === 11)?.isRequired, false);
   assert.equal(checks.checkRuns.find((run) => run.id === 12)?.isRequired, true);
   assert.equal(checks.checkRuns.find((run) => run.id === 13)?.isRequired, false);
