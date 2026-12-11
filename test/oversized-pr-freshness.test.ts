@@ -16,7 +16,7 @@ const initial = {
   changed_files: 1,
   comments: 0,
   review_comments: 0,
-  labels: [],
+  labels: ["status: 👀 ready for maintainer look", "bug"],
   updated_at: "2026-09-01T00:00:00Z",
   head: { sha: "b".repeat(40) },
   base: { ref: "main" },
@@ -90,6 +90,28 @@ test("metadata receipt tolerates only the exact owned comment and detects same-s
   f.guard.recordOwnComment(own);
   assert.equal(f.guard.check(2, true), null);
   assert.ok(f.guard.receipt());
+  const ready = initial.labels[0]!;
+  f.pull.labels = ["bug"];
+  f.timeline.push({
+    id: 101,
+    event: "unlabeled",
+    label: { name: ready },
+    actor: own.user,
+    created_at: own.updated_at,
+  });
+  assert.equal(f.guard.recordOwnLabelRemoval(ready, Date.parse(own.updated_at)), null);
+  const retry = createOversizedPrFreshnessGuard({
+    repo: "example/project",
+    number: 1,
+    source: oversizedPrSourceSnapshot(initial),
+    priorReceipt: f.guard.receipt(),
+    ownedComment: own,
+    ghJson: f.read as any,
+  });
+  assert.equal(retry.check(1, true), null);
+  f.pull.labels.push(ready);
+  assert.match(retry.check(2, true) ?? "", /owned label removal changed/);
+  f.pull.labels = ["bug"];
   f.comments.push({
     ...own,
     id: 100,
@@ -98,6 +120,7 @@ test("metadata receipt tolerates only the exact owned comment and detects same-s
   });
   f.pull.comments = 2;
   assert.match(f.guard.check(2, true) ?? "", /non-owned PR activity changed/);
+  assert.match(retry.check(3, true) ?? "", /non-owned PR activity changed/);
 });
 
 test("metadata receipt detects body changes and changed owned comments", () => {

@@ -54,7 +54,7 @@ const pull = {
   draft: true,
   created_at: "2026-02-01T00:00:00Z",
   updated_at: "2026-05-01T00:00:00Z",
-  labels: [],
+  labels: ["status: 👀 ready for maintainer look", "bug"],
 };
 
 test("oversized PR predicate boundaries, missing metadata, exemptions and threshold configuration", () => {
@@ -250,6 +250,7 @@ for (const scenario of [
           body: pull.body,
           draft: pull.draft,
           trackCommentActivity: true,
+          trackLabelActivity: true,
           itemUpdatedAt: scenario === "durable-reserved-lease" ? reservedAt : pull.updated_at,
           comment: "",
           comments: scenario.startsWith("durable-")
@@ -276,7 +277,7 @@ for (const scenario of [
                   },
                 ]
               : undefined,
-          labels: scenario === "exempt" ? ["size: accepted-large"] : [],
+          labels: scenario === "exempt" ? ["size: accepted-large"] : pull.labels,
           authorAssociation: "OWNER",
           headSha: scenario === "head-drift" ? "c".repeat(40) : size.head,
           changedFiles: size.changedFiles,
@@ -385,6 +386,14 @@ for (const scenario of [
               : /ClawSweeper closed this pull request/,
           );
           assert.doesNotMatch(currentComment.body, /did not apply/);
+          const closedReport = readFileSync(join(workspace.closedDir, `${pull.number}.md`), "utf8");
+          assert.deepEqual(JSON.parse(closedReport.match(/^labels: (.+)$/m)![1]!), ["bug"]);
+          assert.deepEqual(
+            JSON.parse(
+              readFileSync(join(workspace.root, `label-state-${pull.number}.json`), "utf8"),
+            ).labels,
+            ["bug"],
+          );
           assert.equal(
             mutations.split("\n").filter((line) => line.includes("pr close")).length,
             1,

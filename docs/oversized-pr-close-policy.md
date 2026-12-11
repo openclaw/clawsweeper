@@ -75,9 +75,13 @@ edit timestamp, so a PR update timestamp in that observation window also blocks
 initial receipt creation when reviews exist. Before comment
 publication, apply captures bounded issue-comment, timeline, inline-comment,
 and review metadata, with a maximum of three 100-entry pages per stream.
-Incomplete reads keep the proposal open. The receipt excludes only the exact
-owned review-comment ID and verifies that comment against its write response;
-all other activity remains fingerprinted. The baseline is persisted before
+Incomplete reads keep the proposal open. Publishing the proposal removes a stale
+`status: 👀 ready for maintainer look` label, without changing proof, rating, or
+unrelated labels. The receipt excludes the exact owned review-comment ID and
+verifies that comment against its write response. After a successful readiness
+label removal, it also records the unique new `unlabeled` event by that same bot.
+Subsequent checks require that exact event and the label's continued absence;
+all other metadata and activity remain fingerprinted. The baseline is persisted before
 publication, and the exact owned write identity is persisted before any
 post-publication read, including when subsequent validation fails. Forced checks before closing catch
 body edits and same-second human comments after publication, and persisted

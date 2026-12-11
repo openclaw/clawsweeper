@@ -2598,8 +2598,24 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         });
         processedCount += 1;
         maybeLogProgress(`synced review comment #${number}`);
-        if (processedCount >= processedLimit) break;
       }
+      if (oversizedActivityGuard && !dryRun) {
+        const readyLabel = prStatusLabelForKind("ready_for_maintainer_look").name;
+        if (item.labels.includes(readyLabel)) {
+          const startedAt = Date.now();
+          removeIssueLabel(number, readyLabel);
+          item.labels = item.labels.filter((label) => label !== readyLabel);
+          markdown = replaceFrontMatterValue(markdown, "labels", JSON.stringify(item.labels));
+          const block = oversizedActivityGuard.recordOwnLabelRemoval(readyLabel, startedAt);
+          persistOversizedActivityReceipt();
+          if (block) {
+            if (markApplySkipped("kept_open", block)) break;
+            continue;
+          }
+          rememberLabelMutationUpdatedAt();
+        }
+      }
+      if (needsReviewCommentSync && processedCount >= processedLimit) break;
       if (closeBlockedForCommentSync) {
         if (!needsReviewCommentSync) {
           discardIssueLabelBatch();
