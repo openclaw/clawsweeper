@@ -294,10 +294,7 @@ function compactPullRequest(value: unknown): unknown {
   };
 }
 
-function compactCheckRun(
-  value: unknown,
-  budget: { remaining: number; perFailure: number },
-): unknown {
+function compactCheckRun(value: unknown, limit: number): unknown {
   const check = asRecord(value);
   let failureDetails: unknown = null;
   if (isFailedCheckRun(check)) {
@@ -319,12 +316,10 @@ function compactCheckRun(
       text: output.text ?? null,
     });
     const annotationText = JSON.stringify({ annotations });
-    const limit = Math.min(budget.remaining, budget.perFailure);
     const outputLimit = annotations?.length ? Math.floor(limit / 2) : limit;
     const excerpt =
       outputText.slice(0, outputLimit) +
       annotationText.slice(0, Math.max(0, limit - Math.min(outputText.length, outputLimit)));
-    budget.remaining -= excerpt.length;
     failureDetails = {
       excerpt,
       truncated: excerpt.length !== outputText.length + annotationText.length,
@@ -420,17 +415,11 @@ function pullChecksContext(number: number, headSha: string, baseRef?: string): u
     // Order by code unit, not locale collation: these feed pullChecksDigest, and
     // localeCompare returns 0 for distinct strings, which would leave GitHub's
     // arbitrary response order in the digest.
-    const failureBudget = {
-      remaining: 12000,
-      perFailure: Math.floor(12000 / Math.max(1, checks.checkRuns.filter(isFailedCheckRun).length)),
-    };
-    const checkRuns = [...checks.checkRuns]
-      .sort(
-        (left, right) =>
-          Number(right.isRequired === true) - Number(left.isRequired === true) ||
-          compareCodeUnits(stableJson(left), stableJson(right)),
-      )
-      .map((check) => compactCheckRun(check, failureBudget))
+    const perFailure = Math.floor(
+      12000 / Math.max(1, checks.checkRuns.filter(isFailedCheckRun).length),
+    );
+    const checkRuns = checks.checkRuns
+      .map((check) => compactCheckRun(check, perFailure))
       .sort((left, right) => compareCodeUnits(stableJson(left), stableJson(right)));
     const statuses = checks.statuses
       .map(compactCommitStatus)
@@ -441,7 +430,6 @@ function pullChecksContext(number: number, headSha: string, baseRef?: string): u
       statusesComplete: checks.statusesComplete,
       headSha,
       requiredChecks: checks.requiredChecks ?? [],
-      requiredChecksComplete: checks.requiredChecksComplete ?? false,
       rulesetChecksComplete: checks.rulesetChecksComplete ?? false,
       classicChecksComplete: checks.classicChecksComplete ?? false,
       combinedStatuses: (checks.combinedStatuses ?? [])

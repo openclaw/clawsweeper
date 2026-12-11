@@ -91,20 +91,30 @@ test("required checks preserve app-scoped history and exclude manual workflows",
     html_url: "https://github.com/apps/github-actions",
   };
   const other = { id: 7, slug: "other", html_url: "https://github.com/apps/other" };
-  const failure = {
-    id: 1,
-    node_id: "failure",
+  const status = (id, state, app) => ({
+    id,
+    node_id: state,
     context: "ci/build",
-    state: "failure",
-    creator: { type: "Bot", html_url: actions.html_url },
-  };
-  const success = {
-    id: 2,
-    node_id: "success",
-    context: "ci/build",
-    state: "success",
-    creator: { type: "Bot", html_url: other.html_url },
-  };
+    state,
+    creator: { type: "Bot", html_url: app.html_url },
+  });
+  const check = (id, name, app, conclusion, suite?) => ({
+    id,
+    name,
+    app,
+    status: "completed",
+    conclusion,
+    ...(suite === undefined ? {} : { check_suite: { id: suite } }),
+  });
+  const workflow = (id, workflow_id, check_suite_id, event) => ({
+    id,
+    workflow_id,
+    check_suite_id,
+    event,
+    head_sha: sha,
+  });
+  const failure = status(1, "failure", actions);
+  const success = status(2, "success", other);
   const checks = readCommitChecks({
     repository: "openclaw/openclaw",
     sha,
@@ -114,31 +124,10 @@ test("required checks preserve app-scoped history and exclude manual workflows",
           ? {
               total_count: 4,
               check_runs: [
-                {
-                  id: 10,
-                  name: "gate",
-                  app: actions,
-                  check_suite: { id: 100 },
-                  status: "completed",
-                  conclusion: "failure",
-                },
-                {
-                  id: 11,
-                  name: "gate",
-                  app: actions,
-                  check_suite: { id: 101 },
-                  status: "completed",
-                  conclusion: "success",
-                },
-                {
-                  id: 13,
-                  name: "legacy",
-                  app: actions,
-                  check_suite: { id: 200 },
-                  status: "completed",
-                  conclusion: "failure",
-                },
-                { id: 12, name: "unbound", app: other, status: "completed", conclusion: "failure" },
+                check(10, "gate", actions, "failure", 100),
+                check(11, "gate", actions, "success", 101),
+                check(13, "legacy", actions, "failure", 200),
+                check(12, "unbound", other, "failure"),
               ],
             }
           : { total_count: 1, statuses: [success] },
@@ -173,34 +162,10 @@ test("required checks preserve app-scoped history and exclude manual workflows",
                       ? {
                           total_count: 4,
                           workflow_runs: [
-                            {
-                              id: 3,
-                              workflow_id: 2,
-                              check_suite_id: 200,
-                              event: "push",
-                              head_sha: sha,
-                            },
-                            {
-                              id: 4,
-                              workflow_id: 2,
-                              check_suite_id: 201,
-                              event: "push",
-                              head_sha: sha,
-                            },
-                            {
-                              id: 1,
-                              workflow_id: 1,
-                              check_suite_id: 100,
-                              event: "pull_request",
-                              head_sha: sha,
-                            },
-                            {
-                              id: 2,
-                              workflow_id: 1,
-                              check_suite_id: 101,
-                              event: "workflow_dispatch",
-                              head_sha: sha,
-                            },
+                            workflow(3, 2, 200, "push"),
+                            workflow(4, 2, 201, "push"),
+                            workflow(1, 1, 100, "pull_request"),
+                            workflow(2, 1, 101, "workflow_dispatch"),
                           ],
                         }
                       : null,
@@ -242,7 +207,7 @@ test("explicit unprotected absence completes rule authority, unlike ambiguous er
           ),
       },
     });
-    assert.equal(result.requiredChecksComplete, complete, message);
+    assert.equal(result.classicChecksComplete, complete, message);
   }
 });
 
@@ -268,7 +233,6 @@ test("ruleset authority remains complete when classic protection is unreadable",
   });
   assert.equal(result.rulesetChecksComplete, true);
   assert.equal(result.classicChecksComplete, false);
-  assert.equal(result.requiredChecksComplete, false);
 });
 
 test("unresolved App metadata is read once per snapshot without resolving its issuer", () => {

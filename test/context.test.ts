@@ -949,6 +949,13 @@ console.log(JSON.stringify(value));
       };
       assert.match(details.excerpt, /test-line allocation record is missing/);
       assert.ok(details.excerpt.length <= 12000);
+      assert.ok(
+        checks.checkRuns.reduce(
+          (total, run) =>
+            total + ((run.failureDetails as { excerpt: string } | null)?.excerpt.length ?? 0),
+          0,
+        ) <= 12000,
+      );
       assert.equal(details.truncated, verbose);
       assert.equal(details.annotationsComplete, true);
       const gate = checks.checkRuns.find((run) => run.id === 5)!.failureDetails as {

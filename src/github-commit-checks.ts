@@ -17,7 +17,6 @@ export type CommitChecks = {
   statusesComplete: boolean;
   requiredChecks?: { name: string; appId: number | null; ruleset?: true; appUrls?: string[] }[];
   requiredStatusesComplete?: boolean;
-  requiredChecksComplete?: boolean;
   rulesetChecksComplete?: boolean;
   classicChecksComplete?: boolean;
 };
@@ -121,11 +120,7 @@ function readRequirements(
   { branch, read }: RequiredBranch,
 ): Pick<
   CommitChecks,
-  | "requiredChecks"
-  | "requiredChecksComplete"
-  | "requiredStatusesComplete"
-  | "rulesetChecksComplete"
-  | "classicChecksComplete"
+  "requiredChecks" | "requiredStatusesComplete" | "rulesetChecksComplete" | "classicChecksComplete"
 > {
   const base = `repos/${repository}`;
   const [rulesRead, protectionRead] = read([
@@ -358,7 +353,6 @@ function readRequirements(
               .map(([url]) => url)
               .sort(),
     })),
-    requiredChecksComplete: rulesetChecksComplete && classicChecksComplete,
     rulesetChecksComplete,
     classicChecksComplete,
     requiredStatusesComplete,
