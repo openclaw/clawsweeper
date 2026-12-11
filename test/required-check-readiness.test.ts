@@ -401,7 +401,10 @@ test("workflow-only requirements gate aggregate failures and refresh their exist
     assert.equal(review.stored.risks.length, pass ? 0 : 1);
     assert.equal(guardFor(review).canonicalBoundStaleReviewReason(review.report, undefined), null);
   }
-  const foreignSuccess = { ...workflowRun, id: 12, conclusion: "success",
+  const foreignSuccess = {
+    ...workflowRun,
+    id: 12,
+    conclusion: "success",
     pull_requests: [{ number: 124, base: { ref: "other" }, head: { sha: head } }],
   };
   assert.equal(reviewFor(workflowChecks([workflowRun, foreignSuccess])).pass, false);

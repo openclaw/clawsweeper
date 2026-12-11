@@ -30,7 +30,11 @@ export type CommitChecks = {
 };
 
 type MetadataResult = { ok: true; value: unknown } | { ok: false; error?: unknown };
-type RequiredBranch = { branch: string; pullNumber?: number; read: (paths: string[]) => MetadataResult[] };
+type RequiredBranch = {
+  branch: string;
+  pullNumber?: number;
+  read: (paths: string[]) => MetadataResult[];
+};
 
 type Page = { items: Record<string, unknown>[]; total: number | null; state?: unknown };
 
@@ -328,7 +332,8 @@ function readRequirements(
     }
     const repositories = new Map<number, string | null>();
     for (const rule of requiredWorkflows) {
-      if (!workflowsComplete || !(rule.sha || rule.ref) || !Number.isSafeInteger(pullNumber)) continue;
+      if (!workflowsComplete || !(rule.sha || rule.ref) || !Number.isSafeInteger(pullNumber))
+        continue;
       if (!repositories.has(rule.repositoryId)) {
         const [response] = read([`repositories/${rule.repositoryId}`]);
         const source = response?.ok ? asRecord(response.value) : {};
@@ -350,8 +355,11 @@ function readRequirements(
           Array.isArray(run.pull_requests) &&
           run.pull_requests.some((value) => {
             const pull = asRecord(value);
-            return pull.number === pullNumber && asRecord(pull.base).ref === branch &&
-              asRecord(pull.head).sha === sha;
+            return (
+              pull.number === pullNumber &&
+              asRecord(pull.base).ref === branch &&
+              asRecord(pull.head).sha === sha
+            );
           }),
       );
       if (
