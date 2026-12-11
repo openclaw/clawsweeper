@@ -2009,6 +2009,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         state === "open" &&
         (isCloseProposal || guardedReviewAction) &&
         !stalePrReviewHead &&
+        !oversizedMetadataDecision &&
         !reviewedSourceFresh()
       ) {
         if (markReviewedSourceDrift()) break;
@@ -2602,17 +2603,21 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       if (oversizedActivityGuard && !dryRun) {
         const readyLabel = prStatusLabelForKind("ready_for_maintainer_look").name;
         if (item.labels.includes(readyLabel)) {
-          const startedAt = Date.now();
+          flushIssueLabelBatch();
+          preserveGuardReadCacheAfterMutation = false;
+          resetMutationGuardBoundary();
+          oversizedActivityGuard.prepareOwnLabelRemoval(readyLabel, Date.now());
+          persistOversizedActivityReceipt();
           removeIssueLabel(number, readyLabel);
           item.labels = item.labels.filter((label) => label !== readyLabel);
           markdown = replaceFrontMatterValue(markdown, "labels", JSON.stringify(item.labels));
-          const block = oversizedActivityGuard.recordOwnLabelRemoval(readyLabel, startedAt);
+          const block = oversizedActivityGuard.check(liveReadGeneration.id, true);
+          if (!block) rememberLabelMutationUpdatedAt();
           persistOversizedActivityReceipt();
           if (block) {
             if (markApplySkipped("kept_open", block)) break;
             continue;
           }
-          rememberLabelMutationUpdatedAt();
         }
       }
       if (needsReviewCommentSync && processedCount >= processedLimit) break;

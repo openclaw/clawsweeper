@@ -91,20 +91,35 @@ test("metadata receipt tolerates only the exact owned comment and detects same-s
   assert.equal(f.guard.check(2, true), null);
   assert.ok(f.guard.receipt());
   const ready = initial.labels[0]!;
+  const removedAt = "2026-09-01T01:01:00Z";
+  f.guard.prepareOwnLabelRemoval(ready, Date.parse(removedAt));
+  const pendingReceipt = structuredClone(f.guard.receipt());
   f.pull.labels = ["bug"];
+  f.pull.updated_at = removedAt;
   f.timeline.push({
     id: 101,
     event: "unlabeled",
     label: { name: ready },
     actor: own.user,
-    created_at: own.updated_at,
+    created_at: removedAt,
   });
-  assert.equal(f.guard.recordOwnLabelRemoval(ready, Date.parse(own.updated_at)), null);
+  const failedReadback = createOversizedPrFreshnessGuard({
+    repo: "example/project",
+    number: 1,
+    source: oversizedPrSourceSnapshot(initial),
+    priorReceipt: pendingReceipt,
+    ownedComment: own,
+    ghJson: (() => {
+      throw new Error("temporary read failure");
+    }) as any,
+  });
+  assert.match(failedReadback.check(1, true) ?? "", /temporary read failure/);
+  assert.equal(f.guard.check(3, true), null);
   const retry = createOversizedPrFreshnessGuard({
     repo: "example/project",
     number: 1,
     source: oversizedPrSourceSnapshot(initial),
-    priorReceipt: f.guard.receipt(),
+    priorReceipt: pendingReceipt,
     ownedComment: own,
     ghJson: f.read as any,
   });
@@ -117,6 +132,8 @@ test("metadata receipt tolerates only the exact owned comment and detects same-s
     id: 100,
     user: { login: "human" },
     body: "same-second human activity",
+    created_at: removedAt,
+    updated_at: removedAt,
   });
   f.pull.comments = 2;
   assert.match(f.guard.check(2, true) ?? "", /non-owned PR activity changed/);

@@ -1,7 +1,7 @@
 import { parseDecision } from "../dist/clawsweeper.js";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import {
@@ -17,7 +17,7 @@ import { PR_AUTO_CLOSE_EXEMPT_LABEL_NAMES } from "../dist/repair/exact-review-gu
 import {
   closeDecision,
   promotionGhMock,
-  runOpenClawApplyDecisionsForTest,
+  runApplyDecisionsForTest,
   withApplyTestWorkspace,
   withMockGh,
 } from "./helpers.ts";
@@ -158,6 +158,8 @@ for (const scenario of [
   "dry-run",
   "close",
   "exact-close",
+  "exact-close-existing-proposal",
+  "exact-close-interrupted-removal",
   "exact-close-request-continuation",
   "exact-close-finished-request",
   ...heldScenarios.map((scenario) => `exact-close-held-${scenario}`),
@@ -302,11 +304,16 @@ for (const scenario of [
           process.env.EXACT_REVIEW_DECISION = JSON.stringify(exactDecisions[scenario]);
         }
         withMockGh(workspace.root, mock, () => {
-          const apply = () =>
-            runOpenClawApplyDecisionsForTest({
+          const apply = (extraArgs: string[] = []) =>
+            runApplyDecisionsForTest({
               ...workspace,
-              dryRun: scenario === "dry-run",
+              targetRepo: "openclaw/openclaw",
               extraArgs: [
+                "--apply-kind",
+                "all",
+                "--processed-limit",
+                "3",
+                ...(scenario === "dry-run" ? ["--dry-run"] : []),
                 "--event-apply-proof",
                 ...(scenario === "comments-only" ? ["--sync-comments-only"] : []),
                 ...(scenario === "reason-disabled"
@@ -318,8 +325,39 @@ for (const scenario of [
                 "--min-age-minutes",
                 "0",
                 ...(scenario.startsWith("exact-close") ? ["--exact-event-publication"] : []),
+                ...extraArgs,
               ],
             });
+          if (
+            scenario === "exact-close-existing-proposal" ||
+            scenario === "exact-close-interrupted-removal"
+          ) {
+            apply(["--processed-limit", "1"]);
+            assert.ok(
+              existsSync(report),
+              "the published proposal stays open at the processed limit",
+            );
+            const saved = readFileSync(report, "utf8");
+            const receipt = JSON.parse(saved.match(/^oversized_activity_receipt: (.+)$/m)![1]!);
+            if (scenario === "exact-close-existing-proposal") {
+              // Recreate a proposal published before readiness cleanup was implemented.
+              delete receipt.ownedLabelRemoval;
+              unlinkSync(join(workspace.root, `label-state-${pull.number}.json`));
+            } else {
+              // Recreate the persisted pre-write intent after the write but before readback.
+              delete receipt.ownedLabelRemoval.event;
+            }
+            writeFileSync(
+              report,
+              saved
+                .replace(
+                  /^oversized_activity_receipt: .+$/m,
+                  "oversized_activity_receipt: " + JSON.stringify(receipt),
+                )
+                .replace(/^labels: .+$/m, "labels: " + JSON.stringify(pull.labels))
+                .replace(/^(labels_synced_at|automation_item_updated_at): .*\n/gm, ""),
+            );
+          }
           if (scenario === "close-error") assert.throws(apply);
           else apply();
         });
@@ -365,6 +403,8 @@ for (const scenario of [
         if (
           scenario === "close" ||
           scenario === "exact-close" ||
+          scenario === "exact-close-existing-proposal" ||
+          scenario === "exact-close-interrupted-removal" ||
           scenario === "exact-close-request-continuation" ||
           scenario === "exact-close-held-open" ||
           scenario === "exact-close-pending-open" ||
