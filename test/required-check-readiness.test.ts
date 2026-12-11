@@ -100,6 +100,22 @@ const selectorCases = [
     ],
     pass: false,
   },
+  {
+    name: "last completed failure wins overlapping completed runs",
+    runs: [
+      { ...failed, completedAt: "2026-12-12T00:00:00Z" },
+      { ...later, conclusion: "success" },
+    ],
+    pass: false,
+  },
+  {
+    name: "newest pending attempt supersedes an overlapping completed failure",
+    runs: [
+      { ...failed, completedAt: "2026-12-12T00:00:00Z" },
+      { ...later, status: "in_progress", conclusion: null, completedAt: null },
+    ],
+    pass: true,
+  },
   { name: "completed timeout", runs: [{ ...failed, conclusion: "timed_out" }], pass: false },
   {
     name: "manual workflow ignored",
@@ -373,17 +389,21 @@ test("fresh required failures refresh both ready and already-held reviews", () =
     const review = reviewFor(checks([failed, pending]), { risks });
     assert.equal(review.pass, risks.length === 0);
     let freshChecks = review.context.pullChecks;
-    const guard = guardFor(review, () => freshChecks);
+    let freshReads = 0;
+    const guard = guardFor(review, () => {
+      freshReads += 1;
+      return freshChecks;
+    });
     assert.equal(guard.canonicalBoundStaleReviewReason(review.report, undefined), null);
     freshChecks = checks([{ ...failed, id: 999 }]);
+    const lease = { owner: "fixture", commentId: 1, headSha: head };
+    assert.equal(guard.canonicalBoundStaleReviewReason(review.report, undefined, lease), null);
+    assert.equal(freshReads, 0);
     assert.equal(
-      guard.canonicalBoundStaleReviewReason(review.report, undefined, {
-        owner: "fixture",
-        commentId: 1,
-        headSha: head,
-      }),
+      guard.canonicalBoundStaleReviewReason(review.report, undefined, lease, true),
       drift,
     );
+    assert.equal(freshReads, 1);
     review.context.pullChecks = freshChecks;
     assert.equal(guard.canonicalBoundStaleReviewReason(review.report, undefined), drift);
     review.context.pullChecks = checks([pending]);
@@ -479,11 +499,16 @@ test("a verified durable successor wins before CI reads and uses the successor r
       },
     } as never,
   );
-  const successorReason = successor.canonicalBoundStaleReviewReason(report, undefined, {
-    owner: "fixture",
-    commentId: 1,
-    headSha: head,
-  });
+  const successorReason = successor.canonicalBoundStaleReviewReason(
+    report,
+    undefined,
+    {
+      owner: "fixture",
+      commentId: 1,
+      headSha: head,
+    },
+    true,
+  );
   assert.equal(successorReason, "verified successor");
   successor.recordRefreshedReviewStaleReason(successorReason!, undefined);
   assert.equal(successorResults[0]?.action, "skipped_stale_review_comment_sync");

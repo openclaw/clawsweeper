@@ -239,6 +239,7 @@ export function createApplyReviewGuards(
     sourceMarkdown: string,
     comment: Record<string, unknown> | undefined,
     liveLease?: AcquiredReviewStartLease | null,
+    refreshChecks = false,
   ): string | null => {
     const staleReason = staleReviewCommentSyncReason(
       sourceMarkdown,
@@ -262,7 +263,9 @@ export function createApplyReviewGuards(
         reviewedFailures = [];
       }
       const recorded = Array.isArray(reviewedFailures) ? reviewedFailures.map(asRecord) : [];
-      const checks = asRecord(liveLease ? currentPullChecks() : currentItemContext().pullChecks);
+      const checks = asRecord(
+        refreshChecks ? currentPullChecks() : currentItemContext().pullChecks,
+      );
       const current = requiredCheckAttempts(
         checks,
         frontMatterValue(sourceMarkdown, "pull_head_sha") ?? "",

@@ -1305,6 +1305,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         sourceMarkdown: string,
         comment: Record<string, unknown> | undefined,
         liveLease?: AcquiredReviewStartLease | null,
+    refreshChecks?: boolean,
       ) => string | null;
       const {
         acquireApplyMutationLease,

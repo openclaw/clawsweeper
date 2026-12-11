@@ -30,6 +30,7 @@ type ApplyLeaseGuardDependencies = Pick<
     markdown: string,
     comment: Record<string, unknown> | undefined,
     liveLease?: AcquiredReviewStartLease | null,
+    refreshChecks?: boolean,
   ) => string | null;
   closeDelayMs: number;
   currentReviewActivityBlock: () => string | null;
@@ -244,6 +245,7 @@ export function createApplyLeaseGuards({
         markdownBeforeApplyDecisionMutations,
         refreshed.reviewComment,
         lease,
+        reviewActivityChecked,
       );
       const revisionAfter = fetchLiveReviewHeadSha();
       if (

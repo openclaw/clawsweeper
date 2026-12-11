@@ -24,6 +24,7 @@ export function requiredCheckAttempts(value: unknown, headSha: string): Required
     record: Record<string, unknown>;
     kind: string;
     time: number;
+    completedTime: number;
     appId: number | null;
     ruleset: boolean;
   }[][] = [];
@@ -85,6 +86,7 @@ export function requiredCheckAttempts(value: unknown, headSha: string): Required
           kind,
           appId: requirement.appId === null ? null : Number(requirement.appId),
           ruleset: requirement.ruleset === true,
+          completedTime: Date.parse(String(record.completedAt ?? record.startedAt)),
           time: Date.parse(
             String(
               kind === "check-run" ? (record.startedAt ?? record.completedAt) : record.createdAt,
@@ -115,7 +117,16 @@ export function requiredCheckAttempts(value: unknown, headSha: string): Required
       );
     if (!pendingOnly && entries.some(({ time }) => !Number.isFinite(time))) continue;
     entries.sort((a, b) => b.time - a.time || Number(b.record.id) - Number(a.record.id));
-    const { record, kind, appId, ruleset } = entries[0]!;
+    const newest = entries[0]!;
+    const completed =
+      newest.kind === "check-run" && newest.record.status === "completed"
+        ? entries.filter(({ record }) => record.status === "completed")
+        : [];
+    if (completed.some(({ completedTime }) => !Number.isFinite(completedTime))) continue;
+    completed.sort(
+      (a, b) => b.completedTime - a.completedTime || Number(b.record.id) - Number(a.record.id),
+    );
+    const { record, kind, appId, ruleset } = completed[0] ?? newest;
     if (
       kind === "check-run" &&
       (ruleset ? record.requiredWorkflowEligible : record.latestWorkflowSuite) !== true
