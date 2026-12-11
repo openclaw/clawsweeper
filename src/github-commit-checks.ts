@@ -61,7 +61,7 @@ export function readCommitChecks({
 }): CommitChecks {
   const root = `repos/${repository}/commits/${sha}`;
   const checksPath = (page: number) =>
-    `${root}/check-runs?per_page=${COMMIT_CHECKS_PAGE_SIZE}&page=${page}`;
+    `${root}/check-runs?per_page=${COMMIT_CHECKS_PAGE_SIZE}&page=${page}${requiredForBranch ? "&filter=all" : ""}`;
   const statusPath = (page: number) =>
     `${root}/status?per_page=${COMMIT_CHECKS_PAGE_SIZE}&page=${page}`;
   const [firstChecks, firstStatuses] = readPages([checksPath(1), statusPath(1)]);

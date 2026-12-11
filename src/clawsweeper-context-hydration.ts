@@ -294,10 +294,10 @@ function compactPullRequest(value: unknown): unknown {
   };
 }
 
-function compactCheckRun(value: unknown, limit: number): unknown {
+function compactCheckRun(value: unknown, limit: number | undefined): unknown {
   const check = asRecord(value);
   let failureDetails: unknown = null;
-  if (isFailedCheckRun(check)) {
+  if (limit !== undefined && isFailedCheckRun(check)) {
     const output = asRecord(check.output);
     const annotations = Array.isArray(check.annotations)
       ? check.annotations.map((value) => {
@@ -362,7 +362,12 @@ function compactCommitStatus(value: unknown): unknown {
   };
 }
 
-function pullChecksContext(number: number, headSha: string, baseRef?: string): unknown {
+function pullChecksContext(
+  number: number,
+  headSha: string,
+  baseRef?: string,
+  includeFailureDetails = true,
+): unknown {
   try {
     const checks = readCommitChecks({
       repository: targetRepo(),
@@ -391,7 +396,7 @@ function pullChecksContext(number: number, headSha: string, baseRef?: string): u
         (status) =>
           status.isRequired === true && ["failure", "error"].includes(String(status.state)),
       );
-    if (requiredFailure) {
+    if (includeFailureDetails && requiredFailure) {
       const failed = checks.checkRuns.filter(
         (run) =>
           isFailedCheckRun(run) &&
@@ -419,7 +424,7 @@ function pullChecksContext(number: number, headSha: string, baseRef?: string): u
       12000 / Math.max(1, checks.checkRuns.filter(isFailedCheckRun).length),
     );
     const checkRuns = checks.checkRuns
-      .map((check) => compactCheckRun(check, perFailure))
+      .map((check) => compactCheckRun(check, includeFailureDetails ? perFailure : undefined))
       .sort((left, right) => compareCodeUnits(stableJson(left), stableJson(right)));
     const statuses = checks.statuses
       .map(compactCommitStatus)

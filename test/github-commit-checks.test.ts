@@ -119,19 +119,17 @@ test("required checks preserve app-scoped history and exclude manual workflows",
     repository: "openclaw/openclaw",
     sha,
     readPages: (paths) =>
-      paths.map((path) =>
-        path.includes("/check-runs")
-          ? {
-              total_count: 4,
-              check_runs: [
-                check(10, "gate", actions, "failure", 100),
-                check(11, "gate", actions, "success", 101),
-                check(13, "legacy", actions, "failure", 200),
-                check(12, "unbound", other, "failure"),
-              ],
-            }
-          : { total_count: 1, statuses: [success] },
-      ),
+      paths.map((path) => {
+        if (!path.includes("/check-runs")) return { total_count: 1, statuses: [success] };
+        const runs = [
+          check(10, "gate", actions, "failure", 100),
+          check(11, "gate", actions, "success", 101),
+          check(13, "legacy", actions, "failure", 200),
+          check(12, "unbound", other, "failure"),
+        ];
+        const selected = path.includes("filter=all") ? runs : runs.filter((run) => run.id !== 10);
+        return { total_count: selected.length, check_runs: selected };
+      }),
     requiredForBranch: {
       branch: "main",
       read: (paths) =>

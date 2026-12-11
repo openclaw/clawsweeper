@@ -904,7 +904,7 @@ for (const verbose of [false, true]) {
     `host check hydration preserves identities with ${verbose ? "verbose" : "short"} diagnostics`,
     (t) => {
       const sha = "a".repeat(40);
-      installGhFixture(
+      const fixture = installGhFixture(
         t,
         `
 const route = args.find(arg => arg.startsWith("repos/") || arg.startsWith("apps/") || arg === "graphql") || "";
@@ -929,11 +929,19 @@ else throw new Error("Unexpected route: " + route);
 console.log(JSON.stringify(value));
 `,
       );
+      const metadata = hydration.pullChecksContext(123, sha, "main", false) as {
+        checkRuns: Record<string, unknown>[];
+      };
+      assert.ok(
+        fixture.requests().every(({ args }) => !args.some((arg) => arg.includes("/annotations"))),
+      );
+      assert.ok(metadata.checkRuns.every((run) => run.failureDetails === null));
       const checks = hydration.pullChecksContext(123, sha, "main") as {
         headSha: string;
         checkRuns: Record<string, unknown>[];
         statuses: Record<string, unknown>[];
       };
+      assert.deepEqual(requiredCheckFailures(metadata, sha), requiredCheckFailures(checks, sha));
       assert.ok(requiredCheckFailures(checks, sha).some((failure) => failure.id === "status:3"));
       const required = checks.checkRuns.find((run) => run.id === 1)!;
       assert.equal(checks.headSha, sha);
