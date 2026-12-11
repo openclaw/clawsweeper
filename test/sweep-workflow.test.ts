@@ -103,7 +103,7 @@ test("re-review acknowledgements distinguish admission holds, pending retries an
     writeFileSync(join(bin, "pnpm"), '#!/bin/sh\nprintf \'%s\\n\' "$@" > "$STATUS_LOG"\n');
     chmodSync(join(bin, "node"), 0o700);
     chmodSync(join(bin, "pnpm"), 0o700);
-    const statusFor = (reviewHold: string, failureReason = "") => {
+    const statusFor = (reviewHold: string, failureReason = "", directAccepted = "false") => {
       const log = join(root, `status-${reviewHold || "none"}`);
       execFileSync("bash", ["-c", mark.run], {
         cwd: root,
@@ -122,6 +122,7 @@ test("re-review acknowledgements distinguish admission holds, pending retries an
           RESERVATION_STATUS: reviewHold ? "" : "posted",
           RETRY_AT: "",
           REVIEW_FAILURE_REASON: failureReason,
+          DIRECT_PUBLICATION_ACCEPTED: directAccepted,
           ADMISSION_REVIEW_HOLD: reviewHold,
         },
       });
@@ -132,6 +133,10 @@ test("re-review acknowledgements distinguish admission holds, pending retries an
         args,
       };
     };
+    const interruptedHandoff = statusFor("", "", "true");
+    assert.equal(interruptedHandoff.state, "Waiting");
+    assert.match(interruptedHandoff.detail, /attempt ended.*follow-up processing did not finish/);
+    assert.doesNotMatch(interruptedHandoff.detail, /did not publish|review.*complete/i);
     const skipped = statusFor("maintainer_request_required");
     assert.equal(skipped.state, "Waiting");
     assert.match(skipped.detail, /did not review this retry/);
@@ -1506,7 +1511,6 @@ test("exact event review publishes directly with a queue-bounded canonical fallb
   const acknowledgedStatusHeartbeat =
     /exact-review-queue-request\.js heartbeat --phase status \\\n\s*--review-acknowledgement-comment-id "\$REVIEW_ACKNOWLEDGEMENT_COMMENT_ID"/;
   assert.match(reviewStatusFence.run ?? "", acknowledgedStatusHeartbeat);
-  assert.match(reviewStatusFence.if ?? "", /has_command_context != 'true'/);
   assert.match(
     reviewStatusFence.if ?? "",
     /reserve-exact-review-lease\.outputs\.status == 'posted'/,

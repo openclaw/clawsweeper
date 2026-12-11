@@ -130,7 +130,10 @@ recovery, not successful supersession. Other workers' leases remain protected.
 
 When a re-review attempt ends without publishing a review or reporting a specific
 reason, the command acknowledgement says `Waiting` while the queue decides
-whether to retry. A known non-retryable failure can show `Failed` immediately.
+whether to retry. A known non-retryable failure can show `Failed` immediately. If direct publication
+is accepted but its follow-up handoff fails, the acknowledgement also says
+`Waiting` and explains that processing stopped. It does not claim completion or
+undo the accepted result; the existing queue recovery owns the unfinished handoff.
 
 A queued command can reuse its acknowledgement ID under a later review owner.
 For the same reviewed revision, a later report may replace the older durable
@@ -208,6 +211,10 @@ Automatically received pull requests keep their lightweight
 `clawsweeper-pr-ack` receipt separate from command status. The opening text only
 confirms receipt, so it stays accurate when a requested review posts its own
 verdict. A status edit also replaces the old opening promise on existing receipts.
+An explicit PR retry refreshes that original receipt through the same active
+queue status fence, so an earlier hold cannot contradict the requested review.
+The two comments keep their distinct identities; failure delivery and
+supersession still belong to the exact lease that last updated the receipt.
 
 When a deterministic input refusal (any non-retryable agent-input scan reason,
 or `source_incompatible`) stops review, ClawSweeper edits that exact trusted-bot

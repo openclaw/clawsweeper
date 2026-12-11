@@ -286,8 +286,8 @@ function exactReviewCompletionBody(env: NodeJS.ProcessEnv) {
     ...(env.REVIEW_FAILURE_REASON
       ? {
           review_failure_reason: env.REVIEW_FAILURE_REASON,
-          // Only an automatic pull request review has a review status comment.
-          ...(hasCommandContext || env.REVIEW_ITEM_KIND !== "pull_request"
+          // Explicit PR retries can also refresh the original automatic receipt.
+          ...(env.REVIEW_ITEM_KIND !== "pull_request"
             ? {}
             : { review_failure_status: reviewFailureStatus(env) }),
         }

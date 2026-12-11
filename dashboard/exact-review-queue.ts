@@ -2583,7 +2583,7 @@ export class ExactReviewQueue {
               supersessionAudit = {
                 auditId: crypto.randomUUID(),
                 reviewAcknowledgementCommentId:
-                  current.leaseDecision && isAutomaticPullRequestReview(current.leaseDecision)
+                  current.leaseDecision?.itemKind === "pull_request"
                     ? current.leaseDecision.reviewAcknowledgementCommentId
                     : undefined,
                 itemKey: key,
@@ -3336,7 +3336,6 @@ export class ExactReviewQueue {
           phase !== "status" ||
           !leaseDecision ||
           leaseDecision.itemKind !== "pull_request" ||
-          exactReviewDecisionHasCommandContext(leaseDecision) ||
           (leaseDecision.reviewAcknowledgementCommentId !== undefined &&
             leaseDecision.reviewAcknowledgementCommentId !== reviewAcknowledgementCommentId)
         ) {
@@ -3368,7 +3367,7 @@ export class ExactReviewQueue {
         this.insertSupersessionAuditSync({
           auditId: crypto.randomUUID(),
           reviewAcknowledgementCommentId:
-            item.leaseDecision && isAutomaticPullRequestReview(item.leaseDecision)
+            item.leaseDecision?.itemKind === "pull_request"
               ? item.leaseDecision.reviewAcknowledgementCommentId
               : undefined,
           itemKey,
@@ -3680,7 +3679,6 @@ export class ExactReviewQueue {
       if (
         reviewFailureStatus &&
         (reviewFailureDecision.itemKind !== "pull_request" ||
-          exactReviewDecisionHasCommandContext(reviewFailureDecision) ||
           (reviewFailureStatus.outcome === "unavailable"
             ? reviewAcknowledgementCommentId !== null
             : reviewFailureStatus.commentId !== reviewAcknowledgementCommentId))

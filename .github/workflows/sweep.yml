@@ -433,7 +433,7 @@ jobs:
 
       - name: Resolve automatic review status comment
         id: automatic-review-status
-        if: ${{ steps.claim-exact-review-queue.outputs.claimed == 'true' && steps.target.outputs.has_command_context != 'true' && steps.live-item.outputs.oversized != 'true' && fromJSON(steps.claim-exact-review-queue.outputs.decision).itemKind == 'pull_request' && steps.target-write-token.outputs.token != '' }}
+        if: ${{ steps.claim-exact-review-queue.outputs.claimed == 'true' && steps.live-item.outputs.oversized != 'true' && fromJSON(steps.claim-exact-review-queue.outputs.decision).itemKind == 'pull_request' && steps.target-write-token.outputs.token != '' }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ steps.target-write-token.outputs.token }}
@@ -788,7 +788,7 @@ jobs:
       # setup must not leave the automatic acknowledgement claiming review is running.
       - name: Fence automatic review in progress
         id: review-status-fence
-        if: ${{ steps.claim-exact-review-queue.outputs.claimed == 'true' && steps.live-item.outputs.proceed == 'true' && steps.reserve-exact-review-lease.outputs.status == 'posted' && steps.target.outputs.has_command_context != 'true' && steps.automatic-review-status.outputs.status_comment_id != '' }}
+        if: ${{ steps.claim-exact-review-queue.outputs.claimed == 'true' && steps.live-item.outputs.proceed == 'true' && steps.reserve-exact-review-lease.outputs.status == 'posted' && steps.automatic-review-status.outputs.status_comment_id != '' }}
         continue-on-error: true
         env:
           QUEUE_URL: ${{ vars.CLAWSWEEPER_EXACT_REVIEW_QUEUE_URL || 'https://clawsweeper.openclaw.ai' }}
@@ -1247,7 +1247,7 @@ jobs:
 
       - name: Fence automatic review completion
         id: review-complete-status-fence
-        if: ${{ always() && steps.claim-exact-review-queue.outputs.claimed == 'true' && steps.target.outputs.has_command_context != 'true' && steps.review-exact-event-item.outcome == 'success' && steps.review-exact-event-item.outputs.exit_code == '0' && steps.review-exact-event-item.outputs.superseded != 'true' && steps.review-exact-event-item.outputs.retry_at == '' && fromJSON(steps.claim-exact-review-queue.outputs.decision).itemKind == 'pull_request' && steps.automatic-review-status.outputs.status_comment_id != '' }}
+        if: ${{ always() && steps.claim-exact-review-queue.outputs.claimed == 'true' && steps.review-exact-event-item.outcome == 'success' && steps.review-exact-event-item.outputs.exit_code == '0' && steps.review-exact-event-item.outputs.superseded != 'true' && steps.review-exact-event-item.outputs.retry_at == '' && fromJSON(steps.claim-exact-review-queue.outputs.decision).itemKind == 'pull_request' && steps.automatic-review-status.outputs.status_comment_id != '' }}
         continue-on-error: true
         env:
           QUEUE_URL: ${{ vars.CLAWSWEEPER_EXACT_REVIEW_QUEUE_URL || 'https://clawsweeper.openclaw.ai' }}
@@ -1615,7 +1615,7 @@ jobs:
           done <<< "$reaction_ids"
 
       - name: Mark unsuccessful re-review
-        if: ${{ always() && steps.claim-exact-review-queue.outputs.claimed == 'true' && steps.target.outputs.has_command_context == 'true' && steps.mark-re-review-command-in-progress.outputs.terminal_state != 'true' && steps.mark-re-review-command-in-progress.outputs.queue_superseded != 'true' && steps.command-status-fence.outputs.superseded != 'true' && steps.review-exact-event-item.outputs.superseded != 'true' && steps.review-status-fence.outputs.superseded != 'true' && steps.release-review-status-fence.outputs.superseded != 'true' && steps.review-complete-status-fence.outputs.superseded != 'true' && steps.release-review-complete-status-fence.outputs.superseded != 'true' && steps.setup-pnpm.outcome == 'success' && steps.prepare-direct-exact-review-publication.outputs.failure_kind != 'github_rate_limit' && steps.prepare-direct-exact-review-publication.outputs.failure_kind != 'github_transient' && steps.direct-exact-review-publication.outputs.accepted != 'true' && steps.queue-exact-review-publication.outcome != 'success' && steps.target-write-token.outputs.token != '' }}
+        if: ${{ always() && steps.claim-exact-review-queue.outputs.claimed == 'true' && steps.target.outputs.has_command_context == 'true' && steps.mark-re-review-command-in-progress.outputs.terminal_state != 'true' && steps.mark-re-review-command-in-progress.outputs.queue_superseded != 'true' && steps.command-status-fence.outputs.superseded != 'true' && steps.review-exact-event-item.outputs.superseded != 'true' && steps.review-status-fence.outputs.superseded != 'true' && steps.release-review-status-fence.outputs.superseded != 'true' && steps.review-complete-status-fence.outputs.superseded != 'true' && steps.release-review-complete-status-fence.outputs.superseded != 'true' && steps.setup-pnpm.outcome == 'success' && steps.prepare-direct-exact-review-publication.outputs.failure_kind != 'github_rate_limit' && steps.prepare-direct-exact-review-publication.outputs.failure_kind != 'github_transient' && ((steps.direct-exact-review-publication.outputs.accepted != 'true' && steps.queue-exact-review-publication.outcome != 'success') || (steps.direct-exact-review-publication.outputs.accepted == 'true' && steps.direct-exact-review-publication.outputs.superseded != 'true' && steps.finalize-direct-exact-review-lifecycle.outcome != 'success')) && steps.target-write-token.outputs.token != '' }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ steps.target-write-token.outputs.token }}
@@ -1625,6 +1625,7 @@ jobs:
           STATUS_COMMENT_ID: ${{ fromJSON(steps.claim-exact-review-queue.outputs.decision).statusCommentId || '' }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
           REVIEW_OUTCOME: ${{ steps.review-exact-event-item.outcome }}
+          DIRECT_PUBLICATION_ACCEPTED: ${{ steps.direct-exact-review-publication.outputs.accepted }}
           REVIEW_SUPERSEDED: ${{ steps.review-exact-event-item.outputs.superseded == 'true' || steps.review-status-fence.outputs.superseded == 'true' || steps.release-review-status-fence.outputs.superseded == 'true' || steps.review-complete-status-fence.outputs.superseded == 'true' || steps.release-review-complete-status-fence.outputs.superseded == 'true' }}
           RESERVATION_STATUS: ${{ steps.reserve-exact-review-lease.outputs.status }}
           RETRY_AT: ${{ steps.reserve-exact-review-lease.outputs.retry_at || steps.review-exact-event-item.outputs.retry_at }}
@@ -1656,7 +1657,10 @@ jobs:
             exit 1
           fi
           state="Failed"
-          if [ "$ADMISSION_REVIEW_HOLD" = "maintainer_request_required" ]; then
+          if [ "$DIRECT_PUBLICATION_ACCEPTED" = "true" ]; then
+            state="Waiting"
+            detail="This review attempt ended, but follow-up processing did not finish. The queue will determine whether to retry that handoff."
+          elif [ "$ADMISSION_REVIEW_HOLD" = "maintainer_request_required" ]; then
             # Not terminal, so a later continuation of the same request still runs.
             state="Waiting"
             detail="ClawSweeper did not review this retry: maintainer reviews need an explicit request, and this retry could not show that it continues one. Comment @clawsweeper re-review to request a fresh review."
@@ -1696,7 +1700,7 @@ jobs:
 
       - name: Fence terminal automatic review failure
         id: terminal-review-status-fence
-        if: ${{ always() && steps.claim-exact-review-queue.outputs.claimed == 'true' && steps.target.outputs.has_command_context != 'true' && steps.review-exact-event-item.outputs.failure_reason != '' && fromJSON(steps.claim-exact-review-queue.outputs.decision).itemKind == 'pull_request' && steps.automatic-review-status.outputs.status_comment_id != '' }}
+        if: ${{ always() && steps.claim-exact-review-queue.outputs.claimed == 'true' && steps.review-exact-event-item.outputs.failure_reason != '' && fromJSON(steps.claim-exact-review-queue.outputs.decision).itemKind == 'pull_request' && steps.automatic-review-status.outputs.status_comment_id != '' }}
         continue-on-error: true
         env:
           QUEUE_URL: ${{ vars.CLAWSWEEPER_EXACT_REVIEW_QUEUE_URL || 'https://clawsweeper.openclaw.ai' }}

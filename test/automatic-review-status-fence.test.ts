@@ -23,6 +23,7 @@ function evaluate(template: string, values: Record<string, string>): unknown {
   const expression = template
     .replace(/^\s*\$\{\{\s*|\s*\}\}\s*$/g, "")
     .replace(/\balways\(\)/g, "true")
+    .replace(/\bfromJSON\(/g, "JSON.parse(")
     .replace(
       /steps\.([a-z0-9-]+)\.(outputs\.([a-z0-9_]+)|outcome)/g,
       (_match, stepId: string, access: string, output?: string) =>
@@ -258,4 +259,46 @@ test("failed reservation and review fences retain infrastructure attribution whe
     assert.equal(evaluate(failure.if, values), true, step);
     assert.equal(evaluate(failure.env.CLASSIFICATION, values), "queue_completion_failure", step);
   }
+});
+
+test("requested reviews refresh the automatic receipt and settle interrupted handoffs", () => {
+  const steps = YAML.parse(readFileSync(".github/workflows/sweep.yml", "utf8")).jobs[
+    "event-review-apply"
+  ].steps;
+  const values = {
+    "claim-exact-review-queue.claimed": "true",
+    "claim-exact-review-queue.decision": JSON.stringify({ itemKind: "pull_request" }),
+    "target.has_command_context": "true",
+    "target-write-token.token": "fixture-only",
+    "live-item.proceed": "true",
+    "reserve-exact-review-lease.status": "posted",
+    "automatic-review-status.status_comment_id": "142",
+    "review-exact-event-item.outcome": "success",
+    "review-exact-event-item.exit_code": "0",
+    "setup-pnpm.outcome": "success",
+  };
+  for (const id of [
+    "automatic-review-status",
+    "review-status-fence",
+    "review-complete-status-fence",
+  ])
+    assert.equal(evaluate(steps.find((step) => step.id === id).if, values), true, id);
+  const failed = steps.find((step) => step.name === "Mark unsuccessful re-review");
+  const publication = {
+    ...values,
+    "direct-exact-review-publication.accepted": "true",
+    "finalize-direct-exact-review-lifecycle.outcome": "failure",
+  };
+  assert.equal(evaluate(failed.if, publication), true);
+  assert.equal(
+    evaluate(failed.if, { ...publication, "queue-exact-review-publication.outcome": "success" }),
+    true,
+  );
+  for (const [key, value] of [
+    ["finalize-direct-exact-review-lifecycle.outcome", "success"],
+    ["direct-exact-review-publication.superseded", "true"],
+    ["command-status-fence.superseded", "true"],
+    ["mark-re-review-command-in-progress.terminal_state", "true"],
+  ])
+    assert.equal(evaluate(failed.if, { ...publication, [key]: value }), false, key);
 });
