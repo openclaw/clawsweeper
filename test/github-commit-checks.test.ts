@@ -278,3 +278,26 @@ test("unresolved App metadata is read once per snapshot without resolving its is
     result.statuses.every((status) => status.sourceAppId === null && status.isRequired === null),
   );
 });
+
+
+test("classic required sources are not inferred from bare context names", () => {
+  for (const [protection, complete, required] of [
+    [{ contexts: ["gate"] }, false, null],
+    [{ checks: [{ context: "gate" }] }, false, null],
+    [{ checks: [{ context: "gate", app_id: null }] }, true, true],
+    [{ checks: [{ context: "gate", app_id: 7 }] }, true, false],
+    [{ checks: [{ context: "gate", app_id: 9 }] }, true, true],
+  ] as const) {
+    const result = readCommitChecks({
+      repository: "target/repo", sha: "a".repeat(40),
+      readPages: (paths) => paths.map((path) => path.includes("/check-runs") ? {
+        total_count: 1, check_runs: [{ id: 1, name: "gate", status: "completed", conclusion: "failure", app: { id: 9, slug: "other-app" } }],
+      } : { total_count: 0, statuses: [] }),
+      requiredForBranch: { branch: "main", read: (paths) => paths.map((path) => ({
+        ok: true, value: path.includes("/protection/") ? protection : [],
+      })) },
+    });
+    assert.equal(result.classicChecksComplete, complete);
+    assert.equal(result.checkRuns[0]?.isRequired, required);
+  }
+});

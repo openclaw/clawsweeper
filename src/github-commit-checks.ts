@@ -240,10 +240,8 @@ function readRequirements(
     if (Array.isArray(protection.checks)) {
       for (const value of protection.checks) {
         const check = asRecord(value);
-        add(check.context, check.app_id ?? null);
+        add(check.context, check.app_id);
       }
-    } else if (!Object.hasOwn(protection, "checks") && Array.isArray(protection.contexts)) {
-      for (const context of protection.contexts) add(context, null);
     } else classicChecksComplete = false;
   }
   const requiredChecks = [...required.values()].sort((a, b) => {
