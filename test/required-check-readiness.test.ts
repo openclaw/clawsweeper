@@ -49,6 +49,14 @@ const later = {
 const scenarios = [
   { name: "omitted CI risk", runs: [failed], pass: false },
   {
+    name: "confirmed check despite incomplete statuses",
+    runs: [failed],
+    complete: false,
+    checkRunsComplete: true,
+    statusesComplete: false,
+    pass: false,
+  },
+  {
     name: "ruleset hold with unreadable classic authority",
     runs: [{ ...failed, requiredWorkflowEligible: true }],
     requirements: [{ name: "required-build", appId: 15368, ruleset: true }],
@@ -279,6 +287,8 @@ for (const scenario of scenarios) {
       }),
       pullChecks: {
         complete: scenario.complete ?? true,
+        checkRunsComplete: scenario.checkRunsComplete,
+        statusesComplete: scenario.statusesComplete,
         headSha: head,
         requiredChecks: Object.hasOwn(scenario, "requirements")
           ? scenario.requirements
@@ -359,6 +369,12 @@ for (const scenario of scenarios) {
         freshChecks = context.pullChecks;
       }
       if (scenario.name === "retired requirement") {
+        context.pullChecks.requiredChecks = [{ name: "required-build", appId: null }];
+        assert.equal(
+          guard.canonicalBoundStaleReviewReason(report, undefined),
+          "required checks changed since review",
+        );
+        context.pullChecks.requiredChecks = [{ name: "required-build", appId: 15368 }];
         context.pullChecks.checkRuns = [{ ...failed, completedAt: "2026-12-11T00:01:00Z" }];
         assert.equal(
           guard.canonicalBoundStaleReviewReason(report, undefined),
@@ -585,4 +601,44 @@ test("a combined any-source failure survives incomplete app-bound history", () =
   assert.equal(current.length, 1);
   assert.equal(current[0].id, "status:4");
   assert.equal(current[0].failed, true);
+});
+
+test("a confirmed required status survives an incomplete check-run feed", () => {
+  const attempts = requiredCheckAttempts(
+    {
+      complete: false,
+      checkRunsComplete: false,
+      statusesComplete: true,
+      headSha: head,
+      requiredChecks: [{ name: "gate", appId: null }],
+      checkRuns: [],
+      combinedStatuses: [
+        { id: 7, context: "gate", state: "failure", createdAt: "2026-12-11T00:00:00Z" },
+      ],
+    },
+    head,
+  );
+  assert.equal(attempts[0]?.id, "status:7");
+  assert.equal(attempts[0]?.failed, true);
+});
+
+test("duplicate retirement IDs are rejected before source verification", () => {
+  const entry = {
+    checkId: "check-run:1",
+    reason: "retired",
+    headSha: head,
+    source: { sha: "b".repeat(40), file: "policy.md", line: 1, quote: "retired" },
+  };
+  assert.throws(
+    () =>
+      parseDecision(
+        closeDecision({
+          retiredCheckFailures: [
+            entry,
+            { ...entry, source: { ...entry.source, quote: "incorrect" } },
+          ],
+        }),
+      ),
+    /distinct observed failure/,
+  );
 });

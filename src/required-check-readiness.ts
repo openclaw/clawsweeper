@@ -19,7 +19,7 @@ export function isFailedCheckRun(run: Record<string, unknown>): boolean {
 
 export function requiredCheckAttempts(value: unknown, headSha: string): RequiredCheckAttempt[] {
   const checks = asRecord(value);
-  if (!headSha || checks.complete !== true || checks.headSha !== headSha) return [];
+  if (!headSha || checks.headSha !== headSha) return [];
   const groups: {
     record: Record<string, unknown>;
     kind: string;
@@ -45,13 +45,13 @@ export function requiredCheckAttempts(value: unknown, headSha: string): Required
           : checks.statuses,
       ],
     ] as const) {
-      if (
-        !Array.isArray(values) ||
-        (kind === "status" &&
-          requirement.appId !== null &&
-          checks.requiredStatusesComplete === false)
-      )
-        continue;
+      const complete =
+        kind === "check-run"
+          ? (checks.checkRunsComplete ?? checks.complete)
+          : requirement.appId === null
+            ? (checks.statusesComplete ?? checks.complete)
+            : (checks.requiredStatusesComplete ?? checks.statusesComplete ?? checks.complete);
+      if (!Array.isArray(values) || complete !== true) continue;
       const entries = values
         .map(asRecord)
         .filter((record) => {

@@ -13,6 +13,8 @@ export type CommitChecks = {
   combinedStatuses?: Record<string, unknown>[];
   combinedState: string | null;
   complete: boolean;
+  checkRunsComplete: boolean;
+  statusesComplete: boolean;
   requiredChecks?: { name: string; appId: number | null; ruleset?: true }[];
   requiredStatusesComplete?: boolean;
   requiredChecksComplete?: boolean;
@@ -84,11 +86,9 @@ export function readCommitChecks({
     ...statuses.items,
     ...rest.slice(checkPages.length).flatMap((value) => statusesPage(value).items),
   ];
-  const complete =
-    checks.total !== null &&
-    statuses.total !== null &&
-    checkRuns.length === checks.total &&
-    statusEntries.length === statuses.total;
+  const checkRunsComplete = checks.total !== null && checkRuns.length === checks.total;
+  const statusesComplete = statuses.total !== null && statusEntries.length === statuses.total;
+  const complete = checkRunsComplete && statusesComplete;
   const combinedStatuses = statusEntries.map((status) => ({ ...status }));
   const requirements = requiredForBranch
     ? readRequirements(repository, sha, checkRuns, statusEntries, requiredForBranch)
@@ -108,6 +108,8 @@ export function readCommitChecks({
     ...requirements,
     combinedState: typeof statuses.state === "string" ? statuses.state : null,
     complete,
+    checkRunsComplete,
+    statusesComplete,
   };
 }
 

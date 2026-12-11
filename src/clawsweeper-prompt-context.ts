@@ -38,6 +38,8 @@ function checksOutline(value: unknown, headSha: string): unknown {
   const statusOutcome = (status: Record<string, unknown>) => outcome(status.state);
   return {
     complete: checks.complete,
+    checkRunsComplete: checks.checkRunsComplete,
+    statusesComplete: checks.statusesComplete,
     headSha: checks.headSha,
     requiredChecks: checks.requiredChecks,
     requiredChecksComplete: checks.requiredChecksComplete,

@@ -315,7 +315,12 @@ export function createApplyReviewGuards(
         current.some(
           (attempt) =>
             attempt.failed &&
-            !recorded.some((entry) => entry.id === attempt.id && entry.version === attempt.version),
+            !recorded.some(
+              (entry) =>
+                entry.id === attempt.id &&
+                entry.version === attempt.version &&
+                entry.key === attempt.key,
+            ),
         ) ||
         recorded.some(
           (entry) =>

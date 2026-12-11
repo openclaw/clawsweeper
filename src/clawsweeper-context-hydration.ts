@@ -371,10 +371,13 @@ function pullChecksContext(number: number, headSha: string, baseRef?: string): u
     const checks = readCommitChecks({
       repository: targetRepo(),
       sha: headSha,
-      // Pages in one batch run together; the first failure in request order is reported.
+      // Keep independent successful feeds when another read is unavailable.
       readPages: (paths) =>
-        ghJsonEach<unknown>(paths.map((path) => ["api", path])).map((read) => {
-          if (!read.ok) throw read.error;
+        ghJsonEach<unknown>(paths.map((path) => ["api", path])).map((read, index) => {
+          if (!read.ok) {
+            console.error(`[review] check-feed=unavailable #${number}: ${paths[index]}`);
+            return null;
+          }
           return read.value;
         }),
       ...(baseRef
@@ -388,7 +391,7 @@ function pullChecksContext(number: number, headSha: string, baseRef?: string): u
     });
     const requiredFailure =
       checks.checkRuns.some((run) => run.isRequired === true && isFailedCheckRun(run)) ||
-      checks.statuses.some(
+      [...checks.statuses, ...(checks.combinedStatuses ?? [])].some(
         (status) =>
           status.isRequired === true && ["failure", "error"].includes(String(status.state)),
       );
@@ -433,6 +436,8 @@ function pullChecksContext(number: number, headSha: string, baseRef?: string): u
       .sort((left, right) => compareCodeUnits(stableJson(left), stableJson(right)));
     return {
       complete: checks.complete,
+      checkRunsComplete: checks.checkRunsComplete,
+      statusesComplete: checks.statusesComplete,
       headSha,
       requiredChecks: checks.requiredChecks ?? [],
       requiredChecksComplete: checks.requiredChecksComplete ?? false,
@@ -443,9 +448,9 @@ function pullChecksContext(number: number, headSha: string, baseRef?: string): u
         .sort((left, right) => compareCodeUnits(stableJson(left), stableJson(right))),
       requiredStatusesComplete: checks.requiredStatusesComplete ?? false,
       checkRuns,
-      checkRunsTruncated: !checks.complete,
+      checkRunsTruncated: !checks.checkRunsComplete,
       statuses,
-      statusesTruncated: !checks.complete || checks.requiredStatusesComplete === false,
+      statusesTruncated: !checks.statusesComplete || checks.requiredStatusesComplete === false,
     };
   } catch (error) {
     console.error(
