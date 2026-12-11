@@ -186,7 +186,11 @@ test("native requiredness and suite latest state distinguish failures, retries a
     required({ native: [nativeStatus], checkFeedAvailable: false }).attempts[0].failed,
     true,
   );
-  assert.equal(required({ native: [nativeStatus], nativeComplete: false }).attempts.length, 0);
+  assert.equal(
+    required({ native: [nativeStatus], nativeComplete: false }).attempts[0].failed,
+    true,
+  );
+  assert.equal(required({ native: [], nativeComplete: false }).attempts.length, 0);
   assert.equal(
     required({ native: [{ ...nativeStatus, state: "PENDING" }] }).attempts[0].failed,
     false,

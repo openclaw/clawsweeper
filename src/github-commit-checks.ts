@@ -183,9 +183,9 @@ function readRequirements(
       }
       return values.map(asRecord);
     });
-  const requiredRuns = nativeComplete
-    ? native.filter((node) => node.isRequired === true && typeof node.name === "string")
-    : [];
+  const requiredRuns = native.filter(
+    (node) => node.isRequired === true && typeof node.name === "string",
+  );
   const needsWorkflows =
     workflowRules.length > 0 ||
     requiredRuns.some((run) => asRecord(asRecord(run.checkSuite).app).slug === "github-actions");
@@ -225,7 +225,7 @@ function readRequirements(
       version: JSON.stringify(version),
     });
   };
-  for (const node of nativeComplete ? native : []) {
+  for (const node of native) {
     if (node.isRequired !== true || typeof node.context !== "string") continue;
     add(
       "status",

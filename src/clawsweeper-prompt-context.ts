@@ -1,5 +1,5 @@
 import { requiredCheckFailures } from "./required-check-readiness.js";
-import { asRecord } from "./value-coerce.js";
+import { asRecord, nonBlankStringOrUndefined } from "./value-coerce.js";
 import { primaryBodySourceSha256 } from "./clawsweeper-primary-body.js";
 import type { ItemContext } from "./clawsweeper-types.js";
 
