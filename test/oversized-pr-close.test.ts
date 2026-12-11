@@ -167,6 +167,7 @@ for (const scenario of [
   "durable-missing-lease",
   "durable-reserved-lease",
   "under-limit",
+  "issue-only-raised-limit",
   "exempt",
   "head-drift",
   "late-under-limit",
@@ -210,6 +211,7 @@ for (const scenario of [
       );
       const calls = join(workspace.root, "calls.log");
       const commandLog = join(workspace.root, "commands.log");
+      const previousLimit = process.env.CLAWSWEEPER_MAX_PR_CHANGED_LINES;
       const previousGate = process.env.CLAWSWEEPER_OVERSIZED_PR_CLOSE_ENABLED;
       const previousDecision = process.env.EXACT_REVIEW_DECISION;
       process.env.CLAWSWEEPER_OVERSIZED_PR_CLOSE_ENABLED =
@@ -340,13 +342,15 @@ ${mock}`;
           process.env.EXACT_REVIEW_DECISION = JSON.stringify(exactDecisions[scenario]);
         }
         withMockGh(workspace.root, mock, () => {
+          if (scenario === "issue-only-raised-limit")
+            process.env.CLAWSWEEPER_MAX_PR_CHANGED_LINES = "200000";
           const apply = (extraArgs: string[] = []) =>
             runApplyDecisionsForTest({
               ...workspace,
               targetRepo: "openclaw/openclaw",
               extraArgs: [
                 "--apply-kind",
-                "all",
+                scenario === "issue-only-raised-limit" ? "issue" : "all",
                 "--processed-limit",
                 "3",
                 ...(scenario === "dry-run" ? ["--dry-run"] : []),
@@ -448,6 +452,16 @@ ${mock}`;
           assert.equal(result[0].commentMutationOccurred, undefined);
         }
         const mutations = existsSync(calls) ? readFileSync(calls, "utf8") : "";
+        if (scenario === "issue-only-raised-limit") {
+          const labelsPath = join(workspace.root, `label-state-${pull.number}.json`);
+          assert.deepEqual(
+            existsSync(labelsPath)
+              ? JSON.parse(readFileSync(labelsPath, "utf8")).labels
+              : pull.labels,
+            pull.labels,
+            "an obsolete oversized proposal must retain readiness under the raised live limit",
+          );
+        }
         if (scenario === "failed-label-guard")
           assert.doesNotMatch(readFileSync(commandLog, "utf8"), /--remove-label/);
         if (
@@ -528,6 +542,8 @@ ${mock}`;
           assert.match(readFileSync(report, "utf8"), /decision: close/);
         }
       } finally {
+        if (previousLimit === undefined) delete process.env.CLAWSWEEPER_MAX_PR_CHANGED_LINES;
+        else process.env.CLAWSWEEPER_MAX_PR_CHANGED_LINES = previousLimit;
         if (previousGate === undefined) delete process.env.CLAWSWEEPER_OVERSIZED_PR_CLOSE_ENABLED;
         else process.env.CLAWSWEEPER_OVERSIZED_PR_CLOSE_ENABLED = previousGate;
         if (previousDecision === undefined) delete process.env.EXACT_REVIEW_DECISION;

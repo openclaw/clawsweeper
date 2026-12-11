@@ -1683,7 +1683,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       const applyClosePolicy = (phase: "before-canonical" | "after-canonical") =>
         evaluateApplyClosePolicy(dependencies, {
           applyCloseReasons,
-          applyKind,
+          applyKind: oversizedMetadataDecision ? "all" : applyKind,
           closeReason,
           currentAuthorPrBudgetApplyGate,
           currentObsoleteFixPrBlock: candidateObsoleteFixPrBlock,
