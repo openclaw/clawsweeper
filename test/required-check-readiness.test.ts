@@ -114,7 +114,11 @@ const scenarios = [
     requirements: [{ name: "required-build", appId: 15368, ruleset: true }],
     pass: true,
   },
-  { name: "workflow approval", runs: [{ ...failed, conclusion: "action_required" }], pass: true },
+  {
+    name: "action-required is not a failed execution",
+    runs: [{ ...failed, conclusion: "action_required" }],
+    pass: true,
+  },
   {
     name: "pending latest attempt",
     runs: [failed, { ...later, status: "in_progress", conclusion: null, completedAt: null }],

@@ -484,7 +484,13 @@ field, body prose, and fenced examples cannot supply or override the typed
 record. This compatibility limit means old false-positive prose needs a fresh
 producer assessment, not a guess from its summary, rating, or automation markers.
 The producer keeps only unresolved concerns in `risks`: each entry becomes a
-blocking checklist item. A latest completed failure of a currently required check
+blocking checklist item. This CI hold classifies completed check conclusions
+`failure`/`timed_out` and commit-status states `failure`/`error`, not every
+non-success conclusion. `action_required` is a separate action/approval result,
+not a failed execution for this rule. GitHub also uses that conclusion before
+approval-gated workflows start jobs ([GitHub Actions notice](https://github.blog/changelog/2025-04-15-upcoming-breaking-changes-and-releases-for-github-actions/);
+[check conclusions](https://docs.github.com/en/pull-requests/reference/status-checks#check-statuses-and-conclusions),
+checked 2026-12-11). A latest completed failure of a currently required check
 on the reviewed head is one such hold, including a paperwork or external failure,
 even when the model returned an empty risk list. The host verifies the effective
 requirement, check source, head, and latest attempt. Host check hydration includes

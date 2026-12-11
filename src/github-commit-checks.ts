@@ -228,6 +228,7 @@ function readRequirements(
       ...statuses.filter((status) => !pinnedContexts.has(String(status.context).toLowerCase())),
       ...history,
     );
+  const attemptedApps = new Set<string>();
   for (const status of statuses) {
     if (
       !requiredChecks.some(
@@ -241,7 +242,8 @@ function readRequirements(
       creator.type === "Bot" && typeof creator.html_url === "string" ? creator.html_url : "";
     const slug = /^https:\/\/github\.com\/apps\/([a-zA-Z0-9-]+)$/.exec(url)?.[1];
     status.sourceAppUrl = slug ? url : null;
-    if (slug && !apps.has(url)) {
+    if (slug && !apps.has(url) && !attemptedApps.has(url)) {
+      attemptedApps.add(url);
       const [response] = read([`apps/${slug}`]);
       const app = response?.ok ? asRecord(response.value) : {};
       if (app.html_url === url && Number.isSafeInteger(app.id)) apps.set(url, Number(app.id));
@@ -333,9 +335,16 @@ function readRequirements(
         ? true
         : eligibility.some((value) => value !== false)
           ? null
-          : rulesetChecksComplete && classicChecksComplete
-            ? false
-            : null;
+          : kind === "status" &&
+              appId == null &&
+              requiredChecks.some(
+                (rule) =>
+                  rule.appId !== null && rule.name.toLowerCase() === String(name).toLowerCase(),
+              )
+            ? null
+            : rulesetChecksComplete && classicChecksComplete
+              ? false
+              : null;
     }
   }
   return {

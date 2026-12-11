@@ -270,3 +270,47 @@ test("ruleset authority remains complete when classic protection is unreadable",
   assert.equal(result.classicChecksComplete, false);
   assert.equal(result.requiredChecksComplete, false);
 });
+
+test("unresolved App metadata is read once per snapshot without resolving its issuer", () => {
+  let appReads = 0;
+  const rows = [3, 2, 1].map((id) => ({
+    id,
+    node_id: "status-" + id,
+    context: "gate",
+    state: "failure",
+    created_at: "2026-12-11T00:00:0" + id + "Z",
+    creator: { type: "Bot", html_url: "https://github.com/apps/unresolved" },
+  }));
+  const result = readCommitChecks({
+    repository: "openclaw/openclaw",
+    sha: "a".repeat(40),
+    readPages: (paths) =>
+      paths.map((path) =>
+        path.includes("/check-runs")
+          ? { total_count: 0, check_runs: [] }
+          : { total_count: 1, statuses: [rows[0]] },
+      ),
+    requiredForBranch: {
+      branch: "main",
+      read: (paths) =>
+        paths.map((path) => {
+          if (path.startsWith("apps/")) {
+            appReads += 1;
+            return { ok: false, error: new Error("gh: Not Found (HTTP 404)") };
+          }
+          return {
+            ok: true,
+            value: path.includes("/rules/")
+              ? []
+              : path.includes("/protection/")
+                ? { checks: [{ context: "gate", app_id: 15368 }] }
+                : rows,
+          };
+        }),
+    },
+  });
+  assert.equal(appReads, 1);
+  assert.ok(
+    result.statuses.every((status) => status.sourceAppId === null && status.isRequired === null),
+  );
+});
