@@ -387,6 +387,7 @@ function pullChecksContext(
         ? {
             requiredForBranch: {
               branch: baseRef,
+              pullNumber: number,
               read: (paths: string[]) => ghJsonEach<unknown>(paths.map((path) => ["api", path])),
             },
           }

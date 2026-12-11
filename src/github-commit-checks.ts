@@ -30,7 +30,7 @@ export type CommitChecks = {
 };
 
 type MetadataResult = { ok: true; value: unknown } | { ok: false; error?: unknown };
-type RequiredBranch = { branch: string; read: (paths: string[]) => MetadataResult[] };
+type RequiredBranch = { branch: string; pullNumber?: number; read: (paths: string[]) => MetadataResult[] };
 
 type Page = { items: Record<string, unknown>[]; total: number | null; state?: unknown };
 
@@ -129,7 +129,7 @@ function readRequirements(
   sha: string,
   checkRuns: Record<string, unknown>[],
   statuses: Record<string, unknown>[],
-  { branch, read }: RequiredBranch,
+  { branch, pullNumber, read }: RequiredBranch,
 ): Pick<
   CommitChecks,
   | "requiredChecks"
@@ -207,6 +207,8 @@ function readRequirements(
           workflow.path,
           ref,
           sha,
+          pullNumber ?? null,
+          branch,
         ]);
         if (!requiredWorkflows.some((rule) => rule.key === key))
           requiredWorkflows.push({
@@ -326,7 +328,7 @@ function readRequirements(
     }
     const repositories = new Map<number, string | null>();
     for (const rule of requiredWorkflows) {
-      if (!workflowsComplete || !(rule.sha || rule.ref)) continue;
+      if (!workflowsComplete || !(rule.sha || rule.ref) || !Number.isSafeInteger(pullNumber)) continue;
       if (!repositories.has(rule.repositoryId)) {
         const [response] = read([`repositories/${rule.repositoryId}`]);
         const source = response?.ok ? asRecord(response.value) : {};
@@ -344,7 +346,13 @@ function readRequirements(
         (run) =>
           run.head_sha === sha &&
           run.path === path &&
-          ["pull_request", "pull_request_target", "merge_group"].includes(String(run.event)),
+          ["pull_request", "pull_request_target", "merge_group"].includes(String(run.event)) &&
+          Array.isArray(run.pull_requests) &&
+          run.pull_requests.some((value) => {
+            const pull = asRecord(value);
+            return pull.number === pullNumber && asRecord(pull.base).ref === branch &&
+              asRecord(pull.head).sha === sha;
+          }),
       );
       if (
         !runs.length ||

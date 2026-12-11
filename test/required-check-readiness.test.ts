@@ -342,6 +342,7 @@ const workflowRun = {
   status: "completed",
   conclusion: "failure",
   html_url: "https://github.com/target/repo/actions/runs/11",
+  pull_requests: [{ number: 123, base: { ref: "main" }, head: { sha: head } }],
 };
 function workflowChecks(runs = [workflowRun], rules = [workflowRule]) {
   const read = (path: string) => {
@@ -367,6 +368,7 @@ function workflowChecks(runs = [workflowRun], rules = [workflowRule]) {
       readPages: (paths) => paths.map(read),
       requiredForBranch: {
         branch: "main",
+        pullNumber: 123,
         read: (paths) => paths.map((path) => ({ ok: true, value: read(path) })),
       },
     }),
@@ -389,6 +391,8 @@ test("workflow-only requirements gate aggregate failures and refresh their exist
     [{ event: "pull_request_target" }, false],
     [{ event: "workflow_dispatch" }, true],
     [{ head_sha: "b".repeat(40) }, true],
+    [{ pull_requests: [] }, true],
+    [{ pull_requests: [{ number: 123, base: { ref: "other" }, head: { sha: head } }] }, true],
     [{ path: ".github/workflows/required.yml" }, true],
     [{ path: "policy/checks/.github/workflows/required.yml@other" }, true],
   ] as const) {
@@ -397,6 +401,10 @@ test("workflow-only requirements gate aggregate failures and refresh their exist
     assert.equal(review.stored.risks.length, pass ? 0 : 1);
     assert.equal(guardFor(review).canonicalBoundStaleReviewReason(review.report, undefined), null);
   }
+  const foreignSuccess = { ...workflowRun, id: 12, conclusion: "success",
+    pull_requests: [{ number: 124, base: { ref: "other" }, head: { sha: head } }],
+  };
+  assert.equal(reviewFor(workflowChecks([workflowRun, foreignSuccess])).pass, false);
   const blocked = reviewFor(workflowChecks());
   for (const next of [
     workflowChecks([
