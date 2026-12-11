@@ -384,7 +384,7 @@ if(method||args[0]==="label"||["edit","close","comment","create","delete"].inclu
  fs.appendFileSync(${JSON.stringify(unexpectedWrites)},JSON.stringify(args)+"\\n");
  throw new Error("source-drift proof must not publish");
 }
-if(${recovery}&&route.startsWith("repos/${subject.repo}/issues/${subject.number}/comments?")&&fs.existsSync(file)&&Number(fs.readFileSync(file,"utf8"))>=2&&!fs.existsSync(boundary))fs.writeFileSync(boundary,fs.readFileSync(file,"utf8"));
+if(${recovery}&&route.startsWith("repos/${subject.repo}/issues/${subject.number}/comments?")&&fs.existsSync(file)&&Number(fs.readFileSync(file,"utf8"))>=3&&!fs.existsSync(boundary))fs.writeFileSync(boundary,fs.readFileSync(file,"utf8"));
 let data;
 if(route==="graphql" && args.some(arg=>arg.startsWith("query=") && arg.includes("statusCheckRollup"))) {
  const reads=fs.existsSync(file)?Number(fs.readFileSync(file,"utf8"))+1:1;fs.writeFileSync(file,String(reads));
