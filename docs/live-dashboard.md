@@ -287,7 +287,9 @@ Metric labels distinguish latest-record snapshots from event history. Items refr
 count each item once on its latest review date; re-review moves that date and does
 not preserve historical daily throughput. Maintainer-authored items describes the
 item author, not who performed a review. Activity deltas are neutral. Model time
-and creation-to-latest-review age show sample counts across the stored corpus;
+and creation-to-latest-review age show sample counts across the stored corpus
+(one sample per reviewed record, so the site build combines them without a
+per-repository size limit);
 neither measures first response or end-to-end service latency. Sweep run success
 shows its numerator, denominator and recorded days in the requested seven-day
 window; period comparison requires all seven days in both windows. Execution

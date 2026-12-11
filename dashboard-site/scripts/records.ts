@@ -477,8 +477,10 @@ export function combineCorpus(cache: CorpusCache, isKept: (repo: string) => bool
     closes.recent.push(...part.closes.recent);
     addCounts(closedElsewhere, part.closedElsewhere);
     for (const name of Object.keys(lists) as ListName[]) lists[name].push(...part.lists[name]);
-    codexMs.push(...part.codexMs);
-    createdToReviewHours.push(...part.createdToReviewHours);
+    // One sample per reviewed record: spreading them as call arguments
+    // overflows the stack for large repositories.
+    for (const value of part.codexMs) codexMs.push(value);
+    for (const value of part.createdToReviewHours) createdToReviewHours.push(value);
   }
   const byDate = <T>(record: Record<string, T>) =>
     Object.entries(record).sort(([a], [b]) => a.localeCompare(b));
