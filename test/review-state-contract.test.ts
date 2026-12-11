@@ -378,6 +378,46 @@ test("structured next-step intent controls readiness independently of advice wor
   }
 });
 
+test("explicit author holds stay author-owned and human-only across proof waivers", () => {
+  const hold = { kind: "author_hold", text: "Keep this PR on hold until the author clears it." };
+  for (const frontMatter of [
+    { author_association: "MEMBER" },
+    { author_association: "NONE", labels: JSON.stringify(["proof: override"]) },
+  ]) {
+    const report = reviewReport(frontMatter, "", cleanFindings, {
+      nextStep: hold,
+      realBehaviorProof: {
+        status: "missing",
+        evidenceKind: "none",
+        needsContributorAction: true,
+        summary: "Live validation has not been supplied.",
+        dataModelCompatibility: "not_applicable",
+      },
+    });
+    const comment = assertReadiness(report, "blocked");
+    assert.equal((comment.match(/^- \[ \]/gm) ?? []).length, 1);
+    assert.match(comment, /Wait for the author/);
+    assert.equal(
+      prStatusLabelKindFromReport(report, { comments: [], timeline: [] }, []),
+      "waiting_on_author",
+    );
+    const markers = reviewAutomationMarkersFromReport(report);
+    assert.match(markers, /clawsweeper-verdict:needs-human .*hold=blocked findings=0/);
+    assert.doesNotMatch(
+      markers,
+      /clawsweeper-verdict:pass|clawsweeper-verdict:needs-changes|hold=proof/,
+    );
+    const cleared = reviewReport(frontMatter, "", cleanFindings, {
+      nextStep: { kind: "none", text: "" },
+    });
+    assertReadiness(cleared, "ready");
+    assert.equal(
+      prStatusLabelKindFromReport(cleared, { comments: [], timeline: [] }, []),
+      "ready_for_maintainer_look",
+    );
+  }
+});
+
 test("maintainer-only approval waits stay blocked without blaming the author", () => {
   for (const productDecision of [false, true]) {
     const report = reviewReport({}, "", cleanFindings, {

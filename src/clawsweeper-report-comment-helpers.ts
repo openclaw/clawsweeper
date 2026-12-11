@@ -183,15 +183,20 @@ function publicBeforeMergeItems(options: {
   // The model owns next-step intent. A report without a typed next step fails closed.
   if (options.nextStepAssessment && options.nextStepAssessment.kind !== "none") {
     const maintainerOwned = options.nextStepAssessment.kind === "maintainer";
+    const authorHold = options.nextStepAssessment.kind === "author_hold";
     add(
-      maintainerOwned ? "Await maintainer action" : "Complete next step",
+      authorHold
+        ? "Wait for the author"
+        : maintainerOwned
+          ? "Await maintainer action"
+          : "Complete next step",
       typedBlockerDetail(
         options.nextStepAssessment.text,
         "Complete the required follow-up from this review before merge.",
       ),
       undefined,
-      maintainerOwned ? "blocked" : "needs-changes",
-      maintainerOwned ? "maintainer" : undefined,
+      maintainerOwned || authorHold ? "blocked" : "needs-changes",
+      authorHold ? "author" : maintainerOwned ? "maintainer" : undefined,
     );
   } else if (!options.reviewFailed && options.nextStepAssessment === undefined) {
     add(

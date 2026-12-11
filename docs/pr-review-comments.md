@@ -575,6 +575,19 @@ without a usable PR rating shows `NA` tiers and asks for a fresh review; code do
 not compute a replacement rating, and an attached verification receipt does not
 change the model's tiers.
 
+An explicit author hold remains blocking even when contributor proof is waived.
+The reviewer records it once as `nextStep.kind: author_hold`, with its release
+condition or pending author clearance when no condition was stated. It renders
+as an author-owned blocked item and keeps the waiting-on-author status. For
+keep-open reviews it emits the existing human-only `hold=blocked` verdict, not
+a repair request. A merge hold adds no close protection; the existing close
+policies still apply. Independent
+proof requirements and waivers do not replace or clear the hold. Draft status
+alone and optional evidence gaps do not create holds. A fresh review reconciles
+later author statements and completed evidence; existing records are not
+reclassified from prose. The stored record and readiness wire versions stay
+unchanged; older readers reject the unknown next-step kind rather than pass it.
+
 Historical post-review verification receipts and recording attachments are
 ignored. They do not alter the recorded proof assessment, readiness, automation
 markers, or rendered comments. Existing stored reports are not rewritten.

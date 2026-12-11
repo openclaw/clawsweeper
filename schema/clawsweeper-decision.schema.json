@@ -1177,7 +1177,7 @@
       "description": "Routing reason; for issues also next-action guidance."
     },
     "nextStep": {
-      "description": "PR next-step intent, never authority to fix or merge: required names contributor work; maintainer names an enforced maintainer-only approval or action; none when no additional action remains. Legacy required records remain contributor work regardless of prose.",
+      "description": "PR next-step intent, never authority to fix or merge: required names contributor work; maintainer names an enforced maintainer-only approval or action; author_hold preserves an explicit author pause pending its stated condition or author clearance, independently of proof waivers; none when no additional action remains. Legacy required records remain contributor work regardless of prose.",
       "anyOf": [
         {
           "type": "object",
@@ -1201,7 +1201,7 @@
           "properties": {
             "kind": {
               "type": "string",
-              "enum": ["required", "maintainer"]
+              "enum": ["required", "maintainer", "author_hold"]
             },
             "text": {
               "type": "string",
