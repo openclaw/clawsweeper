@@ -485,9 +485,10 @@ function renderKeepOpenCommentFromReport(
     if (decisionPacketBlock) {
       appendHeadingSection(lines, "Decision needed", decisionPacketBlock);
     }
-    appendHeadingSection(lines, "Before merge", publicBeforeMergeBlock(beforeMergeItems));
-    const provenance = reviewDecision.provenance;
     const testingReview = reviewDecision.testingReview;
+    const beforeMergeBlock = publicBeforeMergeBlock(beforeMergeItems, testingReview.missingE2e);
+    appendHeadingSection(lines, "Before merge", beforeMergeBlock);
+    const provenance = reviewDecision.provenance;
     if (!reviewFailed) {
       appendHeadingSection(
         lines,
@@ -499,9 +500,7 @@ function renderKeepOpenCommentFromReport(
           testingReview,
           proofPolicy.proofBlocksMerge,
           reviewReadiness.maintainerDecisionPending,
-          beforeMergeItems.some((item) =>
-            item.detail.includes(publicChecklistText(testingReview.missingE2e)),
-          ),
+          beforeMergeBlock.includes(publicChecklistText(testingReview.missingE2e)),
         ),
       );
     }

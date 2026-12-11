@@ -143,23 +143,9 @@ export function publicConditionalProofRequest(
 }
 
 // The Before merge item owns the proof ask. Other sections point to it.
-export function publicRealBehaviorProofLine(
-  policy: RealBehaviorProofPolicy,
-  missingScenario = "",
-): string {
+export function publicRealBehaviorProofLine(policy: RealBehaviorProofPolicy): string {
   const proof = policy.assessment;
-  const recordedSummary = sentence(proof.summary);
-  const scenario = sentence(missingScenario);
-  const publicSummary = recordedSummary.replace(
-    /(`+)([\s\S]*?)\1|(?<![\w./=${-])(?:testingReview\.)?missingE2e(?![\w/}=-]|\.\w)/g,
-    (reference, ticks: string | undefined, code: string | undefined) => {
-      const field = ticks ? code : reference;
-      if (field !== "missingE2e" && field !== "testingReview.missingE2e") return reference;
-      return scenario ? "the proof request above" : "the missing end-to-end proof";
-    },
-  );
-  const summary =
-    scenario && publicSummary !== recordedSummary ? `${scenario} ${publicSummary}` : publicSummary;
+  const summary = sentence(proof.summary);
   if (proof.status === "not_applicable") {
     return `Required by policy: the recorded not-applicable assessment does not satisfy the current PR proof policy. Put relevant after-change evidence in the main PR body, then request a fresh review with \`@clawsweeper re-review\`.${summary ? ` Recorded reviewer context: ${summary}` : ""}`;
   }

@@ -79,7 +79,6 @@ function publicBeforeMergeItems(options: {
   reviewFailed: boolean;
   maintainerDecisionPending: boolean;
   proofPolicy: RealBehaviorProofPolicy;
-  missingScenario: string;
   findings: readonly ReviewFinding[];
   securityReview: SecurityReview;
   risks: string;
@@ -88,7 +87,6 @@ function publicBeforeMergeItems(options: {
   requiredRatingSteps: readonly string[];
 }) {
   const items: PublicBeforeMergeItem[] = [];
-  let runtimeProof: PublicBeforeMergeItem | undefined;
   const seen = new Map<string, PublicBeforeMergeItem>();
   const add = (
     label: string,
@@ -111,11 +109,7 @@ function publicBeforeMergeItems(options: {
       seen.get(key) ??
       (!identity
         ? items.find(
-            (item) =>
-              item.owner === owner &&
-              (!publicReviewTextDiffers(item.detail, cleanDetail) ||
-                (item === runtimeProof &&
-                  !publicReviewTextDiffers(options.proofPolicy.assessment.summary, cleanDetail))),
+            (item) => item.owner === owner && !publicReviewTextDiffers(item.detail, cleanDetail),
           )
         : undefined);
     if (duplicate) {
@@ -136,12 +130,13 @@ function publicBeforeMergeItems(options: {
       "blocked",
     );
   }
+  let runtimeProof: PublicBeforeMergeItem | undefined;
   if (!options.reviewFailed && options.proofPolicy.proofBlocksMerge) {
     runtimeProof = add(
       options.proofPolicy.needsContributorAction
         ? "Add real behavior proof"
         : "Resolve real behavior proof assessment",
-      publicRealBehaviorProofLine(options.proofPolicy, options.missingScenario),
+      publicRealBehaviorProofLine(options.proofPolicy),
       undefined,
       "blocked",
     );
@@ -299,7 +294,6 @@ export function pullRequestReviewReadinessFromReport(markdown: string): PullRequ
       reviewFailed: reviewStatus !== "complete",
       maintainerDecisionPending: decisionPending,
       proofPolicy: reportRealBehaviorProofPolicy(markdown),
-      missingScenario: decision.testingReview.missingE2e,
       findings: decision.reviewFindings,
       securityReview: decision.securityReview,
       risks: decision.risks,
@@ -848,13 +842,30 @@ function publicChecklistLabel(value: string): string {
     .replace(/([*_`[\]])/g, "\\$1");
 }
 
-export function publicBeforeMergeBlock(items: readonly PublicBeforeMergeItem[]): string {
+export function publicBeforeMergeBlock(
+  items: readonly PublicBeforeMergeItem[],
+  missingScenario = "",
+): string {
   if (items.length === 0) return "None.";
+  const scenario = publicChecklistText(missingScenario);
+  let scenarioShown = false;
   return items
-    .map(
-      (item) =>
-        `- [ ] **${publicChecklistLabel(item.label)}** - ${publicChecklistText(item.detail)}`,
-    )
+    .map((item) => {
+      const recordedDetail = publicChecklistText(item.detail);
+      let detail = recordedDetail.replace(
+        /(`+)([\s\S]*?)\1|--[\w-]+(?:=|\s+(?!-))(?:"[^"\n]*"|'[^'\n]*'|\S+)|["'](?:testingReview\.)?missingE2e["']|(?<![\w./=${-])(?:testingReview\.)?missingE2e(?![\w/}=-]|\.\w)/g,
+        (reference, ticks: string | undefined, code: string | undefined) => {
+          const field = ticks ? code : reference;
+          if (field !== "missingE2e" && field !== "testingReview.missingE2e") return reference;
+          return scenario ? "the proof request below" : "the missing end-to-end proof";
+        },
+      );
+      if (scenario && detail !== recordedDetail && !scenarioShown) {
+        detail = `${detail} Requested scenario: ${sentence(scenario)}`;
+        scenarioShown = true;
+      }
+      return `- [ ] **${publicChecklistLabel(item.label)}** - ${detail}`;
+    })
     .join("\n");
 }
 

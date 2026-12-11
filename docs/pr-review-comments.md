@@ -399,7 +399,7 @@ the requested scenario applies if the current proposal is chosen; otherwise,
 proof must cover the selected approach. This presentation does not change the
 review prompt, stored assessments, ratings, findings, provenance, or proof gates.
 Proof requests name the scenario rather than an internal field. If an older
-proof summary refers to `missingE2e`, Before merge starts with the recorded
+proof request refers to `missingE2e`, Before merge includes the recorded
 scenario and retains the assessment's additional instructions in plain language.
 Tests points to that request rather than repeating it. Commands, paths, and
 qualified source identifiers are not rewritten; stored reviews stay unchanged. Each

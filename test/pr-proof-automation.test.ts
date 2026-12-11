@@ -306,9 +306,9 @@ test("maintainer PR proof row keeps the rated tier and proof summary, not Not ap
 
 test("proof field references become concrete requests without changing code or the record", () => {
   const scenario =
-    "Provide redacted upgrade evidence with malformed TUI JSON, a valid reserved-key reference, and a later session repair; show the valid rename, unchanged damaged row, and later repair completion.";
+    "Provide redacted upgrade evidence with malformed TUI JSON, a valid reserved-key reference,\nand a later session repair; show the valid rename, unchanged damaged row, and later repair completion.";
   const codeReferences =
-    "Keep `app.missingE2e`, `node missingE2e/check.js`, and `scenario in missingE2e` unchanged. Inspect missingE2e.json. Run node --test --test-name-pattern=missingE2e with $missingE2e and ${missingE2e}.";
+    "Keep `app.missingE2e`, `node missingE2e/check.js`, and `scenario in missingE2e` unchanged. Inspect missingE2e.json. Run node --test --test-name-pattern=missingE2e with $missingE2e and ${missingE2e}. Run git grep 'missingE2e' and node --test --test-name-pattern missingE2e.";
   for (const reference of [
     "the scenario in missingE2e",
     "the proof described in `missingE2e`",
@@ -316,35 +316,36 @@ test("proof field references become concrete requests without changing code or t
   ]) {
     for (const missingE2e of [scenario, ""]) {
       const summary = `Supply redacted evidence for ${reference} through update-restart-auth or published-upgrade-survivor. ${codeReferences}`;
+      const decision = {
+        realBehaviorProof: {
+          status: "missing",
+          evidenceKind: "none",
+          needsContributorAction: true,
+          summary,
+        },
+        testingReview: { proofPath: "shipped_entry_point", missingE2e, lowValueTests: [] },
+        nextStep: { kind: "required", text: summary },
+        maintainerDecision: {
+          required: true,
+          kind: "product_direction",
+          question: "Should the current proposal be used?",
+          rationale: "The maintainer must choose the approach before proof is requested.",
+          options: [
+            { title: "Use this proposal", body: "Keep the current approach.", recommended: true },
+            {
+              title: "Use another approach",
+              body: "Choose a different fix.",
+              recommended: false,
+            },
+          ],
+          likelyOwner: { person: "maintainer", reason: "Owns the choice.", confidence: "low" },
+        },
+      };
       const report = pullRequestProofReport({
         author: "contributor",
         association: "CONTRIBUTOR",
         status: "missing",
-        decision: {
-          realBehaviorProof: {
-            status: "missing",
-            evidenceKind: "none",
-            needsContributorAction: true,
-            summary,
-          },
-          testingReview: { proofPath: "shipped_entry_point", missingE2e, lowValueTests: [] },
-          nextStep: { kind: "required", text: summary },
-          maintainerDecision: {
-            required: true,
-            kind: "product_direction",
-            question: "Should the current proposal be used?",
-            rationale: "The maintainer must choose the approach before proof is requested.",
-            options: [
-              { title: "Use this proposal", body: "Keep the current approach.", recommended: true },
-              {
-                title: "Use another approach",
-                body: "Choose a different fix.",
-                recommended: false,
-              },
-            ],
-            likelyOwner: { person: "maintainer", reason: "Owns the choice.", confidence: "low" },
-          },
-        },
+        decision,
       });
       const recorded = structuredClone(reportReviewDecision(report));
       const comment = renderReviewCommentFromReport(report, "none");
@@ -352,13 +353,14 @@ test("proof field references become concrete requests without changing code or t
       assert.ok(comment.includes(codeReferences));
       assert.match(comment, /through update-restart-auth or published-upgrade-survivor/);
       if (missingE2e) {
-        assert.ok(comment.includes(scenario));
-        assert.equal(comment.split(scenario).length - 1, 1);
+        const visibleScenario = scenario.replace("\n", " ");
+        assert.ok(comment.includes(visibleScenario));
+        assert.equal(comment.split(visibleScenario).length - 1, 1);
         assert.ok(
           pullRequestReviewReadinessFromReport(report).items.some((item) =>
             item.detail.startsWith(
               "After the maintainer chooses an approach, prove that choice. If the current proposal is chosen: " +
-                scenario,
+                summary,
             ),
           ),
         );
@@ -369,6 +371,25 @@ test("proof field references become concrete requests without changing code or t
       assert.equal(readiness.state, "blocked");
       assert.ok(!readiness.items.some((item) => item.label === "Complete next step"));
       assert.deepEqual(reportReviewDecision(report), recorded);
+      for (const nextStep of [`${summary} Fix the worker timeout.`, "Run pnpm run test."]) {
+        const withAction = withReviewRecord(report, {
+          ...decision,
+          testingReview: {
+            proofPath: "shipped_entry_point",
+            missingE2e: "Run pnpm run test:integration to show the repaired upgrade.",
+            lowValueTests: [],
+          },
+          nextStep: { kind: "required", text: nextStep },
+        });
+        const actionReadiness = pullRequestReviewReadinessFromReport(withAction);
+        assert.ok(actionReadiness.items.some((item) => item.label === "Complete next step"));
+        const rendered = renderReviewCommentFromReport(withAction, "none");
+        assert.ok(
+          rendered.includes(nextStep.endsWith("timeout.") ? "Fix the worker timeout." : nextStep),
+        );
+        assert.ok(!rendered.includes(`evidence for ${reference}`));
+        assert.match(rendered, /hold=blocked/);
+      }
     }
   }
 });
