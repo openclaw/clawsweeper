@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { GitHubRuntimeBudgetError } from "../dist/clawsweeper-github-runtime.js";
+import { GitHubRateLimitError } from "../dist/github-retry.js";
 import {
   createOversizedPrFreshnessGuard,
   oversizedPrSourceSnapshot,
@@ -81,21 +82,24 @@ function fixture() {
   };
 }
 
-test("activity capture preserves runtime budget errors for the apply yield owner", () => {
-  const error = new GitHubRuntimeBudgetError("confirmation read exhausted the apply budget");
-  const guard = createOversizedPrFreshnessGuard({
-    repo: "example/project",
-    number: 1,
-    source: oversizedPrSourceSnapshot(initial),
-    ghJson: () => {
-      throw error;
-    },
+for (const error of [
+  new GitHubRuntimeBudgetError("confirmation read exhausted the apply budget"),
+  new GitHubRateLimitError("API rate limit exceeded during confirmation"),
+])
+  test(`activity capture preserves ${error.name} for the apply owner`, () => {
+    const guard = createOversizedPrFreshnessGuard({
+      repo: "example/project",
+      number: 1,
+      source: oversizedPrSourceSnapshot(initial),
+      ghJson: () => {
+        throw error;
+      },
+    });
+    assert.throws(
+      () => guard.check(1, true),
+      (caught) => caught === error,
+    );
   });
-  assert.throws(
-    () => guard.check(1, true),
-    (caught) => caught === error,
-  );
-});
 
 test("metadata receipt tolerates only the exact owned comment and detects same-second human activity", () => {
   const f = fixture();

@@ -2635,7 +2635,10 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
             ) {
               block = "GitHub rejected oversized PR label removal with insufficient permissions";
             } else {
-              if (error instanceof GitHubRuntimeBudgetError && needsReviewCommentSync) {
+              if (
+                (error instanceof GitHubRuntimeBudgetError || error instanceof GitHubRateLimitError) &&
+                needsReviewCommentSync
+              ) {
                 const publication = results[results.length - 1]!;
                 publication.action = "skipped_runtime_budget";
                 publication.reason = [publication.reason, error.message].join("; ");

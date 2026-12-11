@@ -1,6 +1,7 @@
 import { sha256 } from "./content-hash.js";
 import { GitHubRuntimeBudgetError } from "./clawsweeper-github-runtime.js";
 import { labelNames } from "./clawsweeper-item-policy.js";
+import { GitHubRateLimitError } from "./github-retry.js";
 import { compareCodeUnits, stableJson } from "./stable-json.js";
 import { asRecord, stringOrEmpty } from "./value-coerce.js";
 
@@ -374,7 +375,8 @@ export function createOversizedPrFreshnessGuard(options: {
       reason = checkCapture(current);
       if (!reason && !baseline) baseline = current;
     } catch (error) {
-      if (error instanceof GitHubRuntimeBudgetError) throw error;
+      if (error instanceof GitHubRuntimeBudgetError || error instanceof GitHubRateLimitError)
+        throw error;
       reason = `oversized PR activity revalidation failed: ${error instanceof Error ? error.message : String(error)}`;
     }
     cached = { generation, reason };

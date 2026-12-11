@@ -184,12 +184,13 @@ for (const scenario of [
   "failed-label-budget",
   "failed-label-readback-budget",
   "failed-label-receipt-budget",
+  "failed-label-readback-rate-limit",
   "notice-error",
 ] as const) {
   test(`built review and apply size policy: ${scenario}`, () => {
     const cleanupFailure =
       scenario.endsWith("label-readback") || scenario.startsWith("failed-label-");
-    const labelBudget = scenario.endsWith("-budget");
+    const labelBudget = scenario.endsWith("-budget") || scenario.endsWith("-rate-limit");
     const closeQuota = scenario === "exact-close-existing-proposal-close-quota";
     withApplyTestWorkspace(join(process.env.TMPDIR || "/tmp", "oversized-pr-"), (workspace) => {
       const admissionPath = join(workspace.root, "admission.json");
@@ -336,15 +337,20 @@ ${mock}`;
         }
         if (
           scenario === "failed-label-readback-budget" ||
-          scenario === "failed-label-receipt-budget"
+          scenario === "failed-label-receipt-budget" ||
+          scenario === "failed-label-readback-rate-limit"
         ) {
-          const endpoint = scenario === "failed-label-readback-budget" ? "pulls" : "issues";
+          const endpoint = scenario === "failed-label-receipt-budget" ? "issues" : "pulls";
           mock = `{
             const fs = require("node:fs");
             if (fs.existsSync(${JSON.stringify(commandLog)}) &&
                 fs.readFileSync(${JSON.stringify(commandLog)}, "utf8").includes("--remove-label") &&
                 process.argv.includes("repos/openclaw/openclaw/${endpoint}/${pull.number}")) {
-              console.error("gh: Bad gateway (HTTP 502)");
+              console.error(${JSON.stringify(
+                scenario === "failed-label-readback-rate-limit"
+                  ? "gh: API rate limit exceeded; retry-after: 60 (HTTP 403)"
+                  : "gh: Bad gateway (HTTP 502)",
+              )});
               process.exit(1);
             }
           }
