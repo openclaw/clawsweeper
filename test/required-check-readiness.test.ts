@@ -6,7 +6,10 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { verifyRetiredCheckFailures } from "../dist/required-check-readiness.js";
+import {
+  requiredCheckAttempts,
+  verifyRetiredCheckFailures,
+} from "../dist/required-check-readiness.js";
 import { markdownFor } from "../dist/clawsweeper-report-document.js";
 import { renderReviewCommentFromReport } from "../dist/clawsweeper-report-comment-presentation.js";
 import { readReviewRecord } from "../dist/review-record.js";
@@ -43,6 +46,21 @@ const later = {
 };
 const scenarios = [
   { name: "omitted CI risk", runs: [failed], pass: false },
+  {
+    name: "same check matches two requirements",
+    runs: [failed],
+    requirements: [
+      { name: "required-build", appId: 15368 },
+      { name: "required-build", appId: null },
+    ],
+    pass: false,
+  },
+  {
+    name: "existing non-CI hold",
+    runs: [{ ...failed, status: "in_progress", conclusion: null }],
+    extraRisk: true,
+    pass: false,
+  },
   { name: "completed timeout", runs: [{ ...failed, conclusion: "timed_out" }], pass: false },
   {
     name: "manual workflow ignored",
@@ -184,7 +202,7 @@ for (const scenario of scenarios) {
       closeDecision({
         decision: "keep_open",
         closeReason: "none",
-        risks: [],
+        risks: scenario.extraRisk ? ["An existing non-CI hold."] : [],
         nextStep: { kind: "none", text: "" },
         overallCorrectness: "patch is correct",
         reviewFindings: [finding],
@@ -266,7 +284,12 @@ for (const scenario of scenarios) {
     assert.equal(stored.verifiedRetiredCheckFailures, undefined);
     assert.equal(stored.risks.length, scenario.pass ? 0 : 1);
     if (
-      ["pending latest attempt", "retired requirement", "omitted CI risk"].includes(scenario.name)
+      [
+        "pending latest attempt",
+        "retired requirement",
+        "omitted CI risk",
+        "existing non-CI hold",
+      ].includes(scenario.name)
     ) {
       const guard = createApplyReviewGuards(
         {
@@ -280,17 +303,41 @@ for (const scenario of scenarios) {
         } as never,
       );
       assert.equal(guard.canonicalBoundStaleReviewReason(report, undefined), null);
+      if (scenario.name === "retired requirement") {
+        context.pullChecks.checkRuns = [{ ...failed, completedAt: "2026-12-11T00:01:00Z" }];
+        assert.equal(
+          guard.canonicalBoundStaleReviewReason(report, undefined),
+          "required checks changed since review",
+        );
+      }
       context.pullChecks.checkRuns = [{ ...failed, id: 999 }];
       const reason = guard.canonicalBoundStaleReviewReason(report, undefined);
       assert.equal(reason, "required checks changed since review");
       assert.equal(isExactEventSourceRevisionChange("pull_request", reason!), true);
       context.pullChecks.checkRuns = [
-        { ...failed, id: 999, status: "in_progress", conclusion: null },
+        {
+          ...failed,
+          id: 999,
+          status: "queued",
+          conclusion: null,
+          startedAt: null,
+          completedAt: null,
+        },
       ];
       assert.equal(
         guard.canonicalBoundStaleReviewReason(report, undefined),
         scenario.name === "omitted CI risk" ? "required checks changed since review" : null,
       );
+      if (scenario.name === "omitted CI risk") {
+        context.pullChecks.requiredChecks = [];
+        context.pullChecks.requiredChecksComplete = false;
+        assert.equal(guard.canonicalBoundStaleReviewReason(report, undefined), null);
+        context.pullChecks.requiredChecksComplete = true;
+        assert.equal(
+          guard.canonicalBoundStaleReviewReason(report, undefined),
+          "required checks changed since review",
+        );
+      }
       if (scenario.name === "pending latest attempt") {
         const dirs = Object.fromEntries(
           ["items", "closed", "plans"].map((name) => {
@@ -349,3 +396,31 @@ if(data!==undefined){console.log(JSON.stringify(data));process.exit(0);}
     }
   });
 }
+
+test("a shared replacement keeps every required source binding", () => {
+  const attempts = requiredCheckAttempts(
+    {
+      complete: true,
+      headSha: head,
+      requiredStatusesComplete: true,
+      requiredChecks: [
+        { name: "gate", appId: 15368 },
+        { name: "gate", appId: null },
+      ],
+      checkRuns: [],
+      statuses: [
+        {
+          id: 3,
+          context: "gate",
+          appId: 15368,
+          state: "success",
+          createdAt: "2026-12-11T03:00:00Z",
+        },
+        { id: 2, context: "gate", appId: 7, state: "failure", createdAt: "2026-12-11T02:00:00Z" },
+      ],
+    },
+    head,
+  );
+  assert.equal(new Set(attempts.map((attempt) => attempt.key)).size, 2);
+  assert.ok(attempts.every((attempt) => attempt.id === "status:3" && !attempt.failed));
+});

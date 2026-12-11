@@ -724,7 +724,7 @@ review_structural_pull_state_digest: ${
   }
 review_structural_cache_hit: false
 item_source_revision: ${options.context.sourceRevision ?? "unknown"}
-reviewed_required_check_failures: ${JSON.stringify(reviewedRequiredFailures.map(({ id, key }) => ({ id, key, held: !(options.decision.verifiedRetiredCheckFailures ?? []).includes(id) })))}
+reviewed_required_check_failures: ${JSON.stringify(reviewedRequiredFailures.map(({ id, key, version }) => ({ id, key, version, held: !(options.decision.verifiedRetiredCheckFailures ?? []).includes(id) })))}
 review_timeline_revision: ${options.context.timelineRevision ?? "unknown"}
 review_human_activity_revision: ${options.context.humanActivityRevision ?? "unknown"}
 review_activity_cursor: ${options.context.pullReviewActivityCursor ?? "unknown"}

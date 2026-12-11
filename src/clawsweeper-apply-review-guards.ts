@@ -1,6 +1,6 @@
 import { asRecord } from "./value-coerce.js";
 import { requiredCheckAttempts } from "./required-check-readiness.js";
-import { pullRequestReviewReadinessFromReport } from "./clawsweeper-report-comment-helpers.js";
+import { reportReviewDecision } from "./report-review-decision.js";
 import type { CreateApplyDecisionWorkflowDependencies } from "./clawsweeper-apply-dependencies.js";
 import type {
   AcquiredReviewStartLease,
@@ -238,7 +238,10 @@ export function createApplyReviewGuards(
     comment: Record<string, unknown> | undefined,
     liveLease?: AcquiredReviewStartLease | null,
   ): string | null => {
-    if (item.kind === "pull_request") {
+    if (
+      item.kind === "pull_request" &&
+      reportReviewDecision(sourceMarkdown).decision === "keep_open"
+    ) {
       let reviewedFailures: unknown = [];
       try {
         reviewedFailures = JSON.parse(
@@ -248,24 +251,46 @@ export function createApplyReviewGuards(
         reviewedFailures = [];
       }
       const recorded = Array.isArray(reviewedFailures) ? reviewedFailures.map(asRecord) : [];
+      const checks = asRecord(currentItemContext().pullChecks);
       const current = requiredCheckAttempts(
-        currentItemContext().pullChecks,
+        checks,
         frontMatterValue(sourceMarkdown, "pull_head_sha") ?? "",
       );
-      const ready = pullRequestReviewReadinessFromReport(sourceMarkdown).state === "ready";
+      const removed = (entry: Record<string, unknown>): boolean => {
+        if (
+          entry.held !== true ||
+          checks.requiredChecksComplete !== true ||
+          checks.headSha !== frontMatterValue(sourceMarkdown, "pull_head_sha") ||
+          !Array.isArray(checks.requiredChecks) ||
+          typeof entry.key !== "string"
+        )
+          return false;
+        try {
+          const [, name, appId] = JSON.parse(entry.key) as unknown[];
+          return !checks.requiredChecks.some((value) => {
+            const rule = asRecord(value);
+            return rule.name === name && rule.appId === appId;
+          });
+        } catch {
+          return false;
+        }
+      };
       if (
-        (ready &&
-          current.some(
-            (attempt) => attempt.failed && !recorded.some((entry) => entry.id === attempt.id),
-          )) ||
+        current.some(
+          (attempt) =>
+            attempt.failed &&
+            !recorded.some((entry) => entry.id === attempt.id && entry.version === attempt.version),
+        ) ||
         recorded.some(
           (entry) =>
             entry.held === true &&
             current.some(
               (attempt) =>
-                attempt.key === entry.key && (!attempt.failed || attempt.id !== entry.id),
+                attempt.key === entry.key &&
+                (!attempt.failed || attempt.id !== entry.id || attempt.version !== entry.version),
             ),
-        )
+        ) ||
+        recorded.some(removed)
       )
         return "required checks changed since review";
     }

@@ -8,6 +8,7 @@ export interface RequiredCheckAttempt {
   url: string | null;
   key: string;
   failed: boolean;
+  version: string;
 }
 
 export function isFailedCheckRun(run: Record<string, unknown>): boolean {
@@ -92,13 +93,15 @@ export function requiredCheckAttempts(value: unknown, headSha: string): Required
   }
   const attempts: RequiredCheckAttempt[] = [];
   for (const entries of groups) {
-    if (
-      entries.some(
-        ({ record, time }) =>
-          !Number.isFinite(time) || !Number.isSafeInteger(record.id) || Number(record.id) <= 0,
-      )
-    )
+    if (entries.some(({ record }) => !Number.isSafeInteger(record.id) || Number(record.id) <= 0))
       continue;
+    const pendingOnly =
+      entries.length === 1 &&
+      entries[0]!.kind === "check-run" &&
+      ["queued", "in_progress", "waiting", "pending", "requested"].includes(
+        String(entries[0]!.record.status),
+      );
+    if (!pendingOnly && entries.some(({ time }) => !Number.isFinite(time))) continue;
     entries.sort((a, b) => b.time - a.time || Number(b.record.id) - Number(a.record.id));
     const { record, kind, appId, ruleset } = entries[0]!;
     if (kind === "check-run" && ruleset && record.requiredWorkflowEligible !== true) continue;
@@ -107,9 +110,16 @@ export function requiredCheckAttempts(value: unknown, headSha: string): Required
       kind === "check-run"
         ? isFailedCheckRun(record)
         : record.state === "failure" || record.state === "error";
-    if (attempts.some((failure) => failure.id === `${kind}:${Number(record.id)}`)) continue;
     attempts.push({
       failed,
+      version: JSON.stringify([
+        record.id,
+        record.startedAt ?? record.createdAt ?? null,
+        record.completedAt ?? record.updatedAt ?? null,
+        record.status ?? record.state ?? null,
+        record.conclusion ?? null,
+        record.checkSuiteId ?? null,
+      ]),
       key: JSON.stringify([
         kind,
         kind === "check-run" ? record.name : record.context,
