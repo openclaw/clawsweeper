@@ -398,6 +398,8 @@ function pullChecksContext(
       statusesComplete: checks.statusesComplete,
       headSha,
       requiredChecks: checks.requiredChecks ?? [],
+      requiredWorkflows: checks.requiredWorkflows,
+      requiredWorkflowRuns: checks.requiredWorkflowRuns,
       rulesetChecksComplete: checks.rulesetChecksComplete ?? false,
       classicChecksComplete: checks.classicChecksComplete ?? false,
       combinedStatuses: (checks.combinedStatuses ?? [])

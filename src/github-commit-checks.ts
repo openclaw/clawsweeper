@@ -16,6 +16,8 @@ export type CommitChecks = {
   checkRunsComplete: boolean;
   statusesComplete: boolean;
   requiredChecks?: { name: string; appId: number | null; ruleset?: true; appUrls?: string[] }[];
+  requiredWorkflows?: { key: string; repositoryId: number; path: string; ref: string | null; sha: string | null }[];
+  requiredWorkflowRuns?: Record<string, unknown>[];
   requiredStatusesComplete?: boolean;
   rulesetChecksComplete?: boolean;
   classicChecksComplete?: boolean;
@@ -124,7 +126,7 @@ function readRequirements(
   { branch, read }: RequiredBranch,
 ): Pick<
   CommitChecks,
-  "requiredChecks" | "requiredStatusesComplete" | "rulesetChecksComplete" | "classicChecksComplete"
+  "requiredChecks" | "requiredWorkflows" | "requiredWorkflowRuns" | "requiredStatusesComplete" | "rulesetChecksComplete" | "classicChecksComplete"
 > {
   const base = `repos/${repository}`;
   const [rulesRead, protectionRead] = read([
@@ -148,6 +150,8 @@ function readRequirements(
   }
   let rulesetChecksComplete = rulesComplete;
   let classicChecksComplete = protection !== null;
+  const requiredWorkflows: NonNullable<CommitChecks["requiredWorkflows"]> = [];
+  const requiredWorkflowRuns: Record<string, unknown>[] = [];
   const required = new Map<string, { name: string; appId: number | null; ruleset?: true }>();
   const add = (name: unknown, app: unknown, ruleset?: true) => {
     if (
@@ -168,6 +172,26 @@ function readRequirements(
   };
   for (const value of rules ?? []) {
     const rule = asRecord(value);
+    if (rule.type === "workflows") {
+      const workflows = asRecord(rule.parameters).workflows;
+      if (!Array.isArray(workflows)) rulesetChecksComplete = false;
+      for (const value of Array.isArray(workflows) ? workflows : []) {
+        const workflow = asRecord(value);
+        if (!Number.isSafeInteger(workflow.repository_id) || Number(workflow.repository_id) <= 0 ||
+            typeof workflow.path !== "string" || !workflow.path ||
+            (workflow.ref != null && typeof workflow.ref !== "string") ||
+            (workflow.sha != null && typeof workflow.sha !== "string")) {
+          rulesetChecksComplete = false;
+          continue;
+        }
+        const ref = typeof workflow.ref === "string" ? workflow.ref : null;
+        const sha = typeof workflow.sha === "string" ? workflow.sha : null;
+        const key = JSON.stringify(["workflow-run", workflow.repository_id, workflow.path, ref, sha]);
+        if (!requiredWorkflows.some((rule) => rule.key === key))
+          requiredWorkflows.push({ key, repositoryId: Number(workflow.repository_id), path: workflow.path, ref, sha });
+      }
+      continue;
+    }
     if (rule.type !== "required_status_checks") continue;
     const checks = asRecord(rule.parameters).required_status_checks;
     if (!Array.isArray(checks)) {
@@ -249,7 +273,7 @@ function readRequirements(
     }
     status.sourceAppId = apps.get(url) ?? null;
   }
-  if (requiredChecks.length) {
+  if (requiredChecks.length || requiredWorkflows.length) {
     const actionChecks = checkRuns.filter(
       (run) =>
         asRecord(run.app).slug === "github-actions" &&
@@ -259,8 +283,9 @@ function readRequirements(
         ),
     );
     const workflows: Record<string, unknown>[] = [];
-    let workflowsComplete = actionChecks.length === 0;
-    for (let page = 1; actionChecks.length && page <= COMMIT_CHECKS_MAX_PAGES; page += 1) {
+    const needsWorkflows = actionChecks.length > 0 || requiredWorkflows.length > 0;
+    let workflowsComplete = !needsWorkflows;
+    for (let page = 1; needsWorkflows && page <= COMMIT_CHECKS_MAX_PAGES; page += 1) {
       const [response] = read([
         `${base}/actions/runs?head_sha=${sha}&per_page=${COMMIT_CHECKS_PAGE_SIZE}&page=${page}`,
       ]);
@@ -271,6 +296,31 @@ function readRequirements(
         workflowsComplete = true;
         break;
       }
+    }
+    const repositories = new Map<number, string | null>();
+    for (const rule of requiredWorkflows) {
+      if (!workflowsComplete || !(rule.sha || rule.ref)) continue;
+      if (!repositories.has(rule.repositoryId)) {
+        const [response] = read([`repositories/${rule.repositoryId}`]);
+        const source = response?.ok ? asRecord(response.value) : {};
+        repositories.set(rule.repositoryId, source.id === rule.repositoryId &&
+          typeof source.full_name === "string" ? source.full_name : null);
+      }
+      const source = repositories.get(rule.repositoryId);
+      if (!source) continue;
+      const path = `${source}/${rule.path}@${rule.sha || rule.ref}`;
+      const runs = workflows.filter((run) => run.head_sha === sha && run.path === path &&
+        ["pull_request", "pull_request_target", "merge_group"].includes(String(run.event)));
+      if (!runs.length || runs.some((run) => !Number.isSafeInteger(run.id) || Number(run.id) <= 0 ||
+        !Number.isSafeInteger(run.run_attempt) || Number(run.run_attempt) <= 0)) continue;
+      runs.sort((a, b) => Number(b.id) - Number(a.id) || Number(b.run_attempt) - Number(a.run_attempt));
+      const run = runs[0]!;
+      requiredWorkflowRuns.push({
+        id: run.id, key: rule.key, name: path, headSha: sha,
+        status: run.status, conclusion: run.conclusion,
+        runAttempt: run.run_attempt, checkSuiteId: run.check_suite_id,
+        url: run.html_url, createdAt: run.created_at, updatedAt: run.updated_at,
+      });
     }
     // Ruleset workflow eligibility, checked 2026-12-11:
     // https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks
@@ -432,6 +482,8 @@ function readRequirements(
               .map(([url]) => url)
               .sort(),
     })),
+    requiredWorkflows,
+    requiredWorkflowRuns,
     rulesetChecksComplete,
     classicChecksComplete,
     requiredStatusesComplete,

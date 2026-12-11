@@ -42,6 +42,8 @@ function checksOutline(value: unknown, headSha: string): unknown {
     statusesComplete: checks.statusesComplete,
     headSha: checks.headSha,
     requiredChecks: checks.requiredChecks,
+    requiredWorkflows: checks.requiredWorkflows,
+    requiredWorkflowRuns: checks.requiredWorkflowRuns,
     rulesetChecksComplete: checks.rulesetChecksComplete,
     classicChecksComplete: checks.classicChecksComplete,
     requiredCombinedStatuses: Array.isArray(checks.combinedStatuses)

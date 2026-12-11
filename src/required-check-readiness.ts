@@ -172,6 +172,18 @@ export function requiredCheckAttempts(value: unknown, headSha: string): Required
       url: typeof record.url === "string" ? record.url : null,
     });
   }
+  for (const value of Array.isArray(checks.requiredWorkflowRuns) ? checks.requiredWorkflowRuns : []) {
+    const run = asRecord(value);
+    if (run.headSha !== headSha || typeof run.key !== "string" ||
+      !Array.isArray(checks.requiredWorkflows) ||
+      !checks.requiredWorkflows.some((rule) => asRecord(rule).key === run.key)) continue;
+    attempts.push({
+      id: `workflow-run:${String(run.id)}`, key: run.key, name: String(run.name),
+      url: typeof run.url === "string" ? run.url : null,
+      failed: isFailedCheckRun(run),
+      version: JSON.stringify([run.id, run.runAttempt, run.checkSuiteId, run.status, run.conclusion]),
+    });
+  }
   return attempts;
 }
 
