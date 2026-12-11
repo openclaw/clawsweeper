@@ -3679,6 +3679,7 @@ export class ExactReviewQueue {
       if (
         reviewFailureStatus &&
         (reviewFailureDecision.itemKind !== "pull_request" ||
+          exactReviewDecisionHasCommandContext(reviewFailureDecision) ||
           (reviewFailureStatus.outcome === "unavailable"
             ? reviewAcknowledgementCommentId !== null
             : reviewFailureStatus.commentId !== reviewAcknowledgementCommentId))

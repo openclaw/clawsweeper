@@ -103,7 +103,12 @@ test("re-review acknowledgements distinguish admission holds, pending retries an
     writeFileSync(join(bin, "pnpm"), '#!/bin/sh\nprintf \'%s\\n\' "$@" > "$STATUS_LOG"\n');
     chmodSync(join(bin, "node"), 0o700);
     chmodSync(join(bin, "pnpm"), 0o700);
-    const statusFor = (reviewHold: string, failureReason = "", directAccepted = "false") => {
+    const statusFor = (
+      reviewHold: string,
+      failureReason = "",
+      directAccepted = "false",
+      retryAt = "",
+    ) => {
       const log = join(root, `status-${reviewHold || "none"}`);
       execFileSync("bash", ["-c", mark.run], {
         cwd: root,
@@ -120,7 +125,7 @@ test("re-review acknowledgements distinguish admission holds, pending retries an
           REVIEW_OUTCOME: reviewHold ? "skipped" : "failure",
           REVIEW_SUPERSEDED: "false",
           RESERVATION_STATUS: reviewHold ? "" : "posted",
-          RETRY_AT: "",
+          RETRY_AT: retryAt,
           REVIEW_FAILURE_REASON: failureReason,
           DIRECT_PUBLICATION_ACCEPTED: directAccepted,
           ADMISSION_REVIEW_HOLD: reviewHold,
@@ -145,6 +150,7 @@ test("re-review acknowledgements distinguish admission holds, pending retries an
     assert.ok(skipped.args.includes("--require-queue-authority-fence"));
     assert.equal(statusFor("").state, "Waiting", "no published result or terminal reason");
     assert.equal(statusFor("", "source_incompatible").state, "Failed");
+    assert.equal(statusFor("", "", "false", "2026-12-11T12:00:00Z").state, "Interrupted");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

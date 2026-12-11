@@ -788,7 +788,7 @@ jobs:
       # setup must not leave the automatic acknowledgement claiming review is running.
       - name: Fence automatic review in progress
         id: review-status-fence
-        if: ${{ steps.claim-exact-review-queue.outputs.claimed == 'true' && steps.live-item.outputs.proceed == 'true' && steps.reserve-exact-review-lease.outputs.status == 'posted' && steps.automatic-review-status.outputs.status_comment_id != '' }}
+        if: ${{ steps.claim-exact-review-queue.outputs.claimed == 'true' && steps.live-item.outputs.proceed == 'true' && steps.reserve-exact-review-lease.outputs.status == 'posted' && steps.target.outputs.has_command_context != 'true' && steps.automatic-review-status.outputs.status_comment_id != '' }}
         continue-on-error: true
         env:
           QUEUE_URL: ${{ vars.CLAWSWEEPER_EXACT_REVIEW_QUEUE_URL || 'https://clawsweeper.openclaw.ai' }}
@@ -1257,6 +1257,7 @@ jobs:
           EXACT_REVIEW_CLAIM_GENERATION: ${{ steps.claim-exact-review-queue.outputs.claim_generation }}
           EXACT_REVIEW_SOURCE_HEAD_SHA: ${{ fromJSON(steps.claim-exact-review-queue.outputs.decision).sourceHeadSha || '' }}
           REVIEW_ACKNOWLEDGEMENT_COMMENT_ID: ${{ steps.automatic-review-status.outputs.status_comment_id }}
+          HAS_COMMAND_CONTEXT: ${{ steps.target.outputs.has_command_context }}
         run: |
           set -euo pipefail
           source scripts/control-plane-curl.sh
@@ -1271,6 +1272,10 @@ jobs:
             "${QUEUE_URL%/}/internal/exact-review/heartbeat")" || status=""
           if [ "$status" = "200" ]; then echo "authorized=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           if [ "$status" = "409" ] && jq -e '.error == "lease_superseded" or .error == "lease_not_active"' "$response" >/dev/null; then echo "superseded=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ "$HAS_COMMAND_CONTEXT" = "true" ] && [ "$status" = "409" ] && jq -e '.error == "review_acknowledgement_comment_conflict"' "$response" >/dev/null; then
+            echo "::notice::Skipping the original review notice update because its queue binding was rejected; review publication and command completion continue."
+            exit 0
+          fi
           exit 1
 
       - name: Mark automatic review complete
@@ -1700,7 +1705,7 @@ jobs:
 
       - name: Fence terminal automatic review failure
         id: terminal-review-status-fence
-        if: ${{ always() && steps.claim-exact-review-queue.outputs.claimed == 'true' && steps.review-exact-event-item.outputs.failure_reason != '' && fromJSON(steps.claim-exact-review-queue.outputs.decision).itemKind == 'pull_request' && steps.automatic-review-status.outputs.status_comment_id != '' }}
+        if: ${{ always() && steps.claim-exact-review-queue.outputs.claimed == 'true' && steps.target.outputs.has_command_context != 'true' && steps.review-exact-event-item.outputs.failure_reason != '' && fromJSON(steps.claim-exact-review-queue.outputs.decision).itemKind == 'pull_request' && steps.automatic-review-status.outputs.status_comment_id != '' }}
         continue-on-error: true
         env:
           QUEUE_URL: ${{ vars.CLAWSWEEPER_EXACT_REVIEW_QUEUE_URL || 'https://clawsweeper.openclaw.ai' }}

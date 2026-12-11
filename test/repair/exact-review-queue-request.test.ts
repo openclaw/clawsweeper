@@ -932,13 +932,10 @@ test("completion bodies keep the claim tuple and each review result in the queue
     review_failure: reviewFailure,
   });
   assert.deepEqual(body(failure).review_failure_status, { outcome: "unavailable" });
-  assert.deepEqual(body({ ...failure, HAS_COMMAND_CONTEXT: "true" }).review_failure_status, {
-    outcome: "unavailable",
-  });
-  assert.equal(
-    Object.hasOwn(body({ ...failure, REVIEW_ITEM_KIND: "issue" }), "review_failure_status"),
-    false,
-  );
+  // Only an automatic pull request review has a review status comment.
+  for (const env of [{ HAS_COMMAND_CONTEXT: "true" }, { REVIEW_ITEM_KIND: "issue" }]) {
+    assert.equal(Object.hasOwn(body({ ...failure, ...env }), "review_failure_status"), false);
+  }
 });
 
 test("completion requests with an invalid tuple or result print no body", () => {

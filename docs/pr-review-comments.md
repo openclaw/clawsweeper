@@ -211,17 +211,20 @@ Automatically received pull requests keep their lightweight
 `clawsweeper-pr-ack` receipt separate from command status. The opening text only
 confirms receipt, so it stays accurate when a requested review posts its own
 verdict. A status edit also replaces the old opening promise on existing receipts.
-An explicit PR retry refreshes that original receipt through the same active
-queue status fence, so an earlier hold cannot contradict the requested review.
-The two comments keep their distinct identities; failure delivery and
-supersession still belong to the exact lease that last updated the receipt.
+Only a completed explicit PR review refreshes that original receipt through the
+same active queue status fence, so an earlier hold cannot contradict the result.
+Progress, failures, and pending retries stay on the command receipt. The two
+comments keep their distinct identities; supersession still belongs to the exact
+lease that last updated the original receipt. If an older Worker rejects the
+requested review's receipt binding, the original receipt is left unchanged;
+review publication and command completion continue without that cosmetic update.
 
 When a deterministic input refusal (any non-retryable agent-input scan reason,
-or `source_incompatible`) stops review, ClawSweeper edits that exact trusted-bot
+or `source_incompatible`) stops an automatic review, ClawSweeper edits that exact trusted-bot
 receipt with bounded, reason-specific guidance. It never reproduces scanner
 findings, detected values, paths, or source excerpts. The failure ledger records whether the edit was
 observed, failed, or unavailable; failed delivery raises operator health without
-restarting the unchanged review. A later queue claim replaces the blocked
+restarting the unchanged review. A later automatic queue claim replaces the blocked
 section with a start notice linked to the run. The notice records an event so it
 stays accurate if that run loses its lease and can no longer edit the receipt.
 When a newer revision supersedes an automatic attempt, the queue records the
