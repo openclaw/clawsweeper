@@ -40,9 +40,9 @@ function planning(listings: string[][]) {
     ghJson: () => {
       throw new Error("planning must not read single items");
     },
-    ghJsonLines: (args: string[]) => {
-      listings.push(args);
-      return /[?&]page=1$/.test(String(args[1])) ? structuredClone(page) : [];
+    ghJsonLinesPage: (path: string, jq: string) => {
+      listings.push([path, jq]);
+      return { items: structuredClone(page), nextPath: null };
     },
     fetchReviewedPrActivityCursor: () => null,
     ghPaged: () => [],

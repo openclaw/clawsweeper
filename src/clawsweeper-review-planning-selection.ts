@@ -33,7 +33,7 @@ export function createReviewPlanningSelection(
     shouldPlanItem,
     dueCandidate,
     reviewBackfillCandidate,
-    fetchOpenItemPage,
+    openItemPages,
     fetchHotIntakeItems,
     fetchItem,
     shouldSkipScheduledHotIntakeExactReview,
@@ -95,10 +95,8 @@ export function createReviewPlanningSelection(
       return { candidates, scannedPages: pagesScanned };
     }
     let scannedPages = 0;
-    for (let page = 1; page <= options.maxPages; page += 1) {
-      const items = fetchOpenItemPage(page);
-      scannedPages = page;
-      if (items.length === 0) break;
+    for (const { items } of options.maxPages < 1 ? [] : openItemPages()) {
+      scannedPages += 1;
       for (const item of items) {
         if (item.number % options.shardCount !== options.shardIndex) continue;
         if (!shouldPlanScannedItem(item)) continue;
@@ -111,6 +109,7 @@ export function createReviewPlanningSelection(
         );
         if (candidate) due.push(candidate);
       }
+      if (scannedPages >= options.maxPages) break;
     }
     const candidates = selectDueCandidates(due, options.batchSize)
       .slice(0, options.batchSize)
@@ -368,10 +367,8 @@ export function createReviewPlanningSelection(
     }
     let scannedPages = 0;
     const backfill: DueCandidate[] = [];
-    for (let page = 1; page <= options.maxPages; page += 1) {
-      const items = fetchOpenItemPage(page);
-      scannedPages = page;
-      if (items.length === 0) break;
+    for (const { items } of options.maxPages < 1 ? [] : openItemPages()) {
+      scannedPages += 1;
       for (const item of items) {
         if (!eligible(item)) continue;
         const candidate = dueCandidate(
@@ -397,6 +394,7 @@ export function createReviewPlanningSelection(
         );
         if (fallback) backfill.push(fallback);
       }
+      if (scannedPages >= options.maxPages) break;
     }
     const selected = appendFloorBackfillCandidates(
       selectDueCandidates(due, capacity, compareDueCandidates, now),

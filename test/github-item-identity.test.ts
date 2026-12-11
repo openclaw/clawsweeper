@@ -42,7 +42,7 @@ for (const mode of ["live", "snapshot", "generation"] as const) {
     const inventory = createReviewPlanningInventory({
       targetRepo: () => repository,
       ghJson: () => moved,
-      ghJsonLines: () => [],
+      ghJsonLinesPage: () => ({ items: [], nextPath: null }),
       normalizeAuthorAssociation: () => "CONTRIBUTOR",
       githubReadModelRequestSync: (operation: string) => {
         if (operation === "repair") repairs += 1;
@@ -70,7 +70,7 @@ test("a mismatched cached identity is replaced by a verified live read", () => {
       liveReads += 1;
       return item();
     },
-    ghJsonLines: () => [],
+    ghJsonLinesPage: () => ({ items: [], nextPath: null }),
     normalizeAuthorAssociation: () => "CONTRIBUTOR",
     githubReadModelRequestSync: (operation: string, payload: Record<string, unknown>) => {
       if (operation === "repair") repaired.push(payload.objects);

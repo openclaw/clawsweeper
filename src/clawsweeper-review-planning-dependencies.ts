@@ -5,7 +5,7 @@ export interface ReviewPlanningDependencies {
   maxPlanShardCount: number;
   targetRepo: () => string;
   ghJson: <T>(args: string[]) => T;
-  ghJsonLines: <T>(args: string[]) => T[];
+  ghJsonLinesPage: <T>(path: string, jq: string) => { items: T[]; nextPath: string | null };
   fetchReviewedPrActivityCursor: (
     number: number,
     prefetchedInlineComments?: unknown[],

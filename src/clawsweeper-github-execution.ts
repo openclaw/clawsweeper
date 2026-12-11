@@ -349,14 +349,66 @@ export function ghJsonOnce<T>(args: string[], timeoutMs: number): T {
 
 export function ghJsonLines<T>(args: string[]): T[] {
   return parseGhJsonLinesWithRetry<T>(() => ghWithRetry(args), args, {
-    onRetry: (_error, attempt) => {
-      const waitMs = ghRetryWaitMs("transient", attempt - 1);
-      console.error(
-        `Malformed GitHub JSON-lines response; retrying ${summarizeGhArgs(args)} in ${Math.round(waitMs / 1000)}s`,
-      );
-      sleepBeforeGitHubRetry(waitMs);
-    },
+    onRetry: ghJsonLinesRetry(args),
   });
+}
+
+/**
+ * Read one page of a REST list as `--jq` lines plus the path of the next page.
+ * GitHub rejects numbered `page=` reads past its large-dataset limit (HTTP 422
+ * at page 100 of 100 rows), but its `rel="next"` link carries a cursor that
+ * keeps working, so callers follow `nextPath` instead of counting pages.
+ */
+export function ghJsonLinesPage<T>(
+  path: string,
+  jq: string,
+): { items: T[]; nextPath: string | null } {
+  const args = ["api", path, "-i", "--jq", jq];
+  let link: string | undefined;
+  const items = parseGhJsonLinesWithRetry<T>(
+    () => {
+      const response = splitGhIncludedHeaders(ghWithRetry(args));
+      link = response.link;
+      return response.body;
+    },
+    args,
+    { onRetry: ghJsonLinesRetry(args) },
+  );
+  return { items, nextPath: githubLinkNextPath(link) };
+}
+
+function splitGhIncludedHeaders(output: string): { link: string | undefined; body: string } {
+  const normalized = output.replace(/\r\n/g, "\n");
+  if (!normalized.startsWith("HTTP/")) return { link: undefined, body: normalized };
+  const separator = normalized.indexOf("\n\n");
+  const headers = separator >= 0 ? normalized.slice(0, separator) : normalized;
+  const body = separator >= 0 ? normalized.slice(separator + 2) : "";
+  let link: string | undefined;
+  for (const line of headers.split("\n")) {
+    const delimiter = line.indexOf(":");
+    if (delimiter > 0 && line.slice(0, delimiter).trim().toLowerCase() === "link") {
+      link = line.slice(delimiter + 1).trim();
+    }
+  }
+  return { link, body };
+}
+
+/** The `gh api` path (without the API origin) of a Link header's next page. */
+export function githubLinkNextPath(header: string | undefined): string | null {
+  const target = header?.match(/<([^>]+)>\s*;\s*rel="next"/)?.[1];
+  if (!target) return null;
+  const url = new URL(target, "https://api.github.com/");
+  return `${url.pathname.replace(/^\/+/, "")}${url.search}`;
+}
+
+function ghJsonLinesRetry(args: string[]) {
+  return (_error: unknown, attempt: number) => {
+    const waitMs = ghRetryWaitMs("transient", attempt - 1);
+    console.error(
+      `Malformed GitHub JSON-lines response; retrying ${summarizeGhArgs(args)} in ${Math.round(waitMs / 1000)}s`,
+    );
+    sleepBeforeGitHubRetry(waitMs);
+  };
 }
 
 function configuredGitHubRetryAttempts(): number {

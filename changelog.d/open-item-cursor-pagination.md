@@ -1,0 +1,1 @@
+- Keep apply, reconciliation and review planning working on repositories with more than 10,000 open issues and pull requests by following GitHub's cursor pagination.
