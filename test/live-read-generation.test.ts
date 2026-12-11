@@ -54,7 +54,7 @@ test("fetchItem shares the full issue read and normalizes live label objects", (
         labels: [{ name: "bug" }, { name: "clawsweeper:ready" }],
       };
     },
-    ghJsonLines: () => [],
+    ghJsonLinesPage: () => ({ items: [], nextPath: null }),
     normalizeAuthorAssociation: () => "CONTRIBUTOR",
   });
   const generation = new LiveReadGeneration();
@@ -86,7 +86,7 @@ test("planning snapshot is decision-equivalent, repairs gaps, and mutation gener
       liveCalls += 1;
       return structuredClone(liveIssue);
     },
-    ghJsonLines: () => [],
+    ghJsonLinesPage: () => ({ items: [], nextPath: null }),
     normalizeAuthorAssociation: () => "CONTRIBUTOR",
     githubReadModelRequestSync: (operation, payload) => {
       if (operation === "item") {

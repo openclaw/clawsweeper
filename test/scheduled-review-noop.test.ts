@@ -166,7 +166,7 @@ test("planner does not offer an issue whose only post-review activity is ClawSwe
         reads.push(args[1]!);
         return args[1]!.includes("/comments") ? [liveComments] : live;
       },
-      ghJsonLines: () => [],
+      ghJsonLinesPage: () => ({ items: [], nextPath: null }),
       normalizeAuthorAssociation: () => "CONTRIBUTOR",
     } as never);
     return { inventory, reads };
@@ -224,7 +224,7 @@ test("hot intake does not re-offer a cadence-due issue whose only activity is Cl
     const dependencies = {
       targetRepo: () => repo,
       ghJson: (args: string[]) => (args[1]!.includes("/comments") ? [liveComments] : liveIssue),
-      ghJsonLines: () => [],
+      ghJsonLinesPage: () => ({ items: [], nextPath: null }),
       normalizeAuthorAssociation: () => "CONTRIBUTOR",
     } as never;
     const inventory = createReviewPlanningInventory(dependencies);
@@ -263,7 +263,7 @@ test("hot intake does not re-offer a cadence-due issue whose only activity is Cl
   const backfill = createReviewPlanningInventory({
     targetRepo: () => repo,
     ghJson: (args: string[]) => (args[1]!.includes("/comments") ? [comments] : liveIssue),
-    ghJsonLines: () => [],
+    ghJsonLinesPage: () => ({ items: [], nextPath: null }),
     normalizeAuthorAssociation: () => "CONTRIBUTOR",
   } as never);
   const index = { byKey: new Map([[`${repo}#41`, stalePolicy]]) };

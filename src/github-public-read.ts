@@ -16,7 +16,8 @@ export function isPublicOpenClawReadOnlyRequest(ghArgs: readonly string[]): bool
 
   for (let index = endpointIndex + 1; index < ghArgs.length; index += 1) {
     const flag = ghArgs[index];
-    if (flag === "--paginate" || flag === "--slurp") continue;
+    // `-i` only adds response headers, which cursor pagination reads.
+    if (flag === "--paginate" || flag === "--slurp" || flag === "-i") continue;
     if ((flag === "--jq" || flag === "-q") && index + 1 < ghArgs.length) {
       index += 1;
       continue;

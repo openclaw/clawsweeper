@@ -580,6 +580,10 @@ cursor, and exits successfully so a later scheduled or continuation cycle can
 retry it. This applies to comment-only sync and close-mode apply. Folder
 reconciliation also defers before mutation when its open-item scan is
 rate-limited; ordinary non-rate-limit failures remain fatal.
+Open-item scans (reconciliation, planning and hot intake) follow the
+`rel="next"` cursor link GitHub returns with each page rather than numbered
+`page=` reads, which GitHub refuses from page 100 (10,000 rows) with HTTP 422.
+`max_pages` still bounds how many pages a scan reads.
 The source fallback publication minimum, base, and maximum are 4, 24, and 48,
 but production overrides them to 8, 32, and 32, independently of the larger
 80-review ceiling. The adaptive controller

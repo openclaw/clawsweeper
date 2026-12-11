@@ -67,8 +67,7 @@ function planner(target = repo) {
   return createReviewPlanning({
     maxPlanShardCount: 8,
     targetRepo: () => target,
-    ghJsonLines: (args: string[]) =>
-      String(args[1]).endsWith("page=1") ? structuredClone(page) : [],
+    ghJsonLinesPage: () => ({ items: structuredClone(page), nextPath: null }),
     ghJson: () => {
       throw new Error("unexpected read");
     },
