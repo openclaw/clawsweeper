@@ -423,7 +423,11 @@ async function fetchReviewStructuralRecord(options: {
     const pull = asRecord(asRecord(asRecord(response).data).repository).pullRequest;
     const headSha = nonBlankStringOrUndefined(asRecord(pull).headRefOid)?.trim().toLowerCase();
     if (!headSha) return null;
-    const pullChecks = pullChecksContext(options.item.number, headSha);
+    const pullChecks = pullChecksContext(
+      options.item.number,
+      headSha,
+      nonBlankStringOrUndefined(asRecord(pull).baseRefName),
+    );
     if (!completePullChecksContext(pullChecks)) return null;
     pullChecksDigest = sha256(stableJson(reviewPullChecksDigestParts(pullChecks)));
     options.onPullIdentity?.({

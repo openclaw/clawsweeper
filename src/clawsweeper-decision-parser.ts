@@ -1013,16 +1013,37 @@ export function createDecisionParser({
             return record.retiredCheckFailures.map((value, index) => {
               const path = `decision.retiredCheckFailures[${index}]`;
               const entry = requireRecord(value, path);
-              rejectUnexpectedKeys(entry, new Set(["checkId", "reason"]), path);
+              rejectUnexpectedKeys(
+                entry,
+                new Set(["checkId", "reason", "headSha", "source"]),
+                path,
+              );
               const checkId = requireSingleLineString(entry.checkId, `${path}.checkId`);
               if (!/^(check-run|status):[1-9][0-9]*$/.test(checkId) || seen.has(checkId))
                 throw new Error(`${path}.checkId must identify one distinct observed failure`);
               seen.add(checkId);
               const reason = requireReportText(entry.reason, `${path}.reason`).trim();
               if (!reason) throw new Error(`${path}.reason must not be blank`);
+              const witness = requireRecord(entry.source, `${path}.source`);
+              rejectUnexpectedKeys(
+                witness,
+                new Set(["sha", "file", "line", "quote"]),
+                `${path}.source`,
+              );
+              if (!Number.isSafeInteger(witness.line) || Number(witness.line) < 1)
+                throw new Error(`${path}.source.line must be a positive integer`);
+              const quote = requireString(witness.quote, `${path}.source.quote`);
+              if (!quote.trim()) throw new Error(`${path}.source.quote must not be blank`);
               return {
                 checkId,
                 reason,
+                headSha: requireSingleLineString(entry.headSha, `${path}.headSha`),
+                source: {
+                  sha: requireSingleLineString(witness.sha, `${path}.source.sha`),
+                  file: requireSingleLineString(witness.file, `${path}.source.file`),
+                  line: Number(witness.line),
+                  quote,
+                },
               };
             });
           })();

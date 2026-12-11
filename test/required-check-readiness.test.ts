@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { verifyRetiredCheckFailures } from "../dist/required-check-readiness.js";
 import { markdownFor } from "../dist/clawsweeper-report-document.js";
 import { renderReviewCommentFromReport } from "../dist/clawsweeper-report-comment-presentation.js";
 import { readReviewRecord } from "../dist/review-record.js";
@@ -40,8 +45,21 @@ const scenarios = [
     runs: [failed, { ...later, conclusion: "success" }],
     pass: true,
   },
-  { name: "optional failure", runs: [{ ...failed, isRequired: false }], pass: true },
-  { name: "unknown requirement", runs: [{ ...failed, isRequired: null }], pass: true },
+  { name: "optional failure", runs: [failed], requirements: [], pass: true },
+  { name: "unknown requirement", runs: [failed], requirements: undefined, pass: true },
+  { name: "wrong check app", runs: [{ ...failed, appId: 7, isRequired: true }], pass: true },
+  { name: "unknown check app", runs: [{ ...failed, appId: null }], pass: true },
+  {
+    name: "any-app requirement",
+    runs: [{ ...failed, appId: 7 }],
+    requirements: [{ name: "required-build", appId: null }],
+    pass: false,
+  },
+  {
+    name: "newer wrong-app success",
+    runs: [failed, { ...later, appId: 7, conclusion: "success" }],
+    pass: false,
+  },
   { name: "other head", runs: [{ ...failed, headSha: "b".repeat(40) }], pass: true },
   { name: "incomplete attempts", runs: [failed], complete: false, pass: true },
   {
@@ -54,6 +72,22 @@ const scenarios = [
       },
     ],
     pass: true,
+  },
+  {
+    name: "unverified retirement claim",
+    runs: [failed],
+    exceptions: [
+      { checkId: "check-run:1", reason: "The model claims retirement without matching source." },
+    ],
+    quote: "Invented source",
+    pass: false,
+  },
+  {
+    name: "stale retirement head",
+    runs: [failed],
+    exceptions: [{ checkId: "check-run:1", reason: "Retired for another head." }],
+    retirementHead: "b".repeat(40),
+    pass: false,
   },
   {
     name: "missing diagnostics for a confirmed failure",
@@ -79,6 +113,7 @@ const scenarios = [
     statuses: [
       {
         id: 3,
+        appId: 15368,
         context: "required-gate",
         state: "failure",
         createdAt: "2026-12-10T00:00:00Z",
@@ -89,7 +124,27 @@ const scenarios = [
   },
 ];
 for (const scenario of scenarios) {
-  test(`publication readiness preserves findings with ${scenario.name}`, () => {
+  test(`publication readiness preserves findings with ${scenario.name}`, (t) => {
+    const checkout = mkdtempSync(join(tmpdir(), "required-check-source-"));
+    t.after(() => rmSync(checkout, { recursive: true, force: true }));
+    const git = (...args) =>
+      execFileSync("git", args, {
+        cwd: checkout,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: "Fixture",
+          GIT_AUTHOR_EMAIL: "fixture@example.invalid",
+          GIT_COMMITTER_NAME: "Fixture",
+          GIT_COMMITTER_EMAIL: "fixture@example.invalid",
+        },
+      }).trim();
+    git("init", "-q");
+    const policy = "The allocation requirement was retired; current checks do not require it.";
+    writeFileSync(join(checkout, "policy.md"), policy + "\n");
+    git("add", "policy.md");
+    git("commit", "-qm", "fixture");
+    const main = git("rev-parse", "HEAD");
     const subject = item({ kind: "pull_request" });
     const finding = reviewFinding({ title: "Non-blocking advice", priority: 3 });
     const decision = parseDecision(
@@ -100,7 +155,11 @@ for (const scenario of scenarios) {
         nextStep: { kind: "none", text: "" },
         overallCorrectness: "patch is correct",
         reviewFindings: [finding],
-        retiredCheckFailures: scenario.exceptions ?? [],
+        retiredCheckFailures: (scenario.exceptions ?? []).map((entry) => ({
+          ...entry,
+          headSha: scenario.retirementHead ?? head,
+          source: { sha: main, file: "policy.md", line: 1, quote: scenario.quote ?? policy },
+        })),
         productReview: {
           kind: "bug_fix",
           userProblem: "A demonstrated defect.",
@@ -125,6 +184,12 @@ for (const scenario of scenarios) {
       }),
     );
     decision.localCheckoutAccess = "verified";
+    decision.verifiedRetiredCheckFailures = verifyRetiredCheckFailures(
+      decision.retiredCheckFailures,
+      checkout,
+      main,
+      head,
+    );
     const report = markdownFor({
       item: subject,
       decision,
@@ -136,11 +201,17 @@ for (const scenario of scenarios) {
         pullChecks: {
           complete: scenario.complete ?? true,
           headSha: head,
+          requiredChecks: Object.hasOwn(scenario, "requirements")
+            ? scenario.requirements
+            : [
+                { name: "required-build", appId: 15368 },
+                { name: "required-gate", appId: 15368 },
+              ],
           checkRuns: scenario.runs,
           statuses: scenario.statuses ?? [],
         },
       },
-      git: { mainSha: "c".repeat(40), latestRelease: null },
+      git: { mainSha: main, latestRelease: null },
       action: { actionTaken: "kept_open", closeComment: "" },
       reviewMode: "propose",
       snapshotHash: "fixture",
@@ -157,6 +228,7 @@ for (const scenario of scenarios) {
     assert.equal(stored.overallCorrectness, "patch is correct");
     assert.deepEqual(stored.prRating, decision.prRating);
     assert.equal(stored.retiredCheckFailures, undefined);
+    assert.equal(stored.verifiedRetiredCheckFailures, undefined);
     assert.equal(stored.risks.length, scenario.pass ? 0 : 1);
   });
 }

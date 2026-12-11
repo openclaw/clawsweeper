@@ -1,3 +1,5 @@
+import type { Decision } from "./clawsweeper-types.js";
+import { readReviewGit, reviewObjectId, safeReviewPath } from "./pr-review-evidence.js";
 import { asRecord } from "./value-coerce.js";
 
 export interface RequiredCheckFailure {
@@ -15,36 +17,53 @@ export function isFailedCheckRun(run: Record<string, unknown>): boolean {
 export function requiredCheckFailures(value: unknown, headSha: string): RequiredCheckFailure[] {
   const checks = asRecord(value);
   if (!headSha || checks.complete !== true || checks.headSha !== headSha) return [];
-  const groups = new Map<
-    string,
-    { record: Record<string, unknown>; kind: string; time: number }[]
-  >();
-  for (const [kind, values] of [
-    ["check-run", checks.checkRuns],
-    ["status", checks.statuses],
-  ] as const) {
-    if (!Array.isArray(values)) continue;
-    for (const value of values) {
-      const record = asRecord(value);
-      if (record.headSha && record.headSha !== headSha) continue;
-      const name = kind === "check-run" ? record.name : record.context;
-      if (typeof name !== "string" || !name) continue;
-      if (
-        kind === "check-run" &&
-        (!Number.isSafeInteger(record.appId) || Number(record.appId) <= 0)
-      )
-        continue;
-      const key = `${kind}:${kind === "check-run" ? Number(record.appId) : ""}:${name}`;
-      const time = Date.parse(
-        String(kind === "check-run" ? (record.startedAt ?? record.completedAt) : record.createdAt),
-      );
-      const entries = groups.get(key) ?? [];
-      entries.push({ record, kind, time });
-      groups.set(key, entries);
+  const groups: {
+    record: Record<string, unknown>;
+    kind: string;
+    time: number;
+    appId: number | null;
+  }[][] = [];
+  const requirements = Array.isArray(checks.requiredChecks) ? checks.requiredChecks : [];
+  for (const value of requirements) {
+    const requirement = asRecord(value);
+    if (
+      typeof requirement.name !== "string" ||
+      !(requirement.appId === null || Number.isSafeInteger(requirement.appId))
+    )
+      continue;
+    for (const [kind, values] of [
+      ["check-run", checks.checkRuns],
+      ["status", checks.statuses],
+    ] as const) {
+      if (!Array.isArray(values)) continue;
+      const entries = values
+        .map(asRecord)
+        .filter((record) => {
+          if (record.headSha && record.headSha !== headSha) return false;
+          const name = kind === "check-run" ? record.name : record.context;
+          return (
+            name === requirement.name &&
+            (requirement.appId === null ||
+              record.appId === null ||
+              record.appId === undefined ||
+              record.appId === requirement.appId)
+          );
+        })
+        .map((record) => ({
+          record,
+          kind,
+          appId: requirement.appId === null ? null : Number(requirement.appId),
+          time: Date.parse(
+            String(
+              kind === "check-run" ? (record.startedAt ?? record.completedAt) : record.createdAt,
+            ),
+          ),
+        }));
+      if (entries.length) groups.push(entries);
     }
   }
   const failures: RequiredCheckFailure[] = [];
-  for (const entries of groups.values()) {
+  for (const entries of groups) {
     if (
       entries.some(
         ({ record, time }) =>
@@ -53,13 +72,14 @@ export function requiredCheckFailures(value: unknown, headSha: string): Required
     )
       continue;
     entries.sort((a, b) => b.time - a.time || Number(b.record.id) - Number(a.record.id));
-    const { record, kind } = entries[0]!;
-    if (record.isRequired !== true) continue;
+    const { record, kind, appId } = entries[0]!;
+    if (appId !== null && record.appId !== appId) continue;
     const failed =
       kind === "check-run"
         ? isFailedCheckRun(record)
         : record.state === "failure" || record.state === "error";
     if (!failed) continue;
+    if (failures.some((failure) => failure.id === `${kind}:${Number(record.id)}`)) continue;
     failures.push({
       id: `${kind}:${Number(record.id)}`,
       name: String(kind === "check-run" ? record.name : record.context),
@@ -67,4 +87,28 @@ export function requiredCheckFailures(value: unknown, headSha: string): Required
     });
   }
   return failures;
+}
+
+/** Verify the cited main source, not the model's semantic retirement judgment. */
+export function verifyRetiredCheckFailures(
+  entries: Decision["retiredCheckFailures"],
+  checkoutDir: string,
+  mainSha: string,
+  headSha: string,
+): string[] {
+  if (!reviewObjectId(mainSha) || !reviewObjectId(headSha)) return [];
+  const deadlineAt = Date.now() + 5_000;
+  return (entries ?? [])
+    .filter((entry) => {
+      const source = entry.source;
+      if (entry.headSha !== headSha || source.sha !== mainSha || !safeReviewPath(source.file))
+        return false;
+      const blob = readReviewGit(checkoutDir, ["cat-file", "blob", `${mainSha}:${source.file}`], {
+        deadlineAt,
+      });
+      const quote = source.quote.replace(/\r\n/g, "\n").split("\n");
+      const lines = blob?.toString("utf8").split(/\r?\n/) ?? [];
+      return quote.every((line, index) => lines[source.line - 1 + index] === line);
+    })
+    .map((entry) => entry.checkId);
 }

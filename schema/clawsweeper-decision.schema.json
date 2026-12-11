@@ -1239,7 +1239,7 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["checkId", "reason"],
+        "required": ["checkId", "reason", "headSha", "source"],
         "properties": {
           "checkId": {
             "type": "string",
@@ -1248,6 +1248,18 @@
           "reason": {
             "type": "string",
             "minLength": 1
+          },
+          "headSha": { "type": "string" },
+          "source": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["sha", "file", "line", "quote"],
+            "properties": {
+              "sha": { "type": "string" },
+              "file": { "type": "string" },
+              "line": { "type": "integer", "minimum": 1 },
+              "quote": { "type": "string", "minLength": 1 }
+            }
           }
         }
       }

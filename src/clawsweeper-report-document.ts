@@ -498,9 +498,7 @@ export function markdownFor(options: {
   reviewLeaseCommentId?: number;
 }): string {
   if (options.item.kind === "pull_request" && options.decision.decision === "keep_open") {
-    const exempt = new Set(
-      (options.decision.retiredCheckFailures ?? []).map((entry) => entry.checkId),
-    );
+    const exempt = new Set(options.decision.verifiedRetiredCheckFailures ?? []);
     const failures = requiredCheckFailures(
       options.context.pullChecks,
       pullHeadShaFromContext(options.context) ?? "",
@@ -513,15 +511,18 @@ export function markdownFor(options: {
         ),
       );
     const explanations = (options.decision.retiredCheckFailures ?? [])
-      .filter((entry) => failures.some((failure) => failure.id === entry.checkId))
+      .filter(
+        (entry) =>
+          exempt.has(entry.checkId) && failures.some((failure) => failure.id === entry.checkId),
+      )
       .map((entry) => ({
         repo: options.item.repo,
         label: "Required check applicability",
         detail: entry.reason,
-        file: null,
-        line: null,
+        file: entry.source.file,
+        line: entry.source.line,
         command: null,
-        sha: options.git.mainSha,
+        sha: entry.source.sha,
       }));
     options = {
       ...options,

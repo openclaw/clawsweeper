@@ -52,6 +52,7 @@ function reviewRecordValue(record: ReviewRecord): string {
   const {
     incidentalDocsPages: _incidentalDocsPages,
     retiredCheckFailures: _retiredCheckFailures,
+    verifiedRetiredCheckFailures: _verifiedRetiredCheckFailures,
     ...decision
   } = record.decision;
   const stored = {
@@ -71,7 +72,11 @@ export function reviewRecordProblem(
   subject: ReviewRecordSubject,
 ): string | null {
   try {
-    const { retiredCheckFailures: _retiredCheckFailures, ...storedDecision } = decision;
+    const {
+      retiredCheckFailures: _retiredCheckFailures,
+      verifiedRetiredCheckFailures: _verifiedRetiredCheckFailures,
+      ...storedDecision
+    } = decision;
     parseStoredDecision(JSON.parse(JSON.stringify(storedDecision)), subject);
     return null;
   } catch (error) {

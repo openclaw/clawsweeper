@@ -488,17 +488,19 @@ blocking checklist item. A latest completed failure of a currently required chec
 on the reviewed head is one such hold, including a paperwork or external failure,
 even when the model returned an empty risk list. The host verifies the effective
 requirement, check source, head, and latest attempt. Host check hydration includes
-GitHub’s per-PR [`isRequired` classification](https://docs.github.com/en/graphql/reference/interfaces#requirablebypullrequest)
-(schema checked 2026-12-11), check identity and attempt metadata;
+effective [branch rules](https://docs.github.com/en/rest/repos/rules#get-rules-for-a-branch)
+and legacy required status checks (API checked 2026-12-11), their configured App
+IDs, and check identity and attempt metadata. App-bound commit statuses use the
+GitHub bot's App URL and verified App metadata, not an avatar or display name;
 unknown classifications stay `null`. Prompt projection retains successful required
 attempts as well as failures, including when the agent cannot read GitHub. When a
 required check failed, hydration retains selected failed-check output and annotation
 messages within a shared 12,000-character excerpt budget for tracing aggregate
-failures. Each failed run has a share, with its title and summary before annotations;
+failures. Each failed run has a share, with a separate annotation allowance so verbose output cannot hide it;
 unavailable or truncated detail is explicit. Missing diagnostics do not clear a
 confirmed failed check.
 The generation-only `retiredCheckFailures` field names exact failure IDs whose underlying
-requirements are all retired, with the reviewer's source-backed reason. Other confirmed latest required failures become blocking
+requirements are all retired, with the reviewer's source-backed reason and an exact main-source citation bound to the reviewed head. The host verifies the cited bytes in the fetched-main Git object before accepting that exemption; this verifies provenance, not the model's semantic judgment. Other confirmed latest required failures become blocking
 risks in the report writer. Exception reasons remain in ordinary evidence; the
 transient field is omitted from canonical review records, so record and automation-marker
 versions do not change. Pending, missing, unresolved, optional, stale-head, and superseded

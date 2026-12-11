@@ -30,6 +30,7 @@ import { buildPullRequestReviewEvidence } from "./pr-review-evidence.js";
 import { reviewHistoryCapability } from "./pr-review-history.js";
 import { PROVENANCE_NOT_RUN } from "./pr-review-provenance.js";
 import { reviewPromptContext } from "./clawsweeper-prompt-context.js";
+import { verifyRetiredCheckFailures } from "./required-check-readiness.js";
 import { verifyTestCutSources } from "./review-test-cuts.js";
 import { verifyLikelyOwnerHistory } from "./clawsweeper-regression-provenance.js";
 import type {
@@ -1089,6 +1090,12 @@ ${extra}
           decision.testingReview.lowValueTests,
           options.openclawDir,
           nonBlankStringOrUndefined(asRecord(pull.head).sha),
+        );
+        decision.verifiedRetiredCheckFailures = verifyRetiredCheckFailures(
+          decision.retiredCheckFailures,
+          options.openclawDir,
+          options.git.mainSha,
+          nonBlankStringOrUndefined(asRecord(pull.head).sha) ?? "",
         );
         return {
           ...verifyLikelyOwnerHistory(decision, {

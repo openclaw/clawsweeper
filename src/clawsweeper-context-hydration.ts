@@ -313,17 +313,21 @@ function compactCheckRun(
           };
         })
       : null;
-    const details = JSON.stringify({
+    const outputText = JSON.stringify({
       title: output.title ?? null,
       summary: output.summary ?? null,
       text: output.text ?? null,
-      annotations,
     });
-    const excerpt = details.slice(0, Math.min(budget.remaining, budget.perFailure));
+    const annotationText = JSON.stringify({ annotations });
+    const limit = Math.min(budget.remaining, budget.perFailure);
+    const outputLimit = annotations?.length ? Math.floor(limit / 2) : limit;
+    const excerpt =
+      outputText.slice(0, outputLimit) +
+      annotationText.slice(0, Math.max(0, limit - Math.min(outputText.length, outputLimit)));
     budget.remaining -= excerpt.length;
     failureDetails = {
       excerpt,
-      truncated: excerpt.length !== details.length,
+      truncated: excerpt.length !== outputText.length + annotationText.length,
       annotationsComplete: check.annotationsComplete === true || output.annotations_count === 0,
     };
   }
@@ -355,10 +359,11 @@ function compactCommitStatus(value: unknown): unknown {
     updatedAt: status.updated_at ?? null,
     url: status.target_url ?? null,
     isRequired: status.isRequired ?? null,
+    appId: status.sourceAppId ?? null,
   };
 }
 
-function pullChecksContext(number: number, headSha: string): unknown {
+function pullChecksContext(number: number, headSha: string, baseRef?: string): unknown {
   try {
     const checks = readCommitChecks({
       repository: targetRepo(),
@@ -369,15 +374,14 @@ function pullChecksContext(number: number, headSha: string): unknown {
           if (!read.ok) throw read.error;
           return read.value;
         }),
-      readRequired: (nodeIds) => {
-        const query = `query { nodes(ids: ${JSON.stringify(nodeIds)}) {
-          id ... on CheckRun { isRequired(pullRequestNumber: ${number}) }
-          ... on StatusContext { isRequired(pullRequestNumber: ${number}) }
-        } }`;
-        const [read] = ghJsonEach<unknown>([["api", "graphql", "-f", `query=${query}`]]);
-        const nodes = read?.ok ? asRecord(asRecord(read.value).data).nodes : null;
-        return Array.isArray(nodes) ? nodes : [];
-      },
+      ...(baseRef
+        ? {
+            requiredForBranch: {
+              branch: baseRef,
+              read: (paths: string[]) => ghJsonEach<unknown>(paths.map((path) => ["api", path])),
+            },
+          }
+        : {}),
     });
     const requiredFailure =
       checks.checkRuns.some((run) => run.isRequired === true && isFailedCheckRun(run)) ||
@@ -427,6 +431,8 @@ function pullChecksContext(number: number, headSha: string): unknown {
     return {
       complete: checks.complete,
       headSha,
+      requiredChecks: checks.requiredChecks ?? [],
+      requiredChecksComplete: checks.requiredChecksComplete ?? false,
       checkRuns,
       checkRunsTruncated: !checks.complete,
       statuses,

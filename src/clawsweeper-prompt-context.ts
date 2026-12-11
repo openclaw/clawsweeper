@@ -39,6 +39,8 @@ function checksOutline(value: unknown, headSha: string): unknown {
   return {
     complete: checks.complete,
     headSha: checks.headSha,
+    requiredChecks: checks.requiredChecks,
+    requiredChecksComplete: checks.requiredChecksComplete,
     checkRunsTruncated: checks.checkRunsTruncated,
     statusesTruncated: checks.statusesTruncated,
     currentRequiredFailures: requiredCheckFailures(value, headSha),

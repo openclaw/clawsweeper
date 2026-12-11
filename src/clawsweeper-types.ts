@@ -651,7 +651,13 @@ export interface Decision {
   codexTerminalFailure?: boolean;
   incidentalDocsPages?: string[];
   /** Generation-only applicability exceptions; the host projects current failures into risks. */
-  retiredCheckFailures?: { checkId: string; reason: string }[];
+  retiredCheckFailures?: {
+    checkId: string;
+    reason: string;
+    headSha: string;
+    source: { sha: string; file: string; line: number; quote: string };
+  }[];
+  verifiedRetiredCheckFailures?: string[];
   fixedRelease?: string | null;
   fixedSha?: string | null;
   fixedAt?: string | null;
