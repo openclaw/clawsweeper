@@ -134,6 +134,8 @@ whether to retry. A known non-retryable failure can show `Failed` immediately. I
 is accepted but its follow-up handoff fails, the acknowledgement also says
 `Waiting` and explains that processing stopped. It does not claim completion or
 undo the accepted result; the existing queue recovery owns the unfinished handoff.
+The status fence is released even if that acknowledgement edit fails, so it cannot
+keep a newer source revision waiting behind a departed workflow.
 
 A queued command can reuse its acknowledgement ID under a later review owner.
 For the same reviewed revision, a later report may replace the older durable

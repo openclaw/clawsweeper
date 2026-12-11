@@ -1707,6 +1707,25 @@ jobs:
             echo "Unable to fence unsuccessful command status against the active exact-review queue claim." >&2
             exit 1
           fi
+          if [ "$DIRECT_PUBLICATION_ACCEPTED" = "true" ]; then
+            # Accepted publications skip queue completion; release status even if the edit fails.
+            release_command_status() {
+              result=$?
+              trap - EXIT
+              payload="$(node dist/repair/exact-review-queue-request.js heartbeat --phase finalizing)" || { rm -f "$response"; exit 1; }
+              status="$(control_plane_curl --silent --show-error --connect-timeout 5 --max-time 20 \
+                --output "$response" --write-out '%{http_code}' --request POST \
+                --header "content-type: application/json" --data-binary "$payload" \
+                "${QUEUE_URL%/}/internal/exact-review/heartbeat")" || status=""
+              if [ "$status" != "200" ] && { [ "$status" != "409" ] || ! jq -e '.error == "lease_superseded" or .error == "lease_not_active"' "$response" >/dev/null; }; then
+                echo "Unable to release unsuccessful command status fence." >&2
+                result=1
+              fi
+              rm -f "$response"
+              exit "$result"
+            }
+            trap release_command_status EXIT
+          fi
           state="Failed"
           if [ "$DIRECT_PUBLICATION_ACCEPTED" = "true" ]; then
             state="Waiting"
