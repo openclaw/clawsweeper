@@ -1,0 +1,1 @@
+- Keep the dashboard site publishing when a repository's stored review corpus holds hundreds of thousands of timing samples.
