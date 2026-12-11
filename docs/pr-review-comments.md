@@ -397,7 +397,13 @@ guidance is only shown for keep-open reviews. While a maintainer decision is
 open, the public proof checklist and missing end-to-end scenario explain that
 the requested scenario applies if the current proposal is chosen; otherwise,
 proof must cover the selected approach. This presentation does not change the
-review prompt, stored assessments, ratings, findings, provenance, or proof gates. Each
+review prompt, stored assessments, ratings, findings, provenance, or proof gates.
+The producer is instructed to write a self-contained public proof summary,
+including any compatibility-only or redaction requirements. The detailed
+scenario does not replace the summary. Internal output-field names are not
+public shorthand for missing proof. The producer is instructed to preserve
+supplied commands and source references; existing publication sanitization
+still applies. No public prose rewriting is added. Each
 `overrides_without_reason` provenance entry adds a needs-changes item asking the
 author to explain or restore the original intent. Low-value tests never block.
 The rating is the reviewer's judgement: the rules rubric tells the model how
