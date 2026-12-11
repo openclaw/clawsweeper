@@ -308,11 +308,13 @@ test("proof field references become concrete requests without changing code or t
   const scenario =
     "Provide redacted upgrade evidence with malformed TUI JSON, a valid reserved-key reference,\nand a later session repair; show the valid rename, unchanged damaged row, and later repair completion.";
   const codeReferences =
-    "Keep `app.missingE2e`, `node missingE2e/check.js`, and `scenario in missingE2e` unchanged. Inspect missingE2e.json. Run node --test --test-name-pattern=missingE2e with $missingE2e and ${missingE2e}. Run git grep 'missingE2e' and node --test --test-name-pattern missingE2e.";
+    "Keep `app.missingE2e`, `node missingE2e/check.js`, and `scenario in missingE2e` unchanged. Inspect missingE2e.json. Run node --test --test-name-pattern=missingE2e with $missingE2e and ${missingE2e}. Run git grep 'missingE2e' and node --test --test-name-pattern missingE2e. Run git grep missingE2e. Run pnpm run missingE2e. Fix the assignment to `testingReview.missingE2e`.";
   for (const reference of [
     "the scenario in missingE2e",
     "the proof described in `missingE2e`",
     "the proof requested by `testingReview.missingE2e`",
+    'the scenario described in "missingE2e"',
+    "the evidence requested in 'testingReview.missingE2e'",
   ]) {
     for (const missingE2e of [scenario, ""]) {
       const summary = `Supply redacted evidence for ${reference} through update-restart-auth or published-upgrade-survivor. ${codeReferences}`;
@@ -389,6 +391,24 @@ test("proof field references become concrete requests without changing code or t
         );
         assert.ok(!rendered.includes(`evidence for ${reference}`));
         assert.match(rendered, /hold=blocked/);
+      }
+      const separateRequest = withReviewRecord(report, {
+        ...decision,
+        realBehaviorProof: {
+          ...decision.realBehaviorProof,
+          summary: "Runtime evidence is missing.",
+        },
+        nextStep: { kind: "required", text: `Provide ${reference}.` },
+      });
+      const separateComment = renderReviewCommentFromReport(separateRequest, "none");
+      assert.ok(!separateComment.includes(`Provide ${reference}`));
+      if (missingE2e) {
+        assert.ok(
+          separateComment.includes(
+            "Requested scenario: After the maintainer chooses an approach, prove that choice. If the current proposal is chosen: " +
+              scenario.replace("\n", " "),
+          ),
+        );
       }
     }
   }

@@ -845,6 +845,7 @@ function publicChecklistLabel(value: string): string {
 export function publicBeforeMergeBlock(
   items: readonly PublicBeforeMergeItem[],
   missingScenario = "",
+  maintainerDecisionPending = false,
 ): string {
   if (items.length === 0) return "None.";
   const scenario = publicChecklistText(missingScenario);
@@ -853,15 +854,14 @@ export function publicBeforeMergeBlock(
     .map((item) => {
       const recordedDetail = publicChecklistText(item.detail);
       let detail = recordedDetail.replace(
-        /(`+)([\s\S]*?)\1|--[\w-]+(?:=|\s+(?!-))(?:"[^"\n]*"|'[^'\n]*'|\S+)|["'](?:testingReview\.)?missingE2e["']|(?<![\w./=${-])(?:testingReview\.)?missingE2e(?![\w/}=-]|\.\w)/g,
-        (reference, ticks: string | undefined, code: string | undefined) => {
-          const field = ticks ? code : reference;
-          if (field !== "missingE2e" && field !== "testingReview.missingE2e") return reference;
-          return scenario ? "the proof request below" : "the missing end-to-end proof";
-        },
+        /(`+)[\s\S]*?\1|"[^"]*"|'[^']*'|\b((?:scenario|proof|evidence|request)(?:\s+[a-z]+)*\s+(?:in|from|by|under|at|of|to|for)\s+)[`"']?(?:testingReview\.)?missingE2e[`"']?(?![\w/}=-]|\.\w)/gi,
+        (reference, _ticks: string | undefined, proofReference: string | undefined) =>
+          proofReference
+            ? `${proofReference}${scenario ? "the requested proof" : "the missing end-to-end proof"}`
+            : reference,
       );
       if (scenario && detail !== recordedDetail && !scenarioShown) {
-        detail = `${detail} Requested scenario: ${sentence(scenario)}`;
+        detail = `${detail} Requested scenario: ${publicConditionalProofRequest(sentence(scenario), maintainerDecisionPending)}`;
         scenarioShown = true;
       }
       return `- [ ] **${publicChecklistLabel(item.label)}** - ${detail}`;

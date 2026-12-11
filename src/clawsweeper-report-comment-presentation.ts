@@ -486,7 +486,11 @@ function renderKeepOpenCommentFromReport(
       appendHeadingSection(lines, "Decision needed", decisionPacketBlock);
     }
     const testingReview = reviewDecision.testingReview;
-    const beforeMergeBlock = publicBeforeMergeBlock(beforeMergeItems, testingReview.missingE2e);
+    const beforeMergeBlock = publicBeforeMergeBlock(
+      beforeMergeItems,
+      testingReview.missingE2e,
+      reviewReadiness.maintainerDecisionPending,
+    );
     appendHeadingSection(lines, "Before merge", beforeMergeBlock);
     const provenance = reviewDecision.provenance;
     if (!reviewFailed) {
