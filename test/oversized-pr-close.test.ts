@@ -169,6 +169,8 @@ for (const scenario of [
   "durable-reserved-lease",
   "under-limit",
   "issue-only-raised-limit",
+  "issue-only-rate-limit",
+  "pending-removal-retry",
   "exempt",
   "head-drift",
   "late-under-limit",
@@ -204,6 +206,7 @@ for (const scenario of [
     const confirmedReceipt = scenario === "confirmed-label-receipt";
     const unconfirmedRemoval =
       scenario === "failed-label-readback" || scenario === "stale-label-readback";
+    const pendingRetry = scenario === "pending-removal-retry";
     withApplyTestWorkspace(join(process.env.TMPDIR || "/tmp", "oversized-pr-"), (workspace) => {
       const admissionPath = join(workspace.root, "admission.json");
       const reservedAt = new Date(Date.now() - 10_000).toISOString();
@@ -426,6 +429,29 @@ ${mock}`;
           }
 ${mock}`;
         }
+        if (pendingRetry) {
+          mock = `{
+            if (process.argv.some((arg) => arg.includes("/issues/${pull.number}/timeline"))) {
+              const log = console.log;
+              console.log = (value) => log(JSON.stringify(JSON.parse(value).filter((entry) => entry.event !== "unlabeled")));
+            }
+          }
+${mock}`;
+        }
+        if (scenario === "issue-only-rate-limit") {
+          mock = `{
+            const fs = require("node:fs");
+            const headRead = ${JSON.stringify(join(workspace.root, "initial-head-read"))};
+            if (process.argv.includes("repos/openclaw/openclaw/pulls/${pull.number}")) {
+              if (fs.existsSync(headRead)) {
+                console.error("gh: API rate limit exceeded; retry-after: 60 (HTTP 403)");
+                process.exit(1);
+              }
+              fs.writeFileSync(headRead, "head lookup completed");
+            }
+          }
+${mock}`;
+        }
         if (exactDecisions[scenario]) {
           process.env.EXACT_REVIEW_DECISION = JSON.stringify(exactDecisions[scenario]);
         }
@@ -438,7 +464,7 @@ ${mock}`;
               targetRepo: "openclaw/openclaw",
               extraArgs: [
                 "--apply-kind",
-                scenario === "issue-only-raised-limit" ? "issue" : "all",
+                scenario.startsWith("issue-only-") ? "issue" : "all",
                 "--processed-limit",
                 "3",
                 ...(scenario === "dry-run" ? ["--dry-run"] : []),
@@ -454,7 +480,7 @@ ${mock}`;
                 "0",
                 ...(scenario.startsWith("exact-close") ? ["--exact-event-publication"] : []),
                 ...(labelBudget || confirmedReceipt ? ["--max-runtime-ms", "15000"] : []),
-                ...(labelBudget || closeQuota || unconfirmedRemoval
+                ...(labelBudget || closeQuota || unconfirmedRemoval || pendingRetry
                   ? ["--cursor-trace", join(workspace.root, "cursor.json")]
                   : []),
                 ...extraArgs,
@@ -506,11 +532,13 @@ ${mock}`;
             writeFileSync(calls, "");
             writeFileSync(commandLog, "");
           }
+          if (pendingRetry) apply(["--processed-limit", "1"]);
           if (scenario === "close-error") assert.throws(apply);
           else if (closeQuota) apply(["--limit", "0"]);
           else
             apply(
-              (cleanupFailure || confirmedReceipt) && !scenario.startsWith("failed-final-")
+              (cleanupFailure || confirmedReceipt || pendingRetry) &&
+                !scenario.startsWith("failed-final-")
                 ? ["--processed-limit", "1"]
                 : [],
             );
@@ -557,6 +585,25 @@ ${mock}`;
           } else assert.equal(itemResults[0].commentMutationOccurred, true);
           assert.equal(itemResults[0].durableReviewSynced, true);
           assert.match(saved, /review_comment_id:/);
+        }
+        if (pendingRetry || scenario === "issue-only-rate-limit") {
+          const itemResults = result.filter((entry: any) => entry.number === pull.number);
+          assert.equal(itemResults.length, 1);
+          assert.equal(
+            itemResults[0].action,
+            pendingRetry ? "kept_open" : "skipped_runtime_budget",
+          );
+          assert.deepEqual(
+            JSON.parse(readFileSync(join(workspace.root, "cursor.json"), "utf8"))
+              .examined_item_numbers,
+            [],
+          );
+          if (pendingRetry) {
+            const receipt = JSON.parse(
+              readFileSync(report, "utf8").match(/^oversized_activity_receipt: (.+)$/m)![1]!,
+            );
+            assert.equal(receipt.ownedLabelRemoval.event, undefined);
+          }
         }
         if (confirmedReceipt) {
           const saved = readFileSync(report, "utf8");
@@ -683,7 +730,8 @@ ${mock}`;
             scenario === "close-error" ||
             cleanupFailure ||
             closeQuota ||
-            confirmedReceipt
+            confirmedReceipt ||
+            pendingRetry
           ) {
             assert.match(readFileSync(report, "utf8"), /oversized_activity_receipt: /);
             assert.equal(

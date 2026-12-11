@@ -4,6 +4,8 @@ import {
   parseOversizedPullRequestEvidence,
 } from "./clawsweeper-oversized-pr-policy.js";
 import type { CreateApplyDecisionWorkflowDependencies } from "./clawsweeper-apply-dependencies.js";
+import { GitHubRuntimeBudgetError } from "./clawsweeper-github-runtime.js";
+import { GitHubRateLimitError } from "./github-retry.js";
 import {
   unconfirmedProductDirectionCloseEnabled,
   unsponsoredFeatureCloseEnabled,
@@ -94,6 +96,8 @@ export function evaluateApplyCloseReasonPolicy(
           );
           return reason ? blocked(reason, true) : allowed();
         } catch (error) {
+          if (error instanceof GitHubRuntimeBudgetError || error instanceof GitHubRateLimitError)
+            throw error;
           return blocked(
             `oversized PR live revalidation failed: ${error instanceof Error ? error.message : String(error)}`,
             true,

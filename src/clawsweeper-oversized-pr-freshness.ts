@@ -384,6 +384,9 @@ export function createOversizedPrFreshnessGuard(options: {
   };
   return {
     check,
+    hasPendingLabelRemoval(): boolean {
+      return Boolean(ownedLabelRemoval && !ownedLabelRemoval.event);
+    },
     labels(): string[] {
       if (!baseline) throw new Error("PR activity has not been validated");
       return [...baseline.labels];

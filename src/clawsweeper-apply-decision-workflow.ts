@@ -2058,7 +2058,11 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           ghJson,
         });
         const block = oversizedActivityGuard.check(liveReadGeneration.id, true);
-        if (block) { if (markApplySkipped("kept_open", block)) break; continue; }
+        if (block) {
+          if (oversizedActivityGuard.hasPendingLabelRemoval()) removeCurrentCursorTraceItem(examinedItemNumbers, number);
+          if (markApplySkipped("kept_open", block)) break;
+          continue;
+        }
         item.labels = oversizedActivityGuard.labels();
         markdown = replaceFrontMatterValue(markdown, "labels", JSON.stringify(item.labels));
         persistOversizedActivityReceipt();
@@ -2640,7 +2644,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
               (oversizedActivityGuard.receipt()?.ownedLabelRemoval?.event
                 ? null
                 : "oversized PR label removal was not observed");
-            if (block && !oversizedActivityGuard.receipt()?.ownedLabelRemoval?.event) {
+            if (block && oversizedActivityGuard.hasPendingLabelRemoval()) {
               removeCurrentCursorTraceItem(examinedItemNumbers, number);
             }
             if (!block) {
