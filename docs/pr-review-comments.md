@@ -197,6 +197,11 @@ complete reviewed source/activity receipt. This reports no delivered review and
 no close. Failed reads, missing dates, incomplete receipts and arbitrary
 `kept_open` results remain unproven; changed source requires a fresh review.
 
+When a completed review rejects its own close proposal and apply finds no
+eligible close retry, exact publication records a policy veto. The matching
+command can finish without claiming a posted review or a close. An empty
+apply result or an unverified skip is not proof of a veto.
+
 Interactive re-review commands have a separate durable intake marker. The
 ExactReviewQueue records the exact source-comment version before creating or
 editing its acknowledgement, then converges on one status comment containing

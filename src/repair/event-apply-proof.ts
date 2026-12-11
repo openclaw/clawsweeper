@@ -135,16 +135,20 @@ export function exactEventApplyProof(
   const soleExactAction = soleExactResult?.action ?? "";
   const syncedCount = exactActions.filter((entry) => entry.durableReviewSynced).length;
   const terminalCount = exactActions.filter((entry) => entry.terminalStateVerified).length;
-  const oversizedPolicyNoop =
-    soleExactAction === "kept_open" &&
-    snapshotActionTaken === "proposed_close" &&
-    soleExactResult?.oversizedClosePolicyDeferred !== undefined &&
+  const policyRefusal =
+    soleExactResult !== null &&
+    ((soleExactAction === "kept_open" &&
+      snapshotActionTaken === "proposed_close" &&
+      soleExactResult.oversizedClosePolicyDeferred !== undefined) ||
+      (soleExactAction === "skipped_invalid_decision" &&
+        snapshotActionTaken === soleExactAction &&
+        soleExactResult.terminalPolicyNoopVerified)) &&
     !soleExactResult.durableReviewSynced &&
     !soleExactResult.commentMutationOccurred &&
     !soleExactResult.terminalStateVerified &&
     !soleExactResult.terminalMissingVerified;
   const terminalPolicyNoop =
-    oversizedPolicyNoop ||
+    policyRefusal ||
     (exactActions.length > 0 &&
       exactActions.every(
         (entry) => entry.action === "skipped_same_author_pair" && entry.terminalPolicyNoopVerified,
