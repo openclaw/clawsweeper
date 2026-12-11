@@ -2609,15 +2609,26 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           oversizedActivityGuard.prepareOwnLabelRemoval(readyLabel, Date.now());
           persistOversizedActivityReceipt();
           removeIssueLabel(number, readyLabel);
-          item.labels = item.labels.filter((label) => label !== readyLabel);
-          markdown = replaceFrontMatterValue(markdown, "labels", JSON.stringify(item.labels));
-          const block = oversizedActivityGuard.check(liveReadGeneration.id, true);
-          if (!block) rememberLabelMutationUpdatedAt();
-          persistOversizedActivityReceipt();
+          const block = oversizedActivityGuard.check(liveReadGeneration.id, true) ??
+            (oversizedActivityGuard.receipt()?.ownedLabelRemoval?.event
+              ? null
+              : "oversized PR label removal was not observed");
           if (block) {
-            if (markApplySkipped("kept_open", block)) break;
+            persistOversizedActivityReceipt();
+            if (needsReviewCommentSync) {
+              const publication = results[results.length - 1]!;
+              publication.action = "kept_open";
+              publication.reason = [publication.reason, block].join("; ");
+              markdown = replaceFrontMatterValue(markdown, "action_taken", "kept_open");
+              markApplyChecked();
+              if (processedCount >= processedLimit) break;
+            } else if (markApplySkipped("kept_open", block)) break;
             continue;
           }
+          item.labels = item.labels.filter((label) => label !== readyLabel);
+          markdown = replaceFrontMatterValue(markdown, "labels", JSON.stringify(item.labels));
+          rememberLabelMutationUpdatedAt();
+          persistOversizedActivityReceipt();
         }
       }
       if (needsReviewCommentSync && processedCount >= processedLimit) break;
