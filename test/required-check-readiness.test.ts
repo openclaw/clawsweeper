@@ -595,10 +595,11 @@ test("unchanged classic and ruleset results do not cause a publication loop", ()
   assert.equal(guardFor(review).canonicalBoundStaleReviewReason(review.report, undefined), null);
 });
 
-test("a verified durable successor wins before CI reads and uses the successor receipt", () => {
+test("verified canonical corrections and durable successors take precedence over CI", () => {
   const { report, context, subject } = reviewFor(checks([pending]));
   let state = { markdown: report, staleCanonicalCommentSyncPending: false };
   let sameCanonical = true;
+  let hasSuccessor = true;
   const block = {
     kind: "closed_unmerged",
     number: 400,
@@ -607,8 +608,8 @@ test("a verified durable successor wins before CI reads and uses the successor r
   const successorResults: Array<Record<string, unknown>> = [];
   const successor = createApplyReviewGuards(
     {
-      staleReviewCommentSyncReason: () => "verified successor",
-      newerDurableReviewTupleVerified: () => true,
+      staleReviewCommentSyncReason: () => hasSuccessor ? "verified successor" : null,
+      newerDurableReviewTupleVerified: () => hasSuccessor,
       staleCanonicalPullRequestNumber,
       canonicalPullRequestCommentSyncBlock: () => block,
       applyClosedUnmergedCanonicalBlockedReport,
@@ -621,7 +622,8 @@ test("a verified durable successor wins before CI reads and uses the successor r
       number: subject.number,
       currentItemContext: () => context,
       currentPullChecks: () => {
-        throw new Error("a verified successor must win before CI reads");
+        if (hasSuccessor) throw new Error("a verified successor must win before CI reads");
+        return checks([failed]);
       },
       getState: () => state,
       setState: (next) => {
@@ -682,6 +684,11 @@ test("a verified durable successor wins before CI reads and uses the successor r
     successor.canonicalBoundStaleReviewReason(state.markdown, undefined, undefined, true),
     "verified successor",
   );
+  hasSuccessor = false;
+  sameCanonical = true;
+  assert.equal(successor.canonicalBoundStaleReviewReason(state.markdown, undefined, undefined, true), null);
+  sameCanonical = false;
+  assert.match(successor.canonicalBoundStaleReviewReason(state.markdown, undefined, undefined, true)!, /not bound to stored canonical PR/);
 });
 
 test("early and late CI changes return actual source-drift receipts without publication writes", (t) => {

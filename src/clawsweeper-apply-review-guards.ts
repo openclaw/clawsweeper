@@ -248,6 +248,19 @@ export function createApplyReviewGuards(
       item.kind === "pull_request" ? currentItemContext() : undefined,
       liveLease,
     );
+    const pendingCanonicalNumber = staleCanonicalPullRequestNumber(getState().markdown);
+    if (staleCanonicalClosedUnmergedValidated && pendingCanonicalNumber !== null) {
+      if (
+        PR_CLOSE_COVERAGE_PROOF_REASONS.some((reason) =>
+          reviewCommentHasCloseVerdictForCanonical(comment, number, reason, pendingCanonicalNumber),
+        )
+      )
+        return null;
+      return (
+        staleReason ??
+        `live durable review comment is not bound to stored canonical PR #${pendingCanonicalNumber}; fresh review required before stale comment correction`
+      );
+    }
     const newerReview = Boolean(
       staleReason && newerDurableReviewTupleVerified(sourceMarkdown, comment, number),
     );
@@ -346,20 +359,7 @@ export function createApplyReviewGuards(
       )
         return "required checks changed since review";
     }
-    const pendingCanonicalNumber = staleCanonicalPullRequestNumber(getState().markdown);
-    if (!staleCanonicalClosedUnmergedValidated || pendingCanonicalNumber === null)
-      return staleReason;
-    if (
-      PR_CLOSE_COVERAGE_PROOF_REASONS.some((reason) =>
-        reviewCommentHasCloseVerdictForCanonical(comment, number, reason, pendingCanonicalNumber),
-      )
-    ) {
-      return null;
-    }
-    return (
-      staleReason ??
-      `live durable review comment is not bound to stored canonical PR #${pendingCanonicalNumber}; fresh review required before stale comment correction`
-    );
+    return staleReason;
   };
   const refreshedReviewStaleReason = (
     comment: Record<string, unknown> | undefined,
