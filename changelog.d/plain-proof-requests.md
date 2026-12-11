@@ -1,0 +1,1 @@
+- Describe missing proof in self-contained public review summaries while retaining validation lanes, conditions, and summary-only requirements. Thanks @daniel-lxs.
