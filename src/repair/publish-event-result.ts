@@ -483,7 +483,11 @@ async function publishEventResult(options: EventOptions): Promise<void> {
     terminalClosedExpected: closedCount > 0,
     terminalMissingExpected: missingCount > 0,
   });
-  writeEventDispositionOutputs(published);
+  const reviewHeadSha =
+    published.remoteTupleVerified && itemKind === "pull_request"
+      ? frontMatterValue(markdown, "pull_head_sha")
+      : undefined;
+  writeEventDispositionOutputs(published, reviewHeadSha);
 }
 
 function prepareBatchMutation({
@@ -905,7 +909,10 @@ function writeStaleEventDispositionOutputs(disposition: StaleEventDisposition): 
   );
 }
 
-function writeEventDispositionOutputs(published: PublishedEventSnapshot): void {
+function writeEventDispositionOutputs(
+  published: PublishedEventSnapshot,
+  reviewHeadSha?: string,
+): void {
   const outputPath = process.env.GITHUB_OUTPUT;
   if (!outputPath) return;
   fs.appendFileSync(
@@ -914,6 +921,9 @@ function writeEventDispositionOutputs(published: PublishedEventSnapshot): void {
       `completion_kind=${published.completionKind}`,
       `reason_code=${published.reasonCode}`,
       `remote_tuple_verified=${published.remoteTupleVerified ? "true" : "false"}`,
+      ...(reviewHeadSha && /^[0-9a-f]{40}$/.test(reviewHeadSha)
+        ? [`review_head_sha=${reviewHeadSha}`]
+        : []),
       `terminal_missing=${published.terminalMissing ? "true" : "false"}`,
       `terminal_closed=${published.terminalClosed ? "true" : "false"}`,
       `guarded_open=${published.guardedOpenAction === null ? "false" : "true"}`,

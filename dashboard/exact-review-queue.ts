@@ -169,6 +169,7 @@ import {
 import { ExactReviewLifecycleTelemetryStore } from "./exact-review-lifecycle-telemetry.ts";
 import { GithubEgressTelemetryStore } from "./github-egress-telemetry.ts";
 import {
+  completedReviewHoldEdit,
   resolvePullRequestAcknowledgement,
   supersededAcknowledgementBody,
 } from "./pull-request-acknowledgement.ts";
@@ -3342,14 +3343,7 @@ export class ExactReviewQueue {
         ) {
           return json({ error: "review_acknowledgement_comment_conflict" }, 409);
         }
-        // From this fence onward the successor owns the shared receipt, even
-        // when its Actions attempt uses the same run URL as a prior attempt.
-        this.storage.sql.exec(
-          `UPDATE ${EXACT_REVIEW_QUEUE_SUPERSESSION_TABLE} SET receipt_due_at = NULL
-           WHERE receipt_due_at IS NOT NULL AND item_key = ? AND receipt_comment_id = ?`,
-          itemKey,
-          reviewAcknowledgementCommentId,
-        );
+        this.retireSupersededReceiptWrites(itemKey, Number(reviewAcknowledgementCommentId));
         leaseDecision.reviewAcknowledgementCommentId = Number(reviewAcknowledgementCommentId);
         if (item.revision === leaseRevision) {
           item.decision.reviewAcknowledgementCommentId = Number(reviewAcknowledgementCommentId);
@@ -6920,6 +6914,18 @@ export class ExactReviewQueue {
           attempted: false,
         });
         continue;
+      }
+      if (item.terminalFinalization?.disposition === "review_completed_routed") {
+        try {
+          await this.refreshCompletedReviewHold(
+            item,
+            checkedState,
+            hostedTargetMetadataToken,
+            targetTokenFor,
+          );
+        } catch {
+          console.warn("completed_review_hold_refresh_failed");
+        }
       }
       try {
         await dispatchClawsweeperItem({
@@ -10857,10 +10863,15 @@ export class ExactReviewQueue {
     const effect = exactReviewGithubEffect(validated.operations);
     if (effect)
       this.lifecycleProjectionStore.recordGithubEffect({ ...identity, ...effect, observedAt: now });
+    const report =
+      (commandOriginated || existingProjection?.admission.commandOriginated) &&
+      validated.operations.find((op) => op.section === "items" && op.content);
+    const reviewHeadSha = report && frontMatterValue(report.content, "pull_head_sha");
     this.lifecycleProjectionStore.recordCanonicalReceipt({
       ...identity,
       outcome: accepted.outcome,
       producerRunId,
+      reviewHeadSha: reviewHeadSha || undefined,
       receiptId: `${publicationPath === "batch" ? "batch" : "direct-v2"}:${validated.fenceKey}:${validated.revision}:${accepted.outcome}`,
       observedAt: now,
     });
@@ -11020,6 +11031,7 @@ export class ExactReviewQueue {
     try {
       const projection = this.lifecycleProjectionStore.recordCanonicalReceipt({
         ...identity,
+        reviewHeadSha: typeof body.review_head_sha === "string" ? body.review_head_sha : undefined,
         producerRunId: typeof body.producer_run_id === "string" ? body.producer_run_id : undefined,
         outcome,
         receiptId,
@@ -13802,6 +13814,62 @@ export class ExactReviewQueue {
     );
   }
 
+  private async refreshCompletedReviewHold(
+    driver: ExactReviewQueueItem,
+    state: ExactReviewQueueState,
+    metadataToken: HostedTargetMetadataToken,
+    readTokenFor: (repo: string) => Promise<string>,
+  ) {
+    const { canonicalTargetKey, fenceKey, revision } = exactReviewTerminalFinalizationProjection(
+      driver,
+      driver.revision,
+    );
+    const projection = this.lifecycleProjectionStore.read(canonicalTargetKey, fenceKey, revision);
+    if (
+      projection?.terminalDisposition?.kind !== "review_completed_routed" ||
+      commandAcknowledgementState(projection) !== "pending"
+    )
+      return;
+    const receipt = projection.canonicalReceipts.find((entry) => entry.outcome === "accepted");
+    if (!receipt?.reviewHeadSha) return;
+
+    // The same single-flight alarm that settles superseded receipts dispatches
+    // all review leases. Include owners selected in this dispatch batch and
+    // finish the edit before a later alarm can admit another writer.
+    const targetKey = canonicalTargetKey.toLowerCase();
+    for (const key of Object.keys(state.items)) {
+      if (key.toLowerCase() !== targetKey) continue;
+      const owner = state.items[key]!;
+      const decision = owner.leaseDecision ?? owner.decision;
+      if (
+        (owner.state === "leased" || owner.state === "dispatching") &&
+        !exactReviewDecisionHasCommandContext(decision) &&
+        decision.sourceAction !== EXACT_REVIEW_ARTIFACT_PUBLISH_SOURCE_ACTION
+      )
+        return;
+    }
+    const { targetRepo, itemNumber } = driver.decision;
+    if (
+      this.targetAppCircuitRetryAtSync(targetRepo, Date.now()) > Date.now() ||
+      (await this.hostedTargetAdmission(targetRepo, metadataToken)).outcome !== "public"
+    )
+      return;
+    const token = await readTokenFor(targetRepo);
+    const edit = await completedReviewHoldEdit(
+      {
+        targetRepo,
+        itemNumber,
+        githubJson: (req) => githubTokenJson({ body: undefined, ...req, env: this.env, token }),
+      },
+      receipt.reviewHeadSha,
+      projection.admission.triggeredAt ?? projection.admission.admittedAt,
+      receipt.producerRunId
+        ? `https://github.com/${CLAWSWEEPER_REVIEW_REPO}/actions/runs/${receipt.producerRunId}`
+        : "",
+    );
+    if (edit) await this.writeReviewReceipt(targetRepo, edit, metadataToken, { driver });
+  }
+
   private async processSupersededReviewReceipts(
     now: number,
     metadataToken: HostedTargetMetadataToken,
@@ -13904,15 +13972,56 @@ export class ExactReviewQueue {
       `https://github.com/${CLAWSWEEPER_REVIEW_REPO}/actions/runs/${runId}`,
     );
     if (body === null) return null;
+    return this.writeReviewReceipt(targetRepo, { id: commentId, body }, metadataToken, { token });
+  }
+
+  private retireSupersededReceiptWrites(itemKey: string, commentId: number) {
+    // A new owner can use the same run URL as a superseded Actions attempt.
+    this.storage.sql.exec(
+      `UPDATE ${EXACT_REVIEW_QUEUE_SUPERSESSION_TABLE} SET receipt_due_at = NULL
+       WHERE receipt_due_at IS NOT NULL AND receipt_comment_id = ? AND item_key = ? COLLATE NOCASE`,
+      commentId,
+      itemKey,
+    );
+  }
+
+  private async writeReviewReceipt(
+    targetRepo: string,
+    edit: { id: number; body: string },
+    metadataToken: HostedTargetMetadataToken,
+    writer: { token: string } | { driver: ExactReviewQueueItem },
+  ): Promise<number | null> {
     const live = await this.hostedTargetAdmission(targetRepo, metadataToken);
     if (live.outcome === "terminal") return null;
     if (live.outcome === "retryable")
       return live.retryAt ?? Date.now() + DEFAULT_EXACT_REVIEW_RETRY_MS;
+    const writeToken =
+      "token" in writer
+        ? writer.token
+        : await exactReviewTargetToken(this.env, targetRepo, "write");
+    if ("driver" in writer) {
+      const { driver } = writer;
+      const current = this.readItemSync(driver.key);
+      if (
+        current?.state !== "dispatching" ||
+        current.leaseId !== driver.leaseId ||
+        current.terminalFinalization?.disposition !== "review_completed_routed"
+      )
+        return null;
+      this.retireSupersededReceiptWrites(`${targetRepo}#${driver.decision.itemNumber}`, edit.id);
+    }
     const updated = objectValue(
-      await githubTokenJson({ ...request, method: "PATCH", body: { body } }),
+      await githubTokenJson({
+        env: this.env,
+        token: writeToken,
+        method: "PATCH",
+        path: `/repos/${targetRepo}/issues/comments/${edit.id}`,
+        body: { body: edit.body },
+        errorLabel: "automatic review receipt",
+      }),
     );
-    if (updated.id !== commentId || updated.body !== body)
-      throw new Error("unverified superseded review receipt");
+    if (updated.id !== edit.id || updated.body !== edit.body)
+      throw new Error("unverified automatic review receipt");
     return null;
   }
 

@@ -131,6 +131,10 @@ recovery, not successful supersession. Other workers' leases remain protected.
 When a re-review attempt ends without publishing a review or reporting a specific
 reason, the command acknowledgement says `Waiting` while the queue decides
 whether to retry. A known non-retryable failure can show `Failed` immediately.
+When a requested review finishes checking the changes, its command shows
+`Waiting` before publication begins. A failed handoff leaves that notice in
+place until the queue recovers. The terminal acknowledgement then shows the
+outcome, including when a different workflow finishes the handoff.
 
 A queued command can reuse its acknowledgement ID under a later review owner.
 For the same reviewed revision, a later report may replace the older durable
@@ -208,13 +212,21 @@ Automatically received pull requests keep their lightweight
 `clawsweeper-pr-ack` receipt separate from command status. The opening text only
 confirms receipt, so it stays accurate when a requested review posts its own
 verdict. A status edit also replaces the old opening promise on existing receipts.
+The queue finalizes a completed requested review by refreshing
+the original receipt if it still shows a hold that predates the request and
+the PR head matches the reviewed revision. This runs on both direct delivery
+and publisher recovery. The receipt edit finishes before the queue dispatches
+another automatic writer. A writer that already has a lease takes precedence.
+Source drift, a newer notice, or missing revision
+evidence leaves the receipt alone. A missing or locked original receipt does
+not prevent the command acknowledgement.
 
 When a deterministic input refusal (any non-retryable agent-input scan reason,
-or `source_incompatible`) stops review, ClawSweeper edits that exact trusted-bot
+or `source_incompatible`) stops an automatic review, ClawSweeper edits that exact trusted-bot
 receipt with bounded, reason-specific guidance. It never reproduces scanner
 findings, detected values, paths, or source excerpts. The failure ledger records whether the edit was
 observed, failed, or unavailable; failed delivery raises operator health without
-restarting the unchanged review. A later queue claim replaces the blocked
+restarting the unchanged review. A later automatic queue claim replaces the blocked
 section with a start notice linked to the run. The notice records an event so it
 stays accurate if that run loses its lease and can no longer edit the receipt.
 When a newer revision supersedes an automatic attempt, the queue records the
