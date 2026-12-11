@@ -829,6 +829,7 @@ const { applyDecisionsCommandInner: applyDecisionsWithoutReceipts } = createAppl
   closeReasonFilterText,
   closeReasonsArg,
   collectItemContext,
+  pullChecksContext,
   prepareApplyItemContext,
   ...repositoryPaths,
   ensureDir,

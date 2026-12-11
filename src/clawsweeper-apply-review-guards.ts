@@ -39,6 +39,7 @@ export interface ApplyReviewGuardState {
 
 interface ApplyReviewGuardOptions {
   currentItemContext: () => ItemContext;
+  currentPullChecks: () => unknown;
   decision: string | undefined;
   dryRun: boolean;
   emitEventApplyProof: boolean;
@@ -76,6 +77,7 @@ export function createApplyReviewGuards(
   } = dependencies;
   const {
     currentItemContext,
+    currentPullChecks,
     decision,
     dryRun,
     emitEventApplyProof,
@@ -251,29 +253,50 @@ export function createApplyReviewGuards(
         reviewedFailures = [];
       }
       const recorded = Array.isArray(reviewedFailures) ? reviewedFailures.map(asRecord) : [];
-      const checks = asRecord(currentItemContext().pullChecks);
+      const checks = asRecord(liveLease ? currentPullChecks() : currentItemContext().pullChecks);
       const current = requiredCheckAttempts(
         checks,
         frontMatterValue(sourceMarkdown, "pull_head_sha") ?? "",
       );
-      const removed = (entry: Record<string, unknown>): boolean => {
+      const noLongerApplicable = (entry: Record<string, unknown>): boolean => {
         if (
           entry.held !== true ||
-          checks.requiredChecksComplete !== true ||
           checks.headSha !== frontMatterValue(sourceMarkdown, "pull_head_sha") ||
-          !Array.isArray(checks.requiredChecks) ||
           typeof entry.key !== "string"
         )
           return false;
         try {
-          const [kind, name, appId] = JSON.parse(entry.key) as unknown[];
-          return !checks.requiredChecks.some((value) => {
-            const rule = asRecord(value);
-            return (
-              (kind === "status" ? String(rule.name).toLowerCase() === name : rule.name === name) &&
-              rule.appId === appId
-            );
-          });
+          const [kind, name, appId, workflowId, policy] = JSON.parse(entry.key) as unknown[];
+          if (
+            checks.requiredChecksComplete === true &&
+            Array.isArray(checks.requiredChecks) &&
+            !checks.requiredChecks.some((value) => {
+              const rule = asRecord(value);
+              return (
+                (kind === "status"
+                  ? String(rule.name).toLowerCase() === name
+                  : rule.name === name) &&
+                rule.appId === appId &&
+                (rule.ruleset === true) === (policy === "ruleset")
+              );
+            })
+          )
+            return true;
+          return (
+            kind === "check-run" &&
+            Array.isArray(checks.checkRuns) &&
+            checks.checkRuns.some((value) => {
+              const run = asRecord(value);
+              return (
+                `check-run:${String(run.id)}` === entry.id &&
+                run.name === name &&
+                (appId === null || run.appId === appId) &&
+                (run.workflowId ?? null) === workflowId &&
+                (policy === "ruleset" ? run.requiredWorkflowEligible : run.latestWorkflowSuite) ===
+                  false
+              );
+            })
+          );
         } catch {
           return false;
         }
@@ -293,7 +316,7 @@ export function createApplyReviewGuards(
                 (!attempt.failed || attempt.id !== entry.id || attempt.version !== entry.version),
             ),
         ) ||
-        recorded.some(removed)
+        recorded.some(noLongerApplicable)
       )
         return "required checks changed since review";
     }

@@ -135,6 +135,7 @@ export function requiredCheckAttempts(value: unknown, headSha: string): Required
         kind === "check-run" ? record.name : String(record.context).toLowerCase(),
         appId,
         kind === "check-run" ? (record.workflowId ?? null) : null,
+        ruleset ? "ruleset" : "classic",
       ]),
       id: `${kind}:${Number(record.id)}`,
       name: String(kind === "check-run" ? record.name : record.context),

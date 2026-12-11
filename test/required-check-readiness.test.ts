@@ -13,7 +13,8 @@ import {
 import { markdownFor } from "../dist/clawsweeper-report-document.js";
 import { renderReviewCommentFromReport } from "../dist/clawsweeper-report-comment-presentation.js";
 import { readReviewRecord } from "../dist/review-record.js";
-import { parseDecision } from "../dist/clawsweeper.js";
+import { createReviewedPrActivityCursorV2 } from "../dist/review-activity-cursor.js";
+import { parseDecision, renderReviewStartStatusComment } from "../dist/clawsweeper.js";
 import {
   closeDecision,
   item,
@@ -47,6 +48,24 @@ const later = {
 };
 const scenarios = [
   { name: "omitted CI risk", runs: [failed], pass: false },
+  {
+    name: "layered workflow requirements",
+    runs: [
+      { ...failed, workflowId: 7, requiredWorkflowEligible: true, latestWorkflowSuite: false },
+      {
+        ...later,
+        conclusion: "success",
+        workflowId: 7,
+        requiredWorkflowEligible: false,
+        latestWorkflowSuite: true,
+      },
+    ],
+    requirements: [
+      { name: "required-build", appId: 15368, ruleset: true },
+      { name: "required-build", appId: 15368 },
+    ],
+    pass: false,
+  },
   {
     name: "same check matches two requirements",
     runs: [failed],
@@ -247,6 +266,11 @@ for (const scenario of scenarios) {
       comments: [],
       timeline: [],
       pullRequest: { head: { sha: head } },
+      pullReviewActivityCursor: createReviewedPrActivityCursorV2({
+        reviews: [],
+        inlineComments: [],
+        reviewThreads: [],
+      }),
       pullChecks: {
         complete: scenario.complete ?? true,
         headSha: head,
@@ -284,6 +308,20 @@ for (const scenario of scenarios) {
     assert.equal(stored.retiredCheckFailures, undefined);
     assert.equal(stored.verifiedRetiredCheckFailures, undefined);
     assert.equal(stored.risks.length, scenario.pass ? 0 : 1);
+    let freshChecks: unknown = context.pullChecks;
+    const guard = createApplyReviewGuards(
+      {
+        staleReviewCommentSyncReason: () => null,
+        staleCanonicalPullRequestNumber: () => null,
+      } as never,
+      {
+        item: subject,
+        currentItemContext: () => context,
+        currentPullChecks: () => freshChecks,
+        getState: () => ({ markdown: report }),
+      } as never,
+    );
+    assert.equal(guard.canonicalBoundStaleReviewReason(report, undefined), null);
     if (
       [
         "pending latest attempt",
@@ -292,18 +330,18 @@ for (const scenario of scenarios) {
         "existing non-CI hold",
       ].includes(scenario.name)
     ) {
-      const guard = createApplyReviewGuards(
-        {
-          staleReviewCommentSyncReason: () => null,
-          staleCanonicalPullRequestNumber: () => null,
-        } as never,
-        {
-          item: subject,
-          currentItemContext: () => context,
-          getState: () => ({ markdown: report }),
-        } as never,
-      );
-      assert.equal(guard.canonicalBoundStaleReviewReason(report, undefined), null);
+      if (scenario.name === "pending latest attempt") {
+        freshChecks = { ...context.pullChecks, checkRuns: [{ ...failed, id: 999 }] };
+        assert.equal(
+          guard.canonicalBoundStaleReviewReason(report, undefined, {
+            owner: "fixture",
+            commentId: 1,
+            headSha: head,
+          }),
+          "required checks changed since review",
+        );
+        freshChecks = context.pullChecks;
+      }
       if (scenario.name === "retired requirement") {
         context.pullChecks.checkRuns = [{ ...failed, completedAt: "2026-12-11T00:01:00Z" }];
         assert.equal(
@@ -330,6 +368,13 @@ for (const scenario of scenarios) {
         scenario.name === "omitted CI risk" ? "required checks changed since review" : null,
       );
       if (scenario.name === "omitted CI risk") {
+        context.pullChecks.checkRuns = [{ ...failed, latestWorkflowSuite: false }];
+        assert.equal(
+          guard.canonicalBoundStaleReviewReason(report, undefined),
+          "required checks changed since review",
+        );
+        context.pullChecks.checkRuns = [{ ...failed, latestWorkflowSuite: null }];
+        assert.equal(guard.canonicalBoundStaleReviewReason(report, undefined), null);
         context.pullChecks.requiredChecks = [];
         context.pullChecks.requiredChecksComplete = false;
         assert.equal(guard.canonicalBoundStaleReviewReason(report, undefined), null);
@@ -348,51 +393,85 @@ for (const scenario of scenarios) {
           }),
         );
         const reportPath = join(checkout, "apply-report.json");
-        writeFileSync(join(dirs.items, subject.number + ".md"), report);
-        const mock =
-          `
+        for (const late of [false, true]) {
+          writeFileSync(join(dirs.items, subject.number + ".md"), report);
+          const readsPath = join(checkout, late ? "late-check-reads" : "early-check-reads");
+          const comments = late
+            ? [
+                {
+                  id: 1,
+                  user: { login: "clawsweeper[bot]" },
+                  created_at: subject.updatedAt,
+                  updated_at: subject.updatedAt,
+                  body: renderReviewStartStatusComment({
+                    number: subject.number,
+                    kind: "pull_request",
+                    title: subject.title,
+                    headSha: head,
+                    startedAt: new Date(Date.now() - 10000).toISOString(),
+                    leaseExpiresAt: new Date(Date.now() + 300000).toISOString(),
+                    leaseOwner: "fixture",
+                  }),
+                },
+              ]
+            : [];
+
+          const mock =
+            `
 {
 const raw=process.argv.slice(2);const args=raw[0]==="--repo"?raw.slice(2):raw;const route=args[1]??"";
 if(args.includes("--method")||args.includes("-X"))throw new Error("source-drift proof must not mutate");
 let data;
 if(route.includes("/rules/branches/"))data=[];
 else if(route.includes("/protection/required_status_checks"))data={checks:[{context:"required-build",app_id:null}]};
-else if(route.includes("/check-runs"))data={total_count:1,check_runs:[{id:999,name:"required-build",status:"completed",conclusion:"failure",head_sha:"${head}",started_at:"2026-12-10T00:00:00Z",app:{id:15368,slug:"fixture-app"}}]};
+else if(route.includes("/check-runs")) {
+ const fs=require("node:fs"),file=${JSON.stringify(readsPath)};
+ const reads=fs.existsSync(file)?Number(fs.readFileSync(file,"utf8"))+1:1;fs.writeFileSync(file,String(reads));
+ const pending=${late}&&reads===1;
+ data={total_count:1,check_runs:[{id:999,name:"required-build",status:pending?"in_progress":"completed",conclusion:pending?null:"failure",head_sha:"${head}",started_at:"2026-12-10T00:00:00Z",app:{id:7,slug:"fixture-app"}}]};
+}
 else if(route.includes("/status"))data={total_count:0,statuses:[]};
 if(data!==undefined){console.log(JSON.stringify(data));process.exit(0);}
 }
 ` +
-          promotionGhMock({
-            number: subject.number,
-            title: subject.title,
-            itemUpdatedAt: subject.updatedAt,
-            headSha: head,
-            labels: [],
-            comment: "",
-          });
-        withMockGh(checkout, mock, () =>
-          runApplyDecisionsForTest({
-            targetRepo: subject.repo,
-            itemsDir: dirs.items,
-            closedDir: dirs.closed,
-            plansDir: dirs.plans,
-            reportPath,
-            extraArgs: [
-              "--dry-run",
-              "--sync-comments-only",
-              "--item-number",
-              String(subject.number),
-              "--comment-sync-min-age-days",
-              "0",
-              "--event-apply-proof",
-              "--exact-event-publication",
-            ],
-          }),
-        );
-        const [result] = JSON.parse(readText(reportPath));
-        assert.equal(result.action, "skipped_changed_since_review");
-        assert.equal(result.reason, "required checks changed since review");
-        assert.equal(result.sourceDriftVerified, true);
+            promotionGhMock({
+              number: subject.number,
+              title: subject.title,
+              itemUpdatedAt: subject.updatedAt,
+              headSha: head,
+              labels: [],
+              comment: "",
+              comments,
+            });
+          withMockGh(checkout, mock, () =>
+            runApplyDecisionsForTest({
+              targetRepo: subject.repo,
+              itemsDir: dirs.items,
+              closedDir: dirs.closed,
+              plansDir: dirs.plans,
+              reportPath,
+              extraArgs: [
+                ...(late ? [] : ["--dry-run"]),
+                "--sync-comments-only",
+                "--item-number",
+                String(subject.number),
+                "--comment-sync-min-age-days",
+                "0",
+                "--event-apply-proof",
+                "--exact-event-publication",
+              ],
+            }),
+          );
+          const [result] = JSON.parse(readText(reportPath));
+          assert.equal(result.action, "skipped_changed_since_review");
+          assert.equal(result.reason, "required checks changed since review");
+          assert.equal(result.sourceDriftVerified, true);
+          if (late)
+            assert.ok(
+              Number(readText(readsPath)) >= 2,
+              "the final guard must refresh the cached pending check",
+            );
+        }
       }
     }
   });

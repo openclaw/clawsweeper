@@ -156,6 +156,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
     closeReasonsArg,
     closingPullRequestsForIssue,
     collectItemContext,
+    pullChecksContext,
     commentBodyMatches,
     commentId,
     commentUpdatedAt,
@@ -1362,6 +1363,13 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           : null;
       const reviewGuards = createApplyReviewGuards(dependencies, {
         currentItemContext,
+        currentPullChecks: () => {
+          const pull = asRecord(ghJson(["api", `repos/${repo}/pulls/${number}`]));
+          const head = asRecord(pull.head).sha;
+          const base = asRecord(pull.base).ref;
+          return typeof head === "string" && typeof base === "string"
+            ? pullChecksContext(number, head, base) : null;
+        },
         decision,
         dryRun,
         emitEventApplyProof,
