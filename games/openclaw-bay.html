@@ -1,1139 +1,2238 @@
 <!doctype html>
 <html lang="en">
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>OpenClaw Bay · Night Shift</title>
-  <!-- A standalone tribute to the moonlit Bay prototype. Open this file directly.
-     All scenery, creatures and sounds are drawn or synthesized here. -->
-  <style>
-    * {
-      box-sizing: border-box;
-    }
-    :root {
-      color-scheme: dark;
-      --ink: #061826;
-      --gold: #ffda87;
-      --foam: #fff7dd;
-    }
-    body {
-      margin: 0;
-      min-height: 100svh;
-      background: radial-gradient(ellipse at 50% 40%, #144358, #030e1c 78%);
-      color: var(--foam);
-      font:
-        600 16px system-ui,
-        sans-serif;
-      display: grid;
-      place-items: center;
-    }
-    main {
-      width: min(100%, 1250px, calc((100svh - 162px)*1.72));
-      min-width: min(100%, 730px);
-      padding: 0 16px 12px;
-    }
-    header,
-    footer,
-    .tools,
-    .brand,
-    .sign,
-    .meter,
-    .row {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-    }
-    header,
-    footer {
-      justify-content: space-between;
-      min-height: 72px;
-    }
-    h1,
-    h2,
-    p {
-      margin: 0;
-    }
-    h1,
-    h2 {
-      font:
-        bold clamp(22px, 3vw, 34px) Georgia,
-        serif;
-      letter-spacing: -0.04em;
-    }
-    h2 {
-      font-size: 34px;
-    }
-    small,
-    .tag {
-      font: bold 11px/1.3 system-ui;
-      letter-spacing: 0.19em;
-      text-transform: uppercase;
-      color: var(--gold);
-    }
-    .brand {
-      gap: 14px;
-    }
-    .tag {
-      border-left: 1px solid #426271;
-      padding-left: 14px;
-    }
-    button {
-      appearance: none;
-      font: inherit;
-      cursor: pointer;
-      color: inherit;
-      border: 1px solid #ffffff38;
-      border-radius: 13px;
-      background: #143145;
-      padding: 10px 15px;
-      touch-action: manipulation;
-      -webkit-tap-highlight-color: transparent;
-    }
-    button:disabled {
-      opacity: 0.45;
-      cursor: default;
-    }
-    button:focus-visible {
-      outline: 3px solid white;
-      outline-offset: 4px;
-    }
-    .tools button {
-      padding: 9px;
-      width: 42px;
-      height: 42px;
-      display: grid;
-      place-items: center;
-      border-radius: 50%;
-    }
-    svg {
-      height: 1.2em;
-      width: 1.2em;
-      fill: none;
-      stroke: currentColor;
-      stroke-width: 2.4;
-      stroke-linecap: round;
-      stroke-linejoin: round;
-      vertical-align: middle;
-    }
-    #bay {
-      container-type: inline-size;
-      position: relative;
-      aspect-ratio: 1.72;
-      border-radius: 24px;
-      overflow: hidden;
-      box-shadow:
-        0 20px 48px #0005,
-        0 0 0 1px #57809766;
-      isolation: isolate;
-      background: #0b2e43;
-      user-select: none;
-    }
-    canvas {
-      position: absolute;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      pointer-events: none;
-    }
-    #tide {
-      position: absolute;
-      left: 3%;
-      top: 4%;
-      text-shadow: 0 2px 5px #0009;
-    }
-    #tide b {
-      display: block;
-      font:
-        bold clamp(18px, 2.2vw, 27px) Georgia,
-        serif;
-      margin-top: 3px;
-    }
-    #stars {
-      position: absolute;
-      top: 5%;
-      right: 3%;
-      font-size: 14px;
-      color: var(--gold);
-      letter-spacing: 0.08em;
-    }
-    .station {
-      position: absolute;
-      translate: -50% -100%;
-      width: 25%;
-      height: 29%;
-      top: 48%;
-      border: none;
-      background: none;
-      display: flex;
-      align-items: end;
-      justify-content: center;
-      padding: 0;
-      color: var(--color);
-    }
-    .review {
-      --color: #7cdcff;
-      --tile: #10518b;
-    }
-    .repair {
-      --color: #ffbf66;
-      --tile: #9b420d;
-    }
-    .ship {
-      --color: #83f8c6;
-      --tile: #06634f;
-    }
-    .sign {
-      pointer-events: none;
-      gap: 0.45em;
-      background: linear-gradient(#17394a, #071e2d);
-      border: 1.5px solid var(--color);
-      box-shadow:
-        0 4px #051826,
-        0 7px 9px #18100960;
-      border-radius: 12px;
-      padding: 0.52em 0.83em;
-      font-size: clamp(15px, 1.85cqw, 23px);
-      transition: transform 0.15s;
-    }
-    .sign svg {
-      width: 1.32em;
-      height: 1.32em;
-    }
-    kbd {
-      font: bold 0.65em system-ui;
-      border: 1px solid #ffffff4a;
-      padding: 0.15em 0.43em;
-      border-radius: 5px;
-      color: #f5faf9;
-    }
-    @media (hover: hover) {
-      button:not(:disabled):hover {
-        filter: brightness(1.22);
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <title>OpenClaw Bay · The night watch</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --amber: #ffda8f;
+        --mint: #91f4d4;
+        --panel: #051d26ed;
+        --line: #f6dfab4d;
       }
-      .station:hover .sign {
-        transform: translateY(-4px);
+      * {
+        box-sizing: border-box;
       }
-    }
-    .station:active .sign,
-    .station.ring .sign {
-      transform: translateY(3px);
-      box-shadow:
-        0 1px #051826,
-        0 0 24px var(--color);
-    }
-    .ticket {
-      position: absolute;
-      translate: -50% -100%;
-      display: flex;
-      align-items: center;
-      gap: 0.27em;
-      border-radius: 0.8em;
-      padding: 0.27em 0.42em;
-      background: #fff8e2;
-      color: #162638;
-      box-shadow:
-        0 3px 0 #9c6635,
-        0 6px 10px #39231655;
-      font-size: clamp(13px, 1.69cqw, 22px);
-      pointer-events: none;
-    }
-    .ticket:after {
-      content: "";
-      position: absolute;
-      bottom: -0.39em;
-      left: calc(50% - 0.4em);
-      border: 0.42em solid transparent;
-      border-top: 0.52em solid #fff8e2;
-      border-bottom: 0;
-    }
-    .ticket span {
-      color: var(--tile);
-      display: grid;
-      place-items: center;
-    }
-    .ticket span:first-child {
-      background: var(--tile);
-      border-radius: 0.55em;
-      padding: 0.25em;
-      color: white;
-    }
-    .ticket span:first-child svg {
-      width: 1.34em;
-      height: 1.34em;
-    }
-    .ticket span:nth-child(2) {
-      margin-left: 0.08em;
-    }
-    .ticket.lit {
-      box-shadow:
-        0 0 0 3px #ffe686,
-        0 0 24px #fff6a6;
-    }
-    #hint {
-      position: absolute;
-      bottom: 2.3%;
-      left: 50%;
-      translate: -50%;
-      border-radius: 2em;
-      padding: 0.5em 1em;
-      background: #032337ea;
-      box-shadow: 0 2px 8px #003c;
-      white-space: nowrap;
-      font-size: clamp(13px, 1.43cqw, 17px);
-      text-align: center;
-    }
-    footer {
-      gap: 8px;
-      min-height: 76px;
-    }
-    .meter {
-      color: var(--gold);
-      font-variant-numeric: tabular-nums;
-    }
-    .meter svg {
-      width: 24px;
-      height: 24px;
-    }
-    #marks {
-      display: flex;
-      gap: 4px;
-    }
-    #marks i {
-      height: 15px;
-      width: 8px;
-      background: var(--gold);
-      box-shadow: 0 0 11px #ffa72c55;
-      border-radius: 3px;
-    }
-    #marks i.spent {
-      background: #2c4b57;
-      box-shadow: none;
-    }
-    footer button {
-      font-size: 15px;
-    }
-    footer svg {
-      margin-right: 6px;
-    }
-    .row {
-      gap: 8px;
-    }
-    #result {
-      position: absolute;
-      inset: 0;
-      display: grid;
-      place-items: center;
-      background: #01122388;
-      backdrop-filter: blur(4px);
-      z-index: 3;
-    }
-    #result[hidden],
-    button[hidden] {
-      display: none;
-    }
-    .card {
-      width: min(90%, 410px);
-      border-radius: 23px;
-      text-align: center;
-      padding: 28px 24px;
-      background: linear-gradient(#123c50, #071b2a);
-      border: 1px solid #ffd78688;
-      box-shadow: 0 20px 60px #0007;
-    }
-    .card p {
-      font-weight: 450;
-      color: #e1eef1;
-      line-height: 1.5;
-      margin: 14px auto 20px;
-    }
-    .card h2 {
-      margin-top: 6px;
-    }
-    .card .row {
-      justify-content: center;
-      flex-wrap: wrap;
-    }
-    #next {
-      background: var(--gold);
-      color: #32200e;
-      font-weight: 800;
-      box-shadow: 0 3px #a96727;
-    }
-    @media (max-width: 720px) {
-      main {
-        padding: 0 8px 7px;
+      body {
+        margin: 0;
+        color: #fff8dd;
+        font:
+          600 15px system-ui,
+          sans-serif;
+        background: #04141e;
+        overflow: hidden;
+        user-select: none;
+        -webkit-user-select: none;
       }
-      #bay {
-        aspect-ratio: 0.8;
-        border-radius: 16px;
+      #game {
+        position: relative;
+        height: 100dvh;
+        isolation: isolate;
+        overflow: hidden;
       }
-      .tag,
-      kbd {
-        display: none;
+      canvas,
+      #lighting,
+      #signs {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
       }
+      canvas {
+        touch-action: none;
+        cursor: grab;
+      }
+      canvas:active {
+        cursor: grabbing;
+      }
+      #lighting,
+      #signs {
+        pointer-events: none;
+      }
+      #lighting {
+        overflow: hidden;
+      }
+      #lighting {
+        mix-blend-mode: screen;
+      }
+      #lighting i {
+        position: absolute;
+        translate: -50% -50%;
+        background: radial-gradient(#fff3acb3, #ffac3436 27%, transparent 69%);
+        aspect-ratio: 1;
+      }
+      #game:after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        box-shadow: inset 0 -55px 95px -28px #011421c9;
+        pointer-events: none;
+        z-index: -1;
+      }
+      header,
+      footer,
+      nav,
       .tools,
-      .row {
-        gap: 6px;
-      }
-      .tools button {
-        width: 38px;
-        height: 38px;
+      .actions,
+      .score,
+      .meter,
+      .controls {
+        display: flex;
+        align-items: center;
+        gap: 8px;
       }
       header,
       footer {
-        min-height: 60px;
+        position: absolute;
+        left: 0;
+        right: 0;
+        justify-content: space-between;
+        pointer-events: none;
+        padding: 17px 22px;
       }
-      .station {
-        width: 32%;
-        top: 42%;
-        height: 26%;
+      header {
+        top: 0;
+        background: linear-gradient(#020f1caf, transparent);
       }
-      .sign {
-        font-size: clamp(12px, 3.7cqw, 19px);
-        gap: 0.25em;
-        padding: 0.65em 0.55em;
-        border-radius: 9px;
+      footer {
+        bottom: 0;
+        background: linear-gradient(transparent, #021420cb);
+        align-items: end;
       }
-      .ticket {
-        font-size: 3.45cqw;
-        gap: 0.14em;
-        padding: 0.25em 0.3em;
+      .brand,
+      header .score {
+        text-shadow: 0 1px 8px #000;
       }
-      #hint {
-        font-size: clamp(12px, 3.5cqw, 16px);
-        white-space: normal;
-        width: 94%;
-        bottom: 2%;
+      .brand b {
+        font:
+          bold clamp(21px, 2.2vw, 37px) Georgia,
+          serif;
+        letter-spacing: -0.045em;
       }
-      #tide b {
-        font-size: 5cqw;
+      .brand small {
+        display: block;
+        margin-top: 3px;
       }
-      #tide small {
-        font-size: 10px;
+      small,
+      .tag {
+        font: bold 10px/1.3 system-ui;
+        text-transform: uppercase;
+        letter-spacing: 0.17em;
+        color: var(--amber);
       }
-      #stars {
-        font-size: 12px;
+      button,
+      .sign,
+      dialog {
+        color: inherit;
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        box-shadow: 0 4px 12px #0010194d;
       }
-      footer button {
-        padding: 9px 10px;
-        font-size: 14px;
+      button {
+        pointer-events: auto;
+        touch-action: manipulation;
+        cursor: pointer;
+        font: inherit;
+        padding: 10px 15px;
+        min-height: 42px;
+        white-space: nowrap;
       }
-      footer svg {
-        margin-right: 3px;
+      button:disabled {
+        opacity: 0.68;
+        cursor: default;
       }
-      .meter {
-        font-size: 14px;
+      button:focus-visible {
+        outline: 3px solid #fff;
+        outline-offset: 3px;
+      }
+      button:not(:disabled):hover {
+        border-color: var(--amber);
+        color: var(--amber);
+        background: #123b44;
+      }
+      .tools button,
+      .controls button {
+        width: 42px;
+        padding: 0;
+      }
+      .tools {
         gap: 5px;
       }
-      #marks {
+      .tools button {
+        font-size: 17px;
+      }
+      .score {
+        gap: 15px;
+        font-size: 22px;
+        font-variant-numeric: tabular-nums;
+        position: absolute;
+        left: 50%;
+        translate: -50% 0;
+      }
+      .score small {
+        display: block;
+        text-align: center;
+        margin-bottom: 2px;
+      }
+      .score strong {
+        white-space: nowrap;
+      }
+      .track {
+        width: min(13vw, 175px);
+        height: 7px;
+        background: #07151b;
+        border: 1px solid #90eee955;
+        border-radius: 6px;
+        overflow: hidden;
+      }
+      .track i,
+      .sign i,
+      .buttonBar {
+        display: block;
+        background: var(--mint);
+        height: 100%;
+        width: 0;
+        transition: width 0.2s linear;
+      }
+      #signs {
+        overflow: hidden;
+      }
+      .sign {
+        position: absolute;
+        transform: translate(-50%, -100%);
+        padding: 7px 11px 9px;
+        min-height: 0;
+        overflow: hidden;
+        border-radius: 6px;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        align-items: center;
+        gap: 2px;
+        font-size: clamp(12px, 1vw, 16px);
+        white-space: nowrap;
+        box-shadow: 0 3px 7px #23140866;
+        text-shadow: 0 1px 2px #000a;
+      }
+      .sign b {
+        font-size: 1.08em;
+        line-height: 1;
+        color: #fff8de;
+      }
+      .sign i,
+      .buttonBar {
+        position: absolute;
+        left: 0;
+        bottom: 0;
+        height: 3px;
+        transition: none;
+      }
+      .sign.selected,
+      nav .selected {
+        color: var(--amber);
+        border-color: var(--amber);
+        background: #113839;
+        box-shadow:
+          0 0 0 2px #ffc87266,
+          0 0 18px #f4a84877;
+      }
+      .selected i,
+      .selected .buttonBar {
+        background: var(--amber);
+      }
+      .sign.selected span:before {
+        content: "⚓ ";
+        font-size: 0.9em;
+      }
+      .sign[data-busy="true"] b {
+        color: var(--amber);
+      }
+      .sign.selected b {
+        color: var(--mint);
+      }
+      #center {
+        position: absolute;
+        left: 50%;
+        bottom: 19px;
+        translate: -50% 0;
+        text-align: center;
+        width: max-content;
+        max-width: 99vw;
+        pointer-events: none;
+      }
+      #hint {
+        display: inline-block;
+        padding: 7px 15px;
+        font-size: 14px;
+        line-height: 1.4;
+        color: #fff8e2;
+        border-radius: 15px;
+        background: #041b25d9;
+        box-shadow: 0 2px 10px #0002;
+        margin: 0 0 8px;
+      }
+      nav {
+        justify-content: center;
+        gap: 5px;
+      }
+      nav button {
+        position: relative;
+        overflow: hidden;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        justify-content: center;
+        min-width: 100px;
+        padding: 12px 13px;
+      }
+      nav b {
+        font-size: 13px;
+        color: var(--mint);
+      }
+      kbd {
+        font: 500 12px system-ui;
+        color: #b2ccca;
+        border: 1px solid #98c4c15e;
+        border-radius: 4px;
+        padding: 1px 4px;
+      }
+      #express {
+        font-size: 13px;
+        position: relative;
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        align-items: center;
         gap: 2px;
       }
-      #marks i {
-        width: 4px;
-        height: 11px;
+      #express small {
+        font-size: 10px;
       }
-      .card {
-        padding: 16px;
+      #express.ready,
+      .primary {
+        background: var(--amber);
+        border-color: #ffe7bb;
+        color: #182525;
       }
-      .card p {
-        font-size: 14px;
+      #express.ready small {
+        color: #704827;
       }
-    }
-    @media (max-width: 375px) {
-      #marks {
-        display: none;
+      #express.ready:hover,
+      .primary:hover {
+        background: #ffecb3;
+        color: #073434;
       }
-      footer button {
+      #sos {
+        position: absolute;
+        right: 2%;
+        bottom: 23%;
+        background: #952e20;
+        color: white;
+        border: 1px solid #ffc775;
+        box-shadow: 0 0 18px #ff90298f;
+        min-height: 36px;
         font-size: 13px;
-        padding: 9px 7px;
+        padding: 7px 12px;
       }
-    }
-  </style>
-  <svg width="0" height="0" style="position: absolute; width: 0; height: 0" aria-hidden="true">
-    <defs>
-      <symbol id="review" viewBox="0 0 24 24">
-        <circle cx="10" cy="10" r="7" />
-        <path d="m15 15 6 6" stroke-width="3.8" />
-      </symbol>
-      <symbol id="repair" viewBox="0 0 24 24">
-        <path d="M21 6a6 6 0 0 1-7.5 7.5L6 21a2.2 2.2 0 0 1-3-3l7.5-7.5A6 6 0 0 1 18 3l-4 4 3 3z" />
-      </symbol>
-      <symbol id="ship" viewBox="0 0 24 24">
-        <path d="M2 16h20l-4 5H6zM11 2v11H3zM15 6v7h6z" fill="currentColor" stroke-width="1.5" />
-      </symbol>
-      <symbol id="bell" viewBox="0 0 24 24">
-        <path d="M5 10a7 7 0 1 1 14 0q0 5 3 7H2q3-2 3-7M10 21h4M12 2V1" />
-      </symbol>
-      <symbol id="sound" viewBox="0 0 24 24">
-        <path d="M3 9h4l6-5v16l-6-5H3zM17 8q4 4 0 8M20 5q6 7 0 14" />
-      </symbol>
-      <symbol id="mute" viewBox="0 0 24 24">
-        <path d="M3 9h4l6-5v16l-6-5H3zM17 10l5 5m0-5-5 5" />
-      </symbol>
-    </defs>
-  </svg>
-  <main>
-    <header>
-      <div class="brand">
-        <h1>OpenClaw Bay</h1>
-        <span class="tag">Night Shift</span>
-      </div>
-      <div class="tools">
-        <button id="audio" aria-label="Sound" aria-pressed="false">
-          <svg><use href="#mute" /></svg></button
-        ><button id="help" aria-label="How to play">?</button>
-      </div>
-    </header>
-    <div id="bay">
-      <canvas id="island"></canvas><canvas id="life"></canvas>
-      <div id="tide"><small id="round"></small><b id="place"></b></div>
-      <div id="stars"></div>
-      <div id="stations"></div>
-      <div id="orders" role="list" aria-label="Crab routes"></div>
-      <div id="hint" role="status"></div>
-      <div id="result" hidden role="dialog" aria-modal="true" aria-labelledby="title">
-        <div class="card">
-          <small id="caption"></small>
-          <h2 id="title"></h2>
-          <p id="detail"></p>
-          <div class="row"><button id="again">Retry tide</button><button id="next"></button></div>
-        </div>
-      </div>
-    </div>
-    <footer>
-      <div class="meter">
-        <svg><use href="#bell" /></svg><span id="left"></span
-        ><span id="marks" aria-hidden="true"></span>
-      </div>
-      <div class="row">
-        <button id="undo">
-          <svg viewBox="0 0 24 24"><path d="M3 10h12a6 6 0 0 1 0 12h-3M9 4l-6 6 6 6" /></svg>Undo
-        </button>
-        <button id="reset">
-          <svg viewBox="0 0 24 24"><path d="M3 4v7h7M4 10a9 9 0 1 1 2 9" /></svg>Restart
-        </button>
-      </div>
-    </footer>
-  </main>
-  <script>
-    "use strict";
-    const $ = (id) => document.getElementById(id);
-    const names = ["Review", "Repair", "Ship"];
-    const icon = (i) =>
-      '<svg aria-hidden="true"><use href="#' + names[i].toLowerCase() + '"/></svg>';
-    const colors = ["#7cdcff", "#ffbf66", "#83f8c6"];
-    const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-    let W, H, mobile, ctx;
-    const X = (i) => W * (mobile ? [0.177, 0.5, 0.823] : [0.245, 0.5, 0.755])[i];
-    const Y = () => H * (mobile ? 0.34 : 0.385);
-    const seat = (i) => [
-      X(i % 3),
-      H * ((mobile ? 0.603 : 0.659) + Math.floor(i / 3) * (mobile ? 0.221 : 0.196)),
-    ];
-    function oval(x, y, a, b, fill, angle = 0) {
-      ctx.beginPath();
-      ctx.ellipse(x, y, a, b, angle, 0, Math.PI * 2);
-      ctx.fillStyle = fill;
-      ctx.fill();
-    }
-    function path(d, fill, stroke, width = 1) {
-      const p = new Path2D(d);
-      if (fill) {
-        ctx.fillStyle = fill;
-        ctx.fill(p);
-      }
-      if (stroke) {
-        ctx.strokeStyle = stroke;
-        ctx.lineWidth = width;
-        ctx.stroke(p);
-      }
-    }
-    function rect(x, y, w, h, c) {
-      ctx.fillStyle = c;
-      ctx.fillRect(x, y, w, h);
-    }
-    function grad(y, h, ...colors) {
-      const g = ctx.createLinearGradient(0, y, 0, y + h);
-      colors.forEach((c, i) => g.addColorStop(i / (colors.length - 1), c));
-      return g;
-    }
-    function glow(x, y, r, color) {
-      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-      g.addColorStop(0, color);
-      g.addColorStop(1, color.slice(0, 7) + "00");
-      oval(x, y, r, r, g);
-    }
-    function at(x, y, k, draw) {
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.scale(k, k);
-      draw();
-      ctx.restore();
-    }
-    function seeded(n) {
-      return () => (n = (Math.imul(n, 1664525) + 1013904223) >>> 0) / 4294967296;
-    }
-    // Paint the diorama once per resize. Only the water, lanterns and cast move.
-    function palm(x, y, size, flip) {
-      at(x, y, size, () => {
-        ctx.scale(flip, 1);
-        oval(0, 0, 40, 9, "#38242465");
-        path("M-8 0 Q-8 -61 23 -113 L29 -112 Q5 -59 10 0Z", "#532e26", "#352429", 3);
-        path("M5 -3 Q0 -67 26 -108", null, "#be7e46", 4);
-        for (let j = 0; j < 7; j++) {
-          ctx.save();
-          ctx.translate(25, -107);
-          ctx.rotate(-0.5 + j * 0.54);
-          ctx.scale(1, j % 2 ? 0.88 : 1.12);
-          path(
-            "M0 0 Q-15 -21 -54 -19 L-48 -24 Q-71 -20 -82 -4 Q-75 -35 -54 -42 L-57 -35 Q-20 -48 0 0Z",
-            grad(-43, 40, "#589553", "#135444", "#052d31"),
-            "#072f2e",
-            1.6,
-          );
-          path("M0 0 Q-36 -47 -73 -18", null, "#b7c55a77", 2);
-          ctx.restore();
-        }
-        oval(18, -101, 8, 9, "#542b20");
-        oval(29, -98, 7, 8, "#99522e");
-      });
-    }
-    function lamp(x, y) {
-      glow(x, y, 82, "#ffb544b8");
-      rect(x - 4, y - 23, 8, 23, "#332737");
-      rect(x - 8, y - 37, 16, 19, "#562e26");
-      rect(x - 5, y - 35, 10, 14, "#fff6bb");
-      oval(x, y - 38, 10, 3, "#442736");
-      glow(x, y - 26, 23, "#ffe578c9");
-    }
-    function building(i) {
-      oval(0, 3, 110, 20, "#572e2559");
-      if (i === 0) {
-        // Observatory
-        path("M-43 0 L-30 -90 H30 L43 0Z", grad(-85, 85, "#759fc9", "#f8ddaf"), "#362e40", 4);
-        path("M-38 -37 L38 -37 L35 -58 L-35 -58Z", "#24648b");
-        rect(-40, -99, 80, 28, "#442d34");
-        for (let j = -3; j <= 3; j++) rect(j * 11 - 4, -95, 8, 19, "#b6f6ff");
-        path(
-          "M-53 -99 Q0 -166 53 -99Z",
-          grad(-141, 47, "#65b9d5", "#175987", "#102943"),
-          "#123248",
-          4,
-        );
-        rect(-2, -151, 4, 23, "#624535");
-        path("M0 -151 L34 -145 L0 -137Z", colors[i]);
-        rect(-13, -20, 26, 20, "#4a2e2a");
-        oval(0, -20, 13, 13, "#4a2e2a");
-        oval(0, -20, 7, 7, "#ffde8a");
-        glow(0, -88, 69, "#93ecffaf");
-        at(55, -32, 1, () => {
-          path("M-16 31L0 1L19 32", null, "#543425", 6);
-          ctx.rotate(-0.46);
-          rect(-19, -9, 50, 15, "#965e35");
-          rect(18, -13, 23, 23, "#ffbe56");
-          rect(35, -14, 8, 25, "#172d3f");
-        });
-      } else if (i === 1) {
-        // Workshop
-        rect(-73, -69, 146, 68, "#633621");
-        for (let j = 0; j < 11; j++) rect(-70 + j * 13, -66, 10, 65, j % 2 ? "#af602a" : "#955025");
-        rect(33, -120, 20, 60, "#7e4430");
-        rect(30, -125, 26, 9, "#49302a");
-        path(
-          "M-96 -57L-66 -112H60L96 -57Z",
-          grad(-112, 55, "#f5a94b", "#ce5329", "#733123"),
-          "#532834",
-          5,
-        );
-        for (let j = -5; j <= 5; j++)
-          path("M" + j * 11 + " -109L" + j * 16 + " -59", null, "#ffcb6a88", 4);
-        rect(-55, -49, 45, 49, "#412a24");
-        rect(-49, -44, 33, 38, "#ffb740");
-        rect(-46, -40, 27, 34, "#844522");
-        rect(4, -49, 54, 37, "#422633");
-        for (let j = 0; j < 3; j++) rect(9 + 16 * j, -44, 12, 26, "#fff294");
-        glow(29, -30, 80, "#ffaf27bd");
-        rect(-86, -5, 172, 9, "#5e3525");
-        for (let x of [-87, 84]) {
-          rect(x - 9, -24, 20, 25, "#623925");
-          rect(x - 8, -22, 18, 20, "#cd8339");
-          path("M" + (x - 8) + " -20l16 18m0-18l-16 18", null, "#75401d", 3);
-        }
-      } else {
-        // The packet boat
-        for (let j = -5; j <= 5; j++) rect(j * 19 - 9, -12, 18, 21, j % 2 ? "#a76634" : "#c98f51");
-        for (let x of [-90, 90]) {
-          rect(x - 5, -37, 10, 49, "#633827");
-          oval(x, -36, 7, 4, "#dd9955");
-        }
-        rect(-5, -148, 7, 134, "#6f442c");
-        path("M-3 -148L38 -140L-3 -130Z", "#ff6541");
-        path(
-          "M-10 -131Q-31 -83 -83 -47L-10 -46Z",
-          grad(-125, 85, "#fefff0", "#67dfbf"),
-          "#26554d",
-          2,
-        );
-        path(
-          "M5 -117Q56 -89 74 -42Q39 -54 5 -43Z",
-          grad(-125, 83, "white", "#fbe7a4"),
-          "#765640",
-          2,
-        );
-        path("M-91 -39Q0 -22 91 -39L63 -6H-61Z", "#2a5550", "#39272b", 4);
-        path("M-90 -38Q0 -25 91 -38", null, "#ffc66b", 7);
-        for (let x = -2; x <= 2; x++) oval(x * 23, -19, 5, 5, "#ffe7a2");
-      }
-      lamp(-104, 6);
-      lamp(104, 6);
-    }
-    function landscape() {
-      const r = seeded(747),
-        horizon = H * 0.185,
-        moon = W * 0.684;
-      rect(0, 0, W, H, grad(0, horizon, "#050e26", "#123966", "#ef9970"));
-      for (let i = 0; i < 160; i++)
-        oval(r() * W, r() * horizon, r() * 1.55 + 0.25, 1, r() < 0.5 ? "#fff7c8aa" : "#ffffff55");
-      glow(moon, horizon * 0.43, 114, "#fff9bb77");
-      oval(moon, horizon * 0.43, 24, 24, "#fffbdc");
-      rect(
-        0,
-        horizon,
-        W,
-        H,
-        grad(horizon, H - horizon, "#124e69", "#13858d", "#026779", "#054261"),
-      );
-      for (let i = 0; i < 1300; i++) {
-        const y = r() * (H - horizon);
-        rect(r() * W, horizon + y, 3 + r() * 34, r() * 2 + 0.45, i % 2 ? "#6dfbdd44" : "#0a37564d");
-      }
-      for (let i = 0; i < 70; i++)
-        rect(moon - 34 + r() * 60, horizon + r() * 72, r() * 26, 1.5, "#fff2b35c");
-      for (const x of [0, 0.34, 0.93]) {
-        at(x * W, horizon, 1, () =>
-          path("M-142 3Q-98 -3 -66 -21T-5 -33Q26 -61 70 -19L150 3Z", "#0b2c3d"),
-        );
-      }
-      // Irregular rocky rim, two bands of foam and warm sand.
-      const shore = new Path2D();
-      const rocks = [];
-      for (let n = 0; n < 240; n++) {
-        const a = (n * Math.PI) / 120,
-          s = Math.sin(a),
-          c = Math.cos(a),
-          k = 1 + 0.013 * Math.sin(13 * a) + 0.008 * Math.sin(22 * a);
-        const x = W * (0.5 + (mobile ? 0.53 : 0.465) * Math.sign(c) * Math.abs(c) ** 0.58 * k),
-          y = H * (0.602 + 0.371 * Math.sign(s) * Math.abs(s) ** 0.63 * k);
-        shore.lineTo(x, y);
-        if (n % 2 === 0) rocks.push([x, y]);
-      }
-      shore.closePath();
-      for (const [w, color] of [
-        [72, "#37fff42d"],
-        [43, "#e6fff0ac"],
-        [35, "#77d7c2"],
-      ]) {
-        ctx.strokeStyle = color;
-        ctx.lineWidth = w;
-        ctx.stroke(shore);
-      }
-      ctx.fillStyle = grad(H * 0.22, H * 0.76, "#926548", "#efc581", "#d2a367", "#a47352");
-      ctx.fill(shore);
-      ctx.save();
-      ctx.clip(shore);
-      for (let i = 0; i < 7000; i++)
-        oval(r() * W, r() * H, r() * 2 + 0.25, r() + 0.3, i % 2 ? "#fff6bb52" : "#804e3840");
-      for (let i = 0; i < 3; i++) {
-        glow(X(i), Y() + 55, 195, "#ffe492ac");
-        for (let j = 0; j < 2; j++) {
-          const [x, y] = seat(i + j * 3);
-          glow(x, y, 130, "#ffe69688");
-          oval(x, y + 9, 82, 24, "#a261351a");
-        }
-      }
-      ctx.restore();
-      for (const [x, y] of rocks) {
-        const a = 11 + r() * 14,
-          b = 9 + r() * 13;
-        if (y > H * 0.88 && r() < 0.72) continue;
-        oval(x, y + 6, a + 3, b + 2, "#332c38");
-        oval(x, y, a, b, grad(y - b, b * 2, "#96a2a1", "#565965", "#353443"), r() - 0.5);
-        oval(x - 4, y - b * 0.56, a * 0.6, 2, "#fff2b83f");
-      }
-      for (const x of [0.1, 0.9]) {
-        palm(W * x, Y() - 5, mobile ? 0.62 : 1.12, x < 0.5 ? -1 : 1);
-        if (!mobile) palm(W * x, H * 0.79, 0.87, x < 0.5 ? 1 : -1);
-      }
-      for (let i = 0; i < 3; i++) at(X(i), Y(), mobile ? 0.84 : 1, () => building(i));
-      if (!mobile) {
-        for (const x of [0.146, 0.854]) for (const y of [0.59, 0.86]) lamp(W * x, H * y);
-      }
-      for (let i = 0; i < 32; i++) {
-        const x = W * (0.12 + r() * 0.76),
-          y = H * (0.51 + r() * 0.4);
-        if (Math.abs(x - X(Math.round((x / W - 0.25) * 4))) < 80) continue;
-        at(x, y, 0.45 + r() * 0.44, () => {
-          ctx.rotate(r() * 5);
-          path(
-            "M0 -12L4 -3L13 -3L5 3L8 12L0 6L-9 12L-5 2L-13 -3L-4 -3Z",
-            "#c26237",
-            "#ffe2a7",
-            1.5,
-          );
-        });
-      }
-    }
-    function crab(x, y, i, t, k, lit) {
-      at(x, y, k, () => {
-        const bob = Math.sin(t * 3 + i * 4) * 2;
-        oval(0, 16, 45, 9, "#4f231857");
-        if (lit) glow(0, 0, 68, "#ffffaf");
-        ctx.translate(0, bob);
-        const fill = grad(-22, 46, "#ffbc5c", "#fa5628", "#b22118");
-        for (let d of [-1, 1]) {
-          ctx.save();
-          ctx.scale(d, 1);
-          for (let n = 0; n < 3; n++) {
-            ctx.save();
-            ctx.translate(22, 4 + n * 5);
-            ctx.rotate(n * 0.25 - 0.42 + Math.sin(t * 4 + i + n) * 0.06);
-            path("M0 0Q21 -4 23 9Q16 3 0 7Z", "#ec4c21", "#93251a", 2);
-            ctx.restore();
-          }
-          ctx.translate(33, -4);
-          ctx.rotate(0.15 * Math.sin(t * 4 + i) + 0.22);
-          path("M-5 6Q-1 -4 8 -7", null, "#ab3119", 7);
-          path("M3 -5Q-3 -18 8 -26L11 -15L20 -24Q28 -2 9 -2Z", fill, "#9c2d1b", 2);
-          ctx.restore();
-        }
-        oval(0, 1, 33, 23, "#9c2b1e");
-        oval(0, -1, 32, 22, fill);
-        oval(0, 10, 21, 10, "#ffad59");
-        for (let d of [-1, 1]) {
-          oval(d * 13, -17, 11, 12, "#ba3922");
-          oval(d * 13, -18, 9, 10, "#fffbe4");
-          oval(d * 12, -19, 5.7, 7, "#1a2730");
-          oval(d * 12 - 2, -22, 2.4, 2.4, "white");
-          oval(d * 21, 0, 5, 2.5, "#ff9980");
-        }
-        path("M-8 3 Q0 13 8 3", null, "#641f21", 3);
-      });
-    }
 
-    // Compute the fewest bells for these routes. A bell consumes at most one
-    // matching stop per crab. Branch only on the current front symbols.
-    function advance(routes, bell) {
-      return routes.map((route) => (route.startsWith(bell) ? route.slice(1) : route));
-    }
-    function best(routes, memo = new Map()) {
-      const key = routes.join("/");
-      if (memo.has(key)) return memo.get(key);
-      const choices = new Set(routes.filter(Boolean).map((s) => s[0]));
-      let count = 0;
-      if (choices.size)
-        count = 1 + Math.min(...Array.from(choices, (b) => best(advance(routes, b), memo)));
-      memo.set(key, count);
-      return count;
-    }
-    function puzzle(level) {
-      if (!level) return ["012", "02", "12", "01", "12", "02"];
-      const routes = new Set();
-      while (routes.size < 6) {
-        let s = "";
-        const length = level + 1 + Math.floor(Math.random() * 2);
-        while (s.length < length) {
-          const digit = String(Math.floor(Math.random() * 3));
-          if (!s.endsWith(digit)) s += digit;
+      #camera {
+        display: flex;
+        gap: 5px;
+      }
+      #camera button {
+        font-size: 21px;
+        min-height: 39px;
+        width: 39px;
+      }
+      dialog {
+        padding: 28px;
+        background: linear-gradient(150deg, #113b41, #041924);
+        max-height: 94dvh;
+        width: min(94vw, 480px);
+        text-align: left;
+        border-radius: 20px;
+        box-shadow: 0 30px 85px #00121cbc;
+        user-select: text;
+      }
+      dialog::backdrop {
+        background: #000e1b88;
+        backdrop-filter: blur(4px);
+      }
+      h2 {
+        font: bold 34px Georgia;
+        letter-spacing: -0.03em;
+        margin: 8px 0 14px;
+      }
+      p {
+        font-size: 16px;
+        font-weight: 450;
+        line-height: 1.5;
+        color: #deece6;
+        margin: 12px 0 20px;
+      }
+      .actions {
+        flex-wrap: wrap;
+        justify-content: center;
+      }
+      dialog .actions button {
+        flex: 1;
+      }
+      .actions button small {
+        display: block;
+        margin-top: 4px;
+      }
+      #fallback {
+        position: absolute;
+        inset: 0;
+        background: #082030;
+        z-index: 30;
+        padding: 15vh 8vw;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      @media (max-width: 1120px) {
+        kbd {
+          display: none;
         }
-        routes.add(s);
+        nav button {
+          min-width: 0;
+          padding: 11px 12px;
+        }
+        #hint {
+          font-size: 13px;
+        }
+        .sign {
+          padding: 5px 9px 7px;
+        }
+        header,
+        footer {
+          padding: 13px;
+        }
+        .score {
+          gap: 10px;
+        }
       }
-      return [...routes];
-    }
-    const buttons = names.map((name, i) => {
-      const b = document.createElement("button");
-      b.className = "station " + name.toLowerCase();
-      b.innerHTML = '<span class="sign">' + icon(i) + name + "<kbd>" + (i + 1) + "</kbd></span>";
-      b.onclick = () => ring(i);
-      b.onpointerenter = (e) => {
-        if (e.pointerType === "mouse") highlight(i);
-      };
-      b.onpointerleave = () => highlight(-1);
-      b.onfocus = () => {
-        if (b.matches(":focus-visible")) highlight(i);
-      };
-      b.onblur = () => highlight(-1);
-      $("stations").append(b);
-      return b;
-    });
-    let level = 0,
-      routes = [],
-      past = [],
-      budget = 0,
-      earned = 0,
-      hover = -1,
-      flight = null,
-      modal = "",
-      sound;
-    const remaining = () => budget - past.length;
-    function highlight(i) {
-      hover = i;
-      for (const el of $("orders").children)
-        el.classList.toggle("lit", routes[el.dataset.slot]?.[0] === String(i));
-    }
-    function tickets() {
-      $("orders").replaceChildren();
-      routes.forEach((s, i) => {
-        if (!s) return;
-        const el = document.createElement("div");
-        el.className = "ticket";
-        el.dataset.slot = i;
-        el.setAttribute("role", "listitem");
-        el.setAttribute(
-          "aria-label",
-          "Crab " + (i + 1) + ": " + [...s].map((b) => names[b]).join(", "),
-        );
-        const [x, y] = seat(i);
-        el.style.left = (x / W) * 100 + "%";
-        el.style.top = ((y - (mobile ? 49 : 39)) / H) * 100 + "%";
-        el.innerHTML = [...s]
-          .map((b) => '<span class="' + names[b].toLowerCase() + '">' + icon(b) + "</span>")
-          .join("");
-        $("orders").append(el);
-      });
-      highlight(hover);
-    }
-    function update(note) {
-      $("round").textContent = "Tide 0" + (level + 1) + " / 03";
-      $("place").textContent = ["Lantern Cove", "Split Current", "Moonrise Point"][level];
-      $("stars").textContent = "★ " + earned + " / 9";
-      $("left").textContent = remaining() + " bell" + (remaining() === 1 ? "" : "s");
-      $("marks").innerHTML = Array.from(
-        { length: budget },
-        (_, i) => '<i class="' + (i < remaining() ? "" : "spent") + '"></i>',
-      ).join("");
-      $("undo").disabled = $("reset").disabled = !past.length;
-      $("hint").textContent = note || "Tap a station to clear every matching first symbol.";
-      tickets();
-    }
-    function start(fresh) {
-      flight = null;
-      dismiss();
-      if (fresh) {
-        routes = puzzle(level);
-        budget = best(routes) + 2;
-      } else routes = past[0] || routes;
-      past = [];
-      update();
-    }
-    function undo() {
-      if (!past.length) return;
-      dismiss();
-      flight = null;
-      routes = past.pop();
-      update("One bell back. No crab left behind.");
-    }
-    function tone(hz, delay = 0) {
-      if (!sound || $("audio").getAttribute("aria-pressed") !== "true") return;
-      const osc = sound.createOscillator(),
-        gain = sound.createGain(),
-        t = sound.currentTime + delay;
-      osc.frequency.value = hz;
-      gain.gain.setValueAtTime(0.12, t);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.64);
-      osc.connect(gain).connect(sound.destination);
-      osc.start(t);
-      osc.stop(t + 0.66);
-    }
-    $("audio").onclick = () => {
-      try {
-        sound ??= new AudioContext();
-        sound.resume();
-      } catch {
-        $("audio").disabled = true;
-        return;
+      @media (max-width: 850px), (max-height: 540px) {
+        .brand small {
+          display: none;
+        }
+        .track {
+          display: none;
+        }
+        .tools button,
+        #camera button {
+          min-height: 34px;
+          width: 34px;
+          font-size: 15px;
+          border-radius: 9px;
+        }
+        #hint {
+          font-size: 12px;
+          margin-bottom: 5px;
+          padding: 5px 10px;
+        }
+        header,
+        footer {
+          padding: 8px 10px;
+        }
+        .score {
+          font-size: 17px;
+        }
+        .score small {
+          font-size: 9px;
+        }
+        nav button {
+          padding: 9px 10px;
+          gap: 4px;
+          font-size: 13px;
+          min-height: 36px;
+        }
+        #center {
+          bottom: 8px;
+        }
+        .sign {
+          padding: 4px 7px 6px;
+          font-size: 11px;
+          gap: 2px;
+        }
+        #express {
+          font-size: 12px;
+          padding: 8px;
+          min-height: 36px;
+        }
+        #express small {
+          font-size: 9px;
+        }
+        .actions {
+          gap: 5px;
+        }
+        dialog {
+          padding: 18px;
+        }
+        dialog h2 {
+          font-size: 27px;
+        }
+        dialog p {
+          font-size: 14px;
+        }
       }
-      const on = $("audio").getAttribute("aria-pressed") === "false";
-      $("audio").setAttribute("aria-pressed", String(on));
-      $("audio")
-        .querySelector("use")
-        .setAttribute("href", on ? "#sound" : "#mute");
-      tone(660);
-    };
-    function ring(i) {
-      if (modal || !remaining() || !routes.some(Boolean)) return;
-      const moving = routes.map((s) => s[0] === String(i)),
-        n = moving.filter(Boolean).length;
-      if (!n) {
-        $("hint").textContent = "Nobody needs " + names[i] + " yet. Bell saved.";
-        tone(164);
-        return;
+      @media (max-height: 540px) and (orientation: landscape) {
+        #hint {
+          max-width: 60vw;
+          font-size: 11px;
+          margin-bottom: 3px;
+          padding: 3px 8px;
+        }
+        .sign {
+          font-size: 10px;
+          flex-direction: row;
+          gap: 4px;
+        }
+        #camera button,
+        #express {
+          min-height: 32px;
+        }
+        #camera button {
+          width: 30px;
+        }
+        .brand b {
+          font-size: 18px;
+        }
+        nav button {
+          font-size: 12px;
+          padding: 8px;
+          min-height: 33px;
+        }
+        .tools button {
+          min-height: 31px;
+          width: 31px;
+        }
+        .sign.selected span:before {
+          content: "";
+        }
+        #center {
+          bottom: 6px;
+        }
+        #express {
+          padding: 5px 8px;
+        }
+        #camera {
+          gap: 3px;
+        }
       }
-      past.push(routes);
-      routes = advance(routes, String(i));
-      tone([440, 554, 659][i]);
-      if (n >= 3) tone(880, 0.12);
-      flight = { moving, i, start: performance.now() };
-      update(names[i] + " × " + n + "  ·  " + routes.filter((s) => !s).length + " of 6 home");
-    }
-    let returnFocus;
-    function dismiss() {
-      if (!modal) return;
-      modal = "";
-      $("result").hidden = true;
-      for (const e of document.querySelectorAll("header, footer, #stations")) e.inert = false;
-      returnFocus?.focus({ preventScroll: true });
-    }
-    function dialog(type, title, detail, label, action) {
-      returnFocus = document.activeElement;
-      modal = type;
-      $("result").hidden = false;
-      for (const e of document.querySelectorAll("header, footer, #stations")) e.inert = true;
-      $("caption").textContent = type === "help" ? "Night shift" : $("round").textContent;
-      $("title").textContent = title;
-      $("detail").textContent = detail;
-      $("again").hidden = type === "help";
-      $("next").textContent = label;
-      $("next").onclick = action;
-      $("next").focus({ preventScroll: true });
-    }
-    function finish() {
-      if (!routes.some(Boolean)) {
-        const points = remaining() + 1,
-          last = level === 2,
-          total = earned + points;
-        [523, 659, 784, 1046].forEach((v, i) => tone(v, i * 0.11));
-        dialog(
-          "win",
-          last ? "Bay asleep." : "All six home!",
-          last
-            ? "18 crabs tucked in. You earned " +
-                total +
-                " of 9 stars. " +
-                (total === 9 ? "A perfect shift." : "Try fewer bells for a perfect shift.")
-            : "★".repeat(points) +
-                " · " +
-                past.length +
-                " bells used. " +
-                (points === 3 ? "Perfect tide!" : "Save two bells for three stars."),
-          last ? "New shift" : "Next tide",
-          () => {
-            earned = last ? 0 : total;
-            level = last ? 0 : level + 1;
-            start(true);
-          },
-        );
-      } else if (!remaining())
-        dialog(
-          "loss",
-          "Out of bells",
-          "Try lining up several crabs for the same station. Undo a bell or replay this tide.",
-          "Undo bell",
-          undo,
-        );
-    }
-    $("help").onclick = () => {
-      if (!remaining() || !routes.some(Boolean)) return;
-      dialog(
-        "help",
-        "Ring once. Move many.",
-        "Read each route from left to right. Tap a station (or press 1, 2, 3). Every crab with that first symbol crosses it off and goes home when its route is empty. Clear six routes before the bells run out. Each spare bell earns an extra star. Undo with Z.",
-        "Got it",
-        dismiss,
+      @media (max-width: 700px) and (orientation: portrait) {
+        header {
+          align-items: start;
+          padding: 16px 12px;
+        }
+        .brand b {
+          font-size: 23px;
+        }
+        .brand small {
+          display: block;
+          font-size: 9px;
+        }
+        .score {
+          top: 76px;
+          gap: 12px;
+          font-size: 20px;
+        }
+        .track {
+          display: block;
+          width: 25vw;
+        }
+        .tools button {
+          height: 36px;
+          width: 36px;
+        }
+        .sign {
+          padding: 4px 6px 6px;
+          font-size: 10.5px;
+        }
+        #sos {
+          bottom: 31%;
+          font-size: 12px;
+        }
+        .sign.selected span:before {
+          content: "";
+        }
+        #center {
+          bottom: 81px;
+          width: 100%;
+          padding: 0 8px;
+        }
+        nav {
+          display: grid;
+          grid-template-columns: repeat(4, 1fr);
+        }
+        nav button {
+          flex-direction: column;
+          gap: 2px;
+          min-height: 53px;
+          padding: 5px;
+          font-size: 12px;
+        }
+        nav b {
+          font-size: 14px;
+        }
+        #hint {
+          white-space: normal;
+          width: 100%;
+          font-size: 13px;
+          padding: 8px 10px;
+          margin-bottom: 11px;
+        }
+        footer {
+          padding: 11px 12px 18px;
+        }
+        #camera button,
+        .tools button {
+          min-height: 38px;
+          width: 38px;
+        }
+        #express {
+          padding: 8px 15px;
+          min-height: 43px;
+          font-size: 13px;
+        }
+      }
+      @media (max-width: 370px) {
+        .tools {
+          gap: 3px;
+        }
+        .tools button {
+          width: 31px;
+          min-height: 32px;
+          height: 32px;
+        }
+        .brand b {
+          font-size: 19px;
+        }
+        .score {
+          top: 60px;
+          font-size: 17px;
+        }
+        .sign {
+          font-size: 9px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main id="game">
+      <canvas id="sea" aria-label="3D island. Drag to orbit, scroll to zoom."></canvas>
+      <div id="lighting" aria-hidden="true"></div>
+      <div id="signs"></div>
+      <header>
+        <div class="brand"><b>OpenClaw Bay</b><small id="shift"></small></div>
+        <div class="score">
+          <div><small>Shipped</small><strong id="score"></strong></div>
+          <div class="track"><i id="progress"></i></div>
+          <div><small id="timerTitle">Tide in</small><strong id="timer"></strong></div>
+        </div>
+        <div class="tools">
+          <button id="sound" aria-label="Sound" aria-pressed="false" title="Sound">♪</button
+          ><button id="speed" aria-label="Change speed" title="Simulation speed">1×</button
+          ><button id="pause" title="Pause and options (P)" aria-label="Pause and options">Ⅱ</button
+          ><button id="help" aria-label="How to play" title="How to play">?</button>
+        </div>
+      </header>
+      <footer>
+        <div class="controls" id="camera">
+          <button id="minus" aria-label="Zoom out">−</button
+          ><button id="home" aria-label="Reset camera" title="Reset camera">⌂</button
+          ><button id="plus" aria-label="Zoom in">+</button>
+        </div>
+        <button id="express"><span>Hammock Express</span><small id="energy"></small></button>
+      </footer>
+      <div id="center">
+        <div id="hint" role="status"></div>
+        <nav id="quick" aria-label="Send the captain"></nav>
+      </div>
+      <button id="sos" hidden></button>
+      <dialog id="panel" aria-labelledby="title">
+        <small id="caption"></small>
+        <h2 id="title"></h2>
+        <p id="description"></p>
+        <div class="actions" id="options"></div>
+      </dialog>
+      <div id="fallback" hidden>
+        <h2>WebGL 2 is unavailable</h2>
+        Open the downloaded file in a browser with hardware acceleration enabled.
+      </div>
+    </main>
+    <script>
+      "use strict";
+      // Coordinates are in island metres, Y up. The same projection drives the
+      // perspective camera and the signposts. No textures, modules or fetches.
+      const $ = (id) => document.getElementById(id),
+        canvas = $("sea");
+      const gl = canvas.getContext("webgl2", { antialias: true, alpha: false });
+      if (!gl) {
+        $("fallback").hidden = false;
+        throw Error("WebGL 2 is required");
+      }
+      const { sin, cos, PI, max, min, abs, sqrt, hypot } = Math,
+        TAU = 2 * PI;
+      const clamp = (v, a, b) => max(a, min(v, b)),
+        mix = (a, b, t) => a + (b - a) * t;
+      let seed = 12883;
+      function rand() {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        return seed / 4294967296;
+      }
+      let yaw = 0,
+        tilt = 0.682,
+        zoom = 1,
+        panX = 0,
+        panZ = 0,
+        width,
+        height,
+        unit,
+        mid,
+        now = 0;
+      const cameraDistance = 46;
+      function project(x, y, z) {
+        x -= panX;
+        z -= panZ;
+        const d = x * sin(yaw) + z * cos(yaw),
+          k = unit / (1 - (d * cos(tilt) + y * sin(tilt)) / cameraDistance);
+        return [
+          width * 0.5 + (x * cos(yaw) - z * sin(yaw)) * k,
+          mid + (d * sin(tilt) - y * cos(tilt)) * k,
+          k,
+        ];
+      }
+      function resize() {
+        width = canvas.clientWidth;
+        height = canvas.clientHeight;
+        const dpr = min(devicePixelRatio, 1.65, Math.sqrt(2400000 / (width * height)));
+        canvas.width = Math.round(width * dpr);
+        canvas.height = Math.round(height * dpr);
+        gl.viewport(0, 0, canvas.width, canvas.height);
+      }
+      function program(v, f) {
+        const p = gl.createProgram();
+        for (const [type, src] of [
+          [gl.VERTEX_SHADER, v],
+          [gl.FRAGMENT_SHADER, f],
+        ]) {
+          const s = gl.createShader(type);
+          gl.shaderSource(s, "#version 300 es\nprecision highp float;\n" + src);
+          gl.compileShader(s);
+          if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(s));
+          gl.attachShader(p, s);
+          gl.deleteShader(s);
+        }
+        gl.linkProgram(p);
+        if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(p));
+        return p;
+      }
+      const ocean = program(
+        `out vec2 uv;void main(){vec2 a=vec2((gl_VertexID<<1)&2,gl_VertexID&2);uv=vec2(a.x,1.-a.y);gl_Position=vec4(a*2.-1.,0.,1.);}`,
+        `in vec2 uv;out vec4 frag;uniform vec4 params;
+float hash(vec2 p){return fract(sin(dot(p,vec2(71.33,37.81)))*4358.712);}
+float noise(vec2 p){vec2 q=floor(p),a=fract(p);a=a*a*(3.-2.*a);return mix(mix(hash(q),hash(q+vec2(1,0)),a.x),mix(hash(q+vec2(0,1)),hash(q+1.),a.x),a.y);}
+void main(){float t=params.x,h=params.y,ratio=params.z;
+ vec2 p=vec2((uv.x-.5)*ratio,uv.y-h);float u=p.x+params.w*.35;
+ float mx=(ratio<.88?.388:.286)*ratio;float m=length(vec2(u-mx,p.y+(ratio<.88?.046:.064)));vec3 blue=vec3(.045,.18,.235);
+ vec3 c;
+ if(p.y<0.){
+ c=mix(blue,vec3(.009,.028,.083),smoothstep(0.,.22,-p.y));
+ vec2 star=vec2(u,p.y)*136.;float a=hash(floor(star));
+ if(a>.975)c+=vec3(.9,.94,1.)*(1.-smoothstep(0.,.15,length(fract(star)-.5)))*(.6+.3*sin(t*1.4+a*800.));
+ c+=vec3(.22,.3,.32)*exp(-m*19.)+vec3(.95,.88,.66)*(1.-smoothstep(.009,.012,m));
+ float hills=pow(.5+.5*sin(17.*u+sin(29.*u)),3.)*(.029+.023*noise(vec2(u*48.,.4)));
+ if(-p.y<hills)c=mix(vec3(.014,.06,.088),vec3(.037,.107,.109),noise(vec2(u*76.,p.y*147.)));
+ }else{
+ float d=p.y+.035;vec2 v=vec2(u*6./d,9./d);float n=noise(v+vec2(t*.31,t*.68))*.62+noise(v*2.8-vec2(t*.54,t))*.38;
+ c=mix(vec3(.016,.106,.165),vec3(.026,.407,.45),smoothstep(.0,.37,p.y));
+ c=mix(c,vec3(.02,.19,.26),smoothstep(.4,1.,p.y));c+=vec3(.06,.21,.22)*(n-.52);
+ c+=vec3(.37,.7,.72)*smoothstep(.75,.98,n)*(.5+.4*sin(162.*p.y+t));
+ c+=vec3(.97,.88,.65)*exp(-abs(u-mx+.125*(n-.5))*21.-p.y*4.)*(.17+1.18*smoothstep(.54,.77,n));
+ }frag=vec4(c,1.);}`,
       );
-    };
-    $("undo").onclick = undo;
-    $("reset").onclick = $("again").onclick = () => start(false);
-    addEventListener("keydown", (e) => {
-      if (e.altKey || e.ctrlKey || e.metaKey || e.repeat) return;
-      if (modal) {
-        if (modal === "help" && e.key === "Escape") dismiss();
-        if (modal === "loss" && e.key.toLowerCase() === "z") undo();
-        if (e.key === "Tab") {
-          e.preventDefault();
-          (document.activeElement === $("next") && !$("again").hidden
-            ? $("again")
-            : $("next")
-          ).focus();
+      const world = program(
+        `layout(location=0) in vec3 pos;layout(location=1) in vec3 normal;
+layout(location=2) in vec3 origin;layout(location=3) in vec3 ex;layout(location=4) in vec3 ey;
+layout(location=5) in vec3 ez;layout(location=6) in vec3 tint;
+uniform vec4 cam,view; uniform vec3 target;out vec3 P,N,C;
+void main(){mat3 basis=mat3(ex,ey,ez);P=origin+basis*pos;C=tint;
+ N=normalize(basis*(normal/vec3(dot(ex,ex),dot(ey,ey),dot(ez,ez))));
+ vec3 q=P-target;float d=q.x*cam.x+q.z*cam.y;float z=d*cam.w+q.y*cam.z;float w=1.-z/view.w;
+ gl_Position=vec4((q.x*cam.y-q.z*cam.x)*view.x,(q.y*cam.w-d*cam.z)*view.y+view.z*w,-z/45.,w);}`,
+        `in vec3 P,N,C;out vec4 frag;uniform sampler2D sand;uniform vec3 lights[16];uniform float time;uniform vec3 eye;
+float grain(vec2 q){return fract(52.982*fract(dot(q,vec2(.06711056,.00583715))));}
+void main(){vec3 n=normalize(N);vec3 base=C;
+ if(C.r<-.5){vec4 s=texture(sand,P.xz/40.+.5);base=s.rgb;float b=s.a;
+ if(b<.27){float foam=sin(P.x*3.+sin(P.z*4.)+time*1.3)*.03+.12;float edge=1.-smoothstep(.0,.047,abs(foam-b));
+ base=mix(vec3(.08,.48,.52),vec3(.52,.81,.73),b*3.65)+edge*.36;frag=vec4(base,1.);return;}
+ base*=.952+.096*grain(floor(P.xz*90.));
+ }else if(C.r>1.){frag=vec4(C-vec3(1.,0.,0.),1.);return;}
+ vec3 moon=normalize(vec3(-.38,.9,-.42));vec3 v=normalize(eye-P);
+ vec3 light=vec3(.30,.385,.49)+vec3(.325,.33,.36)*max(0.,dot(n,moon))+.105*n.y;
+ float gloss=pow(max(dot(n,normalize(moon+v)),0.),22.)*.19;
+ for(int i=0;i<16;i++){vec3 ray=lights[i]-P;float r=dot(ray,ray);float fade=max(0.,1.-r*.034);
+ light+=vec3(1.,.678,.305)*fade*fade*(.19+max(dot(n,normalize(ray)),0.))*2.02/(1.+.57*r);
+ }
+ vec3 col=base*light+gloss*vec3(.7,.85,1.);if(C.r<-.5)col-=gloss*vec3(.7,.85,1.);
+ col=min(col,vec3(.79))+.25*(1.-exp(-max(col-.79,vec3(0.))*3.6));frag=vec4(col,1.);}`,
+      );
+      // Static scenery and articulated actors share a small set of instanced meshes.
+      const meshes = [],
+        stage = [],
+        actors = [];
+      let batch = stage;
+      function mesh(vertices, indices) {
+        const vao = gl.createVertexArray();
+        gl.bindVertexArray(vao);
+        const v = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, v);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertices), gl.STATIC_DRAW);
+        for (let i = 0; i < 2; i++) {
+          gl.enableVertexAttribArray(i);
+          gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 24, i * 12);
         }
-        return;
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(indices), gl.STATIC_DRAW);
+        const id = meshes.length;
+        meshes.push({ vao, count: indices.length });
+        for (const set of [stage, actors]) set.push({ data: [], buffer: gl.createBuffer() });
+        return id;
       }
-      if (["1", "2", "3"].includes(e.key)) ring(Number(e.key) - 1);
-      if (e.key.toLowerCase() === "z") undo();
-    });
-    function resize() {
-      mobile = matchMedia("(max-width:720px)").matches;
-      W = mobile ? 720 : 1200;
-      H = mobile ? 900 : 698;
-      for (const id of ["island", "life"]) {
-        const c = $(id);
-        c.width = W * 2;
-        c.height = H * 2;
-        ctx = c.getContext("2d");
-        ctx.scale(2, 2);
-        ctx.lineCap = "round";
-        if (id === "island") landscape();
+      function grid(cols, rows, point) {
+        const vertices = [],
+          indices = [];
+        for (let y = 0; y <= rows; y++)
+          for (let x = 0; x <= cols; x++) {
+            const i = vertices.length / 6;
+            vertices.push(...point(x / cols, y / rows));
+            if (x && y) indices.push(i - cols - 2, i - cols - 1, i, i, i - 1, i - cols - 2);
+          }
+        return mesh(vertices, indices);
       }
-      buttons.forEach((b, i) => (b.style.left = (X(i) / W) * 100 + "%"));
-      tickets();
-    }
-    function frame(now) {
-      const t = reduced.matches ? 0 : now / 1000;
-      ctx.clearRect(0, 0, W, H);
-      for (let j = 0; j < 58; j++) {
-        const x = (37 + j * 213) % W,
-          y = H * (0.19 + 0.045 * Math.sin(j * 27) ** 2),
-          s = Math.sin(t * 2 + j * 39);
-        rect(x + 4 * s, y, 6 + s * 5, 1.5, "#c1ffff8a");
-        if (j % 2 === 0) oval(x, (j * 73) % (H * 0.16), 1.2 + s, 1.2 + s, "#fffdefb0");
+      function globe(a, b, rough = 0) {
+        return grid(a, b, (u, v) => {
+          const p = PI * (v - 0.5),
+            x = cos(u * TAU) * cos(p),
+            y = sin(p),
+            z = sin(u * TAU) * cos(p),
+            r = 1 + rough * sin(7 * x + 4 * y) * cos(5 * z + 3 * y);
+          return [x * r, y * r, z * r, x, y, z];
+        });
       }
-      for (let i = 0; i < 3; i++)
+      const ballMesh = globe(10, 7),
+        detail = globe(16, 11),
+        pebble = globe(8, 5, 0.14),
+        small = globe(7, 5);
+      const boxMesh = (() => {
+        const v = [],
+          ii = [];
+        for (let j = 0; j < 3; j++)
+          for (const s of [-1, 1]) {
+            const k = v.length / 6;
+            for (const [a, b] of [
+              [-1, -1],
+              [1, -1],
+              [1, 1],
+              [-1, 1],
+            ]) {
+              const p = [],
+                n = [0, 0, 0];
+              p[j] = n[j] = s;
+              p[(j + 1) % 3] = a;
+              p[(j + 2) % 3] = b;
+              v.push(...p, ...n);
+            }
+            ii.push(k, k + 1, k + 2, k, k + 2, k + 3);
+          }
+        return mesh(v, ii);
+      })();
+      function tube(taper) {
+        return grid(10, 3, (u, v) => {
+          const x = cos(TAU * u),
+            z = sin(TAU * u),
+            d = v > 0.5 ? 1 : -1,
+            r = v === 0 || v === 1 ? 0 : d > 0 ? taper : 1;
+          return [x * r, d, z * r, r ? x : 0, r ? (1 - taper) / 2 : d, r ? z : 0];
+        });
+      }
+      const rod = tube(1),
+        cone = tube(0.05);
+      const leaf = grid(12, 8, (u, v) => {
+        const s = sin(PI * v) ** 0.62;
+        return [
+          (u - 0.5) * s * (1 + 0.14 * cos(v * 40)),
+          1.1 * v - 1.62 * v * v - 0.17 * abs(u - 0.5) * s,
+          v,
+          (u - 0.5) * 1.6,
+          1,
+          3.24 * v - 1.1,
+        ];
+      });
+      const palette = new Map();
+      function rgb(c) {
+        if (typeof c !== "number") return c;
+        if (!palette.has(c))
+          palette.set(c, [(c >> 16) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255]);
+        return palette.get(c);
+      }
+      function shade(c, f) {
+        return rgb(c).map((v) => min(1, v * f));
+      }
+      let ox = 0,
+        oy = 0,
+        oz = 0,
+        cs = 1,
+        sn = 0,
+        size = 1;
+      function pose(x = 0, y = 0, z = 0, angle = 0, s = 1) {
+        ox = x;
+        oy = y;
+        oz = z;
+        cs = cos(angle);
+        sn = sin(angle);
+        size = s;
+      }
+      function shape(id, x, y, z, w, h, d, c, angle = 0, pitch = 0, roll = 0) {
+        const a = cos(angle) * cs - sin(angle) * sn,
+          b = sin(angle) * cs + cos(angle) * sn,
+          g = cos(pitch),
+          l = sin(pitch),
+          j = cos(roll),
+          k = sin(roll);
+        w *= size;
+        h *= size;
+        d *= size;
+        batch[id].data.push(
+          ox + size * (cs * x + sn * z),
+          oy + y * size,
+          oz + size * (cs * z - sn * x),
+          w * (a * j + b * l * k),
+          w * g * k,
+          w * (-b * j + a * l * k),
+          h * (-a * k + b * l * j),
+          h * g * j,
+          h * (b * k + a * l * j),
+          d * b * g,
+          -d * l,
+          d * a * g,
+          ...rgb(c),
+        );
+      }
+      function box(x, y, z, w, h, d, c, a = 0, p = 0, r = 0) {
+        shape(boxMesh, x, y, z, w / 2, h / 2, d / 2, c, a, p, r);
+      }
+      function ball(x, y, z, w, h, d, c, a = 0) {
+        shape(ballMesh, x, y, z, w, h, d, c, a);
+      }
+      function post(x, y, z, w, h, c) {
+        shape(rod, x, y, z, w, h / 2, w, c);
+      }
+      function stick(x, y, z, X, Y, Z, r, c, id = rod) {
+        const a = X - x,
+          b = Y - y,
+          d = Z - z;
+        shape(
+          id,
+          (x + X) / 2,
+          (y + Y) / 2,
+          (z + Z) / 2,
+          r,
+          hypot(a, b, d) / 2,
+          r,
+          c,
+          Math.atan2(a, d),
+          Math.atan2(hypot(a, d), b),
+        );
+      }
+      function upload(set) {
+        for (const group of set) {
+          gl.bindBuffer(gl.ARRAY_BUFFER, group.buffer);
+          gl.bufferData(
+            gl.ARRAY_BUFFER,
+            new Float32Array(group.data),
+            set === actors ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW,
+          );
+        }
+      }
+      function draw(set) {
+        set.forEach(({ data, buffer }, id) => {
+          if (!data.length) return;
+          const { vao, count } = meshes[id];
+          gl.bindVertexArray(vao);
+          gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+          for (let j = 0; j < 5; j++) {
+            gl.enableVertexAttribArray(j + 2);
+            gl.vertexAttribPointer(j + 2, 3, gl.FLOAT, false, 60, j * 12);
+            gl.vertexAttribDivisor(j + 2, 1);
+          }
+          gl.drawElementsInstanced(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, 0, data.length / 15);
+        });
+      }
+      function render() {
+        const u = (name) => gl.getUniformLocation(world, name);
+        gl.clear(gl.DEPTH_BUFFER_BIT);
+        gl.disable(gl.DEPTH_TEST);
+        gl.useProgram(ocean);
+        gl.bindVertexArray(null);
+        gl.uniform4f(
+          gl.getUniformLocation(ocean, "params"),
+          now,
+          0.165 - (tilt - 0.682) * 0.46,
+          width / height,
+          yaw,
+        );
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.enable(gl.DEPTH_TEST);
+        gl.useProgram(world);
+        gl.uniform4f(u("cam"), sin(yaw), cos(yaw), sin(tilt), cos(tilt));
+        gl.uniform4f(
+          u("view"),
+          (2 * unit) / width,
+          (2 * unit) / height,
+          1 - (2 * mid) / height,
+          cameraDistance,
+        );
+        gl.uniform3f(u("target"), panX, 0, panZ);
+        gl.uniform3f(
+          u("eye"),
+          panX + cameraDistance * sin(yaw) * cos(tilt),
+          cameraDistance * sin(tilt),
+          panZ + cameraDistance * cos(yaw) * cos(tilt),
+        );
+        gl.uniform1f(u("time"), now);
+        gl.uniform3fv(u("lights[0]"), lanterns);
+        draw(stage);
+        upload(actors);
+        draw(actors);
+      }
+      const wood = 0x88441e,
+        dark = 0x462816,
+        plank = 0xc38243,
+        paper = 0xfff1cc,
+        iron = 0x29343c,
+        lit = [2, 0.91, 0.55];
+      const lanterns = [],
+        glows = [];
+      const earth = document.createElement("canvas");
+      earth.width = earth.height = 1536;
+      const sand = earth.getContext("2d");
+      sand.scale(38.4, 38.4);
+      sand.translate(20, 20);
+      sand.fillStyle = "#debc85";
+      sand.fillRect(-20, -20, 40, 40);
+      function shadow(x, z, a, b, opacity = 0.55) {
+        sand.save();
+        sand.translate(x, z);
+        sand.scale(a, b);
+        const g = sand.createRadialGradient(0, 0, 0, 0, 0, 1);
+        g.addColorStop(0, "rgba(38,18,13," + opacity + ")");
+        g.addColorStop(1, "rgba(53,24,4,0)");
+        sand.fillStyle = g;
+        sand.fillRect(-1, -1, 2, 2);
+        sand.restore();
+      }
+      function coast(a, r) {
+        const c = cos(a),
+          s = sin(a),
+          f = r * (1 + 0.024 * sin(7 * a) + 0.017 * cos(11 * a) + 0.009 * sin(22 * a));
+        const x = 16 * Math.sign(c) * abs(c) ** 0.63 * f,
+          z = 12.45 * Math.sign(s) * abs(s) ** 0.7 * f;
+        return [x, z + (s > 0 ? 1.6 * Math.cos(x * 0.7) * r ** 5 : -0.6)];
+      }
+      // The outer ribbon carries a tide coordinate instead of sampled sand.
+      const ground = grid(220, 50, (u, v) => {
+        const [x, z] = coast(u * TAU, v);
+        return [x, v < 0.9 ? 0 : -0.59 * ((v - 0.9) * 10) ** 1.45, z, 0, 1, 0];
+      });
+      shape(ground, 0, 0, 0, 1, 1, 1, [-1, 0, 0]);
+      for (let j = 0; j < 32000; j++) {
+        sand.fillStyle = j % 2 ? "#ffe5a933" : "#47260e22";
+        sand.fillRect(
+          rand() * 34 - 17,
+          rand() * 27 - 13,
+          0.02 + rand() * 0.053,
+          0.017 + rand() * 0.05,
+        );
+      }
+      function rock(x, z, r = 0.5, h = 1) {
+        const color = [0x5a6063, 0x454b51, 0x888377, 0x646869, 0x797870][Math.floor(rand() * 5)];
+        shape(
+          pebble,
+          x,
+          r * 0.3 * h,
+          z,
+          r * 1.19,
+          r * h,
+          r * 1.04,
+          color,
+          rand() * 6,
+          rand() * 0.42,
+        );
+        shadow(x, z, r * 1.85, r * 1.6, 0.85);
+      }
+      function wall(x, z, w, d, from, to, r) {
+        const n = Math.ceil((((w + d) * 0.5 * (to - from)) / r) * 0.78);
+        for (let i = 0; i <= n; i++) {
+          const a = mix(from, to, i / n);
+          rock(
+            x + w * cos(a) + rand() * 0.2,
+            z + d * sin(a) + rand() * 0.2,
+            r * (0.74 + rand() * 0.47),
+            0.79 + rand() * 0.45,
+          );
+        }
+      }
+      for (let i = 0; i < 175; i++) {
+        const a = (i / 175) * TAU;
+        if (sin(a) > 0.67 || abs(cos(a)) < 0.22) continue;
+        const [x, z] = coast(a, 0.89 + rand() * 0.045);
+        rock(x, z, 0.39 + rand() * 0.42, 0.98 + rand() * 0.6);
+      }
+      wall(-6.4, -1.7, 5.34, 4.13, -0.12, 2.45, 0.4);
+      wall(-6.4, -1.7, 5.34, 4.13, 2.88, 4.55, 0.41);
+      wall(-6.4, -1.7, 5.34, 4.13, 4.99, 5.98, 0.41);
+      wall(5.95, -1.03, 4.11, 3.69, -0.19, 2.61, 0.41);
+      wall(5.95, -1.03, 4.11, 3.69, 3.22, 5.87, 0.4);
+      wall(0.1, 4.24, 3.04, 2.22, -0.25, 1.14, 0.44);
+      wall(0.1, 4.24, 3.04, 2.22, 1.95, 3.52, 0.44);
+      for (let i = 0; i < 22; i++) {
+        const x = rand() * 24 - 12,
+          z = rand() * 17 - 8;
+        for (let j = 0; j < 4; j++) {
+          const r = 0.027 + rand() * 0.08;
+          ball(x + rand() * 0.63, 0.02, z + rand() * 0.42, r, r * 0.5, r, 0xbba785);
+        }
+      }
+      function lamp(x, z, h = 1.24) {
+        pose(x, 0, z);
+        post(0, h * 0.3, 0, 0.11, h * 0.64, dark);
+        post(0, 0.1, 0, 0.28, 0.2, iron);
+        post(0, h - 0.3, 0, 0.22, 0.12, iron);
+        post(0, h, 0, 0.154, 0.49, lit);
+        post(0, h + 0.28, 0, 0.23, 0.09, iron);
+        shape(cone, 0, h + 0.4, 0, 0.26, 0.17, 0.26, iron);
+        for (let i of [-1, 1])
+          for (let j of [-1, 1]) box(i * 0.13, h, j * 0.13, 0.027, 0.57, 0.027, iron);
+        lanterns.push(x, h, z);
+        glows.push([x, h, z]);
+        shadow(x, z, 0.56, 0.39);
+        pose();
+      }
+      for (const point of [
+        [-12, -2],
+        [-9, -5.1],
+        [-3, -5.42],
+        [-9, 2.48],
+        [-10, 7],
+        [-4.3, 7.6],
+        [-2.4, 4.9],
+        [2.53, 5.36],
+        [3.18, -3.37],
+        [8.73, -3.28],
+        [8.86, 0.99],
+        [12.31, 2.4],
+        [10, -6.75],
+        [5.6, -7.45],
+        [5.3, 7.5],
+        [9.46, 6.7],
+      ])
+        lamp(...point);
+      function palm(x, z, s, a) {
+        pose(x, 0, z, a, s);
+        shadow(x, z, 1.9 * s, 1.2 * s);
+        shadow(x + 0.65 * s, z + 1.8 * s, 2.6 * s, 1.6 * s, 0.36);
+        for (let i = 0; i < 11; i++) {
+          const t = i / 11;
+          stick(
+            t * t * 0.86,
+            t * 4,
+            0,
+            (t + 0.1) ** 2 * 0.86,
+            t * 4 + 0.39,
+            0,
+            0.21 - t * 0.095,
+            i % 2 ? 0x805135 : 0x916442,
+          );
+        }
+        for (let j = 0; j < 13; j++)
+          shape(
+            leaf,
+            0.86,
+            4,
+            0,
+            0.85 + rand() * 0.47,
+            1.2 + rand() * 0.75,
+            1.6 + rand() * 0.95,
+            j % 3 === 0 ? 0x669042 : j % 3 === 1 ? 0x326833 : 0x3d8243,
+            j * 2.4,
+            j < 5 ? -0.42 : 0.04 + rand() * 0.55,
+          );
+        for (let j = 0; j < 4; j++)
+          ball(0.82 + cos(j * 1.6) * 0.3, 3.86, sin(j * 1.6) * 0.3, 0.19, 0.27, 0.19, 0x774621);
+        pose();
+      }
+      for (const p of [
+        [-13.8, -7.1, 1.18, 2.8],
+        [-9.4, -9.25, 1.16, -0.9],
+        [-12.86, -8.85, 0.81, 1.2],
+        [12.92, -1.94, 1.03, 0.4],
+        [13.87, -0.12, 0.77, 2.7],
+        [-13.3, 3.5, 0.72, 1.8],
+        [0.1, 11, 0.54, 0.63],
+        [10.98, -7.8, 0.83, 0],
+      ])
+        palm(...p);
+      for (let j = 0; j < 42; j++) {
+        const [x, z] = coast(rand() * TAU, 0.846 + rand() * 0.031);
+        if (z > 6 && abs(x) > 2) continue;
+        pose(x, 0, z);
+        for (let i = 0; i < 7; i++)
+          shape(
+            leaf,
+            0,
+            0,
+            0,
+            0.56,
+            0.43,
+            0.37 + rand() * 0.38,
+            i % 2 ? 0x467732 : 0x698934,
+            i,
+            -0.8,
+          );
+        pose();
+      }
+      function hut(x, z, a, open = false) {
+        pose(x, 0, z, a);
+        shadow(x, z, 4, 2.6, 0.95);
+        for (let i = -5; i <= 5; i++)
+          box(i * 0.392, 0.12, 0, 0.38, 0.21, 3.14, shade(wood, 0.9 + rand() * 0.3));
+        for (const i of [-1, 1])
+          for (const j of [-1, 1]) box(i * 1.92, 1.37, j * 1.22, 0.19, 2.7, 0.2, dark);
+        for (let i = -6; i <= 6; i++) {
+          box(i * 0.31, 1.32, -1.24, 0.29, 2.28, 0.12, i % 2 ? wood : plank);
+          if (!open && abs(i) > 1)
+            box(i * 0.31, 1.32, 1.21, 0.295, 2.3, 0.11, i % 2 ? plank : wood);
+        }
+        if (!open) {
+          for (let j = -4; j <= 4; j++)
+            for (const i of [-1, 1]) box(i * 1.92, 1.29, j * 0.3, 0.14, 2.26, 0.281, wood);
+          for (let d of [-1, 1]) {
+            box(d * 1.24, 1.56, 1.31, 0.91, 0.93, 0.08, lit);
+            for (let i of [-1, 0, 1]) {
+              box(d * 1.24 + i * 0.47, 1.56, 1.38, 0.061, 1.08, 0.07, dark);
+              box(d * 1.24, 1.56 + i * 0.465, 1.39, 1.03, 0.068, 0.08, dark);
+            }
+          }
+          box(0, 1.27, 0.75, 0.97, 2.04, 0.18, 0x45210f);
+          box(0, 2.38, 1.39, 4.35, 0.22, 0.2, dark);
+          box(1.46, 3.16, -0.65, 0.53, 1.89, 0.54, 0x684337);
+          box(1.46, 4.14, -0.65, 0.65, 0.2, 0.65, iron);
+        }
+        for (const d of [-1, 1]) {
+          box(0, 2.96, d * 0.85, 4.95, 0.17, 2.36, dark, 0, d * 0.54);
+          for (let i = -24; i <= 24; i++)
+            box(
+              i * 0.102,
+              3.06 + rand() * 0.062,
+              d * 0.89,
+              0.123,
+              0.18,
+              2.3 + rand() * 0.29,
+              shade(open ? wood : 0xbc762c, 0.68 + rand() * 0.59),
+              0,
+              d * 0.54,
+            );
+        }
+        box(0, 3.73, 0, 5.14, 0.26, 0.28, dark);
+        pose();
+      }
+      hut(7.89, -8.19, -0.24);
+      hut(12.02, -0.62, -0.51, true);
+      function desk(x, z, a, s = 1) {
+        pose(x, 0, z, a, s);
+        shadow(x, z, s * 2.2, 1.34 * s, 0.81);
         for (let d of [-1, 1])
-          glow(X(i) + d * (mobile ? 87 : 104), Y() - 19, 33 + 4 * Math.sin(t * 4 + i), "#ffe57d91");
-      const p = flight ? (now - flight.start) / (reduced.matches ? 1 : 620) : 1;
-      if (flight && p >= 1) {
-        flight = null;
-        finish();
+          for (let j of [-1, 1]) box(d * 1.04, 0.43, j * 0.46, 0.16, 0.85, 0.16, dark);
+        for (let j = -2; j <= 2; j++)
+          box(0, 0.87, j * 0.265, 2.57, 0.15, 0.25, j % 2 ? wood : plank);
+        for (let i = 0; i < 3; i++) {
+          box(rand() - 0.5, 0.967 + i * 0.023, 0.01, 0.66, 0.023, 0.53, paper, rand() * 0.7 - 0.35);
+        }
+        post(0.87, 1.02, -0.24, 0.13, 0.23, iron);
+        stick(0.89, 1.04, -0.26, 1.14, 1.58, -0.22, 0.03, paper);
+        for (let x of [-0.79, 0.79]) {
+          box(x, 0.44, -0.95, 0.69, 0.12, 0.48, wood);
+          box(x, 0.7, -1.24, 0.7, 0.73, 0.11, dark);
+          box(x, 0.23, -0.98, 0.25, 0.45, 0.21, wood);
+        }
+        pose();
       }
-      buttons.forEach((b, i) => b.classList.toggle("ring", flight?.i === i && p < 0.42));
-      routes.forEach((s, i) => {
-        const [x, y] = seat(i),
-          moving = flight?.moving[i];
-        const scale = mobile ? 1.24 : 1.04;
-        if (s)
+      desk(-2.45, -8.22, 0.02);
+      desk(6.15, 0.13, 0.16);
+      desk(-7.1, 6.91, -0.17);
+      desk(7.68, 7.57, 0.1);
+      desk(11.81, 0.16, -0.5, 0.92);
+      function crate(x, z, a, s) {
+        pose(x, 0, z, a, s);
+        shadow(x, z, 1.27, 1, 0.8);
+        box(0, 0.51, 0, 1, 1, 1, wood);
+        for (let d of [-1, 1]) {
+          box(d * 0.43, 0.51, 0.51, 0.11, 1, 0.07, plank);
+          box(0, 0.51, d * 0.41, 1.05, 1.04, 0.09, plank);
+        }
+        box(0, 0.51, 0.55, 0.09, 1.25, 0.08, plank, 0, 0, 0.78);
+        pose();
+      }
+      for (const p of [
+        [10.39, 1.29, 0.28, 0.81],
+        [9.83, 1.68, 0.1, 0.59],
+        [-12.25, -4, 0.3, 0.72],
+        [-11.59, -4.14, -0.19, 0.67],
+        [4.88, -0.19, 0.17, 0.8],
+        [9.24, 7.63, 0.4, 0.64],
+        [5.13, -7.85, 0.14, 0.93],
+        [-5.25, 6.75, -0.22, 0.69],
+      ])
+        crate(...p);
+      // Hammock Express, tunnel masonry and the captain's deck chair.
+      pose(-11.72, 0, -7.8, 0.36);
+      for (let d of [-1, 1]) stick(d * 1.77, 0, 0, d * 2.14, 2.36, 0, 0.11, wood);
+      for (let i = -10; i <= 10; i++) {
+        const t = i / 10;
+        box(
+          2 * t,
+          0.72 + t * t * 1.22,
+          0,
+          0.26,
+          0.073,
+          1.06 * (1.08 - abs(t) * 0.61),
+          i % 3 ? paper : 0xb35b35,
+          0,
+          0,
+          Math.atan(1.21 * t),
+        );
+      }
+      pose();
+      for (let i = 0; i <= 12; i++) {
+        const a = (PI * i) / 12;
+        box(cos(a) * 0.94, 0.19 + sin(a) * 0.94, 6.12, 0.45, 0.29, 0.73, 0x646262, 0, 0, a);
+      }
+      ball(0, 0.1, 6.495, 0.844, 0.977, 0.17, 0x100e14);
+      shadow(0, 6.54, 1.44, 0.87);
+      pose(1.26, 0, 3.64, -0.32);
+      for (const d of [-1, 1]) {
+        stick(0.48 * d, 0, 0.51, 0.48 * d, 1.42, -0.64, 0.052, plank);
+        stick(0.48 * d, 0, -0.47, 0.48 * d, 0.65, 0.48, 0.053, plank);
+      }
+      for (let i = -2; i <= 2; i++)
+        box(i * 0.18, 0.91, -0.19, 0.18, 0.055, 1.35, i % 2 ? paper : 0x146992, 0, 0.87);
+      pose();
+      // Distant beacon and jetty.
+      pose(17.8, -1.12, -15.75, 0, 0.77);
+      for (let i = 0; i < 13; i++)
+        shape(pebble, rand() * 3.3 - 1.65, 0.04, rand() * 2.4 - 1.2, 0.97, 0.82, 0.83, 0x475664);
+      for (let i = 0; i < 5; i++)
+        post(0, 1 + i * 0.62, 0, 0.69 - 0.065 * i, 0.66, i % 2 ? 0xbb3923 : paper);
+      post(0, 3.9, 0, 0.56, 0.17, iron);
+      post(0, 4.3, 0, 0.4, 0.71, lit);
+      shape(cone, 0, 4.94, 0, 0.67, 0.39, 0.67, 0xa9381f);
+      pose();
+      glows.push([17.8, 2.19, -15.75]);
+      for (let j = 0; j < 13; j++) {
+        box(-15.44 - j * 0.37, 0.26, -5.57, 0.35, 0.2, 2.11, shade(wood, rand() * 0.53 + 0.75));
+        if (!(j % 4))
+          for (let d of [-1, 1]) post(-15.44 - j * 0.37, 0.06, -5.57 + d, 0.13, 1.78, dark);
+      }
+      // Bake beach shadows and encode distance to the surf in the alpha channel.
+      sand.globalCompositeOperation = "destination-out";
+      for (let i = 0; i < 30; i++) {
+        const r = 0.901 + i * 0.0033;
+        sand.beginPath();
+        for (let j = 0; j < 260; j++) sand.lineTo(...coast((TAU * j) / 260, r));
+        sand.closePath();
+        sand.lineWidth = 0.29;
+        sand.strokeStyle = "rgba(0,0,0," + (0.075 + i * 0.012) + ")";
+        sand.stroke();
+      }
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, earth);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      upload(stage);
+      batch = actors;
+      // Jobs are local, never linked to a repository. A crab is either in one
+      // station's queue, walking to it, or celebrating on the completed beach.
+      const stops = [
+        { name: "Setting up", x: -3.4, z: -7.72, pad: [-4.46, -7.23], rate: 3.9 },
+        { name: "Reviewing", x: -6.33, z: -1.74, pad: [-2.44, -1.87], rate: 7.8 },
+        { name: "Repair", x: 11.66, z: 2.46, pad: [10.73, 2.97], rate: 6.4 },
+        { name: "Publishing", x: 6.1, z: -1.41, pad: [3.87, -0.91], rate: 6.4 },
+        { name: "Completed", x: -7.23, z: 8.49 },
+        { name: "Arriving", x: -12.52, z: -5.76 },
+      ];
+      const labels = ["Setup", "Review", "Repair", "Publish"];
+      const shifts = [
+        { quota: 22, interval: 3.35, repair: 4 },
+        { quota: 29, interval: 2.76, repair: 3 },
+        { quota: 36, interval: 2.18, repair: 2 },
+      ];
+      const duration = 90;
+      let mode = "ready",
+        level = 0,
+        clock = 0,
+        shipments = 0,
+        charge = 0,
+        total = 0,
+        id = 0,
+        spawnAt = 0,
+        speed = 1,
+        calm = false,
+        express = 0;
+      let crew = [],
+        captain,
+        focus = -1,
+        perks = [0, 0, 0, 0],
+        message = "",
+        noticeUntil = 0,
+        rescue = 0,
+        divert = false,
+        nextSOS = 14;
+      function say(line, seconds = 4) {
+        message = line;
+        noticeUntil = clock + seconds;
+      }
+      function slot(index, n) {
+        const s = stops[index],
+          row = Math.floor(n / 5),
+          col = n % 5;
+        if (index === 1) {
+          const a = n * 2.39996,
+            r = 0.745 * sqrt(n + 0.45);
+          return [s.x + cos(a) * min(3.6, r * 1.19), s.z + sin(a) * min(2.88, r * 0.93)];
+        }
+        if (index === 5) return [-13.18 - (n % 5) * 1.19, -6.01 + Math.floor(n / 5) * 0.96];
+        if (index === 0) return [-5.94 + (n % 4) * 1.14, -8.92 + Math.floor(n / 4) * 0.89];
+        if (index === 2)
+          return [10.43 + (n % 3) * 1.01 - 0.45 * row, 2.22 + Math.floor(n / 3) * 1.03];
+        if (index === 3) return [4.13 + col * 0.94, [-2.22, -1.23, 1.31, 2.17][row]];
+        return [-9.28 + col * 1.08, 8.06 + row * 0.88];
+      }
+      function seat(c, index) {
+        const queue = stops[index].queue;
+        if (!c.walk) [c.x, c.z] = slot(index, queue.length);
+        c.station = index;
+        c.walk = null;
+        queue.push(c);
+      }
+      function spawn(index) {
+        const c = { id: ++id, station: index, age: 0, walk: null };
+        crew.push(c);
+        seat(c, index);
+        return c;
+      }
+      function move(c, index, waypoints) {
+        c.station = index;
+        c.walk = waypoints;
+        c.age = 0;
+      }
+      // Count in-transit crabs when reserving beach space. A full pen holds
+      // upstream work at 100% until a spot opens, rather than losing a passenger.
+      const capacity = [12, 32, 9, 20];
+      function full(i) {
+        return crew.filter((c) => c.station === i).length >= capacity[i];
+      }
+      function destination(c) {
+        return c.id % shifts[level].repair === 0 ? 2 : 3;
+      }
+      function serve(i) {
+        const s = stops[i],
+          c = s.queue.shift();
+        if (!c) return;
+        if (i === 0)
+          move(c, 1, [
+            [-6.2, -6.87],
+            [-6.22, -5.86],
+            [-6, -4.75],
+          ]);
+        if (i === 1) {
+          const repair = destination(c) === 2;
+          if (repair)
+            move(c, 2, [
+              [-0.8, -1.36],
+              [0, 1.77],
+              [2.5, 3.14],
+              [8.29, 3.57],
+              [10.56, 2.55],
+            ]);
+          else
+            move(c, 3, [
+              [-0.91, -1.25],
+              [1.52, -1.34],
+              [3.63, -1.57],
+            ]);
+        }
+        if (i === 2) {
+          move(c, 3, [
+            [10.56, 0.31],
+            [9.9, -1.67],
+            [8.46, -1.95],
+          ]);
+        }
+        if (i === 3) {
+          shipments++;
+          charge = min(6, charge + 1);
+          move(c, 4, [
+            [2.25, 0.52],
+            [0.12, 2.26],
+            [0, 5.61],
+            [0, 6.92],
+            [-3.9, 8.2],
+          ]);
+          if (charge === 6 && express === 0 && shipments % 6 === 0)
+            say("Hammock Express ready · Give every station a burst.", 4);
+        }
+      }
+      function resetShift() {
+        focus = -1;
+        clock = 0;
+        shipments = 0;
+        charge = 3;
+        spawnAt = 1.7;
+        id = 0;
+        crew = [];
+        express = 0;
+        message = "";
+        noticeUntil = 0;
+        divert = false;
+        rescue = 0;
+        nextSOS = 14;
+        captain = { x: 0, z: 3.97 };
+        mode = "ready";
+        for (const s of stops) {
+          s.queue = [];
+          s.progress = 0;
+        }
+        for (const [i, n] of [
+          [5, 6],
+          [0, 4],
+          [1, 19],
+          [2, 4],
+          [3, 5],
+          [4, 5],
+        ])
+          for (let j = 0; j < n; j++) {
+            const c = spawn(i);
+            if (i === 4) c.age = j * 0.9;
+          }
+      }
+      function send(i) {
+        if (mode !== "ready" && mode !== "running") return;
+        mode = "running";
+        divert = false;
+        focus = i;
+        const s = stops[i];
+        say("Captain → " + s.name + " · 5× speed on arrival", 2.35);
+      }
+      function rescueTrip() {
+        if (rescue > 0 && mode === "running") {
+          divert = true;
+          say("Rescue underway · Captain returns automatically.", 2);
+        }
+      }
+      function useExpress() {
+        if (mode !== "running" || charge < 6 || express > 0) return false;
+        charge = 0;
+        express = 8;
+        say("Hammock Express! Double speed across the island.", 4);
+        return true;
+      }
+      function working(i) {
+        const [x, z] = stops[i].pad;
+        return focus === i && hypot(captain.x - x, captain.z - z) < 0.11;
+      }
+      function stepTowards(c, x, z, distance) {
+        const dx = x - c.x,
+          dz = z - c.z,
+          len = hypot(dx, dz);
+        if (len <= distance) {
+          c.x = x;
+          c.z = z;
+          return true;
+        }
+        c.x += (dx * distance) / len;
+        c.z += (dz * distance) / len;
+        return false;
+      }
+      function tick(dt) {
+        if (mode !== "running") return;
+        dt = calm ? dt : min(duration - clock, dt);
+        clock += dt;
+        express = max(0, express - dt);
+        if (clock >= nextSOS) {
+          nextSOS += 28;
+          rescue = 12;
+          say("SOS! Send the captain for a full Express charge.", 4);
+        }
+        if (rescue > 0) {
+          rescue = max(0, rescue - dt);
+          if (!rescue) divert = false;
+        }
+        if (divert) {
+          if (stepTowards(captain, 6.32, 6.32, dt * 7.6)) {
+            charge = 6;
+            divert = false;
+            rescue = 0;
+            say("Rescued! Hammock Express fully charged.", 3);
+          }
+        } else if (focus >= 0) {
+          const [x, z] = stops[focus].pad;
+          stepTowards(captain, x, z, dt * 7.6);
+        }
+        if (clock >= spawnAt) {
+          spawnAt += shifts[level].interval;
+          if (crew.length < 88 && stops[5].queue.length < 8) spawn(5);
+        }
+        const dock = stops[5];
+        dock.progress += dt;
+        if (dock.progress >= 1.28 && dock.queue.length && !full(0)) {
+          dock.progress = 0;
+          move(dock.queue.shift(), 0, [
+            [-9.03, -6.4],
+            [-6.58, -7.45],
+          ]);
+        }
+        for (let i = 0; i < 4; i++) {
+          const s = stops[i];
+          if (!s.queue.length) continue;
+          s.progress +=
+            (dt / s.rate) * (working(i) ? 5 : 1) * (1 + perks[i] * 0.48) * (express > 0 ? 2 : 1);
+          if (s.progress >= 1) {
+            const to = i === 0 ? 1 : i === 1 ? destination(s.queue[0]) : 3;
+            if (i !== 3 && full(to)) {
+              s.progress = 1;
+              continue;
+            }
+            s.progress -= 1;
+            serve(i);
+          }
+        }
+        for (const c of crew) {
+          c.age += dt;
+          if (c.walk) {
+            const [x, z] = c.walk[0];
+            if (stepTowards(c, x, z, dt * (express > 0 ? 8.5 : 5.2))) {
+              c.walk.shift();
+              if (!c.walk.length) {
+                c.age = 0;
+                seat(c, c.station);
+              }
+            }
+          }
+        }
+        const done = stops[4];
+        while (done.queue.length && (done.queue[0].age > 9 || done.queue.length > 11)) {
+          const c = done.queue.shift();
+          crew.splice(crew.indexOf(c), 1);
+        }
+        for (const [i, s] of stops.entries())
+          s.queue.forEach((c, j) => {
+            const [x, z] = slot(i, j);
+            stepTowards(c, x, z, dt * 3.6);
+          });
+        if (!calm && shipments >= shifts[level].quota) mode = "won";
+        else if (!calm && clock >= duration) mode = "lost";
+      }
+      resetShift();
+      // Hand-built crab rigs: jointed legs, split claws, stalks, moving pupils.
+      function crab(
+        x,
+        z,
+        phase,
+        angle,
+        chief = false,
+        gold = false,
+        walking = false,
+        raise = false,
+        altitude = 0,
+      ) {
+        const t = now * (walking ? 14 : 4) + phase,
+          bounce = sin(t) * 0.026 + (walking ? 0.075 : 0),
+          s = chief ? 1.91 : 0.85;
+        const shell = gold ? 0xffae28 : chief ? 0xfe511e : phase % 3 ? 0xef4819 : 0xdb3212,
+          tip = gold ? 0xffce46 : 0xff6326;
+        pose(x, 0.04 + altitude, z, angle, s);
+        if (!altitude) shape(small, 0, 0, 0.02, 0.62, 0.039, 0.42, 0x624b3b);
+        for (const d of [-1, 1]) {
+          for (let j = 0; j < 3; j++) {
+            const step = sin(t + j * 2 + d),
+              h = 0.18 + 0.055 * step,
+              r = (0.59 - j * 0.039) * d,
+              f = (j - 1) * 0.227;
+            stick(0.21 * d, 0.24 + bounce, f * 0.57, r, h, f, 0.054, shell);
+            stick(r, h, f, r + d * 0.064, 0.018 + 0.062 * max(0, step), f + 0.04, 0.057, tip, cone);
+          }
+          const cy = 0.43 + 0.108 * sin(t * 0.79 + d) + (raise ? 0.22 : 0);
+          stick(0.29 * d, 0.23, 0.13, 0.59 * d, cy, 0.27, 0.079, shell);
+          shape(ballMesh, 0.615 * d, cy, 0.3, 0.154, 0.165, 0.127, shell, 0, 0, d * -0.36);
+          shape(small, 0.69 * d, cy + 0.13, 0.34, 0.069, 0.122, 0.078, tip, 0, 0, -d * 0.31);
+          shape(small, 0.538 * d, cy + 0.112, 0.34, 0.062, 0.106, 0.078, tip, 0, 0, d * 0.56);
+        }
+        shape(chief ? detail : ballMesh, 0, 0.322 + bounce, 0, 0.495, 0.346, 0.392, shell);
+        ball(0, 0.229 + bounce, 0.172, 0.401, 0.196, 0.246, chief ? 0xffb459 : 0xff8b37);
+        for (const d of [-1, 1]) {
+          const y = 0.601 + bounce;
+          ball(0.174 * d, y - 0.04, 0.161, 0.136, 0.15, 0.13, shell);
+          const blink = sin(now * 1.83 + phase) > 0.993 ? 0.038 : 0.135;
+          ball(d * 0.17, y, 0.221, 0.127, blink, 0.124, 0xfff8dd);
+          ball(
+            d * 0.166 + 0.018 * sin(now + phase),
+            y,
+            0.301,
+            0.078,
+            blink * 0.71,
+            0.083,
+            0x151921,
+          );
+          if (blink > 0.05)
+            ball(d * 0.166 - 0.01, y + 0.041, 0.372, 0.024, 0.028, 0.021, [2, 1, 1]);
+          stick(0, 0.298 + bounce, 0.39, d * 0.114, 0.343 + bounce, 0.379, 0.021, 0x642012);
+        }
+        if (chief) {
+          shape(detail, 0, 0.797 + bounce, -0.033, 0.368, 0.181, 0.311, 0xfff6df);
+          post(0, 0.754 + bounce, -0.017, 0.356, 0.071, 0x173352);
+          ball(0, 0.756 + bounce, 0.217, 0.333, 0.042, 0.233, 0x18395a);
+          ball(0, 0.83 + bounce, 0.262, 0.065, 0.065, 0.02, 0xfed047);
+          const swing = sin(t) * 0.2;
+          stick(0.62, 1.16, 0.26, 0.93 + swing, 0.248, 0.69, 0.037, wood);
+          shape(cone, 0.972 + swing, 0.156, 0.75, 0.188, 0.201, 0.144, 0xe3ac43, 0, -0.24, 0.32);
+        }
+        pose();
+      }
+      function cast() {
+        for (const group of actors) group.data.length = 0;
+        for (const c of crew) {
+          const a = c.id * 231.23;
+          const walking = !!c.walk;
+          const x = c.x + 0.094 * sin(now * 1.4 + a),
+            z = c.z + 0.11 * cos(now * 1.25 + a);
+          if (walking && c.station === 4 && z > 4.83 && z < 6.4) continue;
+          const turn = walking
+            ? Math.atan2(c.walk[0][0] - c.x, c.walk[0][1] - c.z)
+            : 0.66 * sin(a) + 0.33 * sin(now * 0.84 + a);
           crab(
             x,
-            y,
-            i,
-            t,
-            scale * (moving ? 1 + 0.12 * Math.sin(Math.PI * p) : 1),
-            s[0] === String(hover),
+            z,
+            c.id,
+            turn,
+            false,
+            c.station === 1 && c.id % shifts[level].repair === 0,
+            walking,
+            c.station === 4 || express > 0,
           );
-        else {
-          oval(x, y + 4, 24, 12, "#643b2940");
-          at(x, y, 1, () => path("M-10 1L-3 8L11 -7", null, "#fff3b6", 5));
         }
-        if (moving && !reduced.matches) {
-          const b = flight.i,
-            tx = X(b) + (i - 2.5) * 12,
-            ty = Y() - 15;
-          const u = 1 - (1 - p) ** 3,
-            px = x + (tx - x) * u,
-            py = y + (ty - y) * u - 65 * Math.sin(p * Math.PI);
-          ctx.save();
-          ctx.globalAlpha = 1 - p ** 3;
-          glow(px, py, 34, colors[b]);
-          if (!s) crab(px, py, i, t, 0.86 * (1 - p * 0.7), false);
-          else
-            at(px, py, 1 - p * 0.48, () =>
-              path("M0 -15 L4 -4 L15 0 L4 4 L0 15 L-4 4 L-15 0 L-4 -4Z", "#fffadd", colors[b], 3),
+        const moving = focus >= 0 && (divert || !working(focus));
+        const goal = divert ? [6.32, 6.32] : stops[focus]?.pad;
+        crab(
+          captain.x,
+          captain.z,
+          0,
+          moving ? Math.atan2(goal[0] - captain.x, goal[1] - captain.z) : 0.23 * sin(now) + yaw,
+          true,
+          false,
+          moving,
+          focus >= 0 && !moving,
+        );
+        if (rescue > 0) crab(7.27, 6.36, 44, sin(now * 3) * 0.26, false, true, true, true);
+        if (express > 0) {
+          const u = 1 - express / 8,
+            x = mix(-11.69, 10, u),
+            z = mix(-7.79, 3, u),
+            h = 4.15 * sin(u * PI);
+          pose(x, h, z);
+          for (let i = -6; i <= 6; i++)
+            box(
+              i * 0.17,
+              0.64 + i * i * 0.017,
+              0,
+              0.2,
+              0.06,
+              0.75,
+              i % 2 ? paper : 0xd04b2e,
+              0,
+              0,
+              i * 0.18,
             );
-          ctx.restore();
+          pose();
+          crab(x, z, 9, 0.34, false, true, false, true, h + 0.68);
+        } else crab(-11.69, -7.79, 9, 0.25, false, false, false, true, 0.71);
+        for (let i = 0; i < 4; i++)
+          if (perks[i]) {
+            const [x, z] = stops[i].pad;
+            post(x, 1, z - 0.8, 0.038, 2, dark);
+            box(x + 0.36, 1.78, z - 0.8, 0.72, 0.43, 0.07, 0xffbd42);
+          }
+        if (moving) {
+          for (let i = 0; i < 7; i++) {
+            const r = (i + ((now * 3) % 1)) / 7;
+            ball(
+              mix(captain.x, goal[0], r),
+              0.15,
+              mix(captain.z, goal[1], r),
+              0.067,
+              0.06,
+              0.067,
+              lit,
+            );
+          }
+        }
+        for (const [x, z] of [
+          [-8.57, 6.4],
+          [4.67, -7.25],
+        ]) {
+          post(x, 1.47, z, 0.05, 2.94, dark);
+          for (let i = 0; i < 7; i++)
+            box(
+              x + 0.082 + i * 0.16,
+              2.61 + 0.056 * sin(i - now * 5),
+              z + 0.1 * sin(i * 0.8 - now * 4),
+              0.184,
+              0.57,
+              0.049,
+              0x16866a,
+            );
+        }
+        for (let i = 0; i < 11; i++) {
+          const a = now * 0.38 + i * 2.4;
+          const [x, z] = coast(a, 0.955 + 0.011 * sin(now + i));
+          ball(x, -0.216, z, 0.45 + 0.17 * sin(now + i), 0.023, 0.099, 0x98dfdc, a);
+        }
+      }
+      const panel = $("panel"),
+        pins = [],
+        keys = [],
+        halos = [];
+      let audio,
+        playing = false,
+        last = performance.now(),
+        hudDirty = true;
+      function tone(note, delay = 0) {
+        if (!playing) return;
+        const o = audio.createOscillator(),
+          g = audio.createGain(),
+          t = audio.currentTime + delay;
+        o.frequency.value = note;
+        o.type = "sine";
+        g.gain.setValueAtTime(0.115, t);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.79);
+        o.connect(g).connect(audio.destination);
+        o.start(t);
+        o.stop(t + 0.82);
+      }
+      $("sound").onclick = () => {
+        try {
+          audio ??= new AudioContext();
+          audio.resume();
+          playing = !playing;
+          $("sound").setAttribute("aria-pressed", String(playing));
+          $("sound").textContent = playing ? "♫" : "♪";
+          $("sound").style.color = playing ? "#ffda8f" : "";
+          tone(659);
+        } catch {
+          $("sound").disabled = true;
+        }
+      };
+      function dispatch(i) {
+        if (panel.open) return;
+        send(i);
+        tone([330, 392, 440, 523][i]);
+        hudDirty = true;
+      }
+      stops.forEach((s, i) => {
+        const pin = document.createElement(i < 4 ? "button" : "div");
+        pin.className = "sign";
+        pin.innerHTML = "<span>" + s.name + "</span><b></b><i></i>";
+        pins.push(pin);
+        $("signs").append(pin);
+        if (i < 4) {
+          const b = document.createElement("button");
+          b.innerHTML =
+            "<kbd>" + (i + 1) + "</kbd>" + labels[i] + ' <b></b><i class="buttonBar"></i>';
+          keys.push(b);
+          $("quick").append(b);
+          pin.onclick = b.onclick = () => dispatch(i);
+          pin.title = b.title = "Send the captain to " + labels[i] + " (" + (i + 1) + ")";
         }
       });
+      for (const point of glows) {
+        const h = document.createElement("i");
+        $("lighting").append(h);
+        halos.push(h);
+      }
+      $("sos").onclick = () => {
+        rescueTrip();
+        tone(587);
+        hud();
+      };
+      const anchors = [
+        [-2.23, 2.25, -8.13],
+        [-6.74, 1.47, -4.68],
+        [11.68, 2.28, 0.44],
+        [6.04, 2.47, -3.24],
+        [-7.3, 1.93, 6.52],
+        [-12.91, 1.39, -5.89],
+      ];
+      function position() {
+        const portrait = height > width * 1.12,
+          compact = height <= 540;
+        unit = min(width / (portrait ? 33 : 37), height / (compact ? 23.5 : 21)) * zoom;
+        mid = height * (portrait ? 0.472 : compact ? 0.463 : 0.486);
+        for (const [i, pin] of pins.entries()) {
+          const [x, y] = project(...anchors[i]);
+          pin.style.left = x + "px";
+          pin.style.top = y + "px";
+          pin.hidden =
+            x < 20 ||
+            x > width - 20 ||
+            y < (portrait ? 145 : compact ? 68 : 90) ||
+            y > height - (portrait ? 175 : compact ? 54 : 75);
+        }
+        for (const [i, h] of halos.entries()) {
+          const [x, y, k] = project(...glows[i]);
+          h.style.left = x + "px";
+          h.style.top = y + "px";
+          h.style.width = k * 1.55 + "px";
+        }
+      }
+      function setText(el, value) {
+        if (el.textContent !== String(value)) el.textContent = value;
+      }
+      function hud() {
+        const quota = shifts[level].quota;
+        setText(
+          $("shift"),
+          calm ? "Free sail · No deadline" : "Night watch  /  Tide " + (level + 1) + " of 3",
+        );
+        setText($("score"), calm ? shipments : shipments + " / " + quota);
+        $("progress").style.width = min(100, (100 * shipments) / quota) + "%";
+        const seconds = Math.ceil(calm ? clock : duration - clock);
+        setText($("timer"), Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0"));
+        setText($("timerTitle"), calm ? "At sea" : "Tide in");
+        $("timer").style.color = !calm && seconds < 16 ? "#ffac75" : "";
+        for (const [i, p] of pins.entries()) {
+          const s = stops[i],
+            n = s.queue.length;
+          setText(p.querySelector("b"), n);
+          if (i > 3) continue;
+          for (const el of [p, keys[i]]) {
+            el.classList.toggle("selected", i === focus);
+            el.setAttribute("aria-pressed", String(i === focus));
+            el.querySelector("i").style.width = s.progress * 100 + "%";
+            el.dataset.busy = String(n >= 7);
+          }
+          setText(keys[i].querySelector("b"), n);
+        }
+        $("sos").hidden = rescue <= 0;
+        $("sos").disabled = divert;
+        setText(
+          $("sos"),
+          (divert ? "On the way" : "SOS · Rescue") + " · " + Math.ceil(rescue) + "s",
+        );
+        $("express").classList.toggle("ready", charge === 6 && !express);
+        $("express").disabled = mode !== "running" || charge < 6 || express > 0;
+        setText(
+          $("energy"),
+          express
+            ? "Active · " + Math.ceil(express) + "s"
+            : charge === 6
+              ? "Ready · Space"
+              : charge + "/6 charged",
+        );
+
+        let hint =
+          "Tap a station to start. The captain works 5× faster. Ship " +
+          quota +
+          " before high tide.";
+        if (mode === "running") {
+          const [setup, review, repair, pub] = stops.map((s) => s.queue.length);
+          const target =
+            pub > 5 || (clock > duration - 13 && !calm && pub)
+              ? 3
+              : repair >= 5
+                ? 2
+                : review >= 5
+                  ? 1
+                  : pub >= 2
+                    ? 3
+                    : setup
+                      ? 0
+                      : repair
+                        ? 2
+                        : review
+                          ? 1
+                          : 3;
+          hint =
+            noticeUntil > clock
+              ? message
+              : charge === 6 && !express
+                ? "Hammock Express is ready. Double all work for 8 seconds."
+                : !stops[focus].queue.length
+                  ? "Station clear. Send the captain to " + labels[target] + "."
+                  : target !== focus
+                    ? labels[target] + " is backing up. Move the captain to help."
+                    : "Captain at " + labels[focus] + " · Watch the other queues.";
+        }
+        setText($("hint"), hint);
+        hudDirty = false;
+      }
+      function dialog(title, body, actions) {
+        $("caption").textContent = calm
+          ? "OpenClaw Bay · Free sail"
+          : "OpenClaw Bay · Tide " + (level + 1) + " / 3";
+        $("title").textContent = title;
+        $("description").textContent = body;
+        $("options").replaceChildren();
+        for (const [label, fn] of actions) {
+          const b = document.createElement("button");
+          b.textContent = label;
+          b.onclick = () => {
+            panel.close();
+            last = performance.now();
+            fn();
+            hud();
+          };
+          $("options").append(b);
+        }
+        $("options").firstChild.className = "primary";
+        panel.showModal();
+      }
+      function campaign(free = false) {
+        perks.fill(0);
+        level = total = 0;
+        calm = free;
+        resetShift();
+        home();
+        if (calm) {
+          send(1);
+          say("Free sail · No quota. Keep the island moving.", 5);
+        }
+      }
+      const resume = () => {};
+      function options(help = false) {
+        if (panel.open) return;
+        dialog(
+          help ? "Keep the bay moving." : "Watch paused",
+          help
+            ? "Crabs arrive, set up, then enter Review. Gold shells need Repair before Publish. Every publication scores. Tap a sign or press 1–4 to send your captain: his station works five times faster. Six charges power Hammock Express. An SOS rescue fills the meter but takes the captain away until he gets there. Drag to orbit, scroll to zoom, or double-tap a spot to look closer."
+            : "The tide waits for you. Switch modes to start a fresh watch.",
+          help
+            ? [
+                ["Got it", resume],
+                ["Free sail", () => campaign(true)],
+              ]
+            : [
+                ["Resume", resume],
+                [
+                  "Retry tide",
+                  () => {
+                    resetShift();
+                    if (calm) send(1);
+                  },
+                ],
+                [calm ? "New campaign" : "Free sail", () => campaign(!calm)],
+              ],
+        );
+      }
+      function finish() {
+        const quota = shifts[level].quota;
+        if (mode === "lost") {
+          tone(196);
+          dialog(
+            "The tide came in.",
+            shipments +
+              " of " +
+              quota +
+              " shipped. Move to Publish when the queue fills. Use Hammock Express as soon as it charges.",
+            [
+              ["Retry tide", resetShift],
+              ["Free sail", () => campaign(true)],
+            ],
+          );
+        } else {
+          tone(523);
+          tone(659, 0.15);
+          tone(784, 0.3);
+          if (level === 2)
+            dialog(
+              "The fleet is home.",
+              total +
+                shipments +
+                " shipped across three tides. The last boat sailed with " +
+                Math.floor(duration - clock) +
+                " seconds to spare.",
+              [
+                ["New watch", () => campaign()],
+                ["Free sail", () => campaign(true)],
+              ],
+            );
+          else
+            dialog(
+              "Choose a crewmate.",
+              shipments +
+                " shipped! Pick a station to work 48% faster for the rest of this watch. Next tide: " +
+                shifts[level + 1].quota +
+                " shipments, more gold shells.",
+              labels.map((s, i) => [
+                s + (perks[i] ? " +" + perks[i] : ""),
+                () => {
+                  perks[i]++;
+                  total += shipments;
+                  level++;
+                  resetShift();
+                  home();
+                },
+              ]),
+            );
+        }
+      }
+      panel.addEventListener("cancel", (e) => {
+        if (mode === "won" || mode === "lost") e.preventDefault();
+      });
+      $("pause").onclick = () => options();
+      $("help").onclick = () => options(true);
+      $("speed").onclick = () => {
+        speed = speed === 1 ? 2 : speed === 2 ? 3 : 1;
+        setText($("speed"), speed + "×");
+      };
+      $("express").onclick = () => {
+        if (useExpress()) {
+          tone(440);
+          tone(660, 0.1);
+          tone(880, 0.2);
+          hudDirty = true;
+        }
+      };
+      function home() {
+        yaw = 0;
+        tilt = 0.682;
+        zoom = 1;
+        panX = panZ = 0;
+        position();
+      }
+      function magnify(k) {
+        zoom = clamp(zoom * k, 0.78, 2.75);
+        if (zoom <= 1) panX = panZ = 0;
+        position();
+      }
+      $("home").onclick = home;
+      $("minus").onclick = () => magnify(0.8);
+      $("plus").onclick = () => magnify(1.25);
+      canvas.onwheel = (e) => {
+        e.preventDefault();
+        magnify(Math.exp(-0.001 * e.deltaY));
+      };
+      let drag = null,
+        tap = 0;
+      canvas.onpointerdown = (e) => {
+        canvas.setPointerCapture(e.pointerId);
+        drag = { x: e.clientX, y: e.clientY, id: e.pointerId, moved: false };
+      };
+      canvas.onpointermove = (e) => {
+        if (drag?.id !== e.pointerId) return;
+        const dx = e.clientX - drag.x,
+          dy = e.clientY - drag.y;
+        if (!drag.moved && hypot(dx, dy) < 3) return;
+        drag.moved = true;
+        if (zoom > 1.05 && !e.shiftKey) {
+          panX = clamp(panX - (dx * cos(yaw) + (dy * sin(yaw)) / sin(tilt)) / unit, -14, 14);
+          panZ = clamp(panZ + (dx * sin(yaw) - (dy * cos(yaw)) / sin(tilt)) / unit, -10, 10);
+        } else {
+          yaw = clamp(yaw - dx * 0.005, -1.18, 1.18);
+          tilt = clamp(tilt + dy * 0.004, 0.43, 1.18);
+        }
+        drag.x = e.clientX;
+        drag.y = e.clientY;
+        position();
+      };
+      canvas.onlostpointercapture = () => (drag = null);
+      canvas.onpointerup = (e) => {
+        if (!drag || drag.moved || drag.id !== e.pointerId) return;
+        const t = performance.now();
+        if (tap && t - tap < 340) {
+          if (zoom > 1.05) home();
+          else {
+            const z =
+                (e.clientY - mid) /
+                (unit * sin(tilt) + ((e.clientY - mid) * cos(tilt)) / cameraDistance),
+              x = ((e.clientX - width / 2) * (1 - (z * cos(tilt)) / cameraDistance)) / unit;
+            panX = clamp(x * cos(yaw) + z * sin(yaw), -14, 14);
+            panZ = clamp(z * cos(yaw) - x * sin(yaw), -10, 10);
+            magnify(2.3);
+          }
+          tap = 0;
+        } else tap = t;
+      };
+      addEventListener("keydown", (e) => {
+        if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || panel.open) return;
+        if ("1234".includes(e.key) && e.key.length === 1) dispatch(Number(e.key) - 1);
+        if (e.key.toLowerCase() === "p" || e.key === "Escape") options();
+        if (
+          e.code === "Space" &&
+          (!e.target.matches("button:focus-visible") || e.target.closest("nav,#signs"))
+        ) {
+          e.preventDefault();
+          $("express").click();
+        }
+        if (e.key.toLowerCase() === "r") $("sos").click();
+        if (e.key === "Home") home();
+        if (e.key === "+" || e.key === "=") magnify(1.2);
+        if (e.key === "-") magnify(0.83);
+      });
+      addEventListener("resize", () => {
+        resize();
+        position();
+      });
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden && mode === "running" && !panel.open) options();
+        last = performance.now();
+      });
+      let lastHUD = 0;
+      function frame(t) {
+        requestAnimationFrame(frame);
+        if (panel.open || document.hidden) {
+          last = t;
+          return;
+        }
+        if (t - last < 30 && !hudDirty) return;
+        const dt = min(0.4, max(0, (t - last) / 1000));
+        last = t;
+        now += dt;
+        const old = shipments;
+        if (mode === "running") {
+          for (let left = dt * speed; left > 0; left -= 0.05) tick(min(left, 0.05));
+          if (shipments !== old) tone(660 + (shipments % 4) * 55);
+          if (mode !== "running") {
+            hud();
+            finish();
+          }
+        }
+        if (hudDirty || t - lastHUD > 95) {
+          hud();
+          lastHUD = t;
+        }
+        cast();
+        render();
+      }
+      resize();
+      position();
+      hud();
       requestAnimationFrame(frame);
-    }
-    addEventListener("resize", resize);
-    resize();
-    start(true);
-    requestAnimationFrame(frame);
-  </script>
+    </script>
+  </body>
 </html>
