@@ -1,10 +1,15 @@
 import { hasScheduledAdvisoryLabel } from "./scheduled-advisory-policy.js";
 import { scheduledAdvisoryLabelHold } from "./clawsweeper-item-policy.js";
-import { requiresMaintainerReviewRequest } from "./maintainer-review-policy.js";
+import {
+  completedIssueReviewAt,
+  legacyIssueMayRepeat,
+  requiresMaintainerReviewRequest,
+} from "./maintainer-review-policy.js";
 import { UserFacingCommandError } from "./command.js";
 import type {
   DueCandidate,
   Item,
+  ExistingReviewIndex,
   PlanCandidateResult,
   PlanSelectionTelemetry,
   PlanShard,
@@ -41,7 +46,18 @@ export function createReviewPlanningSelection(
   // An open-but-locked conversation can only complete as a guarded no-op, and
   // nothing durable records that skip, so scanning it would re-offer it every
   // tick. Unlocking is an organic webhook event that admits it again.
-  const shouldPlanScannedItem = (item: Item) => !item.locked && shouldPlanItem(item);
+  const shouldPlanScannedItem = (item: Item, reviews: ExistingReviewIndex) =>
+    !item.locked &&
+    (shouldPlanItem(item) ||
+      (requiresMaintainerReviewRequest(item) &&
+        legacyIssueMayRepeat(item, item.kind) &&
+        Boolean(
+          completedIssueReviewAt(
+            reviews.byKey.get(`${item.repo}#${item.number}`)?.markdown,
+            item.repo,
+            item.number,
+          ),
+        )));
 
   function selectCandidates(options: {
     batchSize: number;
@@ -77,7 +93,7 @@ export function createReviewPlanningSelection(
       const { items, pagesScanned } = fetchHotIntakeItems(options.maxPages);
       for (const item of items) {
         if (item.number % options.shardCount !== options.shardIndex) continue;
-        if (!shouldPlanScannedItem(item)) continue;
+        if (!shouldPlanScannedItem(item, reviewIndex)) continue;
         const candidate = dueCandidate(
           item,
           options.itemsDir,
@@ -99,7 +115,7 @@ export function createReviewPlanningSelection(
       scannedPages += 1;
       for (const item of items) {
         if (item.number % options.shardCount !== options.shardIndex) continue;
-        if (!shouldPlanScannedItem(item)) continue;
+        if (!shouldPlanScannedItem(item, reviewIndex)) continue;
         const candidate = dueCandidate(
           item,
           options.itemsDir,
@@ -249,7 +265,7 @@ export function createReviewPlanningSelection(
     scheduledReadOnlyAdvisory?: boolean;
   }): PlanCandidateResult {
     const eligible = (item: Item) =>
-      shouldPlanScannedItem(item) ||
+      shouldPlanScannedItem(item, reviewIndex) ||
       (options.scheduledReadOnlyAdvisory === true &&
         !item.locked &&
         hasScheduledAdvisoryLabel(item.repo, item.labels) &&

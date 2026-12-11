@@ -21,7 +21,10 @@ export type ItemKind = "issue" | "pull_request";
 export type ApplyKind = ItemKind | "all";
 export type DecisionKind = "close" | "keep_open";
 export type WorkCandidateKind = "none" | "manual_review" | "queue_fix_pr";
-export type NextStepAssessment = { kind: "none" | "required" | "maintainer"; text: string };
+export type NextStepAssessment = {
+  kind: "none" | "required" | "maintainer" | "author_hold";
+  text: string;
+};
 export type FailedReviewRetryRevisionKind = "pull_head_sha" | "item_source_revision";
 export interface FailedReviewRetryRevision {
   kind: FailedReviewRetryRevisionKind;

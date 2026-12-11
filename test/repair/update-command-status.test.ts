@@ -1536,7 +1536,17 @@ test("queue-owned command progress exposes one hidden lease and failure removes 
   });
   assert.match(active, /clawsweeper-review-status:started item=42/);
   assert.match(active, /clawsweeper-command-review-lease item=42/);
-  const failed = mergeCommandProgressSection(active, {
+  const waiting = mergeCommandProgressSection(active, {
+    state: "Waiting for publication",
+    detail: "",
+    runUrl: "",
+  });
+  assert.match(waiting, /- State: Waiting\n/);
+  assert.equal(
+    waiting.slice(waiting.indexOf("<!-- clawsweeper-review-status:")),
+    active.slice(active.indexOf("<!-- clawsweeper-review-status:")),
+  );
+  const failed = mergeCommandProgressSection(waiting, {
     state: "Failed",
     detail: "Retry later.",
     runUrl: "https://github.com/openclaw/clawsweeper/actions/runs/1",

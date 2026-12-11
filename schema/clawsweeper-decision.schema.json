@@ -871,7 +871,7 @@
         },
         "missingE2e": {
           "type": "string",
-          "description": "Missing shipped-entry-point scenario; empty when none."
+          "description": "Additional missing shipped-entry-point scenario detail for the public Tests section; empty when none. This does not replace realBehaviorProof.summary or any of its requests. Never use this field name as a reference in public prose."
         }
       }
     },
@@ -1000,7 +1000,7 @@
         },
         "summary": {
           "type": "string",
-          "description": "Changed owner and behavior to exercised entry point, scenario, environment, and after-fix result or gap."
+          "description": "Self-contained public proof assessment and request: changed owner and behavior, exercised entry point, scenario, environment, and after-fix result or gap. Name the scenario in words, not another output field. Keep every distinct request, condition, named validation lane, redaction, permission override, command, and source reference even when testingReview.missingE2e is empty."
         },
         "evidenceKind": {
           "type": "string",

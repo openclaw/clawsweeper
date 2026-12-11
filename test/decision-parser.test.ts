@@ -255,6 +255,20 @@ test("model decisions omit host-owned owner and policy fields", () => {
 });
 
 test("next-step parsing preserves absent legacy intent and validates supplied assessments", () => {
+  const held = closeDecision({ nextStep: { kind: "author_hold", text: "Wait for the author." } });
+  const parser = createDecisionParser({
+    neutralizeOwnedSectionSpoofing,
+    sanitizeArchitectureDiagram: (value) => value,
+  });
+  assert.deepEqual(parser.parseStoredDecisionFields(held, item()).nextStep, held.nextStep);
+  for (const raw of [
+    held,
+    closeDecision({ nextStep: { kind: "pending", text: "Wait for the author." } }),
+  ]) {
+    assert.throws(() => parseDecision(raw), {
+      message: "decision.nextStep.kind must be none, required, or maintainer",
+    });
+  }
   assert.equal(parseDecision(closeDecision()).nextStep, undefined);
   for (const nextStep of [
     { kind: "none", text: "" },

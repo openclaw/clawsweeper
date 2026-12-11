@@ -33,9 +33,37 @@ export function scheduledStalePrScope(
   );
 }
 
+// Set by the queue after checking the prior canonical report; never a request.
+export function isScheduledIssueRepeat(value: unknown, repo: string, number: number): boolean {
+  if (!value || typeof value !== "object") return false;
+  const decision = value as Record<string, unknown>;
+  const producer =
+    decision.sourceAction === "exact_review_artifact_publish"
+      ? (decision.publication as { producerDecision?: Record<string, unknown> } | undefined)
+          ?.producerDecision
+      : decision;
+  return (
+    !!producer &&
+    decision.targetRepo === repo &&
+    decision.itemNumber === number &&
+    decision.itemKind === "issue" &&
+    decision.publicationPolicy === "record_comment_only" &&
+    producer.targetRepo === repo &&
+    producer.itemNumber === number &&
+    producer.itemKind === "issue" &&
+    producer.sourceEvent === "issues" &&
+    producer.publicationPolicy === "record_comment_only" &&
+    (producer.sourceAction === "scheduled_hot_intake" ||
+      producer.sourceAction === "scheduled_normal_backfill") &&
+    typeof producer.priorIssueReviewAt === "string" &&
+    Number.isFinite(Date.parse(producer.priorIssueReviewAt))
+  );
+}
+
 export function isScheduledReadOnlyDecision(value: unknown): boolean {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const decision = value as Record<string, unknown>;
+
   // Deferred publication carries the immutable reviewed decision inside its
   // envelope. It must keep the scheduled holds as well as the report policy.
   const publication = decision.publication as { producerDecision?: unknown } | undefined;
@@ -46,7 +74,8 @@ export function isScheduledReadOnlyDecision(value: unknown): boolean {
   if (!source || typeof source !== "object" || Array.isArray(source)) return false;
   const producer = source as Record<string, unknown>;
   return (
-    decision.targetRepo === "openclaw/openclaw" &&
+    (decision.targetRepo === "openclaw/openclaw" ||
+      isScheduledIssueRepeat(decision, String(decision.targetRepo), Number(decision.itemNumber))) &&
     (decision.publicationPolicy === "record_comment_only" ||
       (decision.publicationPolicy === STALE_PR_ONLY &&
         decision.itemKind === "pull_request" &&
