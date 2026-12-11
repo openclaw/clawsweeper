@@ -367,15 +367,17 @@ function readRequirements(
     );
     const run = candidates[0];
     if (!run) continue;
+    if (!run.matched) {
+      complete = false;
+      continue;
+    }
     add(
       "workflow-run",
       run.id,
       [repositoryId, path, pullNumber, branch],
       path,
       run.html_url,
-      run.matched &&
-        run.status === "completed" &&
-        ["failure", "timed_out"].includes(String(run.conclusion)),
+      run.status === "completed" && ["failure", "timed_out"].includes(String(run.conclusion)),
       [run.id, run.run_attempt, run.matched, run.status, run.conclusion],
     );
   }

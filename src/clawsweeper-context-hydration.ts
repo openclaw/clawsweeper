@@ -293,13 +293,34 @@ function compactPullRequest(value: unknown): unknown {
   };
 }
 
-function compactCheckRun(value: unknown): unknown {
+function compactCheckRun(value: unknown, failureDetailLimit = 0): unknown {
   const check = asRecord(value);
   return {
     name: check.name ?? null,
     status: check.status ?? null,
     conclusion: check.conclusion ?? null,
     app: asRecord(check.app).slug ?? null,
+    ...(failureDetailLimit > 0
+      ? {
+          id: check.id,
+          headSha: check.head_sha,
+          checkSuiteId: asRecord(check.check_suite).id,
+          failureDetails: {
+            output: truncateText(
+              JSON.stringify(check.output ?? null),
+              Math.floor(failureDetailLimit / 2),
+            ),
+            annotations: truncateText(
+              JSON.stringify(check.annotations ?? null),
+              Math.ceil(failureDetailLimit / 2),
+            ),
+            annotationsComplete:
+              asRecord(check.output).annotations_count === 0 ||
+              (Array.isArray(check.annotations) &&
+                check.annotations.length === asRecord(check.output).annotations_count),
+          },
+        }
+      : {}),
   };
 }
 
@@ -332,6 +353,29 @@ function pullChecksContext(number: number, headSha: string, baseRef?: string): u
           }
         : {}),
     });
+    const failed = checks.requiredChecks?.attempts.some((attempt) => attempt.failed)
+      ? checks.checkRuns.filter(
+          (run) =>
+            run.head_sha === headSha &&
+            run.status === "completed" &&
+            ["failure", "timed_out"].includes(String(run.conclusion)),
+        )
+      : [];
+    // Keep underlying gate diagnostics available to offline retirement assessment.
+    const annotated = failed.filter(
+      (run) => Number.isSafeInteger(run.id) && Number(asRecord(run.output).annotations_count) > 0,
+    );
+    const reads = ghJsonEach<unknown>(
+      annotated.map((run) => [
+        "api",
+        `repos/${targetRepo()}/check-runs/${Number(run.id)}/annotations?per_page=100`,
+      ]),
+    );
+    annotated.forEach((run, index) => {
+      const result = reads[index];
+      run.annotations = result?.ok && Array.isArray(result.value) ? result.value : null;
+    });
+    const detailLimit = Math.floor(12000 / Math.max(1, failed.length));
     // Order by code unit: these feed pullChecksDigest, independent of API response order.
     return {
       headSha,
@@ -345,7 +389,7 @@ function pullChecksContext(number: number, headSha: string, baseRef?: string): u
         : undefined,
       complete: checks.complete,
       checkRuns: checks.checkRuns
-        .map(compactCheckRun)
+        .map((run) => compactCheckRun(run, failed.includes(run) ? detailLimit : 0))
         .sort((a, b) => compareCodeUnits(stableJson(a), stableJson(b))),
       checkRunsTruncated: !checks.checkRunsComplete,
       statuses: checks.statuses

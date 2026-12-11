@@ -884,9 +884,21 @@ test("public planning policy changes when a review prompt template changes", () 
   assert.notEqual(planPolicy(preload("\nOne more rule.\n")), original);
 });
 
-test("offline prompts retain the confirmed required failure for retirement assessment", () => {
+test("offline prompts retain the confirmed required failure and underlying retirement evidence", () => {
   const head = "a".repeat(40),
-    failure = { id: "status:gate", name: "gate", failed: true };
+    failure = { id: "status:gate", name: "ci-gate", failed: true };
+  const diagnostic = {
+    id: 44,
+    headSha: head,
+    checkSuiteId: 10,
+    name: "baseline-ratchets",
+    status: "completed",
+    conclusion: "failure",
+    failureDetails: {
+      annotations: "Test-line allocation record is missing.",
+      annotationsComplete: true,
+    },
+  };
   const context = {
     issue: {},
     comments: [],
@@ -895,7 +907,7 @@ test("offline prompts retain the confirmed required failure for retirement asses
     pullChecks: {
       headSha: head,
       requiredChecks: { attempts: [failure] },
-      checkRuns: [],
+      checkRuns: [diagnostic],
       statuses: [],
     },
   };
@@ -906,4 +918,5 @@ test("offline prompts retain the confirmed required failure for retirement asses
     prompt.split("## GitHub Context\n")[1].match(/```json\n([\s\S]*?)\n```/)[1],
   );
   assert.deepEqual(rendered.pullChecks.currentRequiredFailures, [failure]);
+  assert.deepEqual(rendered.pullChecks.checkRunsNotPassed, [diagnostic]);
 });

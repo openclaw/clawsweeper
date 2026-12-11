@@ -263,10 +263,17 @@ test("workflow-only rules require exact source, head and PR, and use the newest 
   }
   const other = { ...workflow, id: 12, conclusion: "success", pull_requests: [{ number: 124 }] };
   assert.equal(required({ rules, workflows: [workflow, other] }).attempts[0].failed, true);
-  for (const newer of [
-    { ...other, pull_requests: [] },
-    { ...workflow, run_attempt: 2, status: "queued" },
+  for (const workflows of [
+    [{ ...workflow, pull_requests: [] }],
+    [workflow, { ...other, pull_requests: [] }],
   ]) {
-    assert.equal(required({ rules, workflows: [workflow, newer] }).attempts[0].failed, false);
+    const unknown = required({ rules, workflows });
+    assert.equal(unknown.complete, false);
+    assert.deepEqual(unknown.attempts, []);
   }
+  assert.equal(
+    required({ rules, workflows: [workflow, { ...workflow, run_attempt: 2, status: "queued" }] })
+      .attempts[0].failed,
+    false,
+  );
 });

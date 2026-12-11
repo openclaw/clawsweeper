@@ -505,6 +505,7 @@ and [suite-scoped latest checks](https://docs.github.com/en/rest/checks/runs#lis
 (checked 2026-12-11), rather than guessing requiredness from a name or issuer.
 Workflow-only branch rules retain exact source repository/path/ref, PR/base/head,
 and latest aggregate-attempt matching; ambiguous associations stay unknown.
+Bounded failed-check output and annotations remain available for offline retirement assessment.
 
 The generation-only `retiredCheckFailures` field exempts exact failure IDs only
 with the reviewer's reason and a main-source quote bound to the reviewed head.

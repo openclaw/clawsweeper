@@ -198,7 +198,8 @@ test("retirement claims use one verified source fixture and remain attempt/requi
         GIT_COMMITTER_EMAIL: "fixture@example.invalid",
       },
     }).trim();
-  const policy = "The allocation requirement was retired; current checks do not require it.";
+  const policy =
+    "The build gate remains required; its test-line allocation requirement was retired.";
   git("init", "-q");
   writeFileSync(join(dir, "policy.md"), policy + "\n");
   git("add", "policy.md");

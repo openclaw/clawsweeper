@@ -906,7 +906,10 @@ githubTest("hydration carries native required failures through the production co
     `
 const route=args.find(arg=>arg.startsWith("repos/")||arg==="graphql")||"";
 const value=route==="graphql"?{data:{repository:{object:{oid:"${head}",statusCheckRollup:{contexts:{nodes:[{id:"gate",context:"required-gate",state:"FAILURE",isRequired:true}],pageInfo:{hasNextPage:false}}}}}}}
-:route.includes("/rules/")?[]:route.includes("/check-runs")?{total_count:0,check_runs:[]}:{total_count:0,statuses:[]};
+:route.includes("/rules/")?[]
+:route.includes("/annotations")?[{annotation_level:"failure",message:"Test-line allocation record is missing.",path:"test/imap.test.ts",start_line:1}]
+:route.includes("/check-runs")?{total_count:1,check_runs:[{id:44,name:"baseline-ratchets",head_sha:"${head}",check_suite:{id:10},status:"completed",conclusion:"failure",output:{title:"Baseline ratchets",summary:"Required allocation is absent.",annotations_count:1}}]}
+:{total_count:0,statuses:[]};
 console.log(JSON.stringify(value));`,
   );
   const checks = hydration.pullChecksContext(123, head, "main");
@@ -914,4 +917,9 @@ console.log(JSON.stringify(value));`,
     requiredCheckFailures(checks, head).map((entry) => entry.id),
     ["status:gate"],
   );
+  assert.match(
+    JSON.stringify(checks.checkRuns[0].failureDetails),
+    /Test-line allocation record is missing/,
+  );
+  assert.equal(checks.checkRuns[0].failureDetails.annotationsComplete, true);
 });
