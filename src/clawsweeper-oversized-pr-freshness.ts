@@ -141,6 +141,7 @@ export function createOversizedPrFreshnessGuard(options: {
 }) {
   type Capture = {
     pull: OversizedPrSourceSnapshot;
+    labels: string[];
     labelRemoved: boolean;
     streams: Record<string, unknown>[][];
   };
@@ -236,6 +237,7 @@ export function createOversizedPrFreshnessGuard(options: {
       throw new Error("PR metadata changed during activity capture");
     return {
       pull,
+      labels: labelNames(rawPull.labels),
       labelRemoved: labelRemoved(rawPull),
       streams: [comments, timeline, inline, reviews],
     };
@@ -378,6 +380,10 @@ export function createOversizedPrFreshnessGuard(options: {
   };
   return {
     check,
+    labels(): string[] {
+      if (!baseline) throw new Error("PR activity has not been validated");
+      return [...baseline.labels];
+    },
     recordOwnComment(comment: Record<string, unknown>): void {
       ownedComment = comment;
       cached = undefined;

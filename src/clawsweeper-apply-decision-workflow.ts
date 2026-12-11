@@ -2050,6 +2050,8 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         });
         const block = oversizedActivityGuard.check(liveReadGeneration.id, true);
         if (block) { if (markApplySkipped("kept_open", block)) break; continue; }
+        item.labels = oversizedActivityGuard.labels();
+        markdown = replaceFrontMatterValue(markdown, "labels", JSON.stringify(item.labels));
         persistOversizedActivityReceipt();
       }
       const { postProofCoveringPrFreshnessBlock, postProofFreshnessBlock } =
@@ -2608,11 +2610,9 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
             flushIssueLabelBatch();
             preserveGuardReadCacheAfterMutation = false;
             resetMutationGuardBoundary();
-            if (!oversizedActivityGuard.receipt()?.ownedLabelRemoval?.event) {
-              oversizedActivityGuard.prepareOwnLabelRemoval(readyLabel, Date.now());
-              persistOversizedActivityReceipt();
-              removeIssueLabel(number, readyLabel);
-            }
+            oversizedActivityGuard.prepareOwnLabelRemoval(readyLabel, Date.now());
+            persistOversizedActivityReceipt();
+            removeIssueLabel(number, readyLabel);
             block = oversizedActivityGuard.check(liveReadGeneration.id, true) ??
               (oversizedActivityGuard.receipt()?.ownedLabelRemoval?.event
                 ? null

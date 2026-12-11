@@ -319,7 +319,9 @@ for (const scenario of [
           }
 ${mock}`;
         }
-        if (scenario === "exact-close-interrupted-removal") {
+        if (scenario === "exact-close" || scenario === "exact-close-interrupted-removal") {
+          if (scenario === "exact-close")
+            writeFileSync(join(workspace.root, "stale-initial-labels"), "pending");
           mock = `{
             const fs = require("node:fs");
             const staleRead = ${JSON.stringify(join(workspace.root, "stale-initial-labels"))};
@@ -328,7 +330,7 @@ ${mock}`;
               fs.unlinkSync(staleRead);
               const log = console.log;
               console.log = (value) => log(JSON.stringify({
-                ...JSON.parse(value), labels: ${JSON.stringify(pull.labels)},
+                ...JSON.parse(value), labels: ${JSON.stringify(scenario === "exact-close" ? ["bug"] : pull.labels)},
               }));
             }
           }
