@@ -502,7 +502,7 @@ unknown classifications stay `null`. A verified different App URL is excluded be
 attempts as well as failures, including when the agent cannot read GitHub. When the latest eligible attempt of a
 required check failed, hydration retains selected failed-check output and annotation
 messages within a shared 12,000-character excerpt budget for tracing aggregate
-failures. Each failed run has a share, with a separate annotation allowance so verbose output cannot hide it;
+failures. Diagnostic reads use GitHub’s latest-check view plus every confirmed required failure, including eligible failures hidden by that view; an incomplete latest view keeps the available context rather than asserting supersession. Historical attempt metadata remains available. Each selected failed run has a share, with a separate annotation allowance so verbose output cannot hide it;
 unavailable or truncated detail is explicit. Missing diagnostics do not clear a
 confirmed failed check.
 The generation-only `retiredCheckFailures` field names exact failure IDs whose underlying

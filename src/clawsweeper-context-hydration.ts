@@ -369,18 +369,19 @@ function pullChecksContext(
   includeFailureDetails = true,
 ): unknown {
   try {
+    // Keep independent successful feeds when another read is unavailable.
+    const readPages = (paths: string[]): unknown[] =>
+      ghJsonEach<unknown>(paths.map((path) => ["api", path])).map((read, index) => {
+        if (!read.ok) {
+          console.error(`[review] check-feed=unavailable #${number}: ${paths[index]}`);
+          return null;
+        }
+        return read.value;
+      });
     const checks = readCommitChecks({
       repository: targetRepo(),
       sha: headSha,
-      // Keep independent successful feeds when another read is unavailable.
-      readPages: (paths) =>
-        ghJsonEach<unknown>(paths.map((path) => ["api", path])).map((read, index) => {
-          if (!read.ok) {
-            console.error(`[review] check-feed=unavailable #${number}: ${paths[index]}`);
-            return null;
-          }
-          return read.value;
-        }),
+      readPages,
       ...(baseRef
         ? {
             requiredForBranch: {
@@ -409,8 +410,18 @@ function pullChecksContext(
         .sort((left, right) => compareCodeUnits(stableJson(left), stableJson(right))),
       statusesTruncated: !checks.statusesComplete || checks.requiredStatusesComplete === false,
     };
-    if (includeFailureDetails && requiredCheckFailures(context, headSha).length > 0) {
-      const failed = checks.checkRuns.filter(
+    const currentFailures = requiredCheckFailures(context, headSha);
+    let diagnosticRuns = checks.checkRuns;
+    if (includeFailureDetails && currentFailures.length > 0) {
+      const latest = readCommitChecks({ repository: targetRepo(), sha: headSha, readPages });
+      if (latest.checkRunsComplete) {
+        const ids = new Set([
+          ...latest.checkRuns.map((run) => `check-run:${String(run.id)}`),
+          ...currentFailures.map((failure) => failure.id),
+        ]);
+        diagnosticRuns = checks.checkRuns.filter((run) => ids.has(`check-run:${String(run.id)}`));
+      }
+      const failed = diagnosticRuns.filter(
         (run) =>
           isFailedCheckRun(run) &&
           Number.isSafeInteger(run.id) &&
@@ -434,10 +445,15 @@ function pullChecksContext(
     // localeCompare returns 0 for distinct strings, which would leave GitHub's
     // arbitrary response order in the digest.
     const perFailure = Math.floor(
-      12000 / Math.max(1, checks.checkRuns.filter(isFailedCheckRun).length),
+      12000 / Math.max(1, diagnosticRuns.filter(isFailedCheckRun).length),
     );
     context.checkRuns = checks.checkRuns
-      .map((check) => compactCheckRun(check, includeFailureDetails ? perFailure : undefined))
+      .map((check) =>
+        compactCheckRun(
+          check,
+          includeFailureDetails && diagnosticRuns.includes(check) ? perFailure : undefined,
+        ),
+      )
       .sort((left, right) => compareCodeUnits(stableJson(left), stableJson(right)));
     return context;
   } catch (error) {
