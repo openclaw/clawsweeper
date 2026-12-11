@@ -10,6 +10,10 @@ import {
 } from "../dist/clawsweeper-label-policy.js";
 import { firstBeforeMergeAction, previousReviewStatus } from "../dist/clawsweeper-markdown.js";
 import { durableReviewCausalIdentityFromBody } from "../dist/clawsweeper-review-comment-state.js";
+import {
+  parseRoutedCommentCommand,
+  parseTrustedAutomation,
+} from "../dist/repair/comment-router/admission.js";
 interface FindingFixture {
   markdown: string;
   record: Record<string, unknown>;
@@ -380,33 +384,46 @@ test("structured next-step intent controls readiness independently of advice wor
 
 test("explicit author holds stay author-owned and human-only across proof waivers", () => {
   const hold = { kind: "author_hold", text: "Keep this PR on hold until the author clears it." };
+  const trustedAuthors = new Set(["clawsweeper[bot]"]);
+  const trustedComment = (body: string) => ({ user: { login: "clawsweeper[bot]" }, body });
   for (const frontMatter of [
     { author_association: "MEMBER" },
     { author_association: "NONE", labels: JSON.stringify(["proof: override"]) },
   ]) {
-    const report = reviewReport(frontMatter, "", cleanFindings, {
-      nextStep: hold,
-      realBehaviorProof: {
-        status: "missing",
-        evidenceKind: "none",
-        needsContributorAction: true,
-        summary: "Live validation has not been supplied.",
-        dataModelCompatibility: "not_applicable",
-      },
-    });
-    const comment = assertReadiness(report, "blocked");
-    assert.equal((comment.match(/^- \[ \]/gm) ?? []).length, 1);
-    assert.match(comment, /Wait for the author/);
-    assert.equal(
-      prStatusLabelKindFromReport(report, { comments: [], timeline: [] }, []),
-      "waiting_on_author",
-    );
-    const markers = reviewAutomationMarkersFromReport(report);
-    assert.match(markers, /clawsweeper-verdict:needs-human .*hold=blocked findings=0/);
-    assert.doesNotMatch(
-      markers,
-      /clawsweeper-verdict:pass|clawsweeper-verdict:needs-changes|hold=proof/,
-    );
+    for (const findings of [cleanFindings, finding()]) {
+      const findingCount = typeof findings === "string" ? 0 : 1;
+      const report = reviewReport(frontMatter, "", findings, {
+        nextStep: hold,
+        realBehaviorProof: {
+          status: "missing",
+          evidenceKind: "none",
+          needsContributorAction: true,
+          summary: "Live validation has not been supplied.",
+          dataModelCompatibility: "not_applicable",
+        },
+      });
+      const comment = assertReadiness(report, "blocked");
+      assert.equal((comment.match(/^- \[ \]/gm) ?? []).length, 1 + findingCount);
+      assert.match(comment, /Wait for the author/);
+      assert.equal(
+        prStatusLabelKindFromReport(report, { comments: [], timeline: [] }, []),
+        "waiting_on_author",
+      );
+      const markers = reviewAutomationMarkersFromReport(report);
+      assert.match(
+        markers,
+        new RegExp(`clawsweeper-verdict:human-review .*hold=blocked findings=${findingCount}`),
+      );
+      assert.doesNotMatch(
+        markers,
+        /clawsweeper-verdict:pass|clawsweeper-verdict:needs-changes|hold=proof/,
+      );
+      assert.equal(
+        parseTrustedAutomation(trustedComment(comment), { trustedAuthors })?.intent,
+        "clawsweeper_needs_human",
+      );
+      assert.equal(parseRoutedCommentCommand(trustedComment(comment), { trustedAuthors }), null);
+    }
     const cleared = reviewReport(frontMatter, "", cleanFindings, {
       nextStep: { kind: "none", text: "" },
     });
@@ -415,7 +432,25 @@ test("explicit author holds stay author-owned and human-only across proof waiver
       prStatusLabelKindFromReport(cleared, { comments: [], timeline: [] }, []),
       "ready_for_maintainer_look",
     );
+    const unheldFinding = reviewReport(frontMatter, "", finding());
+    assert.equal(
+      parseTrustedAutomation(trustedComment(assertReadiness(unheldFinding, "needs-changes")), {
+        trustedAuthors,
+      })?.intent,
+      "clawsweeper_auto_repair",
+    );
   }
+  const closing = reviewReport({}, "", finding(), {
+    decision: "close",
+    closeReason: "duplicate_or_superseded",
+    nextStep: hold,
+  });
+  assert.equal(
+    parseTrustedAutomation(trustedComment(renderReviewCommentFromReport(closing)), {
+      trustedAuthors,
+    })?.intent,
+    "autoclose",
+  );
 });
 
 test("maintainer-only approval waits stay blocked without blaming the author", () => {
