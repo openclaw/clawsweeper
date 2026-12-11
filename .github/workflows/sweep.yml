@@ -440,7 +440,7 @@ jobs:
           TARGET_REPO: ${{ steps.target.outputs.target_repo }}
           ITEM_NUMBER: ${{ steps.target.outputs.item_number }}
           CLAIMED_STATUS_COMMENT_ID: ${{ fromJSON(steps.claim-exact-review-queue.outputs.decision).reviewAcknowledgementCommentId || '' }}
-        run: &resolve-review-receipt |
+        run: |
           set -euo pipefail
           list_ack_comments() {
             local comments='[]' batch page
@@ -1638,7 +1638,7 @@ jobs:
           done <<< "$reaction_ids"
 
       - name: Mark unsuccessful re-review
-        if: ${{ always() && steps.claim-exact-review-queue.outputs.claimed == 'true' && steps.target.outputs.has_command_context == 'true' && steps.mark-re-review-command-in-progress.outputs.terminal_state != 'true' && steps.mark-re-review-command-in-progress.outputs.queue_superseded != 'true' && steps.command-status-fence.outputs.superseded != 'true' && steps.review-exact-event-item.outputs.superseded != 'true' && steps.review-status-fence.outputs.superseded != 'true' && steps.release-review-status-fence.outputs.superseded != 'true' && steps.review-complete-status-fence.outputs.superseded != 'true' && steps.release-review-complete-status-fence.outputs.superseded != 'true' && steps.setup-pnpm.outcome == 'success' && steps.prepare-direct-exact-review-publication.outputs.failure_kind != 'github_rate_limit' && steps.prepare-direct-exact-review-publication.outputs.failure_kind != 'github_transient' && steps.requested-review-waiting.outcome == 'skipped' && steps.direct-exact-review-publication.outputs.accepted != 'true' && steps.queue-exact-review-publication.outcome != 'success' && steps.target-write-token.outputs.token != '' }}
+        if: ${{ always() && steps.claim-exact-review-queue.outputs.claimed == 'true' && steps.target.outputs.has_command_context == 'true' && steps.mark-re-review-command-in-progress.outputs.terminal_state != 'true' && steps.mark-re-review-command-in-progress.outputs.queue_superseded != 'true' && steps.command-status-fence.outputs.superseded != 'true' && steps.review-exact-event-item.outputs.superseded != 'true' && steps.review-status-fence.outputs.superseded != 'true' && steps.release-review-status-fence.outputs.superseded != 'true' && steps.review-complete-status-fence.outputs.superseded != 'true' && steps.release-review-complete-status-fence.outputs.superseded != 'true' && steps.setup-pnpm.outcome == 'success' && steps.prepare-direct-exact-review-publication.outputs.failure_kind != 'github_rate_limit' && steps.prepare-direct-exact-review-publication.outputs.failure_kind != 'github_transient' && steps.requested-review-waiting.outcome == 'skipped' && steps.direct-exact-review-publication.outcome == 'skipped' && steps.queue-exact-review-publication.outcome == 'skipped' && steps.target-write-token.outputs.token != '' }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ steps.target-write-token.outputs.token }}
@@ -2916,26 +2916,6 @@ jobs:
           fi
           exit 1
 
-      - name: Mark active lease retry waiting
-        if: ${{ always() && steps.publication-context.outputs.claimed == 'true' && steps.publication-context.outputs.has_command_context == 'true' && steps.exact-review-publication-result.outputs.outcome == 'success' && steps.exact-review-publication-result.outputs.completion_kind == 'retryable_failure' && steps.exact-review-publication-result.outputs.reason_code == 'review_lease_active' && steps.complete-exact-review-publication.outcome == 'success' }}
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ steps.target-write-token.outputs.token }}
-          TARGET_REPO: ${{ steps.publication-context.outputs.target_repo }}
-          ITEM_NUMBER: ${{ steps.publication-context.outputs.item_number }}
-          COMMAND_STATUS_MARKER: ${{ fromJSON(steps.publication-context.outputs.decision).commandStatusMarker || '' }}
-          STATUS_COMMENT_ID: ${{ fromJSON(steps.publication-context.outputs.decision).statusCommentId || '' }}
-          RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          pnpm run repair:update-command-status -- \
-            --repo "$TARGET_REPO" \
-            --item-number "$ITEM_NUMBER" \
-            --marker "$COMMAND_STATUS_MARKER" \
-            --status-comment-id "$STATUS_COMMENT_ID" \
-            --state "Waiting" \
-            --detail "Another same-revision review is active; durable publication will retry after its lease expires." \
-            --run-url "$RUN_URL"
-
       - name: Submit artifact-publication GitHub egress telemetry
         if: ${{ always() && steps.publication-context.outputs.claimed == 'true' && steps.publication-context.outputs.direct_lifecycle_recovery != 'true' && steps.artifact-github-egress-observer.outcome == 'success' }}
         continue-on-error: true
@@ -3066,8 +3046,6 @@ jobs:
           echo "acknowledgement_state=$(jq -r '.acknowledgement_state // empty' <<< "$response")" >> "$GITHUB_OUTPUT"
           echo "attempt_id=$(jq -r '.attempt_id // empty' <<< "$response")" >> "$GITHUB_OUTPUT"
           run_id=$(jq -r 'if .terminal_disposition == "review_completed_routed" then .review_run_id // empty else env.GITHUB_RUN_ID end' <<< "$response")
-          echo "hold_before=$(jq -r '.review_hold_before // empty' <<< "$response")" >> "$GITHUB_OUTPUT"
-          echo "review_head=$(jq -r '.review_head_sha // empty' <<< "$response")" >> "$GITHUB_OUTPUT"
           echo "run_url=${run_id:+https://github.com/$GITHUB_REPOSITORY/actions/runs/$run_id}" >> "$GITHUB_OUTPUT"
 
       - name: Create target write token
@@ -3082,30 +3060,6 @@ jobs:
           repositories: ${{ steps.finalization-context.outputs.target_repo_name }}
           permission-issues: write
           permission-pull-requests: write
-
-      - name: Find the original receipt for the completed review
-        id: held-review-receipt
-        if: ${{ steps.terminal-acknowledgement.outputs.allowed == 'true' && steps.terminal-acknowledgement.outputs.hold_before != '' && steps.target-write-token.outcome == 'success' }}
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ steps.target-write-token.outputs.token }}
-          TARGET_REPO: ${{ steps.finalization-context.outputs.target_repo }}
-          ITEM_NUMBER: ${{ steps.finalization-context.outputs.item_number }}
-          CLAIMED_STATUS_COMMENT_ID: ""
-        run: *resolve-review-receipt
-
-      - name: Clear an older hold on the original receipt
-        if: ${{ steps.held-review-receipt.outputs.status_comment_id != '' }}
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ steps.target-write-token.outputs.token }}
-          TARGET_REPO: ${{ steps.finalization-context.outputs.target_repo }}
-          ITEM_NUMBER: ${{ steps.finalization-context.outputs.item_number }}
-          STATUS_COMMENT_ID: ${{ steps.held-review-receipt.outputs.status_comment_id }}
-          HOLD_BEFORE: ${{ steps.terminal-acknowledgement.outputs.hold_before }}
-          REVIEW_HEAD: ${{ steps.terminal-acknowledgement.outputs.review_head }}
-          RUN_URL: ${{ steps.terminal-acknowledgement.outputs.run_url }}
-        run: pnpm run repair:update-review-status -- --state complete --held-before "$HOLD_BEFORE" --review-head "$REVIEW_HEAD"
 
       - name: Update final command status once
         id: update-final-command-status

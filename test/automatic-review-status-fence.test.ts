@@ -23,7 +23,6 @@ function evaluate(template: string, values: Record<string, string>): unknown {
   const expression = template
     .replace(/^\s*\$\{\{\s*|\s*\}\}\s*$/g, "")
     .replace(/\balways\(\)/g, "true")
-    .replace(/\bcancelled\(\)/g, "false")
     .replace(
       /steps\.([a-z0-9-]+)\.(outputs\.([a-z0-9_]+)|outcome)/g,
       (_match, stepId: string, access: string, output?: string) =>
@@ -259,29 +258,4 @@ test("failed reservation and review fences retain infrastructure attribution whe
     assert.equal(evaluate(failure.if, values), true, step);
     assert.equal(evaluate(failure.env.CLASSIFICATION, values), "queue_completion_failure", step);
   }
-});
-
-test("the producer settles command progress before either publication path can finish", () => {
-  const steps = YAML.parse(readFileSync(".github/workflows/sweep.yml", "utf8")).jobs[
-    "event-review-apply"
-  ].steps;
-  const waiting = steps.find((step) => step.id === "requested-review-waiting");
-  const direct = steps.findIndex((step) => step.id === "direct-exact-review-publication");
-  const enqueue = steps.findIndex((step) => step.id === "queue-exact-review-publication");
-  const values = {
-    "claim-exact-review-queue.claimed": "true",
-    "target.has_command_context": "true",
-    "target-write-token.token": "test",
-    "setup-pnpm.outcome": "success",
-    "review-exact-event-item.outcome": "success",
-    "review-exact-event-item.exit_code": "0",
-  };
-  assert.ok(steps.indexOf(waiting) < direct && steps.indexOf(waiting) < enqueue);
-  assert.equal(evaluate(waiting.if, values), true);
-  const failed = steps.find((step) => step.name === "Mark unsuccessful re-review");
-  // Even a lost publication response can leave a completed finalizer.
-  assert.equal(
-    evaluate(failed.if, { ...values, "requested-review-waiting.outcome": "success" }),
-    false,
-  );
 });

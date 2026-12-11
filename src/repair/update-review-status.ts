@@ -28,8 +28,6 @@ type Options = {
   state: "reviewing" | "complete" | "closed" | "blocked";
   failureReason: TerminalReviewFailureReason | null;
   runUrl: string;
-  heldBefore?: number;
-  reviewHead?: string;
 };
 
 if (import.meta.url === `file://${process.argv[1]}`) {
@@ -122,27 +120,15 @@ export function mergeReviewProgressSection(
 }
 
 async function runReviewStatusUpdate(options: Options) {
+  const comment = fetchReviewAcknowledgement(options);
   let state = options.state;
   if (state === "reviewing" || state === "complete") {
-    const pull = ghJsonWithRetry<{ state: string; head?: { sha?: string } }>([
+    const pull = ghJsonWithRetry<{ state: string }>([
       "api",
       `repos/${options.repo}/pulls/${options.itemNumber}`,
     ]);
-    if (options.reviewHead && pull.head?.sha !== options.reviewHead) return;
-    if (pull.state === "closed") {
-      if (options.heldBefore === undefined) state = "closed";
-    } else if (pull.state !== "open") throw new Error("could not verify pull request state");
-  }
-  const comment = fetchReviewAcknowledgement(options);
-  if (options.heldBefore !== undefined) {
-    const updated = Date.parse(String(comment.updated_at));
-    // GitHub comment timestamps have second precision. An edit in the same
-    // second as the request cannot be identified as the older hold.
-    if (
-      !(updated < Math.floor(options.heldBefore / 1000) * 1000) ||
-      !String(comment.body).includes(REVIEW_PROGRESS_START + "\n### ClawSweeper review blocked\n")
-    )
-      return;
+    if (pull.state === "closed") state = "closed";
+    else if (pull.state !== "open") throw new Error("could not verify pull request state");
   }
   const body = mergeReviewProgressSection(String(comment.body), { ...options, state });
   const updated =
@@ -245,19 +231,7 @@ export function parseOptions(argv: string[]): Options {
   ) {
     throw new Error("invalid workflow run URL");
   }
-  const heldBefore = args["held-before"] === undefined ? undefined : Number(args["held-before"]);
-  const reviewHead = args["review-head"];
-  if (heldBefore !== undefined || reviewHead !== undefined) {
-    if (
-      state !== "complete" ||
-      !Number.isSafeInteger(heldBefore) ||
-      !(Number(heldBefore) > 0) ||
-      !/^[0-9a-f]{40}$/.test(reviewHead ?? "")
-    )
-      throw new Error("invalid completed review hold boundary");
-  }
   return {
-    ...(heldBefore !== undefined && reviewHead ? { heldBefore, reviewHead } : {}),
     repo,
     itemNumber,
     statusCommentId,

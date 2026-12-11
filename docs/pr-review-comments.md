@@ -212,10 +212,12 @@ Automatically received pull requests keep their lightweight
 `clawsweeper-pr-ack` receipt separate from command status. The opening text only
 confirms receipt, so it stays accurate when a requested review posts its own
 verdict. A status edit also replaces the old opening promise on existing receipts.
-The terminal acknowledgement for a completed requested review also refreshes
+The queue finalizes a completed requested review by refreshing
 the original receipt if it still shows a hold that predates the request and
 the PR head matches the reviewed revision. This runs on both direct delivery
-and publisher recovery. Source drift, a newer notice, or missing revision
+and publisher recovery. The receipt edit finishes before the queue dispatches
+another automatic writer. A writer that already has a lease takes precedence.
+Source drift, a newer notice, or missing revision
 evidence leaves the receipt alone. A missing or locked original receipt does
 not prevent the command acknowledgement.
 

@@ -15,42 +15,6 @@ import {
 
 const runUrl = "https://github.com/openclaw/clawsweeper/actions/runs/12345";
 
-githubTest("a recovered review leaves a newer hold or a different PR head alone", (t) => {
-  installGhFixture(
-    t,
-    `
-    if (args[1].includes("/pulls/")) {
-      console.log(JSON.stringify({ state: "open", head: { sha: "a".repeat(40) } }));
-    } else {
-      if (args.includes("PATCH")) throw new Error("unexpected edit to a newer notice");
-      console.log(JSON.stringify({ id: 42, user: { login: "clawsweeper[bot]" },
-        issue_url: "https://api.github.com/repos/example/repo/issues/42", updated_at: "2026-01-01T00:00:00Z",
-        body: "<!-- clawsweeper-pr-ack:opened item=42 -->\\n<!-- clawsweeper-review-progress:start -->\\n### ClawSweeper review blocked\\n" }));
-    }
-  `,
-  );
-  for (const [head, before] of [
-    ["b", "2026-01-02"],
-    ["a", "2026-01-01"],
-  ]) {
-    execFileSync(process.execPath, [
-      fileURLToPath(new URL("../../dist/repair/update-review-status.js", import.meta.url)),
-      "--repo",
-      "example/repo",
-      "--item-number",
-      "42",
-      "--status-comment-id",
-      "42",
-      "--state",
-      "complete",
-      "--review-head",
-      head.repeat(40),
-      "--held-before",
-      String(Date.parse(before)),
-    ]);
-  }
-});
-
 for (const requestedState of ["reviewing", "complete"]) {
   githubTest(`closed pull request receives an ended notice instead of ${requestedState}`, (t) => {
     const fixture = installGhFixture(

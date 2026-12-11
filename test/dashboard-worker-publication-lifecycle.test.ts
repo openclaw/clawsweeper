@@ -3583,23 +3583,17 @@ test("durable direct command acknowledgement survives successor lease expiry", a
     status_detail: "The durable review result and its route handoff completed.",
     attempt_id: "ack:1",
     review_run_id: "7060",
-    review_head_sha: "b".repeat(40),
-    review_hold_before: new ExactReviewLifecycleProjectionStore(storage).read(
-      "openclaw/openclaw#706",
-      leased.key,
-      4,
-    )!.admission.admittedAt,
     version: 1,
   });
+  const oldProjection = new ExactReviewLifecycleProjectionStore(storage).read(
+    "openclaw/openclaw#706",
+    leased.key,
+    4,
+  )!;
+  assert.equal(commandAcknowledgementState(oldProjection), "pending");
   assert.equal(
-    commandAcknowledgementState(
-      new ExactReviewLifecycleProjectionStore(storage).read(
-        "openclaw/openclaw#706",
-        leased.key,
-        4,
-      )!,
-    ),
-    "pending",
+    oldProjection.canonicalReceipts.find((entry) => entry.outcome === "accepted")?.reviewHeadSha,
+    "b".repeat(40),
   );
 
   const failed = await queue.fetch(
@@ -3904,13 +3898,31 @@ test("fallback canonical routing materializes an acknowledgement driver after le
     CLAWSWEEPER_WEBHOOK_SECRET: secret,
     EXACT_REVIEW_QUEUE: new MemoryDurableNamespace(queue),
   };
-  const canonicalBody = JSON.stringify({
-    canonical_target_key: identity.canonicalTargetKey,
-    fence_key: identity.fenceKey,
-    revision: identity.revision,
-    outcome: "accepted",
-    receipt_id: "fallback:791:accepted",
-  });
+  const reviewHead = "b".repeat(40);
+  const canonicalBody = execFileSync(
+    process.execPath,
+    [
+      "dist/repair/exact-review-queue-request.js",
+      "lifecycle",
+      "canonical-receipt",
+      "--outcome",
+      "accepted",
+      "--receipt-id-prefix",
+      "fallback",
+    ],
+    {
+      encoding: "utf8",
+      env: {
+        TARGET_REPO: leased.decision.targetRepo,
+        ITEM_NUMBER: "791",
+        FENCE_KEY: identity.fenceKey,
+        REVISION: String(identity.revision),
+        GITHUB_RUN_ID: "7910",
+        GITHUB_RUN_ATTEMPT: "1",
+        REVIEW_HEAD_SHA: reviewHead,
+      },
+    },
+  ).trim();
   const canonicalSignature = `sha256=${createHmac("sha256", secret)
     .update(canonicalBody)
     .digest("hex")}`;
@@ -3929,6 +3941,12 @@ test("fallback canonical routing materializes an acknowledgement driver after le
       )
     ).status,
     200,
+  );
+
+  assert.equal(
+    lifecycle.read(identity.canonicalTargetKey, identity.fenceKey, identity.revision)
+      ?.canonicalReceipts[0]?.reviewHeadSha,
+    reviewHead,
   );
 
   let state = storage.sql.readNormalizedQueue() as { items: Record<string, ExactReviewQueueItem> };
@@ -4035,8 +4053,7 @@ test("fallback canonical routing materializes an acknowledgement driver after le
   assert.equal((await attempted.json()).allowed, true);
 });
 
-async function pendingTerminalFinalizerFixture() {
-  const storage = new MemoryDurableStorage();
+async function pendingTerminalFinalizerFixture(storage = new MemoryDurableStorage()) {
   const finalizer = leasedExactReviewQueueItem(790, "7900");
   finalizer.revision = 4;
   const oldMarker =
@@ -4110,6 +4127,7 @@ async function pendingTerminalFinalizerFixture() {
   lifecycle.recordCanonicalReceipt({
     ...identity,
     outcome: "accepted",
+    reviewHeadSha: "a".repeat(40),
     receiptId: "canonical:790:accepted",
     observedAt: 1_700_000_000_001,
   });
@@ -4127,6 +4145,60 @@ async function pendingTerminalFinalizerFixture() {
 
   return { storage, lifecycle, finalizer, oldMarker, identity };
 }
+
+test("the completed finalizer refreshes only an unowned older hold on the reviewed head", async () => {
+  for (const scenario of ["older hold", "dispatched owner", "same-second hold", "different head"]) {
+    const original =
+      "<!-- clawsweeper-pr-ack:opened item=790 -->\n<!-- clawsweeper-review-progress:start -->\n### ClawSweeper review blocked\n<!-- clawsweeper-review-progress:end -->";
+    const receipt = {
+      id: 42,
+      user: { login: "clawsweeper[bot]" },
+      updated_at:
+        scenario === "same-second hold"
+          ? new Date(1_700_000_000_000).toISOString()
+          : "2020-01-01T00:00:00Z",
+      issue_url: "https://api.github.com/repos/openclaw/openclaw/issues/790",
+      body: original,
+    };
+    const harness = createExactReviewAdmissionHarness(() => jsonResponse({ state: "open" }), {
+      maxConcurrent: "4",
+      targetPull: () =>
+        jsonResponse({ head: { sha: (scenario === "different head" ? "b" : "a").repeat(40) } }),
+      targetComments: () => jsonResponse([receipt]),
+    });
+    try {
+      const { finalizer } = await pendingTerminalFinalizerFixture(harness.storage);
+      const owner = leasedExactReviewQueueItem(790, "7901");
+      Object.assign(owner.decision, {
+        itemKind: "pull_request",
+        sourceEvent: "pull_request",
+        reviewAcknowledgementCommentId: 42,
+      });
+      owner.leaseDecision = owner.decision;
+      const driverKey = `terminal-finalization:${finalizer.key}:4`;
+      await harness.storage.put("exact-review-queue", {
+        deliveries: {},
+        items: {
+          [driverKey]: { ...finalizer, key: driverKey },
+          ...(scenario === "dispatched owner" ? { [owner.key]: owner } : {}),
+        },
+      });
+      const github = globalThis.fetch;
+      globalThis.fetch = async (input, init) => {
+        if (new URL(String(input)).pathname !== "/repos/openclaw/openclaw/issues/comments/42")
+          return github(input, init);
+        if (init?.method === "PATCH") receipt.body = JSON.parse(String(init.body)).body;
+        return jsonResponse(receipt);
+      };
+      await harness.queue.alarm();
+      assert.equal(harness.dispatched.length, 1, "the command finalizer still dispatches");
+      if (scenario === "older hold") assert.match(receipt.body, /### ClawSweeper review complete/);
+      else assert.equal(receipt.body, original, scenario);
+    } finally {
+      harness.restore();
+    }
+  }
+});
 
 test("a successor splits a pending terminal finalizer before command merge", async () => {
   const { storage, finalizer, oldMarker, identity } = await pendingTerminalFinalizerFixture();
