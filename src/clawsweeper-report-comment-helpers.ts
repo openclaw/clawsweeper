@@ -79,6 +79,7 @@ function publicBeforeMergeItems(options: {
   reviewFailed: boolean;
   maintainerDecisionPending: boolean;
   proofPolicy: RealBehaviorProofPolicy;
+  missingScenario: string;
   findings: readonly ReviewFinding[];
   securityReview: SecurityReview;
   risks: string;
@@ -87,6 +88,7 @@ function publicBeforeMergeItems(options: {
   requiredRatingSteps: readonly string[];
 }) {
   const items: PublicBeforeMergeItem[] = [];
+  let runtimeProof: PublicBeforeMergeItem | undefined;
   const seen = new Map<string, PublicBeforeMergeItem>();
   const add = (
     label: string,
@@ -109,7 +111,11 @@ function publicBeforeMergeItems(options: {
       seen.get(key) ??
       (!identity
         ? items.find(
-            (item) => item.owner === owner && !publicReviewTextDiffers(item.detail, cleanDetail),
+            (item) =>
+              item.owner === owner &&
+              (!publicReviewTextDiffers(item.detail, cleanDetail) ||
+                (item === runtimeProof &&
+                  !publicReviewTextDiffers(options.proofPolicy.assessment.summary, cleanDetail))),
           )
         : undefined);
     if (duplicate) {
@@ -130,13 +136,12 @@ function publicBeforeMergeItems(options: {
       "blocked",
     );
   }
-  let runtimeProof: PublicBeforeMergeItem | undefined;
   if (!options.reviewFailed && options.proofPolicy.proofBlocksMerge) {
     runtimeProof = add(
       options.proofPolicy.needsContributorAction
         ? "Add real behavior proof"
         : "Resolve real behavior proof assessment",
-      publicRealBehaviorProofLine(options.proofPolicy),
+      publicRealBehaviorProofLine(options.proofPolicy, options.missingScenario),
       undefined,
       "blocked",
     );
@@ -294,6 +299,7 @@ export function pullRequestReviewReadinessFromReport(markdown: string): PullRequ
       reviewFailed: reviewStatus !== "complete",
       maintainerDecisionPending: decisionPending,
       proofPolicy: reportRealBehaviorProofPolicy(markdown),
+      missingScenario: decision.testingReview.missingE2e,
       findings: decision.reviewFindings,
       securityReview: decision.securityReview,
       risks: decision.risks,

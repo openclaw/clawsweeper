@@ -304,6 +304,75 @@ test("maintainer PR proof row keeps the rated tier and proof summary, not Not ap
   );
 });
 
+test("proof field references become concrete requests without changing code or the record", () => {
+  const scenario =
+    "Provide redacted upgrade evidence with malformed TUI JSON, a valid reserved-key reference, and a later session repair; show the valid rename, unchanged damaged row, and later repair completion.";
+  const codeReferences =
+    "Keep `app.missingE2e`, `node missingE2e/check.js`, and `scenario in missingE2e` unchanged. Inspect missingE2e.json. Run node --test --test-name-pattern=missingE2e with $missingE2e and ${missingE2e}.";
+  for (const reference of [
+    "the scenario in missingE2e",
+    "the proof described in `missingE2e`",
+    "the proof requested by `testingReview.missingE2e`",
+  ]) {
+    for (const missingE2e of [scenario, ""]) {
+      const summary = `Supply redacted evidence for ${reference} through update-restart-auth or published-upgrade-survivor. ${codeReferences}`;
+      const report = pullRequestProofReport({
+        author: "contributor",
+        association: "CONTRIBUTOR",
+        status: "missing",
+        decision: {
+          realBehaviorProof: {
+            status: "missing",
+            evidenceKind: "none",
+            needsContributorAction: true,
+            summary,
+          },
+          testingReview: { proofPath: "shipped_entry_point", missingE2e, lowValueTests: [] },
+          nextStep: { kind: "required", text: summary },
+          maintainerDecision: {
+            required: true,
+            kind: "product_direction",
+            question: "Should the current proposal be used?",
+            rationale: "The maintainer must choose the approach before proof is requested.",
+            options: [
+              { title: "Use this proposal", body: "Keep the current approach.", recommended: true },
+              {
+                title: "Use another approach",
+                body: "Choose a different fix.",
+                recommended: false,
+              },
+            ],
+            likelyOwner: { person: "maintainer", reason: "Owns the choice.", confidence: "low" },
+          },
+        },
+      });
+      const recorded = structuredClone(reportReviewDecision(report));
+      const comment = renderReviewCommentFromReport(report, "none");
+      assert.ok(!comment.includes(`evidence for ${reference}`));
+      assert.ok(comment.includes(codeReferences));
+      assert.match(comment, /through update-restart-auth or published-upgrade-survivor/);
+      if (missingE2e) {
+        assert.ok(comment.includes(scenario));
+        assert.equal(comment.split(scenario).length - 1, 1);
+        assert.ok(
+          pullRequestReviewReadinessFromReport(report).items.some((item) =>
+            item.detail.startsWith(
+              "After the maintainer chooses an approach, prove that choice. If the current proposal is chosen: " +
+                scenario,
+            ),
+          ),
+        );
+      } else {
+        assert.doesNotMatch(comment, /\]\(#tests\)/);
+      }
+      const readiness = pullRequestReviewReadinessFromReport(report);
+      assert.equal(readiness.state, "blocked");
+      assert.ok(!readiness.items.some((item) => item.label === "Complete next step"));
+      assert.deepEqual(reportReviewDecision(report), recorded);
+    }
+  }
+});
+
 test("blocking proof gap renders once, in Before merge, without a doubled prefix", () => {
   // #167360: one proof ask rendered in the proof row, Before merge, Tests, and the status label.
   const summary =

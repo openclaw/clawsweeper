@@ -397,7 +397,12 @@ guidance is only shown for keep-open reviews. While a maintainer decision is
 open, the public proof checklist and missing end-to-end scenario explain that
 the requested scenario applies if the current proposal is chosen; otherwise,
 proof must cover the selected approach. This presentation does not change the
-review prompt, stored assessments, ratings, findings, provenance, or proof gates. Each
+review prompt, stored assessments, ratings, findings, provenance, or proof gates.
+Proof requests name the scenario rather than an internal field. If an older
+proof summary refers to `missingE2e`, Before merge starts with the recorded
+scenario and retains the assessment's additional instructions in plain language.
+Tests points to that request rather than repeating it. Commands, paths, and
+qualified source identifiers are not rewritten; stored reviews stay unchanged. Each
 `overrides_without_reason` provenance entry adds a needs-changes item asking the
 author to explain or restore the original intent. Low-value tests never block.
 The rating is the reviewer's judgement: the rules rubric tells the model how

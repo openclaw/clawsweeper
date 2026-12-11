@@ -180,6 +180,7 @@ function publicFindingsBlock(
   testingReview: TestingReview,
   proofBlocksMerge: boolean,
   maintainerDecisionPending: boolean,
+  scenarioInBeforeMerge: boolean,
 ): string {
   const findingLines = [
     ...reviewFindings.slice(0, 3).map(reviewFindingSummaryLine),
@@ -213,7 +214,9 @@ function publicFindingsBlock(
     }),
     ...(proofBlocksMerge && testingReview.missingE2e.trim()
       ? [
-          `- Missing end-to-end proof: ${publicConditionalProofRequest(publicInlineText(testingReview.missingE2e), maintainerDecisionPending)}`,
+          scenarioInBeforeMerge
+            ? "- Missing end-to-end proof: see [Before merge](#before-merge) for the requested scenario."
+            : `- Missing end-to-end proof: ${publicConditionalProofRequest(publicInlineText(testingReview.missingE2e), maintainerDecisionPending)}`,
         ]
       : []),
   ];
@@ -496,6 +499,9 @@ function renderKeepOpenCommentFromReport(
           testingReview,
           proofPolicy.proofBlocksMerge,
           reviewReadiness.maintainerDecisionPending,
+          beforeMergeItems.some((item) =>
+            item.detail.includes(publicChecklistText(testingReview.missingE2e)),
+          ),
         ),
       );
     }
