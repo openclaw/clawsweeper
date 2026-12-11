@@ -2618,6 +2618,12 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
               (oversizedActivityGuard.receipt()?.ownedLabelRemoval?.event
                 ? null
                 : "oversized PR label removal was not observed");
+            if (!block) {
+              item.labels = item.labels.filter((label) => label !== readyLabel);
+              markdown = replaceFrontMatterValue(markdown, "labels", JSON.stringify(item.labels));
+              rememberLabelMutationUpdatedAt();
+              persistOversizedActivityReceipt();
+            }
           } catch (error) {
             if (error instanceof ApplyMutationReviewGuardError) block = error.message;
             else if (isGitHubRequiresAuthenticationError(error)) {
@@ -2649,11 +2655,8 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
             } else if (markApplySkipped("kept_open", block)) break;
             continue;
           }
-          item.labels = item.labels.filter((label) => label !== readyLabel);
-          markdown = replaceFrontMatterValue(markdown, "labels", JSON.stringify(item.labels));
-          rememberLabelMutationUpdatedAt();
-          persistOversizedActivityReceipt();
           if (!needsReviewCommentSync && closedCount >= limit) {
+            removeCurrentCursorTraceItem(examinedItemNumbers, number);
             markApplySkipped("kept_open", "removed stale maintainer readiness; close limit reached");
             break;
           }

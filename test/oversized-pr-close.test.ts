@@ -182,12 +182,14 @@ for (const scenario of [
   "failed-label-auth",
   "failed-label-permission",
   "failed-label-budget",
+  "failed-label-readback-budget",
+  "failed-label-receipt-budget",
   "notice-error",
 ] as const) {
   test(`built review and apply size policy: ${scenario}`, () => {
     const cleanupFailure =
       scenario.endsWith("label-readback") || scenario.startsWith("failed-label-");
-    const labelBudget = scenario === "failed-label-budget";
+    const labelBudget = scenario.endsWith("-budget");
     const closeQuota = scenario === "exact-close-existing-proposal-close-quota";
     withApplyTestWorkspace(join(process.env.TMPDIR || "/tmp", "oversized-pr-"), (workspace) => {
       const admissionPath = join(workspace.root, "admission.json");
@@ -316,7 +318,7 @@ for (const scenario of [
         if (
           scenario === "failed-label-auth" ||
           scenario === "failed-label-permission" ||
-          labelBudget
+          scenario === "failed-label-budget"
         ) {
           mock = `{
             if (process.argv.includes("--remove-label")) {
@@ -327,6 +329,22 @@ for (const scenario of [
                     ? "gh: Resource not accessible by integration (HTTP 403)"
                     : "gh: Requires authentication (HTTP 401)",
               )});
+              process.exit(1);
+            }
+          }
+${mock}`;
+        }
+        if (
+          scenario === "failed-label-readback-budget" ||
+          scenario === "failed-label-receipt-budget"
+        ) {
+          const endpoint = scenario === "failed-label-readback-budget" ? "pulls" : "issues";
+          mock = `{
+            const fs = require("node:fs");
+            if (fs.existsSync(${JSON.stringify(commandLog)}) &&
+                fs.readFileSync(${JSON.stringify(commandLog)}, "utf8").includes("--remove-label") &&
+                process.argv.includes("repos/openclaw/openclaw/${endpoint}/${pull.number}")) {
+              console.error("gh: Bad gateway (HTTP 502)");
               process.exit(1);
             }
           }
@@ -391,13 +409,9 @@ ${mock}`;
                 "--min-age-minutes",
                 "0",
                 ...(scenario.startsWith("exact-close") ? ["--exact-event-publication"] : []),
-                ...(labelBudget
-                  ? [
-                      "--max-runtime-ms",
-                      "15000",
-                      "--cursor-trace",
-                      join(workspace.root, "cursor.json"),
-                    ]
+                ...(labelBudget ? ["--max-runtime-ms", "15000"] : []),
+                ...(labelBudget || closeQuota
+                  ? ["--cursor-trace", join(workspace.root, "cursor.json")]
                   : []),
                 ...extraArgs,
               ],
@@ -480,6 +494,12 @@ ${mock}`;
           );
           assert.equal(result.length, 1, "label-only cleanup must appear once in the apply result");
           assert.equal(result[0].action, "kept_open");
+          assert.deepEqual(
+            JSON.parse(readFileSync(join(workspace.root, "cursor.json"), "utf8"))
+              .examined_item_numbers,
+            [],
+            "the pending close must be retried next cycle after label-only cleanup",
+          );
         }
         if (scenario === "durable-missing-lease") {
           assert.ok(
