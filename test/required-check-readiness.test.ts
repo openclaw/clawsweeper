@@ -333,33 +333,63 @@ test("report readiness preserves review judgments and deduplicates shared CI hol
 
 const workflowRule = { repository_id: 7, path: ".github/workflows/required.yml", ref: "main" };
 const workflowRun = {
-  id: 11, run_attempt: 1, check_suite_id: 101, head_sha: head,
-  path: "policy/checks/.github/workflows/required.yml@main", event: "pull_request",
-  status: "completed", conclusion: "failure", html_url: "https://github.com/target/repo/actions/runs/11",
+  id: 11,
+  run_attempt: 1,
+  check_suite_id: 101,
+  head_sha: head,
+  path: "policy/checks/.github/workflows/required.yml@main",
+  event: "pull_request",
+  status: "completed",
+  conclusion: "failure",
+  html_url: "https://github.com/target/repo/actions/runs/11",
 };
 function workflowChecks(runs = [workflowRun], rules = [workflowRule]) {
   const read = (path: string) => {
-    if (path.includes("/rules/branches/")) return [{ type: "workflows", parameters: { workflows: rules } }];
+    if (path.includes("/rules/branches/"))
+      return [{ type: "workflows", parameters: { workflows: rules } }];
     if (path.includes("/protection/")) return { checks: [] };
     if (path === "repositories/7") return { id: 7, full_name: "policy/checks" };
     if (path.includes("/actions/runs?")) return { total_count: runs.length, workflow_runs: runs };
-    if (path.includes("/check-runs?")) return { total_count: 1, check_runs: [{ id: 99, name: "optional failed job", status: "completed", conclusion: "failure" }] };
+    if (path.includes("/check-runs?"))
+      return {
+        total_count: 1,
+        check_runs: [
+          { id: 99, name: "optional failed job", status: "completed", conclusion: "failure" },
+        ],
+      };
     if (path.includes("/status?")) return { total_count: 0, statuses: [] };
     throw new Error(`Unexpected workflow read: ${path}`);
   };
-  return { ...readCommitChecks({ repository: "target/repo", sha: head,
-    readPages: (paths) => paths.map(read),
-    requiredForBranch: { branch: "main", read: (paths) => paths.map((path) => ({ ok: true, value: read(path) })) },
-  }), headSha: head };
+  return {
+    ...readCommitChecks({
+      repository: "target/repo",
+      sha: head,
+      readPages: (paths) => paths.map(read),
+      requiredForBranch: {
+        branch: "main",
+        read: (paths) => paths.map((path) => ({ ok: true, value: read(path) })),
+      },
+    }),
+    headSha: head,
+  };
 }
 
 test("workflow-only requirements gate aggregate failures and refresh their existing report", () => {
-  const unrelated = { ...workflowRun, id: 100, path: "other/repo/.github/workflows/required.yml@main" };
+  const unrelated = {
+    ...workflowRun,
+    id: 100,
+    path: "other/repo/.github/workflows/required.yml@main",
+  };
   for (const [fields, pass] of [
-    [{}, false], [{ conclusion: "timed_out" }, false], [{ conclusion: "success" }, true],
-    [{ status: "queued", conclusion: null }, true], [{ event: "merge_group" }, false],
-    [{ event: "pull_request_target" }, false], [{ event: "workflow_dispatch" }, true],
-    [{ head_sha: "b".repeat(40) }, true], [{ path: ".github/workflows/required.yml" }, true],
+    [{}, false],
+    [{ conclusion: "timed_out" }, false],
+    [{ conclusion: "success" }, true],
+    [{ status: "queued", conclusion: null }, true],
+    [{ event: "merge_group" }, false],
+    [{ event: "pull_request_target" }, false],
+    [{ event: "workflow_dispatch" }, true],
+    [{ head_sha: "b".repeat(40) }, true],
+    [{ path: ".github/workflows/required.yml" }, true],
     [{ path: "policy/checks/.github/workflows/required.yml@other" }, true],
   ] as const) {
     const review = reviewFor(workflowChecks([{ ...workflowRun, ...fields }, unrelated]));
@@ -369,15 +399,23 @@ test("workflow-only requirements gate aggregate failures and refresh their exist
   }
   const blocked = reviewFor(workflowChecks());
   for (const next of [
-    workflowChecks([workflowRun, { ...workflowRun, run_attempt: 2, status: "queued", conclusion: null }]),
+    workflowChecks([
+      workflowRun,
+      { ...workflowRun, run_attempt: 2, status: "queued", conclusion: null },
+    ]),
     workflowChecks([workflowRun, { ...workflowRun, id: 12, conclusion: "success" }]),
     workflowChecks([], []),
   ]) {
     assert.equal(reviewFor(next).pass, true);
     blocked.context.pullChecks = next;
-    assert.equal(guardFor(blocked).canonicalBoundStaleReviewReason(blocked.report, undefined), drift);
+    assert.equal(
+      guardFor(blocked).canonicalBoundStaleReviewReason(blocked.report, undefined),
+      drift,
+    );
   }
-  const pending = reviewFor(workflowChecks([{ ...workflowRun, status: "in_progress", conclusion: null }]));
+  const pending = reviewFor(
+    workflowChecks([{ ...workflowRun, status: "in_progress", conclusion: null }]),
+  );
   pending.context.pullChecks = workflowChecks();
   assert.equal(guardFor(pending).canonicalBoundStaleReviewReason(pending.report, undefined), drift);
 });
@@ -426,13 +464,23 @@ test("retirement claims use one verified source fixture and remain attempt/requi
     assert.equal(review.stored.risks.length, pass ? 0 : 1, name);
     if (pass) valid = review;
   }
-  const retiredWorkflow = reviewFor(workflowChecks(), {
-    retiredCheckFailures: [{ ...claim, checkId: "workflow-run:11" }],
-  }, source);
+  const retiredWorkflow = reviewFor(
+    workflowChecks(),
+    {
+      retiredCheckFailures: [{ ...claim, checkId: "workflow-run:11" }],
+    },
+    source,
+  );
   assert.equal(retiredWorkflow.pass, true);
-  assert.equal(guardFor(retiredWorkflow).canonicalBoundStaleReviewReason(retiredWorkflow.report, undefined), null);
+  assert.equal(
+    guardFor(retiredWorkflow).canonicalBoundStaleReviewReason(retiredWorkflow.report, undefined),
+    null,
+  );
   retiredWorkflow.context.pullChecks = workflowChecks([{ ...workflowRun, run_attempt: 2 }]);
-  assert.equal(guardFor(retiredWorkflow).canonicalBoundStaleReviewReason(retiredWorkflow.report, undefined), drift);
+  assert.equal(
+    guardFor(retiredWorkflow).canonicalBoundStaleReviewReason(retiredWorkflow.report, undefined),
+    drift,
+  );
   assert.ok(valid);
   const guard = guardFor(valid);
   assert.equal(guard.canonicalBoundStaleReviewReason(valid.report, undefined), null);

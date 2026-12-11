@@ -282,9 +282,11 @@ export function createApplyReviewGuards(
         try {
           const [kind, name, appId, workflowId, policy] = JSON.parse(entry.key) as unknown[];
           if (kind === "workflow-run")
-            return checks.rulesetChecksComplete === true &&
+            return (
+              checks.rulesetChecksComplete === true &&
               Array.isArray(checks.requiredWorkflows) &&
-              !checks.requiredWorkflows.some((rule) => asRecord(rule).key === entry.key);
+              !checks.requiredWorkflows.some((rule) => asRecord(rule).key === entry.key)
+            );
           if (
             (policy === "ruleset" ? checks.rulesetChecksComplete : checks.classicChecksComplete) ===
               true &&
