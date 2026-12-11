@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import {
+  applyClosedUnmergedCanonicalBlockedReport,
+  staleCanonicalPullRequestNumber,
+} from "../dist/clawsweeper-coverage-proof.js";
 import { createApplyReviewGuards } from "../dist/clawsweeper-apply-review-guards.js";
 import { isExactEventSourceRevisionChange } from "../dist/clawsweeper-source-revision.js";
 import test from "node:test";
@@ -426,6 +430,13 @@ test("stored CI holds refresh only for confirmed replacements or supersession", 
     review.context.pullChecks.checkRuns = [run];
     assert.equal(guard.canonicalBoundStaleReviewReason(review.report, undefined), expected);
   }
+  review.context.pullChecks.checkRuns = [
+    { ...failed, checkSuiteId: 44, latestAttemptInSuite: false },
+    { ...pending, checkSuiteId: 44, latestAttemptInSuite: true },
+  ];
+  assert.equal(guard.canonicalBoundStaleReviewReason(review.report, undefined), drift);
+  for (const run of review.context.pullChecks.checkRuns) run.latestAttemptInSuite = null;
+  assert.equal(guard.canonicalBoundStaleReviewReason(review.report, undefined), null);
 });
 
 test("positive requirement removal uses the recorded policy layer", () => {
@@ -468,12 +479,23 @@ test("unchanged classic and ruleset results do not cause a publication loop", ()
 
 test("a verified durable successor wins before CI reads and uses the successor receipt", () => {
   const { report, context, subject } = reviewFor(checks([pending]));
+  let state = { markdown: report, staleCanonicalCommentSyncPending: false };
+  let sameCanonical = true;
+  const block = {
+    kind: "closed_unmerged",
+    number: 400,
+    reason: "The canonical PR is closed without merge.",
+  };
   const successorResults: Array<Record<string, unknown>> = [];
   const successor = createApplyReviewGuards(
     {
       staleReviewCommentSyncReason: () => "verified successor",
       newerDurableReviewTupleVerified: () => true,
-      staleCanonicalPullRequestNumber: () => null,
+      staleCanonicalPullRequestNumber,
+      canonicalPullRequestCommentSyncBlock: () => block,
+      applyClosedUnmergedCanonicalBlockedReport,
+      reviewCommentHasCloseVerdictForCanonical: (_comment, _number, _reason, canonical) =>
+        sameCanonical && canonical === 400,
       isExactEventSourceRevisionChange,
     } as never,
     {
@@ -483,8 +505,11 @@ test("a verified durable successor wins before CI reads and uses the successor r
       currentPullChecks: () => {
         throw new Error("a verified successor must win before CI reads");
       },
-      getState: () => ({ markdown: report, staleCanonicalCommentSyncPending: false }),
-      setState: () => {},
+      getState: () => state,
+      setState: (next) => {
+        state = next;
+      },
+      liveState: "open",
       dryRun: true,
       emitEventApplyProof: true,
       exactEventPublication: true,
@@ -514,6 +539,31 @@ test("a verified durable successor wins before CI reads and uses the successor r
   assert.equal(successorResults[0]?.action, "skipped_stale_review_comment_sync");
   assert.equal(successorResults[0]?.newerReviewTupleVerified, true);
   assert.equal(successorResults[0]?.sourceDriftVerified, undefined);
+  state = {
+    markdown: applyClosedUnmergedCanonicalBlockedReport(
+      report,
+      { actionTaken: "kept_open", reason: block.reason },
+      400,
+    ),
+    staleCanonicalCommentSyncPending: true,
+  };
+  assert.deepEqual(successor.applyCanonicalCommentSyncGuard(true), {
+    skipCurrentItem: false,
+    stopApply: false,
+  });
+  assert.equal(
+    successor.canonicalBoundStaleReviewReason(state.markdown, undefined, undefined, true),
+    null,
+  );
+  assert.doesNotMatch(
+    renderReviewCommentFromReport(state.markdown, "none"),
+    /clawsweeper-verdict:pass/,
+  );
+  sameCanonical = false;
+  assert.equal(
+    successor.canonicalBoundStaleReviewReason(state.markdown, undefined, undefined, true),
+    "verified successor",
+  );
 });
 
 test("early and late CI changes return actual source-drift receipts without publication writes", (t) => {

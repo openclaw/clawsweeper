@@ -109,17 +109,30 @@ export function requiredCheckAttempts(value: unknown, headSha: string): Required
   for (const entries of groups) {
     if (entries.some(({ record }) => !Number.isSafeInteger(record.id) || Number(record.id) <= 0))
       continue;
+    const suiteLatest = entries.filter(({ record }) => record.latestAttemptInSuite === true);
+    const confirmedLatest =
+      suiteLatest.length === 1 &&
+      Number.isSafeInteger(suiteLatest[0]!.record.checkSuiteId) &&
+      entries.every(
+        (entry) =>
+          entry === suiteLatest[0] ||
+          (entry.record.checkSuiteId === suiteLatest[0]!.record.checkSuiteId &&
+            entry.record.latestAttemptInSuite === false),
+      )
+        ? suiteLatest[0]!
+        : null;
     const pendingOnly =
       entries.length === 1 &&
       entries[0]!.kind === "check-run" &&
       ["queued", "in_progress", "waiting", "pending", "requested"].includes(
         String(entries[0]!.record.status),
       );
-    if (!pendingOnly && entries.some(({ time }) => !Number.isFinite(time))) continue;
+    if (!confirmedLatest && !pendingOnly && entries.some(({ time }) => !Number.isFinite(time)))
+      continue;
     entries.sort((a, b) => b.time - a.time || Number(b.record.id) - Number(a.record.id));
-    const newest = entries[0]!;
+    const newest = confirmedLatest ?? entries[0]!;
     const completed =
-      newest.kind === "check-run" && newest.record.status === "completed"
+      !confirmedLatest && newest.kind === "check-run" && newest.record.status === "completed"
         ? entries.filter(({ record }) => record.status === "completed")
         : [];
     if (completed.some(({ completedTime }) => !Number.isFinite(completedTime))) continue;

@@ -338,6 +338,7 @@ function compactCheckRun(value: unknown, limit: number | undefined): unknown {
     workflowId: check.workflowId ?? null,
     requiredWorkflowEligible: check.requiredWorkflowEligible ?? null,
     latestWorkflowSuite: check.latestWorkflowSuite ?? null,
+    latestAttemptInSuite: check.latestAttemptInSuite ?? null,
     startedAt: check.started_at ?? null,
     completedAt: check.completed_at ?? null,
     url: check.html_url ?? check.details_url ?? null,
@@ -413,7 +414,12 @@ function pullChecksContext(
     const currentFailures = requiredCheckFailures(context, headSha);
     let diagnosticRuns = checks.checkRuns;
     if (includeFailureDetails && checks.checkRuns.some(isFailedCheckRun)) {
-      const latest = readCommitChecks({ repository: targetRepo(), sha: headSha, readPages });
+      const latest = readCommitChecks({
+        repository: targetRepo(),
+        sha: headSha,
+        readPages,
+        includeStatuses: false,
+      });
       if (latest.checkRunsComplete) {
         const ids = new Set([
           ...latest.checkRuns.map((run) => `check-run:${String(run.id)}`),

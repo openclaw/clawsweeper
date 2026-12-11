@@ -248,9 +248,11 @@ export function createApplyReviewGuards(
       item.kind === "pull_request" ? currentItemContext() : undefined,
       liveLease,
     );
-    if (staleReason && newerDurableReviewTupleVerified(sourceMarkdown, comment, number))
-      return staleReason;
+    const newerReview = Boolean(
+      staleReason && newerDurableReviewTupleVerified(sourceMarkdown, comment, number),
+    );
     if (
+      !newerReview &&
       item.kind === "pull_request" &&
       reportReviewDecision(sourceMarkdown).decision === "keep_open"
     ) {

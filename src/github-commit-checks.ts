@@ -43,7 +43,7 @@ function statusesPage(value: unknown): Page {
 }
 
 /**
- * Reads every check run and commit status for one commit. `readPages` takes
+ * Reads every check run and, by default, commit statuses for one commit. `readPages` takes
  * request paths and returns their JSON in order, so callers may run a batch
  * concurrently. The first page of each list gives its total; only the
  * remaining pages are requested after that.
@@ -53,18 +53,22 @@ export function readCommitChecks({
   sha,
   readPages,
   requiredForBranch,
+  includeStatuses = true,
 }: {
   repository: string;
   sha: string;
   readPages: (paths: string[]) => unknown[];
   requiredForBranch?: RequiredBranch;
+  includeStatuses?: boolean;
 }): CommitChecks {
   const root = `repos/${repository}/commits/${sha}`;
   const checksPath = (page: number) =>
     `${root}/check-runs?per_page=${COMMIT_CHECKS_PAGE_SIZE}&page=${page}${requiredForBranch ? "&filter=all" : ""}`;
   const statusPath = (page: number) =>
     `${root}/status?per_page=${COMMIT_CHECKS_PAGE_SIZE}&page=${page}`;
-  const [firstChecks, firstStatuses] = readPages([checksPath(1), statusPath(1)]);
+  const [firstChecks, firstStatuses] = readPages(
+    includeStatuses ? [checksPath(1), statusPath(1)] : [checksPath(1)],
+  );
   const checks = checkRunsPage(firstChecks);
   const statuses = statusesPage(firstStatuses);
   const remaining = (total: number | null) =>
@@ -341,6 +345,81 @@ function readRequirements(
               ? false
               : null;
     }
+  }
+  const suiteReads = new Map<string, Record<string, unknown> | null>();
+  const initialCheckRuns = checkRuns.slice();
+  for (const check of initialCheckRuns) {
+    const suite = asRecord(check.check_suite).id;
+    const appId = asRecord(check.app).id;
+    if (
+      check.isRequired !== true ||
+      !["queued", "in_progress", "waiting", "pending", "requested"].includes(
+        String(check.status),
+      ) ||
+      check.started_at ||
+      check.completed_at ||
+      !Number.isSafeInteger(suite) ||
+      Number(suite) <= 0 ||
+      !checkRuns.some(
+        (other) =>
+          other.id !== check.id &&
+          asRecord(other.check_suite).id === suite &&
+          other.name === check.name &&
+          asRecord(other.app).id === appId,
+      )
+    )
+      continue;
+    const key = JSON.stringify([suite, check.name, appId]);
+    if (!suiteReads.has(key)) {
+      const [response] = read([
+        `${base}/check-suites/${Number(suite)}/check-runs?check_name=${encodeURIComponent(String(check.name))}&filter=latest&per_page=${COMMIT_CHECKS_PAGE_SIZE}`,
+      ]);
+      const page = response?.ok ? checkRunsPage(response.value) : null;
+      const latest = page?.total === 1 && page.items.length === 1 ? page.items[0]! : null;
+      suiteReads.set(
+        key,
+        latest &&
+          latest.head_sha === sha &&
+          latest.name === check.name &&
+          asRecord(latest.app).id === appId &&
+          asRecord(latest.check_suite).id === suite &&
+          Number.isSafeInteger(latest.id) &&
+          Number(latest.id) > 0
+          ? latest
+          : null,
+      );
+    }
+    const latest = suiteReads.get(key);
+    if (!latest) continue;
+    let current = checkRuns.find((run) => run.id === latest.id);
+    if (current) {
+      for (const field of [
+        "status",
+        "conclusion",
+        "started_at",
+        "completed_at",
+        "output",
+        "html_url",
+        "details_url",
+      ])
+        if (Object.hasOwn(latest, field)) current[field] = latest[field];
+    } else {
+      current = {
+        ...latest,
+        workflowId: check.workflowId,
+        requiredWorkflowEligible: check.requiredWorkflowEligible,
+        latestWorkflowSuite: check.latestWorkflowSuite,
+        isRequired: check.isRequired,
+      };
+      checkRuns.push(current);
+    }
+    for (const run of checkRuns)
+      if (
+        asRecord(run.check_suite).id === suite &&
+        run.name === check.name &&
+        asRecord(run.app).id === appId
+      )
+        run.latestAttemptInSuite = run.id === latest.id;
   }
   return {
     requiredChecks: requiredChecks.map((rule) => ({

@@ -1,4 +1,4 @@
-import { requiredCheckFailures } from "../dist/required-check-readiness.js";
+import { requiredCheckAttempts, requiredCheckFailures } from "../dist/required-check-readiness.js";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
@@ -1071,6 +1071,13 @@ console.log(JSON.stringify(value));
         )
         .sort((a, b) => a - b);
       assert.deepEqual(annotationIds, requiredState === "failure" ? [1, 2] : []);
+      assert.equal(
+        fixture
+          .requests()
+          .filter(({ args }) => args.some((arg) => /\/commits\/.*\/status\?/.test(arg))).length,
+        1,
+      );
+
       assert.equal(checks.checkRuns.find((run) => run.id === 6)?.failureDetails, null);
       for (const id of requiredState === "failure" ? [1, 2] : [2]) {
         const details = checks.checkRuns.find((run) => run.id === id)?.failureDetails as {
@@ -1090,4 +1097,47 @@ console.log(JSON.stringify(value));
       );
     },
   );
+}
+
+for (const outcome of [
+  "queued",
+  "completed",
+  "new-completed",
+  "unavailable",
+  "ambiguous",
+] as const) {
+  githubTest(`suite latest resolves an undated queued retry: ${outcome}`, (t) => {
+    const sha = "a".repeat(40);
+    installGhFixture(
+      t,
+      `
+const route=args.find(arg=>arg.startsWith("repos/"))||"";
+const app={id:15368,slug:"github-actions",html_url:"https://github.com/apps/github-actions"};
+const failed={id:1,name:"build",app,head_sha:"${sha}",check_suite:{id:44},status:"completed",conclusion:"failure",started_at:"2026-12-10T00:00:00Z",completed_at:"2026-12-10T00:01:00Z"};
+const queued={...failed,id:2,status:"queued",conclusion:null,started_at:null,completed_at:null};
+let value;
+if(route.includes("/check-suites/")){
+ if(${JSON.stringify(outcome)}==="unavailable"){console.error("gh: Not Found (HTTP 404)");process.exit(1);}
+ const latest=${JSON.stringify(outcome)}==="queued"?queued:{...queued,id:${outcome === "new-completed" ? 3 : 2},status:"completed",conclusion:"failure",completed_at:"2026-12-11T00:00:00Z"};
+ value=${JSON.stringify(outcome)}==="ambiguous"?{total_count:2,check_runs:[failed,queued]}:{total_count:1,check_runs:[latest]};
+}
+else if(route.includes("/check-runs"))value={total_count:2,check_runs:[failed,queued]};
+else if(route.includes("/rules/branches/"))value=[{type:"required_status_checks",parameters:{required_status_checks:[{context:"build",integration_id:15368}]}}];
+else if(route.includes("/protection/"))value={checks:[]};
+else if(route.includes("/actions/runs?"))value={total_count:1,workflow_runs:[{id:1,workflow_id:7,check_suite_id:44,event:"pull_request",head_sha:"${sha}"}]};
+else if(route.includes("/statuses?"))value=[];
+else if(route.includes("/status"))value={total_count:0,statuses:[]};
+else throw new Error("Unexpected route "+route);
+console.log(JSON.stringify(value));
+`,
+    );
+    const checks = hydration.pullChecksContext(123, sha, "main", false);
+    const attempts = requiredCheckAttempts(checks, sha);
+    if (outcome === "unavailable" || outcome === "ambiguous") assert.deepEqual(attempts, []);
+    else {
+      assert.equal(attempts.length, 1);
+      assert.equal(attempts[0].id, outcome === "new-completed" ? "check-run:3" : "check-run:2");
+      assert.equal(attempts[0].failed, outcome !== "queued");
+    }
+  });
 }
