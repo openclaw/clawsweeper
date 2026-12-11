@@ -1951,7 +1951,7 @@ void main(){vec3 n=normalize(N);vec3 base=C;
           express
             ? "Active · " + Math.ceil(express) + "s"
             : charge === 6
-              ? "Ready · Space"
+              ? "Ready · E"
               : charge + "/6 charged",
         );
 
@@ -2029,7 +2029,7 @@ void main(){vec3 n=normalize(N);vec3 base=C;
         dialog(
           help ? "Keep the bay moving." : "Watch paused",
           help
-            ? "Crabs arrive, set up, then enter Review. Gold shells need Repair before Publish. Every publication scores. Tap a sign or press 1–4 to send your captain: his station works five times faster. Six charges power Hammock Express. An SOS rescue fills the meter but takes the captain away until he gets there. Drag to orbit, scroll to zoom, or double-tap a spot to look closer."
+            ? "Crabs arrive, set up, then enter Review. Gold shells need Repair before Publish. Every publication scores. Tap a sign or press 1–4 to send your captain: his station works five times faster. Six charges power Hammock Express (E). An SOS rescue (R) fills the meter but takes the captain away until he gets there. Drag to orbit, scroll to zoom, or double-tap a spot to look closer."
             : "The tide waits for you. Switch modes to start a fresh watch.",
           help
             ? [
@@ -2182,13 +2182,7 @@ void main(){vec3 n=normalize(N);vec3 base=C;
         if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || panel.open) return;
         if ("1234".includes(e.key) && e.key.length === 1) dispatch(Number(e.key) - 1);
         if (e.key.toLowerCase() === "p" || e.key === "Escape") options();
-        if (
-          e.code === "Space" &&
-          (!e.target.matches("button:focus-visible") || e.target.closest("nav,#signs"))
-        ) {
-          e.preventDefault();
-          $("express").click();
-        }
+        if (e.key.toLowerCase() === "e") $("express").click();
         if (e.key.toLowerCase() === "r") $("sos").click();
         if (e.key === "Home") home();
         if (e.key === "+" || e.key === "=") magnify(1.2);
