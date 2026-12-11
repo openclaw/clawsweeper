@@ -182,9 +182,11 @@ test("required checks preserve app-scoped history and exclude manual workflows",
   assert.equal(checks.checkRuns.find((run) => run.id === 13)?.isRequired, false);
 });
 
-test("explicit unprotected absence completes rule authority, unlike ambiguous errors", () => {
+test("explicit required-check absence completes rule authority, unlike ambiguous errors", () => {
   for (const [message, complete] of [
     ["gh: Branch not protected (HTTP 404)", true],
+    ["gh: Required status checks not enabled (HTTP 404)", true],
+    ["gh: Required status checks not enabled (HTTP 403)", false],
     ["gh: Not Found (HTTP 404)", false],
     ["gh: Resource not accessible by integration (HTTP 403)", false],
   ] as const) {

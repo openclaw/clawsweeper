@@ -14,7 +14,7 @@ import {
 import { markdownFor } from "../dist/clawsweeper-report-document.js";
 import { renderReviewCommentFromReport } from "../dist/clawsweeper-report-comment-presentation.js";
 import { readReviewRecord } from "../dist/review-record.js";
-import { createReviewedPrActivityCursorV2 } from "../dist/review-activity-cursor.js";
+import { createReviewedPrActivityCursor } from "../dist/review-activity-cursor.js";
 import { parseDecision, renderReviewStartStatusComment } from "../dist/clawsweeper.js";
 import {
   closeDecision,
@@ -243,7 +243,7 @@ function reviewFor(pullChecks, overrides = {}, source?: { dir: string; sha: stri
     comments: [],
     timeline: [],
     pullRequest: { head: { sha: head } },
-    pullReviewActivityCursor: createReviewedPrActivityCursorV2({
+    pullReviewActivityCursor: createReviewedPrActivityCursor({
       reviews: [],
       inlineComments: [],
       reviewThreads: [],
@@ -506,6 +506,7 @@ test("early and late CI changes return actual source-drift receipts without muta
   for (const late of [false, true]) {
     writeFileSync(join(dirs.items, subject.number + ".md"), report);
     const readsPath = join(checkout, late ? "late-check-reads" : "early-check-reads");
+    const boundaryPath = join(checkout, "publication-boundary");
     const comments = late
       ? [
           {
@@ -530,17 +531,18 @@ test("early and late CI changes return actual source-drift receipts without muta
       `
 {
 const raw=process.argv.slice(2);const args=raw[0]==="--repo"?raw.slice(2):raw;const route=args[1]??"";
-if(args.includes("--method")||args.includes("-X"))throw new Error("source-drift proof must not mutate");
+if(args.includes("--method")||args.includes("-X")||args[0]==="label"||["edit","close","comment"].includes(args[1]))throw new Error("source-drift proof must not mutate");
+const fs=require("node:fs"),file=${JSON.stringify(readsPath)},boundary=${JSON.stringify(boundaryPath)};
 let data;
 if(route.includes("/rules/branches/"))data=[];
 else if(route.includes("/protection/required_status_checks"))data={checks:[{context:"required-build",app_id:null}]};
 else if(route.includes("/check-runs")) {
- const fs=require("node:fs"),file=${JSON.stringify(readsPath)};
  const reads=fs.existsSync(file)?Number(fs.readFileSync(file,"utf8"))+1:1;fs.writeFileSync(file,String(reads));
- const pending=${late}&&reads===1;
+ const pending=${late}&&!fs.existsSync(boundary);
  data={total_count:1,check_runs:[{id:999,name:"required-build",status:pending?"in_progress":"completed",conclusion:pending?null:"failure",head_sha:"${head}",started_at:"2026-12-10T00:00:00Z",app:{id:7,slug:"fixture-app"}}]};
 }
 else if(route.includes("/status"))data={total_count:0,statuses:[]};
+else if(route.endsWith("/labels?per_page=100")){fs.writeFileSync(boundary,fs.readFileSync(file,"utf8"));data=[[]];}
 if(data!==undefined){console.log(JSON.stringify(data));process.exit(0);}
 }
 ` +
@@ -573,14 +575,19 @@ if(data!==undefined){console.log(JSON.stringify(data));process.exit(0);}
       }),
     );
     const [result] = JSON.parse(readText(reportPath));
-    assert.equal(result.action, "skipped_changed_since_review");
+    assert.equal(result.action, "skipped_changed_since_review", JSON.stringify({ late, result }));
     assert.equal(result.reason, "required checks changed since review");
     assert.equal(result.sourceDriftVerified, true);
-    if (late)
+    if (late) {
       assert.ok(
-        Number(readText(readsPath)) >= 2,
-        "the final guard must refresh the cached pending check",
+        Number(readText(boundaryPath)) > 0,
+        "apply must reach post-lease label publication",
       );
+      assert.ok(
+        Number(readText(readsPath)) > Number(readText(boundaryPath)),
+        "the write guard must refresh checks after publication preparation",
+      );
+    }
   }
 });
 

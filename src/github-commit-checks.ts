@@ -1,4 +1,4 @@
-import { isGitHubUnprotectedBranchError } from "./github-retry.js";
+import { isGitHubMissingRequiredChecksError } from "./github-retry.js";
 import { asRecord } from "./value-coerce.js";
 
 // GitHub returns at most 100 check runs or statuses per page. openclaw/openclaw
@@ -130,7 +130,7 @@ function readRequirements(
   const rules = rulesRead?.ok && Array.isArray(rulesRead.value) ? rulesRead.value : null;
   const protection = protectionRead?.ok
     ? asRecord(protectionRead.value)
-    : protectionRead && isGitHubUnprotectedBranchError(protectionRead.error)
+    : protectionRead && isGitHubMissingRequiredChecksError(protectionRead.error)
       ? { checks: [] }
       : null;
   let rulesComplete = rules !== null && rules.length < COMMIT_CHECKS_PAGE_SIZE;
