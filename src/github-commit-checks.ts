@@ -41,10 +41,12 @@ export function readCommitChecks({
   repository,
   sha,
   readPages,
+  readRequired,
 }: {
   repository: string;
   sha: string;
   readPages: (paths: string[]) => unknown[];
+  readRequired?: (nodeIds: string[]) => unknown[];
 }): CommitChecks {
   const root = `repos/${repository}/commits/${sha}`;
   const checksPath = (page: number) =>
@@ -72,9 +74,28 @@ export function readCommitChecks({
     ...statuses.items,
     ...rest.slice(checkPages.length).flatMap((value) => statusesPage(value).items),
   ];
+  const required = new Map<string, boolean>();
+  if (readRequired) {
+    const ids = [
+      ...new Set(
+        [...checkRuns, ...statusEntries].flatMap((entry) =>
+          typeof entry.node_id === "string" ? [entry.node_id] : [],
+        ),
+      ),
+    ];
+    for (let start = 0; start < ids.length; start += COMMIT_CHECKS_PAGE_SIZE) {
+      for (const value of readRequired(ids.slice(start, start + COMMIT_CHECKS_PAGE_SIZE))) {
+        const node = asRecord(value);
+        if (typeof node.id === "string" && typeof node.isRequired === "boolean")
+          required.set(node.id, node.isRequired);
+      }
+    }
+  }
+  const withRequirement = (entry: Record<string, unknown>) =>
+    readRequired ? { ...entry, isRequired: required.get(String(entry.node_id)) ?? null } : entry;
   return {
-    checkRuns,
-    statuses: statusEntries,
+    checkRuns: checkRuns.map(withRequirement),
+    statuses: statusEntries.map(withRequirement),
     combinedState: typeof statuses.state === "string" ? statuses.state : null,
     complete:
       checks.total !== null &&

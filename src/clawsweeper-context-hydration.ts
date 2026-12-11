@@ -300,6 +300,14 @@ function compactCheckRun(value: unknown): unknown {
     status: check.status ?? null,
     conclusion: check.conclusion ?? null,
     app: asRecord(check.app).slug ?? null,
+    appId: asRecord(check.app).id ?? null,
+    id: check.id ?? null,
+    headSha: check.head_sha ?? null,
+    checkSuiteId: asRecord(check.check_suite).id ?? null,
+    startedAt: check.started_at ?? null,
+    completedAt: check.completed_at ?? null,
+    url: check.html_url ?? check.details_url ?? null,
+    isRequired: check.isRequired ?? null,
   };
 }
 
@@ -309,6 +317,11 @@ function compactCommitStatus(value: unknown): unknown {
     context: status.context ?? null,
     state: status.state ?? null,
     description: status.description ?? null,
+    id: status.id ?? null,
+    createdAt: status.created_at ?? null,
+    updatedAt: status.updated_at ?? null,
+    url: status.target_url ?? null,
+    isRequired: status.isRequired ?? null,
   };
 }
 
@@ -323,6 +336,15 @@ function pullChecksContext(number: number, headSha: string): unknown {
           if (!read.ok) throw read.error;
           return read.value;
         }),
+      readRequired: (nodeIds) => {
+        const query = `query { nodes(ids: ${JSON.stringify(nodeIds)}) {
+          id ... on CheckRun { isRequired(pullRequestNumber: ${number}) }
+          ... on StatusContext { isRequired(pullRequestNumber: ${number}) }
+        } }`;
+        const [read] = ghJsonEach<unknown>([["api", "graphql", "-f", `query=${query}`]]);
+        const nodes = read?.ok ? asRecord(asRecord(read.value).data).nodes : null;
+        return Array.isArray(nodes) ? nodes : [];
+      },
     });
     // Order by code unit, not locale collation: these feed pullChecksDigest, and
     // localeCompare returns 0 for distinct strings, which would leave GitHub's
@@ -335,6 +357,7 @@ function pullChecksContext(number: number, headSha: string): unknown {
       .sort((left, right) => compareCodeUnits(stableJson(left), stableJson(right)));
     return {
       complete: checks.complete,
+      headSha,
       checkRuns,
       checkRunsTruncated: !checks.complete,
       statuses,

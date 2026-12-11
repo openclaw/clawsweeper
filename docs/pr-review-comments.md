@@ -486,7 +486,11 @@ The producer keeps only unresolved concerns in `risks`: each entry becomes a
 blocking checklist item. A latest completed failure of a currently required check
 on the reviewed head is one such hold, including a paperwork or external failure,
 unless an existing finding already covers it. The producer verifies the effective
-requirement, check source, head, and latest attempt; pending, missing, unresolved,
+requirement, check source, head, and latest attempt. Host check hydration includes
+GitHub’s per-PR `isRequired` classification, check identity and attempt metadata;
+unknown classifications stay `null`. Prompt projection retains successful required
+attempts as well as failures, including when the agent cannot read GitHub. Pending,
+missing, unresolved,
 optional, stale-head, and superseded check evidence does not create this hold.
 Retired underlying requirements remain historical. The hold does not invent a
 source defect or change the scores. Explicit maintainer acceptance resolves only the

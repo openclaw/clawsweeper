@@ -897,3 +897,46 @@ console.log(JSON.stringify(args.includes("--slurp") ? [value] : value));
     );
   },
 );
+
+githubTest("host check hydration preserves required, optional and unknown identities", (t) => {
+  const sha = "a".repeat(40);
+  installGhFixture(
+    t,
+    `
+const route = args.find(arg => /^(repos\\/|graphql$)/.test(arg)) || "";
+let value;
+if (route.includes("/check-runs")) value = { total_count: 2, check_runs: [
+  { node_id: "required-run", id: 1, name: "build", head_sha: "${sha}", status: "completed", conclusion: "failure", app: { id: 15368, slug: "github-actions" }, html_url: "https://github.com/openclaw/openclaw/actions/runs/1", completed_at: "2026-12-10T00:00:00Z" },
+  { node_id: "optional-run", id: 2, name: "build", status: "completed", conclusion: "failure" }
+] };
+else if (route.includes("/status")) value = { total_count: 2, statuses: [
+  { node_id: "required-status", context: "gate", state: "failure", target_url: "https://github.com/openclaw/openclaw/actions/runs/2", created_at: "2026-12-10T01:00:00Z" },
+  { node_id: "unreadable-status", context: "unknown-gate", state: "failure" }
+] };
+else if (route === "graphql" && args.some(arg => arg.includes("isRequired(pullRequestNumber: 123)"))) value = { data: { nodes: [
+  { id: "optional-run", isRequired: false }, { id: "required-run", isRequired: true },
+  { id: "required-status", isRequired: true }, null
+] } };
+else throw new Error("Unexpected route: " + route);
+console.log(JSON.stringify(value));
+`,
+  );
+  const checks = hydration.pullChecksContext(123, sha) as {
+    headSha: string;
+    checkRuns: Record<string, unknown>[];
+    statuses: Record<string, unknown>[];
+  };
+  const required = checks.checkRuns.find((run) => run.id === 1)!;
+  assert.equal(checks.headSha, sha);
+  assert.equal(required.isRequired, true);
+  assert.equal(required.appId, 15368);
+  assert.equal(required.headSha, sha);
+  assert.equal(required.url, "https://github.com/openclaw/openclaw/actions/runs/1");
+  assert.equal(required.completedAt, "2026-12-10T00:00:00Z");
+  assert.equal(checks.checkRuns.find((run) => run.id === 2)?.isRequired, false);
+  assert.equal(checks.statuses.find((status) => status.context === "gate")?.isRequired, true);
+  assert.equal(
+    checks.statuses.find((status) => status.context === "unknown-gate")?.isRequired,
+    null,
+  );
+});

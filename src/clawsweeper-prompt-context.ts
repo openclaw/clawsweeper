@@ -37,8 +37,11 @@ function checksOutline(value: unknown): unknown {
   const statusOutcome = (status: Record<string, unknown>) => outcome(status.state);
   return {
     complete: checks.complete,
+    headSha: checks.headSha,
     checkRunsTruncated: checks.checkRunsTruncated,
     statusesTruncated: checks.statusesTruncated,
+    requiredCheckRuns: checkRuns.filter((run) => run.isRequired === true),
+    requiredStatuses: statuses.filter((status) => status.isRequired === true),
     checkRunCounts: countBy(checkRuns.map(runOutcome)),
     checkRunsNotPassed: checkRuns.filter((run) => !PASSED_CHECK_OUTCOMES.has(runOutcome(run))),
     statusCounts: countBy(statuses.map(statusOutcome)),
