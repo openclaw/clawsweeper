@@ -2633,6 +2633,9 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
               (oversizedActivityGuard.receipt()?.ownedLabelRemoval?.event
                 ? null
                 : "oversized PR label removal was not observed");
+            if (block && !oversizedActivityGuard.receipt()?.ownedLabelRemoval?.event) {
+              removeCurrentCursorTraceItem(examinedItemNumbers, number);
+            }
             if (!block) {
               item.labels = item.labels.filter((label) => label !== readyLabel);
               markdown = replaceFrontMatterValue(markdown, "labels", JSON.stringify(item.labels));

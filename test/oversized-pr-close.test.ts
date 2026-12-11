@@ -202,6 +202,8 @@ for (const scenario of [
     const closeQuota = scenario === "exact-close-existing-proposal-close-quota";
     const metadataOnlySync = scenario === "failed-label-metadata-sync-rate-limit";
     const confirmedReceipt = scenario === "confirmed-label-receipt";
+    const unconfirmedRemoval =
+      scenario === "failed-label-readback" || scenario === "stale-label-readback";
     withApplyTestWorkspace(join(process.env.TMPDIR || "/tmp", "oversized-pr-"), (workspace) => {
       const admissionPath = join(workspace.root, "admission.json");
       const reservedAt = new Date(Date.now() - 10_000).toISOString();
@@ -452,7 +454,7 @@ ${mock}`;
                 "0",
                 ...(scenario.startsWith("exact-close") ? ["--exact-event-publication"] : []),
                 ...(labelBudget || confirmedReceipt ? ["--max-runtime-ms", "15000"] : []),
-                ...(labelBudget || closeQuota
+                ...(labelBudget || closeQuota || unconfirmedRemoval
                   ? ["--cursor-trace", join(workspace.root, "cursor.json")]
                   : []),
                 ...extraArgs,
@@ -537,7 +539,7 @@ ${mock}`;
           if (scenario.startsWith("failed-final-")) assert.match(saved, /^labels_synced_at:/m);
           else assert.doesNotMatch(saved, /^labels_synced_at:/m);
           assert.equal(itemResults[0].action, labelBudget ? "skipped_runtime_budget" : "kept_open");
-          if (labelBudget) {
+          if (labelBudget || unconfirmedRemoval) {
             assert.deepEqual(
               JSON.parse(readFileSync(join(workspace.root, "cursor.json"), "utf8"))
                 .examined_item_numbers,
