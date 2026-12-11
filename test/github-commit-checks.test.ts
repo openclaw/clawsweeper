@@ -82,3 +82,109 @@ test("close guards see check activity beyond the first page of check runs", () =
   const live = activity.pullRequestLiveActivity(7);
   assert.equal(live.headStatusActivityAtMs, Date.parse(recent));
 });
+
+test("required checks preserve app-scoped history and exclude manual workflows", () => {
+  const sha = "a".repeat(40);
+  const actions = {
+    id: 15368,
+    slug: "github-actions",
+    html_url: "https://github.com/apps/github-actions",
+  };
+  const other = { id: 7, slug: "other", html_url: "https://github.com/apps/other" };
+  const failure = {
+    id: 1,
+    node_id: "failure",
+    context: "gate",
+    state: "failure",
+    creator: { type: "Bot", html_url: actions.html_url },
+  };
+  const success = {
+    id: 2,
+    node_id: "success",
+    context: "gate",
+    state: "success",
+    creator: { type: "Bot", html_url: other.html_url },
+  };
+  const checks = readCommitChecks({
+    repository: "openclaw/openclaw",
+    sha,
+    readPages: (paths) =>
+      paths.map((path) =>
+        path.includes("/check-runs")
+          ? {
+              total_count: 3,
+              check_runs: [
+                {
+                  id: 10,
+                  name: "gate",
+                  app: actions,
+                  check_suite: { id: 100 },
+                  status: "completed",
+                  conclusion: "failure",
+                },
+                {
+                  id: 11,
+                  name: "gate",
+                  app: actions,
+                  check_suite: { id: 101 },
+                  status: "completed",
+                  conclusion: "success",
+                },
+                { id: 12, name: "unbound", app: other, status: "completed", conclusion: "failure" },
+              ],
+            }
+          : { total_count: 1, statuses: [success] },
+      ),
+    requiredForBranch: {
+      branch: "main",
+      read: (paths) =>
+        paths.map((path) => ({
+          ok: true,
+          value: path.includes("/rules/")
+            ? [
+                {
+                  type: "required_status_checks",
+                  parameters: {
+                    required_status_checks: [
+                      { context: "gate", integration_id: 15368 },
+                      { context: "unbound" },
+                    ],
+                  },
+                },
+              ]
+            : path.includes("/protection/")
+              ? { checks: [] }
+              : path.includes("/statuses?")
+                ? [success, failure]
+                : path.includes("/actions/runs?")
+                  ? {
+                      total_count: 2,
+                      workflow_runs: [
+                        {
+                          id: 1,
+                          workflow_id: 1,
+                          check_suite_id: 100,
+                          event: "pull_request",
+                          head_sha: sha,
+                        },
+                        {
+                          id: 2,
+                          workflow_id: 1,
+                          check_suite_id: 101,
+                          event: "workflow_dispatch",
+                          head_sha: sha,
+                        },
+                      ],
+                    }
+                  : null,
+        })),
+    },
+  });
+  assert.equal(checks.complete, true);
+  assert.equal(checks.requiredStatusesComplete, true);
+  assert.equal(checks.statuses.find((status) => status.id === 1)?.isRequired, true);
+  assert.equal(checks.statuses.find((status) => status.id === 2)?.isRequired, false);
+  assert.equal(checks.checkRuns.find((run) => run.id === 10)?.isRequired, true);
+  assert.equal(checks.checkRuns.find((run) => run.id === 11)?.isRequired, false);
+  assert.equal(checks.checkRuns.find((run) => run.id === 12)?.isRequired, true);
+});

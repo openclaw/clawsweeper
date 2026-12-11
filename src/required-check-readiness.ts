@@ -22,6 +22,7 @@ export function requiredCheckFailures(value: unknown, headSha: string): Required
     kind: string;
     time: number;
     appId: number | null;
+    ruleset: boolean;
   }[][] = [];
   const requirements = Array.isArray(checks.requiredChecks) ? checks.requiredChecks : [];
   for (const value of requirements) {
@@ -35,11 +36,26 @@ export function requiredCheckFailures(value: unknown, headSha: string): Required
       ["check-run", checks.checkRuns],
       ["status", checks.statuses],
     ] as const) {
-      if (!Array.isArray(values)) continue;
+      if (
+        !Array.isArray(values) ||
+        (kind === "status" &&
+          checks.requiredStatusesComplete === false &&
+          requirements.some((value) => {
+            const rule = asRecord(value);
+            return rule.name === requirement.name && rule.appId !== null;
+          }))
+      )
+        continue;
       const entries = values
         .map(asRecord)
         .filter((record) => {
           if (record.headSha && record.headSha !== headSha) return false;
+          if (
+            kind === "check-run" &&
+            requirement.ruleset &&
+            record.requiredWorkflowEligible === false
+          )
+            return false;
           const name = kind === "check-run" ? record.name : record.context;
           return (
             name === requirement.name &&
@@ -53,13 +69,23 @@ export function requiredCheckFailures(value: unknown, headSha: string): Required
           record,
           kind,
           appId: requirement.appId === null ? null : Number(requirement.appId),
+          ruleset: requirement.ruleset === true,
           time: Date.parse(
             String(
               kind === "check-run" ? (record.startedAt ?? record.completedAt) : record.createdAt,
             ),
           ),
         }));
-      if (entries.length) groups.push(entries);
+      if (kind === "check-run" && requirement.ruleset) {
+        const workflows = new Map<unknown, typeof entries>();
+        for (const entry of entries) {
+          const key = entry.record.workflowId ?? null;
+          const group = workflows.get(key) ?? [];
+          group.push(entry);
+          workflows.set(key, group);
+        }
+        groups.push(...workflows.values());
+      } else if (entries.length) groups.push(entries);
     }
   }
   const failures: RequiredCheckFailure[] = [];
@@ -72,7 +98,8 @@ export function requiredCheckFailures(value: unknown, headSha: string): Required
     )
       continue;
     entries.sort((a, b) => b.time - a.time || Number(b.record.id) - Number(a.record.id));
-    const { record, kind, appId } = entries[0]!;
+    const { record, kind, appId, ruleset } = entries[0]!;
+    if (kind === "check-run" && ruleset && record.requiredWorkflowEligible !== true) continue;
     if (appId !== null && record.appId !== appId) continue;
     const failed =
       kind === "check-run"

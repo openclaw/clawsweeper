@@ -340,6 +340,8 @@ function compactCheckRun(
     id: check.id ?? null,
     headSha: check.head_sha ?? null,
     checkSuiteId: asRecord(check.check_suite).id ?? null,
+    workflowId: check.workflowId ?? null,
+    requiredWorkflowEligible: check.requiredWorkflowEligible ?? null,
     startedAt: check.started_at ?? null,
     completedAt: check.completed_at ?? null,
     url: check.html_url ?? check.details_url ?? null,
@@ -433,10 +435,11 @@ function pullChecksContext(number: number, headSha: string, baseRef?: string): u
       headSha,
       requiredChecks: checks.requiredChecks ?? [],
       requiredChecksComplete: checks.requiredChecksComplete ?? false,
+      requiredStatusesComplete: checks.requiredStatusesComplete ?? false,
       checkRuns,
       checkRunsTruncated: !checks.complete,
       statuses,
-      statusesTruncated: !checks.complete,
+      statusesTruncated: !checks.complete || checks.requiredStatusesComplete === false,
     };
   } catch (error) {
     console.error(

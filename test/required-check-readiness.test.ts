@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { createApplyReviewGuards } from "../dist/clawsweeper-apply-review-guards.js";
+import { isExactEventSourceRevisionChange } from "../dist/clawsweeper-source-revision.js";
 import test from "node:test";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -34,6 +36,24 @@ const later = {
 const scenarios = [
   { name: "omitted CI risk", runs: [failed], pass: false },
   { name: "completed timeout", runs: [{ ...failed, conclusion: "timed_out" }], pass: false },
+  {
+    name: "manual workflow ignored",
+    runs: [
+      { ...failed, requiredWorkflowEligible: true, workflowId: 1 },
+      { ...later, conclusion: "success", requiredWorkflowEligible: false, workflowId: 1 },
+    ],
+    requirements: [{ name: "required-build", appId: 15368, ruleset: true }],
+    pass: false,
+  },
+  {
+    name: "failed manual workflow ignored",
+    runs: [
+      { ...failed, conclusion: "success", requiredWorkflowEligible: true, workflowId: 1 },
+      { ...later, requiredWorkflowEligible: false, workflowId: 1 },
+    ],
+    requirements: [{ name: "required-build", appId: 15368, ruleset: true }],
+    pass: true,
+  },
   { name: "workflow approval", runs: [{ ...failed, conclusion: "action_required" }], pass: true },
   {
     name: "pending latest attempt",
@@ -108,7 +128,12 @@ const scenarios = [
     pass: false,
   },
   {
-    name: "required commit status",
+    name: "required commit status despite unrelated missing app history",
+    requirements: [
+      { name: "required-gate", appId: null },
+      { name: "different-context", appId: 15368 },
+    ],
+    historyComplete: false,
     runs: [],
     statuses: [
       {
@@ -190,27 +215,29 @@ for (const scenario of scenarios) {
       main,
       head,
     );
+    const context = {
+      issue: {},
+      comments: [],
+      timeline: [],
+      pullRequest: { head: { sha: head } },
+      pullChecks: {
+        complete: scenario.complete ?? true,
+        headSha: head,
+        requiredChecks: Object.hasOwn(scenario, "requirements")
+          ? scenario.requirements
+          : [
+              { name: "required-build", appId: 15368 },
+              { name: "required-gate", appId: 15368 },
+            ],
+        checkRuns: scenario.runs,
+        statuses: scenario.statuses ?? [],
+        requiredStatusesComplete: scenario.historyComplete ?? true,
+      },
+    };
     const report = markdownFor({
       item: subject,
       decision,
-      context: {
-        issue: {},
-        comments: [],
-        timeline: [],
-        pullRequest: { head: { sha: head } },
-        pullChecks: {
-          complete: scenario.complete ?? true,
-          headSha: head,
-          requiredChecks: Object.hasOwn(scenario, "requirements")
-            ? scenario.requirements
-            : [
-                { name: "required-build", appId: 15368 },
-                { name: "required-gate", appId: 15368 },
-              ],
-          checkRuns: scenario.runs,
-          statuses: scenario.statuses ?? [],
-        },
-      },
+      context,
       git: { mainSha: main, latestRelease: null },
       action: { actionTaken: "kept_open", closeComment: "" },
       reviewMode: "propose",
@@ -230,5 +257,27 @@ for (const scenario of scenarios) {
     assert.equal(stored.retiredCheckFailures, undefined);
     assert.equal(stored.verifiedRetiredCheckFailures, undefined);
     assert.equal(stored.risks.length, scenario.pass ? 0 : 1);
+    if (scenario.name === "pending latest attempt" || scenario.name === "retired requirement") {
+      const guard = createApplyReviewGuards(
+        {
+          staleReviewCommentSyncReason: () => null,
+          staleCanonicalPullRequestNumber: () => null,
+        } as never,
+        {
+          item: subject,
+          currentItemContext: () => context,
+          getState: () => ({ markdown: report }),
+        } as never,
+      );
+      assert.equal(guard.canonicalBoundStaleReviewReason(report, undefined), null);
+      context.pullChecks.checkRuns = [{ ...failed, id: 999 }];
+      const reason = guard.canonicalBoundStaleReviewReason(report, undefined);
+      assert.equal(reason, "required checks failed since review");
+      assert.equal(isExactEventSourceRevisionChange("pull_request", reason!), true);
+      context.pullChecks.checkRuns = [
+        { ...failed, id: 999, status: "in_progress", conclusion: null },
+      ];
+      assert.equal(guard.canonicalBoundStaleReviewReason(report, undefined), null);
+    }
   });
 }

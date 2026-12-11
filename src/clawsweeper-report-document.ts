@@ -497,12 +497,13 @@ export function markdownFor(options: {
   reviewLeaseOwner?: string;
   reviewLeaseCommentId?: number;
 }): string {
+  const reviewedRequiredFailures = requiredCheckFailures(
+    options.context.pullChecks,
+    pullHeadShaFromContext(options.context) ?? "",
+  );
   if (options.item.kind === "pull_request" && options.decision.decision === "keep_open") {
     const exempt = new Set(options.decision.verifiedRetiredCheckFailures ?? []);
-    const failures = requiredCheckFailures(
-      options.context.pullChecks,
-      pullHeadShaFromContext(options.context) ?? "",
-    );
+    const failures = reviewedRequiredFailures;
     const holds = failures
       .filter((failure) => !exempt.has(failure.id))
       .map((failure) =>
@@ -723,6 +724,7 @@ review_structural_pull_state_digest: ${
   }
 review_structural_cache_hit: false
 item_source_revision: ${options.context.sourceRevision ?? "unknown"}
+reviewed_required_check_failure_ids: ${JSON.stringify(reviewedRequiredFailures.map((failure) => failure.id))}
 review_timeline_revision: ${options.context.timelineRevision ?? "unknown"}
 review_human_activity_revision: ${options.context.humanActivityRevision ?? "unknown"}
 review_activity_cursor: ${options.context.pullReviewActivityCursor ?? "unknown"}

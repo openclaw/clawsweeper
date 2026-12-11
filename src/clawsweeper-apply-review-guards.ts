@@ -1,3 +1,5 @@
+import { requiredCheckFailures } from "./required-check-readiness.js";
+import { pullRequestReviewReadinessFromReport } from "./clawsweeper-report-comment-helpers.js";
 import type { CreateApplyDecisionWorkflowDependencies } from "./clawsweeper-apply-dependencies.js";
 import type {
   AcquiredReviewStartLease,
@@ -9,7 +11,7 @@ import type {
   PrCloseCoverageProofGateBlock,
 } from "./clawsweeper-types.js";
 import { PULL_CLOSED_DURING_APPLY } from "./clawsweeper-apply-lease-guards.js";
-import { replaceFrontMatterValue } from "./report-front-matter.js";
+import { frontMatterValue, replaceFrontMatterValue } from "./report-front-matter.js";
 import {
   PR_CLOSE_COVERAGE_PROOF_REASONS,
   requiresPrCloseCoverageProof,
@@ -235,6 +237,30 @@ export function createApplyReviewGuards(
     comment: Record<string, unknown> | undefined,
     liveLease?: AcquiredReviewStartLease | null,
   ): string | null => {
+    if (
+      item.kind === "pull_request" &&
+      pullRequestReviewReadinessFromReport(sourceMarkdown).state === "ready"
+    ) {
+      let reviewedFailures: unknown = [];
+      try {
+        reviewedFailures = JSON.parse(
+          frontMatterValue(sourceMarkdown, "reviewed_required_check_failure_ids") ?? "[]",
+        );
+      } catch {
+        reviewedFailures = [];
+      }
+      const ids = new Set(
+        Array.isArray(reviewedFailures)
+          ? reviewedFailures.filter((value): value is string => typeof value === "string")
+          : [],
+      );
+      const currentFailures = requiredCheckFailures(
+        currentItemContext().pullChecks,
+        frontMatterValue(sourceMarkdown, "pull_head_sha") ?? "",
+      );
+      if (currentFailures.some((failure) => !ids.has(failure.id)))
+        return "required checks failed since review";
+    }
     const staleReason = staleReviewCommentSyncReason(
       sourceMarkdown,
       comment,

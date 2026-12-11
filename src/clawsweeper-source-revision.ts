@@ -131,6 +131,7 @@ export function isExactEventSourceRevisionChange(itemKind: Item["kind"], reason:
     return (
       reason.startsWith("PR head changed since context capture") ||
       reason === "PR body changed since context capture" ||
+      reason === "required checks failed since review" ||
       reason === "PR head changed while holding the apply mutation lease"
     );
   }

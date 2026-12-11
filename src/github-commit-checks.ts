@@ -11,7 +11,8 @@ export type CommitChecks = {
   statuses: Record<string, unknown>[];
   combinedState: string | null;
   complete: boolean;
-  requiredChecks?: { name: string; appId: number | null }[];
+  requiredChecks?: { name: string; appId: number | null; ruleset?: true }[];
+  requiredStatusesComplete?: boolean;
   requiredChecksComplete?: boolean;
 };
 
@@ -79,6 +80,11 @@ export function readCommitChecks({
     ...statuses.items,
     ...rest.slice(checkPages.length).flatMap((value) => statusesPage(value).items),
   ];
+  const complete =
+    checks.total !== null &&
+    statuses.total !== null &&
+    checkRuns.length === checks.total &&
+    statusEntries.length === statuses.total;
   const requirements = requiredForBranch
     ? readRequirements(repository, sha, checkRuns, statusEntries, requiredForBranch)
     : undefined;
@@ -87,11 +93,7 @@ export function readCommitChecks({
     statuses: statusEntries,
     ...requirements,
     combinedState: typeof statuses.state === "string" ? statuses.state : null,
-    complete:
-      checks.total !== null &&
-      statuses.total !== null &&
-      checkRuns.length === checks.total &&
-      statusEntries.length === statuses.total,
+    complete,
   };
 }
 
@@ -101,7 +103,7 @@ function readRequirements(
   checkRuns: Record<string, unknown>[],
   statuses: Record<string, unknown>[],
   { branch, read }: RequiredBranch,
-): Pick<CommitChecks, "requiredChecks" | "requiredChecksComplete"> {
+): Pick<CommitChecks, "requiredChecks" | "requiredChecksComplete" | "requiredStatusesComplete"> {
   const base = `repos/${repository}`;
   const [rulesRead, protectionRead] = read([
     `${base}/rules/branches/${encodeURIComponent(branch)}`,
@@ -110,8 +112,8 @@ function readRequirements(
   const rules = rulesRead?.ok && Array.isArray(rulesRead.value) ? rulesRead.value : null;
   const protection = protectionRead?.ok ? asRecord(protectionRead.value) : null;
   let complete = rules !== null && protection !== null;
-  const required = new Map<string, { name: string; appId: number | null }>();
-  const add = (name: unknown, app: unknown) => {
+  const required = new Map<string, { name: string; appId: number | null; ruleset?: true }>();
+  const add = (name: unknown, app: unknown, ruleset?: true) => {
     if (
       typeof name !== "string" ||
       !name ||
@@ -120,7 +122,11 @@ function readRequirements(
       complete = false;
       return;
     }
-    const rule = { name, appId: app === null || app === -1 ? null : Number(app) };
+    const rule = {
+      name,
+      appId: app === null || app === -1 ? null : Number(app),
+      ...(ruleset ? { ruleset } : {}),
+    };
     required.set(JSON.stringify(rule), rule);
   };
   for (const value of rules ?? []) {
@@ -133,7 +139,7 @@ function readRequirements(
     }
     for (const value of checks) {
       const check = asRecord(value);
-      add(check.context, check.integration_id);
+      add(check.context, check.integration_id ?? null, true);
     }
   }
   if (protection) {
@@ -157,29 +163,33 @@ function readRequirements(
     if (typeof app.html_url === "string" && Number.isSafeInteger(app.id))
       apps.set(app.html_url, Number(app.id));
   }
-  const needed = new Map(
-    statuses
-      .filter(
-        (status) =>
-          typeof status.node_id === "string" &&
-          requiredChecks.some((rule) => rule.name === status.context && rule.appId !== null),
-      )
-      .map((status) => [String(status.node_id), status]),
+  const pinnedContexts = new Set(
+    requiredChecks.filter((rule) => rule.appId !== null).map((rule) => rule.name),
   );
-  for (let page = 1; needed.size && page <= COMMIT_CHECKS_MAX_PAGES; page += 1) {
+  const history: Record<string, unknown>[] = [];
+  let requiredStatusesComplete = pinnedContexts.size === 0;
+  for (let page = 1; pinnedContexts.size && page <= COMMIT_CHECKS_MAX_PAGES; page += 1) {
     const [response] = read([
       `${base}/commits/${sha}/statuses?per_page=${COMMIT_CHECKS_PAGE_SIZE}&page=${page}`,
     ]);
     if (!response?.ok || !Array.isArray(response.value)) break;
-    for (const value of response.value) {
-      const full = asRecord(value);
-      const status = needed.get(String(full.node_id));
-      if (!status) continue;
-      status.creator = full.creator;
-      needed.delete(String(full.node_id));
+    history.push(
+      ...response.value
+        .map(asRecord)
+        .filter((status) => pinnedContexts.has(String(status.context))),
+    );
+    if (response.value.length < COMMIT_CHECKS_PAGE_SIZE) {
+      requiredStatusesComplete = true;
+      break;
     }
-    if (response.value.length < COMMIT_CHECKS_PAGE_SIZE) break;
   }
+  if (pinnedContexts.size)
+    statuses.splice(
+      0,
+      statuses.length,
+      ...statuses.filter((status) => !pinnedContexts.has(String(status.context))),
+      ...history,
+    );
   for (const status of statuses) {
     if (!requiredChecks.some((rule) => rule.name === status.context && rule.appId !== null))
       continue;
@@ -194,6 +204,59 @@ function readRequirements(
     }
     status.sourceAppId = apps.get(url) ?? null;
   }
+  if (requiredChecks.some((rule) => rule.ruleset)) {
+    const actionChecks = checkRuns.filter(
+      (run) =>
+        asRecord(run.app).slug === "github-actions" &&
+        requiredChecks.some(
+          (rule) =>
+            rule.ruleset &&
+            rule.name === run.name &&
+            (rule.appId === null || rule.appId === asRecord(run.app).id),
+        ),
+    );
+    const workflows: Record<string, unknown>[] = [];
+    let workflowsComplete = actionChecks.length === 0;
+    for (let page = 1; actionChecks.length && page <= COMMIT_CHECKS_MAX_PAGES; page += 1) {
+      const [response] = read([
+        `${base}/actions/runs?head_sha=${sha}&per_page=${COMMIT_CHECKS_PAGE_SIZE}&page=${page}`,
+      ]);
+      const data = response?.ok ? asRecord(response.value) : {};
+      if (!Array.isArray(data.workflow_runs)) break;
+      workflows.push(...data.workflow_runs.map(asRecord));
+      if (Number.isSafeInteger(data.total_count) && workflows.length === data.total_count) {
+        workflowsComplete = true;
+        break;
+      }
+    }
+    // Ruleset workflow eligibility, checked 2026-12-11:
+    // https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks
+    const events = new Set([
+      "push",
+      "pull_request",
+      "pull_request_review",
+      "pull_request_target",
+      "deployment",
+      "deployment_status",
+    ]);
+    const eligible = workflows.filter(
+      (run) => run.head_sha === sha && events.has(String(run.event)),
+    );
+    for (const check of checkRuns) {
+      const app = asRecord(check.app);
+      check.requiredWorkflowEligible = app.slug && app.slug !== "github-actions" ? true : null;
+      if (!actionChecks.includes(check) || !workflowsComplete) continue;
+      const suiteId = asRecord(check.check_suite).id;
+      const workflow = workflows.find((run) => run.check_suite_id === suiteId);
+      if (!workflow) continue;
+      check.requiredWorkflowEligible =
+        eligible.includes(workflow) &&
+        !eligible.some(
+          (run) => run.workflow_id === workflow.workflow_id && Number(run.id) > Number(workflow.id),
+        );
+      check.workflowId = workflow.workflow_id;
+    }
+  }
   for (const [kind, entries] of [
     ["check", checkRuns],
     ["status", statuses],
@@ -201,14 +264,22 @@ function readRequirements(
     for (const entry of entries) {
       const name = kind === "check" ? entry.name : entry.context;
       const appId = kind === "check" ? asRecord(entry.app).id : entry.sourceAppId;
-      entry.isRequired = requiredChecks.some(
+      const matches = requiredChecks.filter(
         (rule) => rule.name === name && (rule.appId === null || rule.appId === appId),
+      );
+      entry.isRequired = matches.some(
+        (rule) => !rule.ruleset || kind === "status" || entry.requiredWorkflowEligible === true,
       )
         ? true
-        : complete
-          ? false
-          : null;
+        : matches.some(
+              (rule) =>
+                rule.ruleset && kind === "check" && entry.requiredWorkflowEligible !== false,
+            )
+          ? null
+          : complete
+            ? false
+            : null;
     }
   }
-  return { requiredChecks, requiredChecksComplete: complete };
+  return { requiredChecks, requiredChecksComplete: complete, requiredStatusesComplete };
 }

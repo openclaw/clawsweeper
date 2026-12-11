@@ -492,7 +492,7 @@ effective [branch rules](https://docs.github.com/en/rest/repos/rules#get-rules-f
 and legacy required status checks (API checked 2026-12-11), their configured App
 IDs, and check identity and attempt metadata. App-bound commit statuses use the
 GitHub bot's App URL and verified App metadata, not an avatar or display name;
-unknown classifications stay `null`. Prompt projection retains successful required
+unknown classifications stay `null`. App-bound statuses retain full status history before source matching; a newer status from another app cannot hide the required app's failure. Ruleset workflow jobs must belong to the latest eligible suite for their workflow; manual dispatch does not satisfy these requirements ([GitHub eligibility](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks), checked 2026-12-11). Prompt projection retains successful required
 attempts as well as failures, including when the agent cannot read GitHub. When a
 required check failed, hydration retains selected failed-check output and annotation
 messages within a shared 12,000-character excerpt budget for tracing aggregate
@@ -503,7 +503,7 @@ The generation-only `retiredCheckFailures` field names exact failure IDs whose u
 requirements are all retired, with the reviewer's source-backed reason and an exact main-source citation bound to the reviewed head. The host verifies the cited bytes in the fetched-main Git object before accepting that exemption; this verifies provenance, not the model's semantic judgment. Other confirmed latest required failures become blocking
 risks in the report writer. Exception reasons remain in ordinary evidence; the
 transient field is omitted from canonical review records, so record and automation-marker
-versions do not change. Pending, missing, unresolved, optional, stale-head, and superseded
+versions do not change. The host also records `reviewed_required_check_failure_ids` as additive report metadata. The existing pre-publication guard stops a saved pass if a new completed required failure appears on that head, even without a PR timestamp change. Already reviewed retired failures and pending changes do not create that hold; exact-event publication uses its existing source-drift retry. Pending, missing, unresolved, optional, stale-head, and superseded
 check evidence does not create this hold.
 Retired underlying requirements remain historical. The hold does not invent a
 source defect or change the scores. Explicit maintainer acceptance resolves only the
