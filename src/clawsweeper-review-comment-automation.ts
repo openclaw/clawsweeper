@@ -125,7 +125,7 @@ export function reviewAutomationMarkersFromReport(
       ? 0
       : reviewed.reviewFindings.length;
   const needsHumanVerdict = (hold: NeedsHumanHold): string =>
-    `<!-- clawsweeper-verdict:needs-human ${baseAttrs} hold=${hold} findings=${findingCount} -->`;
+    `<!-- clawsweeper-verdict:${decision === "keep_open" && reviewed.nextStep?.kind === "author_hold" ? "human-review" : "needs-human"} ${baseAttrs} hold=${hold} findings=${findingCount} -->`;
   if (reviewReadiness.normalizationFailed) {
     return withReviewState(needsHumanVerdict("normalization_failed"));
   }
