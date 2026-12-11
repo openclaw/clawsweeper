@@ -2603,16 +2603,22 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       if (oversizedActivityGuard && !dryRun) {
         const readyLabel = prStatusLabelForKind("ready_for_maintainer_look").name;
         if (item.labels.includes(readyLabel)) {
-          flushIssueLabelBatch();
-          preserveGuardReadCacheAfterMutation = false;
-          resetMutationGuardBoundary();
-          oversizedActivityGuard.prepareOwnLabelRemoval(readyLabel, Date.now());
-          persistOversizedActivityReceipt();
-          removeIssueLabel(number, readyLabel);
-          const block = oversizedActivityGuard.check(liveReadGeneration.id, true) ??
-            (oversizedActivityGuard.receipt()?.ownedLabelRemoval?.event
-              ? null
-              : "oversized PR label removal was not observed");
+          let block: string | null;
+          try {
+            flushIssueLabelBatch();
+            preserveGuardReadCacheAfterMutation = false;
+            resetMutationGuardBoundary();
+            oversizedActivityGuard.prepareOwnLabelRemoval(readyLabel, Date.now());
+            persistOversizedActivityReceipt();
+            removeIssueLabel(number, readyLabel);
+            block = oversizedActivityGuard.check(liveReadGeneration.id, true) ??
+              (oversizedActivityGuard.receipt()?.ownedLabelRemoval?.event
+                ? null
+                : "oversized PR label removal was not observed");
+          } catch (error) {
+            if (!(error instanceof ApplyMutationReviewGuardError)) throw error;
+            block = error.message;
+          }
           if (block) {
             persistOversizedActivityReceipt();
             if (needsReviewCommentSync) {

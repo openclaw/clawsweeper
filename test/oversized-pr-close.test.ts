@@ -176,9 +176,11 @@ for (const scenario of [
   "close-error",
   "stale-label-readback",
   "failed-label-readback",
+  "failed-label-guard",
   "notice-error",
 ] as const) {
   test(`built review and apply size policy: ${scenario}`, () => {
+    const cleanupFailure = scenario.endsWith("label-readback") || scenario === "failed-label-guard";
     withApplyTestWorkspace(join(process.env.TMPDIR || "/tmp", "oversized-pr-"), (workspace) => {
       const admissionPath = join(workspace.root, "admission.json");
       const reservedAt = new Date(Date.now() - 10_000).toISOString();
@@ -302,11 +304,14 @@ for (const scenario of [
           closeCommandLogPath: calls,
           closeCommandError: scenario === "close-error" ? "synthetic close rejection" : "",
         });
-        if (scenario === "failed-label-readback") {
+        if (scenario === "failed-label-readback" || scenario === "failed-label-guard") {
+          const failurePath = scenario === "failed-label-guard" ? report : commandLog;
+          const failureMarker =
+            scenario === "failed-label-guard" ? '"ownedLabelRemoval":' : "--remove-label";
           mock = `{
             const fs = require("node:fs");
-            if (fs.existsSync(${JSON.stringify(commandLog)}) &&
-                fs.readFileSync(${JSON.stringify(commandLog)}, "utf8").includes("--remove-label") &&
+            if (fs.existsSync(${JSON.stringify(failurePath)}) &&
+                fs.readFileSync(${JSON.stringify(failurePath)}, "utf8").includes(${JSON.stringify(failureMarker)}) &&
                 process.argv.includes("repos/openclaw/openclaw/pulls/${pull.number}")) {
               console.error("synthetic label readback failure");
               process.exit(1);
@@ -373,7 +378,7 @@ ${mock}`;
             );
           }
           if (scenario === "close-error") assert.throws(apply);
-          else apply(scenario.endsWith("label-readback") ? ["--processed-limit", "1"] : []);
+          else apply(cleanupFailure ? ["--processed-limit", "1"] : []);
         });
         const result = existsSync(workspace.reportPath)
           ? JSON.parse(readFileSync(workspace.reportPath, "utf8"))
@@ -383,7 +388,7 @@ ${mock}`;
             readFileSync(commandLog, "utf8"),
             /\/pulls\/141913\/(files|commits)|check-runs|git\/blobs/,
           );
-        if (scenario.endsWith("label-readback")) {
+        if (cleanupFailure) {
           const saved = readFileSync(report, "utf8");
           assert.equal(result.length, 1, "the published proposal consumes only one processed slot");
           assert.deepEqual(JSON.parse(saved.match(/^labels: (.+)$/m)![1]!), pull.labels);
@@ -425,6 +430,7 @@ ${mock}`;
           assert.equal(result[0].commentMutationOccurred, undefined);
         }
         const mutations = existsSync(calls) ? readFileSync(calls, "utf8") : "";
+        if (scenario === "failed-label-guard") assert.doesNotMatch(mutations, /--remove-label/);
         if (
           scenario === "close" ||
           scenario === "exact-close" ||
@@ -474,11 +480,7 @@ ${mock}`;
         } else {
           assert.ok(existsSync(report), JSON.stringify(result));
           assert.equal(existsSync(join(workspace.closedDir, `${pull.number}.md`)), false);
-          if (
-            scenario.startsWith("late-") ||
-            scenario === "close-error" ||
-            scenario.endsWith("label-readback")
-          ) {
+          if (scenario.startsWith("late-") || scenario === "close-error" || cleanupFailure) {
             assert.match(readFileSync(report, "utf8"), /oversized_activity_receipt: /);
             assert.equal(
               mutations
