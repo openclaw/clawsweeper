@@ -430,7 +430,8 @@ ${mock}`;
           assert.equal(result[0].commentMutationOccurred, undefined);
         }
         const mutations = existsSync(calls) ? readFileSync(calls, "utf8") : "";
-        if (scenario === "failed-label-guard") assert.doesNotMatch(mutations, /--remove-label/);
+        if (scenario === "failed-label-guard")
+          assert.doesNotMatch(readFileSync(commandLog, "utf8"), /--remove-label/);
         if (
           scenario === "close" ||
           scenario === "exact-close" ||
