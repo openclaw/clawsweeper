@@ -730,6 +730,7 @@ function exactReviewLifecycleBody(args: string[], env: NodeJS.ProcessEnv) {
       });
       return {
         ...exactReviewLifecycleTarget(env),
+        ...(env.REVIEW_HEAD_SHA ? { review_head_sha: env.REVIEW_HEAD_SHA } : {}),
         ...(env.PRODUCER_RUN_ID ? { producer_run_id: env.PRODUCER_RUN_ID } : {}),
         outcome: oneOf(values.outcome, CANONICAL_OUTCOMES, "--outcome"),
         receipt_id: receiptId(values["receipt-id-prefix"], env),

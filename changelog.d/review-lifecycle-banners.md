@@ -1,0 +1,1 @@
+- Keep review notices current when an explicit retry replaces an automatic hold or a follow-up handoff fails after review.
