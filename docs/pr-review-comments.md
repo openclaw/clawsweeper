@@ -130,12 +130,11 @@ recovery, not successful supersession. Other workers' leases remain protected.
 
 When a re-review attempt ends without publishing a review or reporting a specific
 reason, the command acknowledgement says `Waiting` while the queue decides
-whether to retry. A known non-retryable failure can show `Failed` immediately. If direct publication
-is accepted but its follow-up handoff fails, the acknowledgement also says
-`Waiting` and explains that processing stopped. It does not claim completion or
-undo the accepted result; the existing queue recovery owns the unfinished handoff.
-The status fence is released even if that acknowledgement edit fails, so it cannot
-keep a newer source revision waiting behind a departed workflow.
+whether to retry. A known non-retryable failure can show `Failed` immediately.
+When a requested review finishes checking the changes, its command shows
+`Waiting` before publication begins. A failed handoff leaves that notice in
+place until the queue recovers. The terminal acknowledgement then shows the
+outcome, including when a different workflow finishes the handoff.
 
 A queued command can reuse its acknowledgement ID under a later review owner.
 For the same reviewed revision, a later report may replace the older durable
@@ -213,17 +212,12 @@ Automatically received pull requests keep their lightweight
 `clawsweeper-pr-ack` receipt separate from command status. The opening text only
 confirms receipt, so it stays accurate when a requested review posts its own
 verdict. A status edit also replaces the old opening promise on existing receipts.
-Only an explicit PR review with a durable publication handoff refreshes that
-original receipt through the same active queue status fence, so an earlier hold cannot contradict the result.
-Progress, failures, and pending retries stay on the command receipt. The two
-comments keep their distinct identities; supersession still belongs to the exact
-lease that last updated the original receipt. If an older Worker rejects the
-requested review's receipt binding, the original receipt is left unchanged;
-review publication and command completion continue without that cosmetic update.
-The receipt edit runs after the handoff, so a deleted or locked receipt cannot
-prevent delivery. Source drift detected before this refresh leaves the original
-receipt unchanged. A durable handoff does not mean publication has completed:
-the deferred publisher can still detect drift and retry afterward.
+The terminal acknowledgement for a completed requested review also refreshes
+the original receipt if it still shows a hold that predates the request and
+the PR head matches the reviewed revision. This runs on both direct delivery
+and publisher recovery. Source drift, a newer notice, or missing revision
+evidence leaves the receipt alone. A missing or locked original receipt does
+not prevent the command acknowledgement.
 
 When a deterministic input refusal (any non-retryable agent-input scan reason,
 or `source_incompatible`) stops an automatic review, ClawSweeper edits that exact trusted-bot

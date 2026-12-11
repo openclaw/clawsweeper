@@ -3347,6 +3347,7 @@ test("durable direct command acknowledgement survives successor lease expiry", a
     CLAWSWEEPER_WEBHOOK_SECRET: secret,
     EXACT_REVIEW_QUEUE: new MemoryDurableNamespace(queue),
   };
+  const report = Buffer.from(`---\npull_head_sha: ${"b".repeat(40)}\n---\n`);
   const publication = {
     canonicalTargetKey: "openclaw/openclaw#706",
     fenceKey: leased.key,
@@ -3363,11 +3364,11 @@ test("durable direct command acknowledgement survives successor lease expiry", a
         path: "records/openclaw-openclaw/items/706.md",
         deleted: false,
         mode: "100644",
-        bytes: 1,
-        contentBase64: "eA==",
+        bytes: report.length,
+        contentBase64: report.toString("base64"),
       },
     ],
-    totalBytes: 1,
+    totalBytes: report.length,
     lifecycle: { kind: "router" },
   };
   const publicationBody = JSON.stringify(publication);
@@ -3582,6 +3583,12 @@ test("durable direct command acknowledgement survives successor lease expiry", a
     status_detail: "The durable review result and its route handoff completed.",
     attempt_id: "ack:1",
     review_run_id: "7060",
+    review_head_sha: "b".repeat(40),
+    review_hold_before: new ExactReviewLifecycleProjectionStore(storage).read(
+      "openclaw/openclaw#706",
+      leased.key,
+      4,
+    )!.admission.admittedAt,
     version: 1,
   });
   assert.equal(

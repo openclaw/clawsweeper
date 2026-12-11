@@ -2779,7 +2779,7 @@ test("superseding source revisions revoke the old lease without Actions cancella
   }
 });
 
-test("superseding a requested review updates its inherited automatic start notice", async () => {
+test("superseding an automatic review updates only its existing start notice", async () => {
   const repo = "openclaw/openclaw";
   const run = "7530";
   const item = leasedExactReviewQueueItem(753, run);
@@ -2792,8 +2792,6 @@ test("superseding a requested review updates its inherited automatic start notic
     sourceAuthoritySeq: 1,
     sourceUpdatedAt: "2026-11-29T07:00:00Z",
     reviewAcknowledgementCommentId: 42,
-    sourceAction: "re_review",
-    commandStatusMarker: "<!-- clawsweeper-command-status:753:re_review:fixture -->",
   };
   const runUrl = `https://github.com/openclaw/clawsweeper/actions/runs/${run}`;
   const receipt = {

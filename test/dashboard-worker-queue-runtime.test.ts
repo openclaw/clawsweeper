@@ -6322,8 +6322,6 @@ test("status receipt binding validates the full active lease tuple first", async
           itemKind: "pull_request",
           sourceEvent: "pull_request",
           sourceHeadSha: "a".repeat(40),
-          sourceAction: "re_review",
-          commandStatusMarker: "<!-- clawsweeper-command-status:627:re_review:fixture -->",
         });
       }
       await storage.put("exact-review-queue", { deliveries: {}, items: { [item.key]: item } });

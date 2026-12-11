@@ -99,32 +99,18 @@ test("re-review acknowledgements distinguish admission holds, pending retries an
       join(root, "scripts/control-plane-curl.sh"),
       "control_plane_curl() { printf 200; }\n",
     );
-    writeFileSync(join(bin, "node"), '#!/bin/sh\nprintf "%s\\n" "$@" >> "$FENCE_LOG"\necho "{}"\n');
-    writeFileSync(
-      join(bin, "pnpm"),
-      '#!/bin/sh\nprintf \'%s\\n\' "$@" > "$STATUS_LOG"\nexit "$STATUS_EXIT"\n',
-    );
+    writeFileSync(join(bin, "node"), "#!/bin/sh\necho '{}'\n");
+    writeFileSync(join(bin, "pnpm"), '#!/bin/sh\nprintf \'%s\\n\' "$@" > "$STATUS_LOG"\n');
     chmodSync(join(bin, "node"), 0o700);
     chmodSync(join(bin, "pnpm"), 0o700);
-    const statusFor = (
-      reviewHold: string,
-      failureReason = "",
-      directAccepted = "false",
-      retryAt = "",
-      statusExit = 0,
-    ) => {
+    const statusFor = (reviewHold: string, failureReason = "") => {
       const log = join(root, `status-${reviewHold || "none"}`);
-      const fenceLog = join(root, "fence.log");
-      writeFileSync(fenceLog, "");
-      const result = spawnSync("bash", ["-c", mark.run], {
-        encoding: "utf8",
+      execFileSync("bash", ["-c", mark.run], {
         cwd: root,
         env: {
           ...process.env,
           PATH: `${bin}${delimiter}${process.env.PATH}`,
           STATUS_LOG: log,
-          FENCE_LOG: fenceLog,
-          STATUS_EXIT: String(statusExit),
           QUEUE_URL: "https://queue.invalid",
           TARGET_REPO: "openclaw/clawsweeper",
           ITEM_NUMBER: "1969",
@@ -134,28 +120,18 @@ test("re-review acknowledgements distinguish admission holds, pending retries an
           REVIEW_OUTCOME: reviewHold ? "skipped" : "failure",
           REVIEW_SUPERSEDED: "false",
           RESERVATION_STATUS: reviewHold ? "" : "posted",
-          RETRY_AT: retryAt,
+          RETRY_AT: "",
           REVIEW_FAILURE_REASON: failureReason,
-          DIRECT_PUBLICATION_ACCEPTED: directAccepted,
           ADMISSION_REVIEW_HOLD: reviewHold,
         },
       });
-      assert.equal(result.status, statusExit, result.stderr);
-      const phases = readText(fenceLog).split("\n");
       const args = readText(log).split("\n");
       return {
         state: args[args.indexOf("--state") + 1],
         detail: args[args.indexOf("--detail") + 1],
         args,
-        phases: phases.flatMap((value, index) => (value === "--phase" ? [phases[index + 1]] : [])),
       };
     };
-    const interruptedHandoff = statusFor("", "", "true");
-    assert.equal(interruptedHandoff.state, "Waiting");
-    assert.deepEqual(interruptedHandoff.phases, ["status", "finalizing"]);
-    assert.deepEqual(statusFor("", "", "true", "", 7).phases, ["status", "finalizing"]);
-    assert.match(interruptedHandoff.detail, /attempt ended.*follow-up processing did not finish/);
-    assert.doesNotMatch(interruptedHandoff.detail, /did not publish|review.*complete/i);
     const skipped = statusFor("maintainer_request_required");
     assert.equal(skipped.state, "Waiting");
     assert.match(skipped.detail, /did not review this retry/);
@@ -164,7 +140,6 @@ test("re-review acknowledgements distinguish admission holds, pending retries an
     assert.ok(skipped.args.includes("--require-queue-authority-fence"));
     assert.equal(statusFor("").state, "Waiting", "no published result or terminal reason");
     assert.equal(statusFor("", "source_incompatible").state, "Failed");
-    assert.equal(statusFor("", "", "false", "2026-12-11T12:00:00Z").state, "Interrupted");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -1531,6 +1506,7 @@ test("exact event review publishes directly with a queue-bounded canonical fallb
   const acknowledgedStatusHeartbeat =
     /exact-review-queue-request\.js heartbeat --phase status \\\n\s*--review-acknowledgement-comment-id "\$REVIEW_ACKNOWLEDGEMENT_COMMENT_ID"/;
   assert.match(reviewStatusFence.run ?? "", acknowledgedStatusHeartbeat);
+  assert.match(reviewStatusFence.if ?? "", /has_command_context != 'true'/);
   assert.match(
     reviewStatusFence.if ?? "",
     /reserve-exact-review-lease\.outputs\.status == 'posted'/,

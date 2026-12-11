@@ -2583,7 +2583,7 @@ export class ExactReviewQueue {
               supersessionAudit = {
                 auditId: crypto.randomUUID(),
                 reviewAcknowledgementCommentId:
-                  current.leaseDecision?.itemKind === "pull_request"
+                  current.leaseDecision && isAutomaticPullRequestReview(current.leaseDecision)
                     ? current.leaseDecision.reviewAcknowledgementCommentId
                     : undefined,
                 itemKey: key,
@@ -3336,6 +3336,7 @@ export class ExactReviewQueue {
           phase !== "status" ||
           !leaseDecision ||
           leaseDecision.itemKind !== "pull_request" ||
+          exactReviewDecisionHasCommandContext(leaseDecision) ||
           (leaseDecision.reviewAcknowledgementCommentId !== undefined &&
             leaseDecision.reviewAcknowledgementCommentId !== reviewAcknowledgementCommentId)
         ) {
@@ -3367,7 +3368,7 @@ export class ExactReviewQueue {
         this.insertSupersessionAuditSync({
           auditId: crypto.randomUUID(),
           reviewAcknowledgementCommentId:
-            item.leaseDecision?.itemKind === "pull_request"
+            item.leaseDecision && isAutomaticPullRequestReview(item.leaseDecision)
               ? item.leaseDecision.reviewAcknowledgementCommentId
               : undefined,
           itemKey,
@@ -10856,10 +10857,14 @@ export class ExactReviewQueue {
     const effect = exactReviewGithubEffect(validated.operations);
     if (effect)
       this.lifecycleProjectionStore.recordGithubEffect({ ...identity, ...effect, observedAt: now });
+    const report =
+      commandOriginated && validated.operations.find((op) => op.section === "items" && op.content);
+    const reviewHeadSha = report && frontMatterValue(report.content, "pull_head_sha");
     this.lifecycleProjectionStore.recordCanonicalReceipt({
       ...identity,
       outcome: accepted.outcome,
       producerRunId,
+      reviewHeadSha: commandOriginated ? reviewHeadSha || sourceDecision?.sourceHeadSha : undefined,
       receiptId: `${publicationPath === "batch" ? "batch" : "direct-v2"}:${validated.fenceKey}:${validated.revision}:${accepted.outcome}`,
       observedAt: now,
     });
@@ -11017,8 +11022,14 @@ export class ExactReviewQueue {
       return json({ error: "invalid_lifecycle_canonical_receipt" }, 400);
     }
     try {
+      const publisher = this.readItemSync(identity.fenceKey);
+      const source =
+        publisher?.leaseRevision === identity.revision
+          ? publisher.leaseDecision?.publication?.producerDecision
+          : undefined;
       const projection = this.lifecycleProjectionStore.recordCanonicalReceipt({
         ...identity,
+        reviewHeadSha: source?.sourceHeadSha,
         producerRunId: typeof body.producer_run_id === "string" ? body.producer_run_id : undefined,
         outcome,
         receiptId,
@@ -11594,6 +11605,10 @@ export class ExactReviewQueue {
         await this.writeState(state);
       }
       await this.scheduleNext(this.readSchedulingStateSync(), now);
+      const completed =
+        result.allowed && finalization.disposition === "review_completed_routed"
+          ? result.projection.canonicalReceipts.find((receipt) => receipt.outcome === "accepted")
+          : undefined;
       return json({
         ok: true,
         allowed: result.allowed,
@@ -11602,11 +11617,14 @@ export class ExactReviewQueue {
         terminal_disposition: finalization.disposition,
         status_state: finalization.statusState,
         status_detail: finalization.statusDetail,
-        review_run_id:
-          result.allowed && finalization.disposition === "review_completed_routed"
-            ? result.projection.canonicalReceipts.find((receipt) => receipt.outcome === "accepted")
-                ?.producerRunId
-            : undefined,
+        review_run_id: completed?.producerRunId,
+        ...(completed?.reviewHeadSha
+          ? {
+              review_head_sha: completed.reviewHeadSha,
+              review_hold_before:
+                result.projection.admission.triggeredAt ?? result.projection.admission.admittedAt,
+            }
+          : {}),
         ...(result.attemptId ? { attempt_id: result.attemptId } : {}),
         version: result.projection.version,
       });
