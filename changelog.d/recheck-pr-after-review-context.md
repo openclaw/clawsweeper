@@ -1,0 +1,1 @@
+- Withhold the pre-merge review verdict if the pull request merges while ClawSweeper loads review context.
