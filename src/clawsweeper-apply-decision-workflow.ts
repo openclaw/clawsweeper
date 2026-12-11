@@ -2618,8 +2618,10 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
                 ? null
                 : "oversized PR label removal was not observed");
           } catch (error) {
-            if (!(error instanceof ApplyMutationReviewGuardError)) throw error;
-            block = error.message;
+            if (error instanceof ApplyMutationReviewGuardError) block = error.message;
+            else if (isGitHubRequiresAuthenticationError(error)) {
+              block = "GitHub rejected oversized PR label removal with Requires authentication";
+            } else throw error;
           }
           if (block) {
             persistOversizedActivityReceipt();

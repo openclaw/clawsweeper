@@ -179,10 +179,12 @@ for (const scenario of [
   "stale-label-readback",
   "failed-label-readback",
   "failed-label-guard",
+  "failed-label-auth",
   "notice-error",
 ] as const) {
   test(`built review and apply size policy: ${scenario}`, () => {
-    const cleanupFailure = scenario.endsWith("label-readback") || scenario === "failed-label-guard";
+    const cleanupFailure =
+      scenario.endsWith("label-readback") || scenario.startsWith("failed-label-");
     const closeQuota = scenario === "exact-close-existing-proposal-close-quota";
     withApplyTestWorkspace(join(process.env.TMPDIR || "/tmp", "oversized-pr-"), (workspace) => {
       const admissionPath = join(workspace.root, "admission.json");
@@ -308,6 +310,15 @@ for (const scenario of [
           closeCommandLogPath: calls,
           closeCommandError: scenario === "close-error" ? "synthetic close rejection" : "",
         });
+        if (scenario === "failed-label-auth") {
+          mock = `{
+            if (process.argv.includes("--remove-label")) {
+              console.error("gh: Requires authentication (HTTP 401)");
+              process.exit(1);
+            }
+          }
+${mock}`;
+        }
         if (scenario === "failed-label-readback" || scenario === "failed-label-guard") {
           const failurePath = scenario === "failed-label-guard" ? report : commandLog;
           const failureMarker =
