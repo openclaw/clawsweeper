@@ -18,7 +18,7 @@ test("cursor continuations stay on the named repository path the public-read pol
     "repos/openclaw/openclaw/issues?state=open&sort=created&direction=asc&per_page=100&page=100&after=Y3Vyc29y%3D",
   );
   for (const path of [firstPage, next!]) {
-    const args = ["api", "-i", path, "--jq", ".[] | {number}"];
+    const args = ["api", path, "-i", "--jq", ".[] | {number}"];
     assert.equal(isPublicOpenClawReadOnlyRequest(args), true);
     assert.equal(summarizeGhArgs(args), `gh api ${path}`);
   }

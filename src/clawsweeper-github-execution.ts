@@ -363,7 +363,7 @@ export function ghJsonLinesPage<T>(
   path: string,
   jq: string,
 ): { items: T[]; nextPath: string | null } {
-  const args = ["api", "-i", path, "--jq", jq];
+  const args = ["api", path, "-i", "--jq", jq];
   let link: string | undefined;
   const items = parseGhJsonLinesWithRetry<T>(
     () => {
