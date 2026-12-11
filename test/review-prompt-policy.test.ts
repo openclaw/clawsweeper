@@ -933,6 +933,26 @@ test("review prompt requires source evidence for stable maturity", () => {
   assert.match(prompt, /existing-behavior\s+contract or primary owner remains ambiguous/);
 });
 
+test("OpenClaw pull request prompt enforces model-facing wording review across non-deterministic text", () => {
+  const prompt = reviewPrompt("pull_request");
+
+  assert.match(prompt, /non-deterministic wording that an agent or model can read/);
+  assert.match(
+    prompt,
+    /Prefer deterministic code, tool policy, approval gates, or schema validation/,
+  );
+  assert.match(prompt, /Maintainer authorship does not exempt model-facing wording/);
+  assert.match(prompt, /kind: "wording_change"/);
+  assert.match(prompt, /\/approve-wording-change/);
+
+  const schema = JSON.parse(readFileSync("schema/clawsweeper-decision.schema.json", "utf8"));
+  const requiredBranch = schema.properties.maintainerDecision.anyOf.find(
+    (branch: { properties?: { required?: { enum?: unknown[] } } }) =>
+      branch.properties?.required?.enum?.[0] === true,
+  );
+  assert.ok(requiredBranch.properties.kind.enum.includes("wording_change"));
+});
+
 test("pull request comments ignore retired live verification and recording attachments", () => {
   const headSha = "a".repeat(40);
   const planOnly = withReviewRecord(

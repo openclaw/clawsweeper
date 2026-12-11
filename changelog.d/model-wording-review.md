@@ -1,0 +1,1 @@
+- Review model-facing wording across OpenClaw pull requests and emit a head-bound `clawsweeper-wording:approval-required` marker when `maintainerDecision.kind` is `wording_change`.

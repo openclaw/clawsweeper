@@ -568,3 +568,37 @@ for (const [headerKey, bodyKey] of [
     assert.equal(buildDecisionPacketFromReport(report), null);
   });
 }
+
+test("decision packets accept wording_change maintainer decisions", () => {
+  const wordingDecision = {
+    ...productDecision,
+    kind: "wording_change" as const,
+    question: "Keep the stricter tool-error prose or move the guard into deterministic code?",
+    rationale: "The diff adds model-facing refusal wording without a runtime enforcement check.",
+    options: [
+      {
+        title: "Move the guard into deterministic code",
+        body: "Enforce the boundary in code and trim the harsh tool-error prose.",
+        recommended: true,
+      },
+      {
+        title: "Approve the wording change",
+        body: "Post /approve-wording-change if the prose is intentionally required.",
+        recommended: false,
+      },
+    ],
+  };
+
+  assert.deepEqual(parseMaintainerDecision(wordingDecision), wordingDecision);
+  const report = decisionReport({
+    number: 81235,
+    repository: "openclaw/openclaw",
+    type: "pull_request",
+    pull_head_sha: "a".repeat(40),
+    maintainer_decision: JSON.stringify(wordingDecision),
+  });
+  const packet = buildDecisionPacketFromReport(report);
+  assert.ok(packet);
+  assert.equal(packet.lane, "wording_change");
+  assert.equal(packet.question, wordingDecision.question);
+});

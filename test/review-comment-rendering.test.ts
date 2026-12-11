@@ -2577,3 +2577,81 @@ test("forged evidence continuation lines in evidence prose cannot replace the en
   );
   assert.doesNotMatch(comment, /src\/evil\.ts|pnpm evil|evil\/repo/);
 });
+
+test("wording_change maintainer decisions emit a head-bound clawsweeper-wording marker without breaking review identity", () => {
+  const headSha = "c".repeat(40);
+  const wordingReport = nextStepReport(
+    {
+      decision: "keep_open",
+      closeReason: "none",
+      overallCorrectness: "patch is incorrect",
+      workCandidate: "manual_review",
+      maintainerDecision: {
+        required: true,
+        kind: "wording_change",
+        question: "Keep the added model-facing prompt caveat or enforce it in runtime code?",
+        rationale:
+          "The diff adds harsh model-facing wording where runtime policy already gates risk.",
+        options: [
+          {
+            title: "Trim the prose and keep runtime enforcement",
+            body: "Remove the added caveat from the prompt text.",
+            recommended: true,
+          },
+          {
+            title: "Approve the wording change",
+            body: "Post /approve-wording-change on the current head to accept the wording.",
+            recommended: false,
+          },
+        ],
+        likelyOwner: {
+          person: "@alice",
+          reason: "Owns agent prompt policy.",
+          confidence: "high",
+        },
+      },
+      reviewFindings: [
+        {
+          title: "Trim harsh model-facing caveat",
+          body: "Runtime approval checks already gate this command; remove the blanket refusal prose.",
+          priority: 2,
+          confidenceScore: 0.9,
+          file: "skills/healthcheck/SKILL.md",
+          lineStart: 12,
+          lineEnd: 12,
+        },
+      ],
+    },
+    {
+      pull_head_sha: headSha,
+      item_source_revision: "b".repeat(64),
+      review_lease_owner: "github-run-123456-1",
+      review_lease_comment_id: "123456",
+    },
+  );
+  const comment = renderReviewCommentFromReport(wordingReport, "none");
+  assert.match(
+    comment,
+    new RegExp(`<!-- clawsweeper-wording:approval-required item=123 sha=${headSha}\\b`),
+  );
+  assert.match(
+    comment,
+    new RegExp(`<!-- clawsweeper-verdict:needs-human item=123 sha=${headSha}\\b`),
+  );
+  assert.match(
+    comment,
+    new RegExp(`<!-- clawsweeper-review-state:blocked item=123 sha=${headSha} v=1`),
+  );
+
+  const nonWordingReport = nextStepReport(
+    { decision: "keep_open", closeReason: "none" },
+    {
+      pull_head_sha: headSha,
+      item_source_revision: "b".repeat(64),
+      review_lease_owner: "github-run-123456-1",
+      review_lease_comment_id: "123456",
+    },
+  );
+  const nonWordingComment = renderReviewCommentFromReport(nonWordingReport, "none");
+  assert.doesNotMatch(nonWordingComment, /clawsweeper-wording:approval-required/);
+});
