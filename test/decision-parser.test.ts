@@ -261,7 +261,14 @@ test("next-step parsing preserves absent legacy intent and validates supplied as
     sanitizeArchitectureDiagram: (value) => value,
   });
   assert.deepEqual(parser.parseStoredDecisionFields(held, item()).nextStep, held.nextStep);
-  assert.throws(() => parseDecision(held), /decision\.nextStep\.kind/);
+  for (const raw of [
+    held,
+    closeDecision({ nextStep: { kind: "pending", text: "Wait for the author." } }),
+  ]) {
+    assert.throws(() => parseDecision(raw), {
+      message: "decision.nextStep.kind must be none, required, or maintainer",
+    });
+  }
   assert.equal(parseDecision(closeDecision()).nextStep, undefined);
   for (const nextStep of [
     { kind: "none", text: "" },

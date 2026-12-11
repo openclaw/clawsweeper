@@ -1,6 +1,10 @@
 import type { NextStepAssessment } from "./clawsweeper-types.js";
 
-export function parseNextStep(value: unknown, path = "nextStep"): NextStepAssessment {
+export function parseNextStep(
+  value: unknown,
+  path = "nextStep",
+  source: "model" | "stored" = "stored",
+): NextStepAssessment {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error(`${path} must be an object`);
   }
@@ -12,9 +16,11 @@ export function parseNextStep(value: unknown, path = "nextStep"): NextStepAssess
     record.kind !== "none" &&
     record.kind !== "required" &&
     record.kind !== "maintainer" &&
-    record.kind !== "author_hold"
+    (source === "model" || record.kind !== "author_hold")
   ) {
-    throw new Error(`${path}.kind must be none, required, maintainer, or author_hold`);
+    throw new Error(
+      `${path}.kind must be none, required, ${source === "model" ? "or maintainer" : "maintainer, or author_hold"}`,
+    );
   }
   if (typeof record.text !== "string") throw new Error(`${path}.text must be a string`);
   if (record.kind === "none" && record.text !== "") {
