@@ -32,7 +32,7 @@ const leaseComment = {
 function leaseGuards(
   calls: string[],
   activityBlock: string | null = null,
-  body = () => "Reviewed description.",
+  pull = (): { state?: string; body?: string } => ({}),
 ) {
   return createApplyLeaseGuards({
     canonicalBoundStaleReviewReason: () => {
@@ -48,7 +48,7 @@ function leaseGuards(
     getActiveApplyMutationLease: () => ({ itemNumber: 42, lease }),
     ghJson: () => {
       calls.push("pull");
-      return { state: "open", head: { sha: headSha }, body: body() };
+      return { state: "open", head: { sha: headSha }, body: "Reviewed description.", ...pull() };
     },
     GitHubRuntimeBudgetError: class extends Error {},
     initialReviewHeadSha: headSha,
@@ -71,17 +71,18 @@ function leaseGuards(
   } as unknown as Parameters<typeof createApplyLeaseGuards>[0]);
 }
 
-test("held-lease mutation boundaries run the review-activity barrier once", () => {
+test("a same-head merge during review context loading blocks a held-lease mutation", () => {
   const calls: string[] = [];
-  assert.equal(leaseGuards(calls).currentApplyMutationLeaseBlockReason(), null);
-  // One two-read activity barrier, then the head/comment/head lease sandwich and
-  // the canonical freshness check. The barrier used to run twice back to back.
-  assert.deepEqual(calls, ["activity", "pull", "comments", "pull", "canonical"]);
+  const guards = leaseGuards(calls, null, () => ({
+    state: calls.includes("canonical") ? "closed" : "open",
+  }));
+  assert.equal(guards.currentApplyMutationLeaseBlockReason(), "pull request closed during apply");
+  assert.deepEqual(calls, ["activity", "pull", "comments", "canonical", "pull"]);
 });
 
 test("same-head body edits block publication and request a fresh review", () => {
   let body = "Reviewed description.";
-  const guards = leaseGuards([], null, () => body);
+  const guards = leaseGuards([], null, () => ({ body }));
   assert.equal(guards.currentApplyMutationLeaseBlockReason(), null);
   body = "Updated description.";
   const reason = guards.currentApplyMutationLeaseBlockReason();
@@ -117,7 +118,7 @@ test("lease acquisition keeps its own review-activity barrier", () => {
     }),
     null,
   );
-  assert.deepEqual(calls, ["activity", "pull", "comments", "pull", "canonical"]);
+  assert.deepEqual(calls, ["activity", "pull", "comments", "canonical", "pull"]);
 });
 
 // Unknown dependencies fail the test, so the close path uses only the listed fakes.

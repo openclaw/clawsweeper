@@ -239,6 +239,12 @@ export function createApplyLeaseGuards({
           ? { liveReadGeneration, bypassGenerationCache: true }
           : { bypassGenerationCache: true },
       );
+      // Loading uncached review context can take long enough for the PR to merge.
+      const staleReason = canonicalBoundStaleReviewReason(
+        markdownBeforeApplyDecisionMutations,
+        refreshed.reviewComment,
+        lease,
+      );
       const revisionAfter = fetchLiveReviewHeadSha();
       if (
         !revisionBefore ||
@@ -265,11 +271,7 @@ export function createApplyLeaseGuards({
       ) {
         return `apply mutation lease ${lease.commentId} is no longer the elected ${item.kind === "pull_request" ? "same-head" : "same-revision"} lease`;
       }
-      return canonicalBoundStaleReviewReason(
-        markdownBeforeApplyDecisionMutations,
-        refreshed.reviewComment,
-        lease,
-      );
+      return staleReason;
     } catch (error) {
       if (error instanceof GitHubRuntimeBudgetError || error instanceof GitHubRateLimitError)
         throw error;
