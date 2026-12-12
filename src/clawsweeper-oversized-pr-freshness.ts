@@ -152,6 +152,8 @@ function activityIdentity(entry: Record<string, unknown>, timeline: boolean): st
     : null;
 }
 
+class ActivityWindowFullError extends Error {}
+
 /** A bounded activity receipt, independent of source-file hydration and model review. */
 export function createOversizedPrFreshnessGuard(options: {
   repo: string;
@@ -205,7 +207,7 @@ export function createOversizedPrFreshnessGuard(options: {
       items.push(...batch);
       if (batch.length < 100) return items;
     }
-    throw new Error("activity exceeds the bounded 300-entry window");
+    throw new ActivityWindowFullError("activity exceeds the bounded 300-entry window");
   };
   const capture = (): Capture => {
     const root = `repos/${options.repo}`;
@@ -437,7 +439,7 @@ export function createOversizedPrFreshnessGuard(options: {
     } catch (error) {
       if (error instanceof GitHubRuntimeBudgetError || error instanceof GitHubRateLimitError)
         throw error;
-      incomplete = true;
+      incomplete = !(error instanceof ActivityWindowFullError);
       reason = `oversized PR activity revalidation failed: ${error instanceof Error ? error.message : String(error)}`;
     }
     cached = { generation, reason, incomplete };
@@ -446,7 +448,7 @@ export function createOversizedPrFreshnessGuard(options: {
   return {
     check,
     needsLabelRetry(): boolean {
-      // A confirmed source change is a refusal, not an interrupted read.
+      // Retrying cannot resolve a full activity window or a confirmed source change.
       return Boolean(
         ownedLabelRemoval && !ownedLabelRemoval.event && (!cached?.reason || cached.incomplete),
       );

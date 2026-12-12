@@ -75,7 +75,8 @@ edit timestamp, so a PR update timestamp in that observation window also blocks
 initial receipt creation when reviews exist. Before comment
 publication, apply captures bounded issue-comment, timeline, inline-comment,
 and review metadata, with a maximum of three 100-entry pages per stream.
-Incomplete reads keep the proposal open. Publishing the proposal removes a stale
+Three full pages block closing and end automatic label cleanup. A failed
+request still allows a retry. Publishing the proposal removes a stale
 `status: 👀 ready for maintainer look` label, without changing proof, rating, or
 unrelated labels. The receipt excludes the exact owned review-comment ID and
 verifies that comment against its write response. Before removing readiness, it

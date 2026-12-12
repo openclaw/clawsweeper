@@ -214,7 +214,9 @@ test("activity probes fail closed at a bounded window and on invalid persisted e
         : full.map((entry) => ({ ...entry, id: entry.id + reads * 100 }));
     }) as any,
   });
+  guard.prepareOwnLabelRemoval(initial.labels[0]!, Date.now());
   assert.match(guard.check(1, true) ?? "", /bounded 300-entry window/);
+  assert.equal(guard.needsLabelRetry(), false);
   assert.equal(reads, 4);
   const f = fixture();
   const invalid = createOversizedPrFreshnessGuard({
