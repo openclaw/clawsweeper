@@ -326,6 +326,9 @@ test("only a retirement citation for the exact failure and fetched policy clears
     assert.equal(aggregate(from), true);
     assert.equal(aggregate(moved), false);
     git("checkout", "--quiet", "--detach", from);
+    const quoted = build.replace(step, '- run: "node check.mjs"');
+    assert.equal(aggregate(commit(quoted, ".github/workflows/build.yml")), false);
+    git("checkout", "--quiet", "--detach", from);
     const docs =
       build.replace(step, "- run: node test.mjs") +
       "\n" +
