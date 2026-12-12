@@ -8,7 +8,6 @@ import type {
   PullRequestReviewReadiness,
   ReviewCommentRenderOptions,
   ReviewFinding,
-  SecurityReview,
   TestingProofPath,
   TestingReview,
 } from "./clawsweeper-types.js";
@@ -38,6 +37,7 @@ import {
   appendReviewQuestionDetails,
   publicBeforeMergeBlock,
   publicChecklistText,
+  publicInlineCode,
   publicMergeRiskLine,
   publicRootCauseClusterBlock,
   publicSummaryBody,
@@ -75,7 +75,6 @@ import {
   reviewFindingDetailedLine,
   reviewFindingSummaryLine,
   securityConcernDetailedLine,
-  securityConcernSummaryLine,
   sentence,
   stripListMarker,
 } from "./clawsweeper-review-presentation.js";
@@ -120,10 +119,6 @@ const TESTING_PROOF_PATH_TEXT: Record<TestingProofPath, string> = {
 
 function publicInlineText(value: string): string {
   return sentence(publicChecklistText(value));
-}
-
-function publicInlineCode(value: string): string {
-  return `\`${publicChecklistText(value).replaceAll("`", "'")}\``;
 }
 
 // Old reports carry no product review; an all-empty review has nothing to show.
@@ -175,17 +170,14 @@ function publicProvenanceLine(entry: ProvenanceEntry): string {
 // notes sit under their own subheadings so they never read as P-severity findings.
 function publicFindingsBlock(
   reviewFindings: readonly ReviewFinding[],
-  securityReview: SecurityReview,
   provenance: readonly ProvenanceEntry[],
   testingReview: TestingReview,
   proofBlocksMerge: boolean,
   maintainerDecisionPending: boolean,
 ): string {
-  const findingLines = [
-    ...reviewFindings.slice(0, 3).map(reviewFindingSummaryLine),
-    ...securityReview.concerns.slice(0, 3).map(securityConcernSummaryLine),
-  ];
-  const blocks = [findingLines.length ? findingLines.join("\n") : "None."];
+  const blocks: string[] = [];
+  const advice = reviewFindings.filter((finding) => finding.priority === 3).slice(0, 3);
+  if (advice.length) blocks.push(advice.map(reviewFindingSummaryLine).join("\n"));
   const provenanceLines = provenance
     .filter((entry) => entry.verdict === "overrides_without_reason" || entry.verdict === "unknown")
     .map(publicProvenanceLine);
@@ -379,12 +371,12 @@ function renderKeepOpenCommentFromReport(
       labelJustificationsMarkdown(labelJustifications),
     );
   }
-  if (isPullRequest && reviewFindings.length) {
+  if (isPullRequest && (!reviewFailed || reviewFindings.length)) {
     reviewDetails.push(
       ...(reviewDetails.length ? [""] : []),
       "Full review comments:",
       "",
-      ...reviewFindings.map(reviewFindingDetailedLine),
+      ...(reviewFindings.length ? reviewFindings.map(reviewFindingDetailedLine) : ["None."]),
       "",
       `Overall correctness: ${reviewDecision.overallCorrectness}`,
       `Overall confidence: ${confidenceText(reviewDecision.overallConfidenceScore)}`,
@@ -473,18 +465,14 @@ function renderKeepOpenCommentFromReport(
     const provenance = reviewDecision.provenance;
     const testingReview = reviewDecision.testingReview;
     if (!reviewFailed) {
-      appendHeadingSection(
-        lines,
-        "Findings",
-        publicFindingsBlock(
-          reviewFindings,
-          securityReview,
-          provenance,
-          testingReview,
-          proofPolicy.proofBlocksMerge,
-          reviewReadiness.maintainerDecisionPending,
-        ),
+      const findings = publicFindingsBlock(
+        reviewFindings,
+        provenance,
+        testingReview,
+        proofPolicy.proofBlocksMerge,
+        reviewReadiness.maintainerDecisionPending,
       );
+      if (findings) appendHeadingSection(lines, "Findings", findings);
       // The proof summary renders here, or only in Before merge when proof blocks merge.
       appendHeadingSection(
         lines,
@@ -492,8 +480,6 @@ function renderKeepOpenCommentFromReport(
         publicReviewScoresBlock(reviewDecision, scoreProof, proofPolicy),
       );
     }
-    const productBlock = publicProductBlock(reviewDecision.productReview);
-    if (productBlock) appendHeadingSection(lines, "Product", productBlock);
     if (regressionPublicLine) {
       appendHeadingSection(lines, "Regression provenance", regressionPublicLine);
     }
@@ -502,6 +488,8 @@ function renderKeepOpenCommentFromReport(
     const appendDetails = (heading: string, ...body: string[]) => {
       agentDetails.push(...(agentDetails.length ? [""] : []), `### ${heading}`, "", ...body);
     };
+    const productBlock = publicProductBlock(reviewDecision.productReview);
+    if (productBlock) appendDetails("Product", productBlock);
     if (systemContext && architectureDiagram) {
       appendDetails(
         "How this fits together",
