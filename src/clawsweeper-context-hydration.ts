@@ -2,7 +2,11 @@ import { reviewBodyWithoutPreflight } from "./review-preflight-body.js";
 import { AgentInputScanError } from "./agent-input-scan.js";
 import { GitHubOperationDeadlineError } from "./clawsweeper-github-runtime.js";
 import { ghJson, ghJsonEach, ghJsonOnce } from "./clawsweeper-github-execution.js";
-import { readCommitChecks } from "./github-commit-checks.js";
+import {
+  readCommitChecks,
+  readRequiredChecks,
+  requiredRunFailure,
+} from "./github-commit-checks.js";
 import { targetProfile, targetRepo } from "./repository-profiles.js";
 import { fetchIssueReviewComments } from "./clawsweeper-review-comment-state.js";
 import { isSafeGitBranchName } from "./clawsweeper-review-core.js";
@@ -293,13 +297,37 @@ function compactPullRequest(value: unknown): unknown {
   };
 }
 
-function compactCheckRun(value: unknown): unknown {
+function compactCheckRun(value: unknown, failureDetailLimit = 0): unknown {
   const check = asRecord(value);
-  return {
+  const basic = {
     name: check.name ?? null,
     status: check.status ?? null,
     conclusion: check.conclusion ?? null,
     app: asRecord(check.app).slug ?? null,
+  };
+  if (!failureDetailLimit) return basic;
+  const output = asRecord(check.output);
+  const annotations = Array.isArray(check.annotations) ? check.annotations.map(asRecord) : [];
+  const errors = annotations.filter((entry) => entry.annotation_level === "failure");
+  const messages = [
+    ...new Set(
+      [output.summary, output.text, ...errors.map((entry) => entry.message)].filter(
+        (value): value is string => typeof value === "string" && Boolean(value.trim()),
+      ),
+    ),
+  ];
+  const text = messages.join("\n");
+  const complete =
+    annotations.length === output.annotations_count &&
+    errors.every((entry) => typeof entry.message === "string" && entry.message.trim()) &&
+    text.length <= failureDetailLimit;
+  return {
+    ...basic,
+    id: check.id,
+    headSha: check.head_sha,
+    checkSuiteId: asRecord(check.check_suite).id,
+    url: check.html_url ?? null,
+    failureDetails: complete ? { messages } : { excerpt: truncateText(text, failureDetailLimit) },
   };
 }
 
@@ -312,39 +340,82 @@ function compactCommitStatus(value: unknown): unknown {
   };
 }
 
-function pullChecksContext(number: number, headSha: string): unknown {
+function requiredPullChecksContext(number: number, headSha: string, branch: string) {
+  const requiredChecks = readRequiredChecks(targetRepo(), headSha, {
+    branch,
+    pullNumber: number,
+    read: (path) => {
+      const [result] = ghJsonEach<unknown>([["api", path]]);
+      return result?.ok ? result.value : null;
+    },
+    readGraphql: (query) => {
+      try {
+        return ghJson(["api", "graphql", "-f", `query=${query}`]);
+      } catch (error) {
+        // gh exits nonzero even when a field error leaves usable data on stdout.
+        const { stdout } = asRecord(error);
+        if (typeof stdout !== "string") throw error;
+        const partial = asRecord(JSON.parse(stdout));
+        if (!Array.isArray(partial.errors) || !partial.errors.length) throw error;
+        return partial;
+      }
+    },
+  });
+  requiredChecks.attempts.sort((a, b) => compareCodeUnits(stableJson(a), stableJson(b)));
+  return { headSha, requiredChecks };
+}
+
+function pullChecksContext(number: number, headSha: string, baseRef?: string): unknown {
   try {
     const checks = readCommitChecks({
       repository: targetRepo(),
       sha: headSha,
-      // Pages in one batch run together; the first failure in request order is reported.
       readPages: (paths) =>
-        ghJsonEach<unknown>(paths.map((path) => ["api", path])).map((read) => {
-          if (!read.ok) throw read.error;
-          return read.value;
-        }),
+        ghJsonEach<unknown>(paths.map((path) => ["api", path])).map((read) =>
+          read.ok ? read.value : null,
+        ),
     });
-    // Order by code unit, not locale collation: these feed pullChecksDigest, and
-    // localeCompare returns 0 for distinct strings, which would leave GitHub's
-    // arbitrary response order in the digest.
-    const checkRuns = checks.checkRuns
-      .map(compactCheckRun)
-      .sort((left, right) => compareCodeUnits(stableJson(left), stableJson(right)));
-    const statuses = checks.statuses
-      .map(compactCommitStatus)
-      .sort((left, right) => compareCodeUnits(stableJson(left), stableJson(right)));
+    const required = baseRef ? requiredPullChecksContext(number, headSha, baseRef) : undefined;
+    const failed = required?.requiredChecks.attempts.some((attempt) => attempt.failed)
+      ? checks.checkRuns.filter(
+          (run) =>
+            run.head_sha === headSha &&
+            run.status === "completed" &&
+            requiredRunFailure(run) !== false,
+        )
+      : [];
+    // Keep underlying gate diagnostics available to offline retirement assessment.
+    const annotated = failed.filter(
+      (run) => Number.isSafeInteger(run.id) && Number(asRecord(run.output).annotations_count) > 0,
+    );
+    const reads = ghJsonEach<unknown>(
+      annotated.map((run) => [
+        "api",
+        `repos/${targetRepo()}/check-runs/${Number(run.id)}/annotations?per_page=100`,
+      ]),
+    );
+    annotated.forEach((run, index) => {
+      const result = reads[index];
+      run.annotations = result?.ok && Array.isArray(result.value) ? result.value : null;
+    });
+    const detailLimit = Math.floor(12000 / Math.max(1, failed.length));
+    // Order by code unit: these feed pullChecksDigest, independent of API response order.
     return {
+      headSha,
+      requiredChecks: required?.requiredChecks,
       complete: checks.complete,
-      checkRuns,
+      checkRuns: checks.checkRuns
+        .map((run) => compactCheckRun(run, failed.includes(run) ? detailLimit : 0))
+        .sort((a, b) => compareCodeUnits(stableJson(a), stableJson(b))),
       checkRunsTruncated: !checks.complete,
-      statuses,
+      statuses: checks.statuses
+        .map(compactCommitStatus)
+        .sort((a, b) => compareCodeUnits(stableJson(a), stableJson(b))),
       statusesTruncated: !checks.complete,
     };
   } catch (error) {
     console.error(
-      `[review] ${new Date().toISOString()} check-state=unavailable #${number}: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
+      `[review] ${new Date().toISOString()} check-state=unavailable #${number}: ${error instanceof Error ? error.message : String(error)}`,
     );
     return {
       complete: false,
@@ -898,6 +969,7 @@ export {
   pairCloseKey,
   previousClawSweeperReviewDigestFromReport,
   pullChecksContext,
+  requiredPullChecksContext,
   sameAuthorCounterpartApplyReason,
   hydratePullRequestReviewSource,
   updateBulkFilerDetectedFrontMatter,

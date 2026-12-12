@@ -1,3 +1,4 @@
+import { reviewPromptContext } from "../dist/clawsweeper-prompt-context.js";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
@@ -897,3 +898,37 @@ console.log(JSON.stringify(args.includes("--slurp") ? [value] : value));
     );
   },
 );
+
+githubTest("hydration carries native required failures through the production context", (t) => {
+  const head = "a".repeat(40);
+  installGhFixture(
+    t,
+    `
+const route=args.find(arg=>arg.startsWith("repos/")||arg==="graphql")||"";
+const value=route==="graphql"?{errors:[{message:"An unrelated field is unavailable"}],data:{repository:{object:{oid:"${head}",statusCheckRollup:{contexts:{nodes:[{id:"gate",context:"required-gate",state:"FAILURE",isRequired:true}],pageInfo:{hasNextPage:false}}}}}}}
+:route.includes("/rules/")?[]
+:route.includes("/annotations")?[{annotation_level:"failure",message:"Test-line allocation record is missing.",path:"test/imap.test.ts",start_line:1}]
+:route.includes("/check-runs")?{total_count:1,check_runs:[{id:44,name:"baseline-ratchets",head_sha:"${head}",check_suite:{id:10},status:"completed",conclusion:"failure",output:{title:"Baseline ratchets",summary:"Required allocation is absent.",annotations_count:1}}]}
+:{total_count:0,statuses:[]};
+console.log(JSON.stringify(value));if(route==="graphql")process.exitCode=1;`,
+  );
+  const checks = hydration.pullChecksContext(123, head, "main");
+  const { pullChecks } = reviewPromptContext(
+    {
+      issue: {},
+      comments: [],
+      timeline: [],
+      pullRequest: { head: { sha: head } },
+      pullChecks: checks,
+    },
+    { agentCanReadGitHub: false },
+  );
+  assert.deepEqual(
+    pullChecks.currentRequiredFailures.map((entry) => entry.id),
+    ["status:gate"],
+  );
+  assert.match(
+    pullChecks.checkRunsNotPassed[0].failureDetails.messages.join("\n"),
+    /Test-line allocation record is missing/,
+  );
+});

@@ -1,4 +1,5 @@
-import { asRecord } from "./value-coerce.js";
+import { requiredChecksForHead } from "./github-commit-checks.js";
+import { asRecord, nonBlankStringOrUndefined } from "./value-coerce.js";
 import { primaryBodySourceSha256 } from "./clawsweeper-primary-body.js";
 import type { ItemContext } from "./clawsweeper-types.js";
 
@@ -27,8 +28,9 @@ function countBy(values: readonly string[]): Record<string, number> {
 }
 
 /** Counts every check; lists only runs and statuses that did not pass. */
-function checksOutline(value: unknown): unknown {
+function checksOutline(value: unknown, headSha: string): unknown {
   const checks = asRecord(value);
+  const required = requiredChecksForHead(value, headSha);
   const checkRuns = Array.isArray(checks.checkRuns) ? checks.checkRuns.map(asRecord) : [];
   const statuses = Array.isArray(checks.statuses) ? checks.statuses.map(asRecord) : [];
   const outcome = (value: unknown) => (typeof value === "string" ? value : "unknown");
@@ -37,6 +39,10 @@ function checksOutline(value: unknown): unknown {
   const statusOutcome = (status: Record<string, unknown>) => outcome(status.state);
   return {
     complete: checks.complete,
+    currentRequiredFailures: required.attempts.filter((attempt) => attempt.failed),
+    unresolvedRequiredChecks: required.attempts
+      .filter((check) => check.failed === null)
+      .map((check) => check.name),
     checkRunsTruncated: checks.checkRunsTruncated,
     statusesTruncated: checks.statusesTruncated,
     checkRunCounts: countBy(checkRuns.map(runOutcome)),
@@ -62,7 +68,11 @@ export function reviewPromptContext(
     const { bodyCoverage: _coverage, ...rest } = pullRequest;
     view.pullRequest = { ...rest, body: "[same as issue.body]" };
   }
-  if (context.pullChecks !== undefined) view.pullChecks = checksOutline(context.pullChecks);
+  if (context.pullChecks !== undefined)
+    view.pullChecks = checksOutline(
+      context.pullChecks,
+      nonBlankStringOrUndefined(asRecord(pullRequest.head).sha) ?? "",
+    );
   if (options.agentCanReadGitHub) {
     for (const key of LINKED_ITEM_KEYS) {
       if (context[key]) view[key] = withoutBodies(context[key]) as unknown[];
