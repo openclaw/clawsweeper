@@ -304,7 +304,14 @@ export function readRequiredChecks(
     }
     return issuerIds.get(slug) === expected;
   }
-  const required = native.filter((node) => node.isRequired === true);
+  const required = native.filter((node) => {
+    if (node.isRequired !== true) return false;
+    const name = node.context ?? node.name;
+    const sources = contexts.filter((entry) => entry.context === name);
+    return (
+      !sources.length || sources.some((entry) => matchesApp(node, Number(entry.integration_id)))
+    );
+  });
   const requiredRuns = required.filter((node) => typeof node.name === "string");
   const needsRuns =
     rules.length ||
@@ -339,9 +346,6 @@ export function readRequiredChecks(
   }
   for (const node of required) {
     if (typeof node.context !== "string") continue;
-    const sources = contexts.filter((entry) => entry.context === node.context);
-    if (sources.length && !sources.some((entry) => matchesApp(node, Number(entry.integration_id))))
-      continue;
     const key = JSON.stringify(["status", node.context]);
     if (typeof node.id !== "string" || typeof node.state !== "string") {
       unavailable(key, node.context);
@@ -398,7 +402,12 @@ export function readRequiredChecks(
     return pages.get(path)!;
   }
   for (const job of jobs) {
-    if (jobs.some((next) => next.matched && next.key === job.key && next.runId > job.runId))
+    if (
+      jobs.some(
+        (next) =>
+          next.matched && next.key === job.key && (job.matched === false || next.runId > job.runId),
+      )
+    )
       continue;
     const workflow = job.workflow;
     if (workflow && Number(workflow.run_attempt) > 1) {

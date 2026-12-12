@@ -214,7 +214,7 @@ test("native requiredness and suite latest state distinguish failures, retries a
     [[{ number: 456 }], true],
   ]) {
     const workflows = [workflow, { ...newer, pull_requests }];
-    assert.equal(states({ native: [nativeRun, next], latest, workflows }).includes(true), failed);
+    assert.deepEqual(states({ native: [nativeRun, next], latest, workflows }), [failed]);
   }
 });
 
@@ -255,10 +255,11 @@ test("a configured context stays unresolved until its required source is observe
     checkSuite: { ...nativeRun.checkSuite, app: { databaseId: 8, slug: "another-app" } },
   };
   for (const native of [[], [{ ...nativeRun, isRequired: null }], [otherApp]]) {
-    assert.ok(
-      required({ rules, native }).attempts.some(
-        (result) => result.name === "build" && result.failed === null,
-      ),
+    const latest = [{ ...run, app: { id: 8 } }];
+    const { attempts } = required({ rules, native, latest });
+    assert.deepEqual(
+      attempts.map(({ name, failed }) => [name, failed]),
+      [["build", null]],
     );
   }
   const classicChecks = [{ context: "build", app: null }];
