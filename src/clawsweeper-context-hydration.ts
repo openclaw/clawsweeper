@@ -298,6 +298,10 @@ function compactPullRequest(value: unknown): unknown {
   };
 }
 
+function checkRunUrl(check: Record<string, unknown>) {
+  return actionsRunId(targetRepo(), check.details_url) ? check.details_url : check.html_url;
+}
+
 function compactCheckRun(value: unknown, failureDetailLimit = 0): unknown {
   const check = asRecord(value);
   const basic = {
@@ -326,7 +330,7 @@ function compactCheckRun(value: unknown, failureDetailLimit = 0): unknown {
     ...basic,
     id: check.id,
     headSha: check.head_sha,
-    url: check.html_url ?? null,
+    url: checkRunUrl(check) ?? null,
     failureDetails: complete ? { messages } : { excerpt: truncateText(text, failureDetailLimit) },
   };
 }
@@ -391,7 +395,7 @@ function pullChecksContext(number: number, headSha: string, baseRef?: string): u
         run.status === "completed" &&
         requiredRunFailure(run) !== false &&
         (failures.some((check) => check.id === `check-run:${Number(run.id)}`) ||
-          aggregates.has(actionsRunId(repo, run.html_url))),
+          aggregates.has(actionsRunId(repo, checkRunUrl(run)))),
     );
     const annotated = diagnostics.filter(
       (run) => Number.isSafeInteger(run.id) && Number(asRecord(run.output).annotations_count) > 0,
