@@ -1395,7 +1395,7 @@ Full review comments:
   const markers = reviewAutomationMarkersFromReport(report);
 
   assert.match(comment, /Codex review: needs changes before merge\./);
-  assert.match(comment, /## Findings/);
+  assert.match(comment, /## Before merge[\s\S]*The new branch can skip the limiter/);
   assert.doesNotMatch(comment, /clawsweeper-verdict:pass/);
   assert.match(markers, /clawsweeper-verdict:needs-changes/);
   assert.doesNotMatch(markers, /clawsweeper-action:fix-required/);
