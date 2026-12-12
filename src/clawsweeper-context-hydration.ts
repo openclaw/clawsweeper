@@ -379,15 +379,18 @@ function pullChecksContext(number: number, headSha: string, baseRef?: string): u
     const repo = targetRepo();
     const required = baseRef ? requiredPullChecksContext(number, headSha, baseRef) : undefined;
     const sha = required?.requiredChecks.mergeSha ?? headSha;
-    const checks = readCommitChecks({
-      repository: repo,
-      sha,
-      readPages: (paths) =>
-        ghJsonEach<unknown>(paths.map((path) => ["api", path])).map((read) =>
-          read.ok ? read.value : null,
-        ),
-    });
+    const inventory = (sha: string) =>
+      readCommitChecks({
+        repository: repo,
+        sha,
+        readPages: (paths) =>
+          ghJsonEach<unknown>(paths.map((path) => ["api", path])).map((read) =>
+            read.ok ? read.value : null,
+          ),
+      });
     const failures = required?.requiredChecks.attempts.filter((check) => check.failed) ?? [];
+    const head = inventory(headSha);
+    const checks = sha !== headSha && failures.length ? inventory(sha) : head;
     // The commit list may omit a required job selected by its suite or rerun.
     const byId = new Map(failures.map((check) => [check.id, check]));
     const missing = [...byId.keys()].filter(
@@ -441,21 +444,26 @@ function pullChecksContext(number: number, headSha: string, baseRef?: string): u
       run.annotations = result?.ok && Array.isArray(result.value) ? result.value : null;
     });
     const detailLimit = Math.floor(12000 / Math.max(1, diagnostics.size));
-    // Order by code unit: these feed pullChecksDigest, independent of API response order.
+    // Keep the head inventory stable even when GitHub judges the test merge.
+    const compact = (run: Record<string, unknown>) =>
+      compactCheckRun(run, diagnostics.has(run) ? detailLimit : 0, diagnostics.get(run));
+    const compare = (a: unknown, b: unknown) => compareCodeUnits(stableJson(a), stableJson(b));
     return {
       headSha,
       requiredChecks: required?.requiredChecks,
-      complete: checks.complete,
-      checkRuns: checks.checkRuns
-        .map((run) =>
-          compactCheckRun(run, diagnostics.has(run) ? detailLimit : 0, diagnostics.get(run)),
-        )
-        .sort((a, b) => compareCodeUnits(stableJson(a), stableJson(b))),
-      checkRunsTruncated: !checks.complete,
-      statuses: checks.statuses
-        .map(compactCommitStatus)
-        .sort((a, b) => compareCodeUnits(stableJson(a), stableJson(b))),
-      statusesTruncated: !checks.complete,
+      ...(checks !== head
+        ? {
+            testMergeDiagnostics: {
+              complete: checks.complete,
+              checkRuns: [...diagnostics.keys()].map(compact).sort(compare),
+            },
+          }
+        : {}),
+      complete: head.complete,
+      checkRuns: head.checkRuns.map(compact).sort(compare),
+      checkRunsTruncated: !head.complete,
+      statuses: head.statuses.map(compactCommitStatus).sort(compare),
+      statusesTruncated: !head.complete,
     };
   } catch (error) {
     console.error(

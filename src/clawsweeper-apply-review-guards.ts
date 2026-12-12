@@ -242,9 +242,6 @@ export function createApplyReviewGuards(
     }
     return { skipCurrentItem: false, stopApply: false };
   };
-  let reviewPublished = false;
-  let confirmedHolds = "";
-  let retractingRequiredCheckPass = false;
   const matchesPublishedReadyReview = (
     markdown: string,
     comment: Record<string, unknown> | undefined,
@@ -258,6 +255,9 @@ export function createApplyReviewGuards(
       live.leaseCommentId === Number(frontMatterValue(markdown, "review_lease_comment_id"))
     );
   };
+  let reviewPublished = false;
+  let confirmedHolds = "";
+  let retractingRequiredCheckPass = false;
   const prepareRequiredCheckRetraction = (
     reason: string | null,
     comment: Record<string, unknown> | undefined,
@@ -392,6 +392,7 @@ export function createApplyReviewGuards(
 
   return {
     applyCanonicalCommentSyncGuard,
+    matchesPublishedReadyReview,
     markReviewPublished() {
       reviewPublished = true;
     },

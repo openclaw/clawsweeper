@@ -118,6 +118,7 @@ function required({
   sourceRepo = "policy/checks",
   fileSha = head,
   workflowChanged = false,
+  suitePulls = [],
   rules = [],
   nativePages = [{ nodes: native, pageInfo: { hasNextPage: false } }],
 } = {}) {
@@ -129,8 +130,14 @@ function required({
       if (path.includes("/rules/")) return rules;
       if (path.includes("/compare/"))
         return { status: "ahead", merge_base_commit: { sha: fileSha } };
-      if (path.includes("/contents/"))
-        return { sha: workflowChanged && path.endsWith(head) ? "new" : "original" };
+      if (path.includes("/contents/.github?ref="))
+        return [
+          {
+            type: "dir",
+            path: ".github/workflows",
+            sha: workflowChanged && path.endsWith(head) ? "new" : "original",
+          },
+        ];
       if (path === `repos/${sourceRepo}/commits/main`) return { sha: head };
       if (path === "repositories/7")
         return { id: 7, full_name: sourceRepo, default_branch: "main" };
@@ -156,7 +163,12 @@ function required({
           repositoryName: sourceRepo,
           repositoryFileUrl: `https://github.com/${sourceRepo}/blob/${fileSha}/${path}`,
         };
-        return { data: { node: { databaseId: workflow.id, file } } };
+        const checkSuite = {
+          databaseId: workflow.check_suite_id,
+          commit: { oid: head },
+          matchingPullRequests: { totalCount: suitePulls.length, nodes: suitePulls },
+        };
+        return { data: { node: { databaseId: workflow.id, file, checkSuite } } };
       }
       const ref = {
         branchProtectionRule: {
@@ -356,6 +368,15 @@ test("workflow-only rules require exact source, head and PR, and use the newest 
     assert.equal(unknown.complete, false);
     assert.equal(unknown.attempts[0].failed, null);
   }
+  const fork = { rules, workflows: [{ ...workflow, pull_requests: [] }] };
+  const pull = {
+    number: 123,
+    headRefOid: head,
+    baseRefName: "main",
+    repository: { nameWithOwner: "target/repo" },
+  };
+  assert.equal(outcome({ ...fork, suitePulls: [pull] }), true);
+  assert.equal(outcome({ ...fork, suitePulls: [pull, { ...pull, number: 124 }] }), null);
   const retry = { ...workflow, run_attempt: 2, status: "queued" };
   assert.equal(outcome({ rules, workflows: [workflow, retry] }), false);
 });

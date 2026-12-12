@@ -126,7 +126,7 @@ test("a partial same-head re-review keeps a known hold until the check is resolv
   assert.equal(pass(held), false);
   assert.equal(staleReason(held, checks([pending], false)), drift);
   assert.equal(pass(report(retainRequiredChecks(checks([]), head, prior))), true);
-  assert.equal(pass(report(retainRequiredChecks(missing, "b".repeat(40), prior))), true);
+  assert.equal(retainRequiredChecks(missing, "b".repeat(40), prior), missing);
 });
 
 test("a canceled required check calls for a rerun", () => {
@@ -225,6 +225,20 @@ test("only a retirement citation for the exact failure and fetched policy clears
       pass(policyReport(mixed, { ...claim, detail: claim.detail + "; Parser regression" })),
       false,
     );
+    const workflow = {
+      ...snapshot,
+      ...checks([{ ...failed, id: "workflow-run:900", url }]),
+      headSha: reviewed,
+      checkRuns: [
+        { ...job, url },
+        { ...job, url, id: 2 },
+      ],
+    };
+    const jobs = [evidence, { ...evidence, label: "Retired check-run:2" }];
+    const workflowPass = (evidence) =>
+      pass(report(workflow, { evidence }, { git: { mainSha: sha }, targetDir: root }));
+    assert.equal(workflowPass(jobs), true);
+    assert.equal(workflowPass([evidence]), false);
     const exempt = policyReport(gate, claim);
     assert.equal(pass(exempt), true);
     assert.equal(staleReason(exempt, gate, sha), null);
@@ -277,7 +291,7 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels, repo
   if (route === "graphql" && args.some((arg) => arg.includes("statusCheckRollup"))) {
     let failure = phase === "early" || phase === "published" || fs.existsSync(boundary);
     // upsertReviewComment stages its payload before the final mutation guard.
-    if (phase === "recovery" && fs.existsSync(".artifacts")) {
+    if ((phase === "recovery" || phase === "labels") && !failure && fs.existsSync(".artifacts")) {
       failure = fs.readdirSync(".artifacts").some((name) => {
         if (!name.startsWith(`comment-${number}-`) || !name.endsWith(".json")) return false;
         const body = fs.readFileSync(".artifacts/" + name, "utf8");
