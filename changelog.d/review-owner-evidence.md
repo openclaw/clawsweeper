@@ -1,0 +1,1 @@
+- Group PR findings by root cause and show changed paths in review diagrams when they clarify the fix.
