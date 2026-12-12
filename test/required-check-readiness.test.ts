@@ -323,6 +323,12 @@ test("only a retirement citation for the exact failure and fetched policy clears
       );
     assert.equal(aggregate(from), true);
     assert.equal(aggregate(moved), false);
+    git("checkout", "--quiet", "--detach", from);
+    const docs =
+      build.replace(step, "- run: node test.mjs") +
+      "\n" +
+      build.slice(build.indexOf("  build:")).replace("build:", "docs:");
+    assert.equal(aggregate(commit(docs, ".github/workflows/docs.yml")), true);
   });
 });
 
