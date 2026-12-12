@@ -1,0 +1,1 @@
+- Put merge actions before scores in PR comments and shorten the instructions reviewers receive.

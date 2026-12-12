@@ -302,34 +302,16 @@ merge, and why not yet" in this order:
    should define unfamiliar subsystem terms briefly and explain the effect in
    plain language. When the typed `changeExample` has a scenario, before,
    and after, an `Example:` block shows that concrete case under the summary.
-3. `## Review scores` separates the three ratings into a scannable
-   `Measure | Result | What it means` table. Crab ranks stay visible, and every
-   ranked value also shows its six-point score: S is `6/6`, A is `5/6`, B is
-   `4/6`, C is `3/6`, D is `2/6`, and F is `1/6`. The `Proof confidence` row
-   pairs the reviewer's tier with their recorded evidence assessment. When host
-   policy waives a recorded request for contributor action, the score table uses
-   the recorded proof status and the rating rubric so it can omit the request.
-   The comment explains the waiver below the scores. The reviewer's grades still
-   supply the rating label. When missing proof
-   blocks merge, the row only points to `Before merge`, which owns the proof
-   ask. Evidence entries that only repeat the proof statement are dropped, and
-   label justifications state only the label meaning. The rating scale and
-   workflow notes in the details are one line each.
-4. `## Product` shows the typed `productReview` in one compact block: kind,
-   worth it, fix scope (omitted when not applicable), user problem, and reason.
-   Reports written before `productReview` existed omit the section.
-5. `## Regression provenance` appears only when a verified or suspected
-   regression source exists.
-6. `## Merge readiness` leads with one dynamic plain-language outcome, the
+3. `## Merge readiness` leads with one dynamic plain-language outcome, the
    number of real items remaining, a short bottom line, priority, the reviewed
    head, and an owner-decision pointer only when a decision packet exists. A PR
    whose only open hold is that decision reads
    `⏳ Ready, awaiting maintainer decision` with no remaining items: the
    decision is the owner's work, not a defect in the PR.
-7. `## Decision needed` appears only when a maintainer decision packet exists.
+4. `## Decision needed` appears only when a maintainer decision packet exists.
    It lists the concrete question, the recommended option (or every option when
    none is recommended), and why, as bullet points.
-8. `## Before merge` uses native Markdown task checkboxes for real remaining
+5. `## Before merge` uses native Markdown task checkboxes for real remaining
    actions or risks. Routine CI, ordinary maintainer review, and no-op guidance
    collapse to `None.` These items are the one source of merge readiness: the
    PR status label is `status: 👀 ready for maintainer look` only when this
@@ -346,7 +328,7 @@ merge, and why not yet" in this order:
    Unknown ownership never implies maintainer-only work. When a duplicate close is kept open because the
    close check did not confirm coverage, the item asks a maintainer to close or
    keep the PR, not the author.
-9. `## Findings` always renders for completed reviews. Its leading block lists
+6. `## Findings` always renders for completed reviews. Its leading block lists
    up to three review findings and three security concerns as
    `- [P1] title — \`file:line\``, or `None.`; review history and the comment
    router parse only this block. A `### Provenance`subsection lists`overrides_without_reason`and`unknown`provenance entries, and a`### Tests` subsection lists low-value tests (file and reason) and the
@@ -355,6 +337,24 @@ merge, and why not yet" in this order:
    review keeps the earlier repository path (then the earlier line in the same
    file). Each removed behavior needs a verified assertion or input in the
    named surviving case. A test with distinct coverage can still be the sole survivor.
+7. `## Review scores` separates the three ratings into a scannable
+   `Measure | Result | What it means` table. Crab ranks stay visible, and every
+   ranked value also shows its six-point score: S is `6/6`, A is `5/6`, B is
+   `4/6`, C is `3/6`, D is `2/6`, and F is `1/6`. The `Proof confidence` row
+   pairs the reviewer's tier with their recorded evidence assessment. When host
+   policy waives a recorded request for contributor action, the score table uses
+   the recorded proof status and the rating rubric so it can omit the request.
+   The comment explains the waiver below the scores. The reviewer's grades still
+   supply the rating label. When missing proof
+   blocks merge, the row only points to `Before merge`, which owns the proof
+   ask. Evidence entries that only repeat the proof statement are dropped, and
+   label justifications state only the label meaning. The rating scale and
+   workflow notes in the details are one line each.
+8. `## Product` shows the typed `productReview` in one compact block: kind,
+   worth it, fix scope (omitted when not applicable), user problem, and reason.
+   Reports written before `productReview` existed omit the section.
+9. `## Regression provenance` appears only when a verified or suspected
+   regression source exists.
 
 Maintainer decision packets are reserved for unresolved choices between at least
 two distinct viable options that evidence cannot settle and a maintainer has not
