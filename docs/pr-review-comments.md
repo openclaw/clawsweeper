@@ -348,12 +348,7 @@ merge, and why not yet" in this order:
    review keeps the earlier repository path (then the earlier line in the same
    file). Each removed behavior needs a verified assertion or input in the
    named surviving case. A test with distinct coverage can still be the sole survivor.
-7. `## Regression provenance` appears only when a verified or suspected
-   regression source exists.
-
-The collapsed `Agent review details` block starts with:
-
-1. `### Review scores` separates the three ratings into a scannable
+7. `## Review scores` separates the three ratings into a scannable
    `Measure | Result | What it means` table. Crab ranks stay visible, and every
    ranked value also shows its six-point score: S is `6/6`, A is `5/6`, B is
    `4/6`, C is `3/6`, D is `2/6`, and F is `1/6`. The `Proof confidence` row
@@ -366,12 +361,12 @@ The collapsed `Agent review details` block starts with:
    ask. Evidence entries that only repeat the proof statement are dropped, and
    label justifications state only the label meaning. The rating scale and
    workflow notes in the details are one line each.
-2. `### Product` shows the typed `productReview` in one compact block: kind,
-   worth it, fix scope (omitted when not applicable), user problem, and reason.
-   Reports written before `productReview` existed omit the section.
+8. `## Regression provenance` appears only when a verified or suspected
+   regression source exists.
 
-Prior-review readers consume the first score table in this disclosure or the
-legacy top-level table. They use `Full review comments:` for the complete
+The collapsed `Agent review details` block starts with `### Product` when
+available: kind, worth, fix scope, user problem and reason.
+Prior-review readers use `Full review comments:` for the complete
 finding list, including an explicit `None.` on completed reviews with no findings.
 
 Maintainer decision packets are reserved for unresolved choices between at least

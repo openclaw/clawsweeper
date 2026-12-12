@@ -1,1 +1,1 @@
-- Show each required PR fix with its location once above the fold, and keep the scorecard and product assessment in the expandable review details.
+- Show each required PR fix once with its location, keep the full score table visible, and move the product assessment into review details.

@@ -25,23 +25,17 @@ export function markdownFenceStateAfterLine(fence: string | null, line: string):
 // Fence-aware so heading-shaped lines inside fenced blocks (for example the Mermaid
 // architecture diagram) can never open or terminate a section.
 export function markdownSection(body: string, heading: string): string {
-  return markdownSectionInternal(body, heading, "all");
+  return markdownSectionInternal(body, heading, false);
 }
 
 // Renderer-owned scan-first sections always precede the collapsed details block, so
 // lookups for them stop at the first top-level <details> boundary; model text inside
 // the collapsed block can never supply them.
 export function markdownTopLevelSection(body: string, heading: string): string {
-  return markdownSectionInternal(body, heading, "top");
+  return markdownSectionInternal(body, heading, true);
 }
 
-export const REVIEW_DETAILS_SUMMARY = "<strong>Agent review details</strong>";
-
-function markdownSectionInternal(
-  body: string,
-  heading: string,
-  scope: "all" | "top" | "scores",
-): string {
+function markdownSectionInternal(body: string, heading: string, topLevelOnly: boolean): string {
   const escaped = escapeRegExp(heading);
   const headingPattern = new RegExp(
     `^(?:\\*\\*${escaped}\\*\\*|#{1,6}[ \\t]+${escaped})[ \\t]*$`,
@@ -59,17 +53,7 @@ function markdownSectionInternal(
       fence = markdownFenceStateAfterLine(fence, line);
       continue;
     }
-    if (!fence && scope !== "all" && /^<details(?:\s|>)/i.test(line.trim())) {
-      // New scores lead the first disclosure. Never search later model-authored headings.
-      if (
-        scope === "scores" &&
-        lines[index + 1] === `<summary>${REVIEW_DETAILS_SUMMARY}</summary>` &&
-        lines[index + 2] === "" &&
-        lines[index + 3] === "### Review scores"
-      )
-        contentStart = index + 4;
-      break;
-    }
+    if (!fence && topLevelOnly && /^<details(?:\s|>)/i.test(line.trim())) break;
     if (!fence && headingPattern.test(line)) {
       contentStart = index + 1;
       break;
@@ -232,10 +216,7 @@ export function previousReviewReviewedAt(body: string): string | null {
 }
 
 export function sectionLabeledValue(body: string, heading: string, prefix: string): string {
-  const section =
-    heading === "Review scores"
-      ? markdownSectionInternal(body, heading, "scores")
-      : markdownTopLevelSection(body, heading);
+  const section = markdownTopLevelSection(body, heading);
   if (!section) return "";
   const lowerPrefix = prefix.toLowerCase();
   const plain = section

@@ -1,4 +1,3 @@
-import { REVIEW_DETAILS_SUMMARY } from "./clawsweeper-markdown.js";
 import type {
   CloseReason,
   ProductFixScope,
@@ -474,6 +473,12 @@ function renderKeepOpenCommentFromReport(
         reviewReadiness.maintainerDecisionPending,
       );
       if (findings) appendHeadingSection(lines, "Findings", findings);
+      // The proof summary renders here, or only in Before merge when proof blocks merge.
+      appendHeadingSection(
+        lines,
+        "Review scores",
+        publicReviewScoresBlock(reviewDecision, scoreProof, proofPolicy),
+      );
     }
     if (regressionPublicLine) {
       appendHeadingSection(lines, "Regression provenance", regressionPublicLine);
@@ -483,12 +488,6 @@ function renderKeepOpenCommentFromReport(
     const appendDetails = (heading: string, ...body: string[]) => {
       agentDetails.push(...(agentDetails.length ? [""] : []), `### ${heading}`, "", ...body);
     };
-    if (!reviewFailed) {
-      appendDetails(
-        "Review scores",
-        publicReviewScoresBlock(reviewDecision, scoreProof, proofPolicy),
-      );
-    }
     const productBlock = publicProductBlock(reviewDecision.productReview);
     if (productBlock) appendDetails("Product", productBlock);
     if (systemContext && architectureDiagram) {
@@ -541,7 +540,7 @@ function renderKeepOpenCommentFromReport(
     if (!reviewFailed) appendDetails("Rating scale", publicRankScaleLine());
     appendDetails("Workflow", reviewWorkflowSummaryLine());
     if (reviewHistoryBlock) appendDetails("History", REVIEW_HISTORY_RENDER_SLOT);
-    lines.push("", collapsedDetailsBlock(REVIEW_DETAILS_SUMMARY, agentDetails));
+    lines.push("", collapsedDetailsBlock("<strong>Agent review details</strong>", agentDetails));
   } else {
     appendPublicSection(lines, "Summary", publicSummaryBody(summaryLine, reproductionAssessment));
     if (regressionPublicLine) {

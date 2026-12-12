@@ -1,9 +1,5 @@
 import { reviewFindingsForReviewer } from "../dist/review-history.js";
-import {
-  markdownSection,
-  previousReviewRating,
-  previousReviewProofStatus,
-} from "../dist/clawsweeper-markdown.js";
+import { previousReviewRating, previousReviewProofStatus } from "../dist/clawsweeper-markdown.js";
 import { renderReviewCommentFromReport } from "../dist/clawsweeper-report-comment-presentation.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -196,7 +192,7 @@ test("a report without a typed next step fails closed; explicit none is ready", 
   assert.match(reviewAutomationMarkersFromReport(legacy), /clawsweeper-review-state:blocked/);
   assert.equal(publicSection(after, "Before merge"), "None.");
   assert.doesNotMatch(after, /Run a fresh ClawSweeper review|1 item remains/);
-  assert.equal(markdownSection(after, "Review scores"), markdownSection(before, "Review scores"));
+  assert.equal(publicSection(after, "Review scores"), publicSection(before, "Review scores"));
   assert.match(reviewAutomationMarkersFromReport(report), /clawsweeper-review-state:ready/);
   assert.doesNotMatch(before, /clawsweeper-verdict:pass/);
   assert.match(after, /clawsweeper-verdict:pass/);
@@ -1319,7 +1315,7 @@ Full review comments:
   );
 });
 
-test("ready PR comments keep scores and product in details without losing prior review context", () => {
+test("ready PR comments show the full score table and keep product context in details", () => {
   const proof =
     "A terminal transcript from a real gateway shows the Telegram reply keeps its final attachment.";
   const report = typedRendererReport(
@@ -1497,7 +1493,7 @@ Full review comments:
   assert.match(visible, /^Codex review: passed\./);
   assert.deepEqual(
     [...visible.matchAll(/^## (.+)$/gm)].map((match) => match[1]),
-    ["What this changes", "Merge readiness", "Before merge"],
+    ["What this changes", "Merge readiness", "Before merge", "Review scores"],
   );
   assert.equal(comment.match(/^<details>$/gm)?.length, 1);
   assert.match(
@@ -1518,7 +1514,7 @@ Full review comments:
   assert.match(previousReviewRating(comment), /^Overall readiness: .+/);
   assert.match(previousReviewProofStatus(comment), /^Proof confidence: .+/);
   assert.equal(comment.split(proof).length - 1, 1);
-  assert.match(comment, /\| \*\*Proof confidence\*\* \| [^|]+ \| Sufficient \(terminal\): /);
+  assert.match(visible, /\| \*\*Proof confidence\*\* \| [^|]+ \| Sufficient \(terminal\): /);
 
   // An evidence entry that repeats the proof but carries its supporting link stays.
   const linked = renderReviewCommentFromReport(
@@ -2350,7 +2346,10 @@ test("keep-open reports and review comments show a finding's priority once", () 
   const visible = comment.split("<details>")[0]!;
   assert.equal(visible.match(/Validate replace paths/g)?.length, 1);
   assert.match(publicSection(visible, "Before merge"), /`src\/config\/apply\.ts:42-44`/);
-  assert.doesNotMatch(visible, /## Review scores|## Product/);
+  assert.doesNotMatch(visible, /## Product/);
+  assert.ok(
+    visible.indexOf("## Review scores") > visible.indexOf("- [ ] **Validate replace paths"),
+  );
   assert.match(comment, /Codex review: needs changes before merge\./);
   assert.doesNotMatch(comment, /\*\*Workflow note:\*\*/);
   assert.match(comment, /### Workflow/);
