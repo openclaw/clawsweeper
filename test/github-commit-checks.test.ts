@@ -224,6 +224,9 @@ test("native requiredness and suite latest state distinguish failures, retries a
   assert.deepEqual(states({ native: [nativeRun, next], latest, workflows: [workflow, manual] }), [
     true,
   ]);
+  assert.deepEqual(states({ native: [nativeRun, next], workflows: [workflow], workflowCount: 2 }), [
+    null,
+  ]);
   for (const [pull_requests, failed] of [
     [workflow.pull_requests, false],
     [[], null],
@@ -264,6 +267,8 @@ test("a test merge with results takes precedence over checks on the branch", () 
     }),
     [true, true],
   );
+  parents.nodes[0].oid = head;
+  assert.deepEqual(states({ native: [nativeStatus], pullRequest }), [null]);
   contexts.nodes = [];
   assert.equal(outcome({ native, pullRequest }), false);
   pullRequest.baseRefName = "other";
@@ -314,7 +319,7 @@ test("a configured context stays unresolved until its required source is observe
     );
   }
   const foreign = { ...workflow, pull_requests: [{ number: 456 }] };
-  assert.equal(outcome({ rules, native: [nativeRun], workflows: [foreign] }), true);
+  assert.deepEqual(states({ rules, native: [nativeRun], workflows: [foreign] }), [null]);
   const pages = [
     { nodes: [], pageInfo: { hasNextPage: true, endCursor: "next" } },
     { nodes: [nativeRun], pageInfo: { hasNextPage: false } },

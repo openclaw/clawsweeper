@@ -235,9 +235,7 @@ ${live ? `const child = require('node:child_process').spawnSync(${JSON.stringify
     () =>
       assertMatchesJsonSchema(
         JSON.parse(readFileSync(output, "utf8")),
-        JSON.parse(
-          readFileSync(join(process.cwd(), "schema", "clawsweeper-decision.schema.json"), "utf8"),
-        ),
+        JSON.parse(readFileSync(join(workDir, `${itemNumber}.schema.json`), "utf8")),
       ),
   );
   assertCheckout();

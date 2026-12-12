@@ -384,16 +384,30 @@ test("only issue review retains classification; PR review keeps finding severity
   const prPrompt = reviewPromptForTest(item({ kind: "pull_request" }), {}, git);
   assert.ok(!prPrompt.includes(CLASSIFICATION_RUBRIC));
   const schema = JSON.parse(reviewDecisionSchemaText("pull_request"));
-  for (const field of ["triagePriority", "impactLabels"]) {
+  for (const field of [
+    "triagePriority",
+    "impactLabels",
+    "maturityLabels",
+    "autoImplementationCandidate",
+  ]) {
     assert.equal(schema.properties[field], undefined);
     assert.ok(!schema.required.includes(field));
   }
   assert.ok(schema.properties.reviewFindings);
-  assert.ok(
-    schema.properties.labelJustifications.items.properties.label.enum.every(
-      (label: string) => !/^P[0-3]$/.test(label) && !label.startsWith("impact:"),
-    ),
-  );
+  assert.ok(!schema.properties.closeReason.enum.includes("stale_version_bug"));
+  const issue = JSON.parse(reviewDecisionSchemaText("issue", true));
+  assert.ok(issue.required.includes("incidentalDocsPages"));
+  assert.ok(issue.required.includes("maturityLabels"));
+  assert.ok(!issue.required.includes("reviewFindings"));
+  assert.ok(!issue.properties.closeReason.enum.includes("abandoned_pr"));
+  for (const variant of [issue, schema]) {
+    assert.deepEqual(variant.required.toSorted(), Object.keys(variant.properties).sort());
+    const labels = variant.properties.labelJustifications.items.properties.label.enum;
+    assert.ok(labels.length > 0);
+    assert.ok(
+      labels.every((label: string) => label.startsWith("merge-risk:") === (variant === schema)),
+    );
+  }
 });
 
 test("assembled review prompt carries no retired live-proof or Mantis guidance", () => {

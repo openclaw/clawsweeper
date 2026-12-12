@@ -1,0 +1,1 @@
+- Put merge actions before scores in PR comments, shorten review instructions, and ask reviewers only for fields relevant to issues or pull requests.
