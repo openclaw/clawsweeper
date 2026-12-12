@@ -521,6 +521,7 @@ export interface CreateApplyDecisionWorkflowDependencies {
     onMutation?: () => void;
   }) => { labels: string[]; changed: boolean };
   syncStalePullRequestReviewLabels: (options: {
+    stale: StalePullRequestReviewHead;
     number: number;
     labels: readonly string[];
     dryRun: boolean;

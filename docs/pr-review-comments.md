@@ -522,7 +522,11 @@ For a pure deletion, the citation uses the removed line number. Restoring that l
 to the actual diagnostic set and checks it again during publication. A sibling
 job alone cannot explain a silent required job. Unexplained failures stay held.
 The optional `reviewed_required_checks` receipt binds publication to those results.
-A partial re-review on the same commit carries unreadable requirements forward until GitHub resolves them. An independently blocked decision can publish its findings during a CI change.
+A partial re-review on the same commit carries unreadable requirements forward until GitHub resolves them.
+If a routine sync discovers a new hold on an already published pass, it retracts
+that review and clears the ready label. It can finish recording the retraction
+on retry using the confirmed comment, without posting another one.
+An independently blocked decision can publish its findings during a CI change.
 Explicit maintainer acceptance resolves only the
 specific tradeoff it covers at the reviewed change. The limitation and cited
 decision remain visible in evidence and any applicable merge-risk label rationale;

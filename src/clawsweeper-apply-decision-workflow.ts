@@ -1,3 +1,5 @@
+import { reviewVersionMarkerFromReport } from "./clawsweeper-review-comment-automation.js";
+import { addRequiredCheckRisks } from "./required-check-readiness.js";
 import { ghPaged } from "./clawsweeper-github-context.js";
 import {
   isScheduledReadOnlyDecision,
@@ -1677,7 +1679,36 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         continue;
       }
       const earlyStaleReason = refreshedReviewStaleReason(existingReviewComment, earlyLeaseState.currentLease);
-      if (state === "open" && earlyStaleReason) {
+      const routineVerdictSync = state === "open" && syncCommentsOnly && !exactEventPublication &&
+        !restrictedPublication && !isCloseProposal && item.kind === "pull_request" && decision === "keep_open";
+      const reviewVersion = routineVerdictSync ? reviewVersionMarkerFromReport(markdown) : "";
+      const checkRetraction = {
+        kind: "required_checks" as const, reportHeadSha: initialReviewHeadSha, liveHeadSha: initialReviewHeadSha,
+        reason: "required checks changed since review", retractedReview: sha256(reviewVersion),
+      };
+      const retainCheckHold = (comment: Record<string, unknown> | undefined, body: string) => {
+        markdown = addRequiredCheckRisks(markdown, ["Required check results changed since this review. Request a fresh review of the current results."]);
+        markdown = replaceFrontMatterValue(markdown, "reviewed_required_checks", "[]");
+        markdown = updateReviewCommentMetadata(markdown, comment, body);
+      };
+      const retireRequiredCheckPass = Boolean(reviewVersion) && reviewGuards.prepareRequiredCheckRetraction(earlyStaleReason, existingReviewComment);
+      if (reviewVersion && !retireRequiredCheckPass &&
+          canPatchReviewComment(existingReviewComment) && initialReviewHeadSha === reportReviewRevision &&
+          commentId(existingReviewComment) === Number(frontMatterValue(markdown, "review_comment_id"))) {
+        const body = rawCommentBody(existingReviewComment);
+        const expected = markedReviewCommentBody(number, stalePullRequestReviewComment({
+          number,
+          stale: checkRetraction,
+          previousReviewCommentBody: body,
+        }));
+        if (body.trimEnd() === expected.trimEnd() &&
+            frontMatterValue(markdown, "review_comment_sha256") !== reviewCommentBodyDigest(body)) {
+          retainCheckHold(existingReviewComment, body);
+          if (recordApplySkipped("review_comment_synced", "recovered confirmed required-check retraction")) break;
+          continue;
+        }
+      }
+      if (state === "open" && earlyStaleReason && !retireRequiredCheckPass) {
         if (recordRefreshedReviewStaleReason(earlyStaleReason, existingReviewComment)) break;
         continue;
       }
@@ -1811,8 +1842,9 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         setProcessedCount: (next) => { processedCount = next; },
         writeReportMarkdown: writeReportAfterDiscardingIssueLabelBatch,
       });
-      const stalePrReviewHead =
-        state === "open" && item.kind === "pull_request"
+      const stalePrReviewHead = retireRequiredCheckPass
+        ? checkRetraction
+        : state === "open" && item.kind === "pull_request"
           ? stalePullRequestReviewHead(markdown, currentItemContext())
           : null;
       if (
@@ -1821,7 +1853,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       ) {
         if (action === "skipped_changed_since_review" && !stalePrReviewHead) continue;
         if (
-          stalePrReviewHead &&
+          stalePrReviewHead && !retireRequiredCheckPass &&
           frontMatterValue(markdown, "review_status") === "complete" &&
           isReviewedPrActivityCursor(expectedReviewActivityCursor) &&
           canPatchReviewComment(existingReviewComment)
@@ -2486,6 +2518,10 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
                 undefined,
                 { suppressAutomationMarkers, preserveReviewStartLease: currentPublicationLease() },
               );
+              if (retireRequiredCheckPass) {
+                retainCheckHold(syncedComment, markedReviewComment);
+                writeReportMarkdown(path, markdown);
+              }
               oversizedActivityGuard?.recordOwnComment(syncedComment);
               if (oversizedActivityGuard) {
                 markdown = updateReviewCommentMetadata(markdown, syncedComment, markedReviewComment);

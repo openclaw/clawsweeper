@@ -10,10 +10,12 @@ import { markdownFor } from "../dist/clawsweeper-report-document.js";
 import { renderReviewCommentFromReport } from "../dist/clawsweeper-report-comment-presentation.js";
 import { renderReviewStartStatusComment } from "../dist/clawsweeper.js";
 import { replaceFrontMatterValue } from "../dist/report-front-matter.js";
+import { pullRequestReviewReadinessFromReport } from "../dist/clawsweeper-report-comment-helpers.js";
 import { readReviewRecord } from "../dist/review-record.js";
 import {
   emptyReviewedPrActivityCursor,
   item,
+  markedReviewCommentForTest,
   promotionGhMock,
   pullRequestProofReport,
   readText,
@@ -238,17 +240,19 @@ test("only a retirement citation for the exact failure and fetched policy clears
 });
 
 // This function runs inside the fixture's gh subprocess. All writes go to the test workspace.
-function checkApi({ phase, number, summary, boundary, writes, head, labels }) {
+function checkApi({ phase, number, summary, boundary, writes, head, labels, report }) {
   const fs = require("node:fs");
   const args = process.argv.slice(2);
   const route = args[1] ?? "";
   const method = args[args.indexOf("--method") + 1];
+  if (phase === "published" && fs.existsSync(report.comment) && !fs.existsSync(report.afterPatch))
+    fs.copyFileSync(report.path, report.afterPatch);
   function reply(value) {
     console.log(JSON.stringify(value));
     process.exit(0);
   }
   if (route === "graphql" && args.some((arg) => arg.includes("statusCheckRollup"))) {
-    let failure = phase === "early" || fs.existsSync(boundary);
+    let failure = phase === "early" || phase === "published" || fs.existsSync(boundary);
     if (phase === "recovery" && fs.existsSync(".artifacts")) {
       failure = fs.readdirSync(".artifacts").some((name) => {
         if (!name.startsWith(`comment-${number}-`) || !name.endsWith(".json")) return false;
@@ -278,19 +282,28 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels }) {
   }
   const mutation =
     args.includes("--method") || ["edit", "close", "create", "delete", "comment"].includes(args[1]);
-  if (mutation && !(method === "DELETE" && route.endsWith("/issues/comments/1"))) {
+  if (
+    phase !== "published" &&
+    mutation &&
+    !(method === "DELETE" && route.endsWith("/issues/comments/1"))
+  ) {
     fs.appendFileSync(writes, JSON.stringify(args) + "\n");
     throw new Error("Unexpected publication write");
   }
 }
 
-for (const phase of ["early", "labels", "recovery"]) {
+for (const phase of ["early", "labels", "recovery", "published"]) {
   test(`required CI changes during ${phase} publication`, () => {
     withApplyTestWorkspace(join(tmpdir(), "required-sync-"), (w) => {
-      const labels = phase === "recovery" ? ["clawsweeper-recovery-stuck"] : [];
+      const published = phase === "published";
+      const labels = published
+        ? ["status: 👀 ready for maintainer look"]
+        : phase === "recovery"
+          ? ["clawsweeper-recovery-stuck"]
+          : [];
       const summary = `Required result for ${basename(w.root)}`;
       const markdown = report(checks([pending]), { changeSummary: summary });
-      const stored = replaceFrontMatterValue(markdown, "labels", JSON.stringify(labels));
+      let stored = replaceFrontMatterValue(markdown, "labels", JSON.stringify(labels));
       const comment = (id, body) => ({
         id,
         body,
@@ -311,7 +324,18 @@ for (const phase of ["early", "labels", "recovery"]) {
         });
         comments.push(comment(1, lease));
       }
-      writeFileSync(join(w.itemsDir, subject.number + ".md"), stored);
+      if (published) {
+        const id = 9000 + subject.number;
+        stored = replaceFrontMatterValue(stored, "review_comment_id", String(id));
+        const prior = renderReviewCommentFromReport(markdown, "none");
+        comments.push(comment(id, markedReviewCommentForTest(subject.number, prior)));
+      }
+      const record = {
+        path: join(w.itemsDir, subject.number + ".md"),
+        comment: join(w.root, `comment-state-${subject.number}.json`),
+        afterPatch: join(w.root, "after-patch.md"),
+      };
+      writeFileSync(record.path, stored);
       const inputs = {
         phase,
         summary,
@@ -320,7 +344,9 @@ for (const phase of ["early", "labels", "recovery"]) {
         number: subject.number,
         boundary: join(w.root, "boundary"),
         writes: join(w.root, "writes"),
+        report: record,
       };
+      const trace = join(w.root, "requests");
       const gh =
         `(${checkApi.toString()})(${JSON.stringify(inputs)});\n` +
         promotionGhMock({
@@ -331,29 +357,52 @@ for (const phase of ["early", "labels", "recovery"]) {
           labels,
           comment: "",
           comments,
+          commandLogPath: trace,
         });
-      withMockGh(w.root, gh, () =>
-        runApplyDecisionsForTest({
-          ...w,
-          targetRepo: subject.repo,
-          extraArgs: [
-            "--skip-dashboard",
-            "--sync-comments-only",
-            "--item-number",
-            String(subject.number),
-            "--comment-sync-min-age-days",
-            "0",
-            "--event-apply-proof",
-            "--exact-event-publication",
-            ...(phase === "early" ? ["--dry-run"] : []),
-          ],
-        }),
-      );
-      const [result] = JSON.parse(readText(w.reportPath));
-      assert.equal(existsSync(inputs.writes), false);
-      assert.equal(result.action, "skipped_changed_since_review", JSON.stringify(result));
-      assert.equal(result.reason, drift);
-      assert.equal(result.sourceDriftVerified, true);
+      const publish = () =>
+        withMockGh(w.root, gh, () =>
+          runApplyDecisionsForTest({
+            ...w,
+            targetRepo: subject.repo,
+            extraArgs: [
+              "--skip-dashboard",
+              "--sync-comments-only",
+              "--item-number",
+              String(subject.number),
+              "--comment-sync-min-age-days",
+              "0",
+              ...(published ? [] : ["--event-apply-proof", "--exact-event-publication"]),
+              ...(phase === "early" ? ["--dry-run"] : []),
+            ],
+          }),
+        );
+      publish();
+      if (published) {
+        assert.ok(existsSync(record.comment), readText(w.reportPath));
+        const { body: retracted, id } = JSON.parse(readText(record.comment));
+        assert.equal(id, 9000 + subject.number);
+        assert.match(retracted, /reason=required_checks_changed/);
+        for (const path of [record.afterPatch, record.path]) {
+          assert.equal(pullRequestReviewReadinessFromReport(readText(path)).state, "blocked");
+        }
+        assert.doesNotMatch(retracted, /clawsweeper-verdict:pass/);
+        assert.match(
+          readText(trace),
+          /--remove-label.*ready for maintainer look|DELETE.*ready%20for%20maintainer|ready%20for%20maintainer.*DELETE/,
+        );
+        // Simulate losing the local write after GitHub accepted the patch.
+        writeFileSync(record.path, stored);
+        writeFileSync(trace, "");
+        publish();
+        assert.equal(pullRequestReviewReadinessFromReport(readText(record.path)).state, "blocked");
+        assert.doesNotMatch(readText(trace), /"PATCH"/);
+      } else {
+        const [result] = JSON.parse(readText(w.reportPath));
+        assert.equal(existsSync(inputs.writes), false);
+        assert.equal(result.action, "skipped_changed_since_review", JSON.stringify(result));
+        assert.equal(result.reason, drift);
+        assert.equal(result.sourceDriftVerified, true);
+      }
     });
   });
 }

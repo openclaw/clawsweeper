@@ -67,12 +67,21 @@ export function syncApplyPullRequestLabels(
   };
 
   if (staleReviewHead) {
-    applyLabels(syncStalePullRequestReviewLabels({ number, labels, dryRun, onMutation }));
-    markdown = replaceFrontMatterValue(
-      markdown,
-      "current_pull_head_sha",
-      staleReviewHead.liveHeadSha,
+    applyLabels(
+      syncStalePullRequestReviewLabels({
+        stale: staleReviewHead,
+        number,
+        labels,
+        dryRun,
+        onMutation,
+      }),
     );
+    if (staleReviewHead.kind !== "required_checks")
+      markdown = replaceFrontMatterValue(
+        markdown,
+        "current_pull_head_sha",
+        staleReviewHead.liveHeadSha,
+      );
     return { changed, currentPrStatusKind, labels, markdown };
   }
   if (!labelSyncFreshEnough()) {

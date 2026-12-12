@@ -1471,6 +1471,8 @@ export interface PullRequestReviewReadiness {
 }
 
 export type StalePullRequestReviewHead = {
+  kind?: "required_checks";
+  retractedReview?: string;
   reportHeadSha: string;
   liveHeadSha: string;
   reason: string;

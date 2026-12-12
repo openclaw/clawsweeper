@@ -1,3 +1,4 @@
+import { durableReviewCausalIdentity } from "./clawsweeper-review-comment-state.js";
 import { retirementDiagnostics, reviewedRequiredChecks } from "./required-check-readiness.js";
 import { pullRequestReviewReadinessFromReport } from "./clawsweeper-report-comment-helpers.js";
 import { asRecord } from "./value-coerce.js";
@@ -237,6 +238,29 @@ export function createApplyReviewGuards(
     }
     return { skipCurrentItem: false, stopApply: false };
   };
+  let retractingRequiredCheckPass = false;
+  const matchesPublishedReadyReview = (
+    markdown: string,
+    comment: Record<string, unknown> | undefined,
+  ): boolean => {
+    const live = durableReviewCausalIdentity(comment, number);
+    return (
+      live?.state === "ready" &&
+      live.headSha === frontMatterValue(markdown, "pull_head_sha") &&
+      live.reviewedAt === frontMatterValue(markdown, "reviewed_at") &&
+      live.leaseOwner === frontMatterValue(markdown, "review_lease_owner") &&
+      live.leaseCommentId === Number(frontMatterValue(markdown, "review_lease_comment_id"))
+    );
+  };
+  const prepareRequiredCheckRetraction = (
+    reason: string | null,
+    comment: Record<string, unknown> | undefined,
+  ): boolean => {
+    retractingRequiredCheckPass =
+      reason === "required checks changed since review" &&
+      matchesPublishedReadyReview(markdownBeforeApplyDecisionMutations, comment);
+    return retractingRequiredCheckPass;
+  };
   const canonicalBoundStaleReviewReason = (
     sourceMarkdown: string,
     comment: Record<string, unknown> | undefined,
@@ -263,6 +287,8 @@ export function createApplyReviewGuards(
         `live durable review comment is not bound to stored canonical PR #${pendingCanonicalNumber}; fresh review required before stale comment correction`
       );
     }
+    if (retractingRequiredCheckPass && !matchesPublishedReadyReview(sourceMarkdown, comment))
+      return staleReason ?? "durable review changed before required-check retraction";
     const newerReview = Boolean(
       staleReason && newerDurableReviewTupleVerified(sourceMarkdown, comment, number),
     );
@@ -312,7 +338,7 @@ export function createApplyReviewGuards(
               resolvedContexts?.includes(String(entry.key)) ||
               attempts.some((check) => check.key === entry.key || check.id === entry.key)),
         );
-      if (changed) return "required checks changed since review";
+      if (changed !== retractingRequiredCheckPass) return "required checks changed since review";
     }
     return staleReason;
   };
@@ -354,6 +380,7 @@ export function createApplyReviewGuards(
   return {
     applyCanonicalCommentSyncGuard,
     canonicalBoundStaleReviewReason,
+    prepareRequiredCheckRetraction,
     recordActiveReviewLeaseSkip,
     recordRefreshedReviewStaleReason,
     recordReviewGuardSkip,
