@@ -772,6 +772,7 @@ export function promotionGhMock(options: {
   additions?: number;
   deletions?: number;
   pullAfterCommentWrite?: Record<string, unknown>;
+  pullAfterCommentRead?: Record<string, unknown>;
   commandLogPath?: string;
   sourceFiles?: Array<string | { filename: string; status: string }>;
   issueCommentCount?: number;
@@ -1106,7 +1107,8 @@ export function promotionGhMock(options: {
     head: { sha: ${JSON.stringify(options.headSha ?? "head-sha")}, ref: ${JSON.stringify(options.headRef ?? "branch")}, repo: { id: 123, full_name: ${JSON.stringify(options.headRepository ?? "fork/openclaw")} } },
     base: { sha: "base-sha", ref: "main", repo: { full_name: "openclaw/openclaw" } },
     user: { login: authorLogin },
-    ...(existsSync(commentStatePath) ? ${JSON.stringify(options.pullAfterCommentWrite ?? {})} : {})
+    ...(existsSync(commentStatePath) ? ${JSON.stringify(options.pullAfterCommentWrite ?? {})} : {}),
+    ...(existsSync(commentReadStatePath) ? ${JSON.stringify(options.pullAfterCommentRead ?? {})} : {})
   }));
 	} else if (args[0] === "api" && /\\/actions\\/runs\\?/.test(path)) {
 	  console.log(JSON.stringify({

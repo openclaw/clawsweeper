@@ -178,6 +178,7 @@ export function createApplyLeaseGuards({
           lease: null,
           currentLease: null,
           preserve: false,
+          incomplete: !headBefore || !headAfter,
           blockReason: `${item.kind === "pull_request" ? "PR head" : "issue source revision"} changed since context capture or during the apply-time review lease check; next apply will retry`,
         };
       }
@@ -216,6 +217,7 @@ export function createApplyLeaseGuards({
         lease: null,
         currentLease: null,
         preserve: false,
+        incomplete: !(error instanceof PullChangedDuringApply),
         blockReason:
           error instanceof PullChangedDuringApply
             ? error.message

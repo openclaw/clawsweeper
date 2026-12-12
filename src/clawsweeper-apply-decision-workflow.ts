@@ -1286,7 +1286,8 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         item.kind === "pull_request"
           ? (pullHeadShaFromContext(currentItemContext()) ?? "")
           : liveIssueSourceRevision(number, { liveReadGeneration });
-      const keepOversizedProposalOpen = (reason: string, retry: boolean): boolean => {
+      const keepOversizedProposalOpen = (reason: string, canRetry = true): boolean => {
+        const retry = canRetry && (oversizedActivityGuard?.needsLabelRetry() ?? labelRetry);
         // A later item would advance the cursor past this unfinished removal.
         if (retry) removeCurrentCursorTraceItem(examinedItemNumbers, number);
         else {
@@ -1448,6 +1449,10 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         verifiedNewerReviewTuple,
         shouldCheckCanonicalCommentSync,
       } = reviewGuards;
+      const recordLeaseReadBlock = (lease: ReturnType<typeof refreshReviewStartLeaseState>, restoreOriginal = true) =>
+        labelRetry && lease.incomplete
+          ? keepOversizedProposalOpen(lease.blockReason)
+          : recordReviewLeaseSkip(lease.blockReason!, restoreOriginal);
       canonicalBoundStaleReviewReason = reviewGuards.canonicalBoundStaleReviewReason;
       recordApplyMutationGuardReason = (reason) => recordReviewLeaseSkip(reason, false);
       const initialCanonicalCommentSyncGuard = applyCanonicalCommentSyncGuard();
@@ -1695,7 +1700,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       const earlyLeaseState = refreshReviewStartLeaseState();
       existingReviewComment = earlyLeaseState.comment;
       if (state === "open" && earlyLeaseState.blockReason) {
-        if (recordReviewLeaseSkip(earlyLeaseState.blockReason)) break;
+        if (recordLeaseReadBlock(earlyLeaseState)) break;
         continue;
       }
       if (state === "open" && earlyLeaseState.preserve && earlyLeaseState.lease) {
@@ -1909,7 +1914,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         }
         const lateLeaseState = refreshReviewStartLeaseState();
         if (lateLeaseState.blockReason) {
-          if (recordReviewLeaseSkip(lateLeaseState.blockReason)) break;
+          if (recordLeaseReadBlock(lateLeaseState)) break;
           continue;
         }
         const lateStaleReason = refreshedReviewStaleReason(lateLeaseState.comment, lateLeaseState.currentLease);
@@ -2104,7 +2109,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         });
         const block = oversizedActivityGuard.check(liveReadGeneration.id, true);
         if (block) {
-          if (keepOversizedProposalOpen(block, oversizedActivityGuard.needsLabelRetry())) break;
+          if (keepOversizedProposalOpen(block)) break;
           continue;
         }
         item.labels = oversizedActivityGuard.labels();
@@ -2477,7 +2482,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
             }
             const latestLeaseState = refreshReviewStartLeaseState();
             if (latestLeaseState.blockReason) {
-              if (recordReviewLeaseSkip(latestLeaseState.blockReason, false)) break;
+              if (recordLeaseReadBlock(latestLeaseState, false)) break;
               continue;
             }
             const finalCanonicalGuard = applyCanonicalCommentSyncGuard(true);
@@ -2695,7 +2700,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
             } else throw error;
           }
           if (block) {
-            if (keepOversizedProposalOpen(block, !refused && oversizedActivityGuard.needsLabelRetry())) break;
+            if (keepOversizedProposalOpen(block, !refused)) break;
             continue;
           }
           item.labels = item.labels.filter((label) => label !== readyLabel);

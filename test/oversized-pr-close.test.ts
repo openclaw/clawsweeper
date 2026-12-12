@@ -1,7 +1,7 @@
 import { parseDecision } from "../dist/clawsweeper.js";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import {
@@ -404,7 +404,9 @@ ${mock}`;
               assert.equal(readFileSync(observations, "utf8").trim().split("\n").length, 1);
             } else assert.equal(items[0].commentMutationOccurred, true);
             if (scenario === "failed-label-guard") {
+              rmSync(join(workspace.root, `comment-read-${pull.number}`), { force: true });
               for (const change of [
+                { pullAfterCommentRead: { head: {} } },
                 { pullAfterCommentWrite: { additions: null } },
                 { headSha: "" },
               ]) {
