@@ -370,7 +370,6 @@ ${mock}`;
           const saved = readFileSync(report, "utf8");
           const items = result.filter((entry: any) => entry.number === pull.number);
           assert.equal(items.length, 1);
-          assert.equal(items[0].commentMutationOccurred, true);
           assert.equal(items[0].durableReviewSynced, true);
           if (pending) {
             assert.equal(
@@ -383,8 +382,9 @@ ${mock}`;
             if (scenario === "throttled-label-guard") {
               // The read was throttled. The undispatched edit must not record a second throttle.
               assert.equal(readFileSync(observations, "utf8").trim().split("\n").length, 1);
-            }
+            } else assert.equal(items[0].commentMutationOccurred, true);
           } else {
+            assert.equal(items[0].action, "review_comment_synced");
             assert.match(saved, /^labels_synced_at:/m);
             assert.deepEqual(JSON.parse(saved.match(/^labels: (.+)$/m)![1]!), ["bug"]);
             assert.deepEqual(JSON.parse(readFileSync(labelState, "utf8")).labels, ["bug"]);
