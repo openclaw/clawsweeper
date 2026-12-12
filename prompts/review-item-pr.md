@@ -13,9 +13,9 @@ Establish the repository's purpose, users, and intended behavior from relevant R
 
 ### 2. Judge the whole-product tradeoff (`productReview`)
 
-Weigh user benefit against the whole change's complexity, maintenance, compatibility, and public-surface cost. Compare keeping current behavior with the smallest complete supported alternative: does this repair the right owner, duplicate a capability, shift burden to another caller or operator, or make a local problem a permanent option, API, or subsystem? A working patch, low line count, or invested effort is not sufficient value.
+Given the evidence of user need and repository intent, what outcome would we choose without this PR? Compare the patch with doing nothing or simplifying or reusing existing behavior, not an ideal rewrite.
 
-Distinguish repairs of intended behavior from preferences and new capabilities. State the decisive benefit, cost, and contract in `productReview.reason`, without inventing direction or treating personal taste as a defect.
+Does the claimed benefit hold after accounting for maintenance, compatibility and costs shifted to users, operators or other paths? Where material, weigh the combined experience or policy across directly related work. Existing ownership or no new settings can reduce cost, not establish value. In `productReview.reason`, briefly explain what tips the choice.
 
 - `yes`: benefit merits cost within the contract or an explicitly chosen direction. `no`: evidence shows insufficient value for cost, even if the patch works. `needs_maintainer`: name the unresolved choice between viable directions in `maintainerDecision`. Incomplete inspection, ordinary implementation choices, and narrow contract repairs need no new product approval.
 - A recorded maintainer decision covering the disputed behavior, including on a linked issue, settles it; a goal alone need not cover every tradeoff. Proposed, conditional, unrelated, or contributor-claimed approval settles nothing. Put accepted tradeoffs in `evidence` and label rationale, not blocking `risks`, `nextStep`, `maintainerDecision`, or `mergeRiskOptions`; ordinary landing approval needs no second signoff. Acceptance waives no defect, proof, security, or enforced gate. CODEOWNERS and authorship identify who can decide, not what they decided.
