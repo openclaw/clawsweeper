@@ -1,3 +1,4 @@
+import { pullRequestReviewReadinessFromReport } from "./clawsweeper-report-comment-helpers.js";
 import { ghPaged } from "./clawsweeper-github-context.js";
 import {
   isScheduledReadOnlyDecision,
@@ -158,6 +159,8 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
     closeReasonsArg,
     closingPullRequestsForIssue,
     collectItemContext,
+    requiredPullChecksContext,
+    pullChecksContext,
     commentBodyMatches,
     commentId,
     commentUpdatedAt,
@@ -945,7 +948,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         actionTaken: ActionTaken,
         reason: string,
         liveGuardVerified = false,
-        publicationProof: Pick<ApplyResult, "commentMutationOccurred" | "guardedOpenStateVerified" | "oversizedClosePolicyDeferred" | "closePolicyHoldVerified" | "terminalPolicyNoopVerified"> = {},
+        publicationProof: Pick<ApplyResult, "commentMutationOccurred" | "guardedOpenStateVerified" | "oversizedClosePolicyDeferred" | "closePolicyHoldVerified" | "terminalPolicyNoopVerified" | "durableReviewSynced"> = {},
       ): boolean => {
         const { closePolicyHoldVerified, ...otherPublicationProof } = publicationProof;
         let policyHoldVerified = false;
@@ -1311,6 +1314,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         sourceMarkdown: string,
         comment: Record<string, unknown> | undefined,
         liveLease?: AcquiredReviewStartLease | null,
+        freshPull?: Record<string, unknown>,
       ) => string | null;
       const {
         acquireApplyMutationLease,
@@ -1369,6 +1373,12 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           : null;
       const reviewGuards = createApplyReviewGuards(dependencies, {
         currentItemContext,
+        currentPullChecks: (pull, withDiagnostics) => {
+          const head = asRecord(pull.head).sha;
+          const base = asRecord(pull.base).ref;
+          if (typeof head !== "string" || typeof base !== "string") return null;
+          return (withDiagnostics ? pullChecksContext : requiredPullChecksContext)(number, head, base);
+        },
         decision,
         dryRun,
         emitEventApplyProof,
@@ -1410,7 +1420,6 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         recordRefreshedReviewStaleReason,
         recordReviewLeaseSkip,
         refreshedReviewStaleReason,
-        verifiedNewerReviewTuple,
         shouldCheckCanonicalCommentSync,
       } = reviewGuards;
       canonicalBoundStaleReviewReason = reviewGuards.canonicalBoundStaleReviewReason;
@@ -1668,6 +1677,17 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         continue;
       }
       const earlyStaleReason = refreshedReviewStaleReason(existingReviewComment, earlyLeaseState.currentLease);
+      const sameReview = state === "open" && !isCloseProposal && item.kind === "pull_request" &&
+        decision === "keep_open" && initialReviewHeadSha === reportReviewRevision;
+      const syncedProof = emitEventApplyProof ? { durableReviewSynced: true, commentMutationOccurred: false } : {};
+      // A label failure after the comment write can leave the local receipt missing.
+      if (sameReview && exactEventPublication && earlyStaleReason === "required checks changed since review" &&
+          pullRequestReviewReadinessFromReport(markdown).state === "ready" &&
+          reviewGuards.matchesPublishedReadyReview(markdown, existingReviewComment)) {
+        markdown = updateReviewCommentMetadata(markdown, existingReviewComment, rawCommentBody(existingReviewComment));
+        if (recordApplySkipped("review_comment_synced", "confirmed published review", false, syncedProof)) break;
+        continue;
+      }
       if (state === "open" && earlyStaleReason) {
         if (recordRefreshedReviewStaleReason(earlyStaleReason, existingReviewComment)) break;
         continue;
@@ -1761,31 +1781,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         earlyLeaseState.currentLease,
       );
       if (state === "open" && staleReviewCommentReason) {
-        if (staleCanonicalCommentSyncPending) {
-          if (
-            markApplySkipped(
-              "retry_stale_canonical_comment_sync",
-              `${staleReviewCommentReason}; stale canonical comment correction remains pending`,
-            )
-          ) {
-            break;
-          }
-          continue;
-        }
-        markdown = replaceFrontMatterValue(markdown, "apply_checked_at", new Date().toISOString());
-        if (!dryRun) writeReportMarkdown(path, markdown);
-        results.push({
-          number,
-          action: "skipped_stale_review_comment_sync",
-          reason: staleReviewCommentReason,
-          ...(emitEventApplyProof &&
-          verifiedNewerReviewTuple(markdown, existingReviewComment, staleReviewCommentReason)
-            ? { newerReviewTupleVerified: true }
-            : {}),
-        });
-        processedCount += 1;
-        maybeLogProgress(`skipped stale review comment sync #${number}`);
-        if (processedCount >= processedLimit) break;
+        if (recordRefreshedReviewStaleReason(staleReviewCommentReason, existingReviewComment, false)) break;
         continue;
       }
       const {
@@ -1932,7 +1928,12 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           continue;
         }
       }
-      if (!restrictedPublication && state === "open" && exactEventPublication && !dryRun) {
+      // A new ready label must never outlive a vetoed pass. An existing
+      // verified review may still need its labels reconciled independently.
+      const unpublishedPass = item.kind === "pull_request" && !stalePrReviewHead && decision === "keep_open" &&
+        pullRequestReviewReadinessFromReport(markdown).state === "ready" &&
+        !reviewGuards.matchesPublishedReadyReview(markdown, existingReviewComment);
+      if (!restrictedPublication && state === "open" && (exactEventPublication || unpublishedPass) && !dryRun) {
         beginIssueLabelMutationBatch(number);
         issueLabelBatchActive = true;
         preserveGuardReadCacheAfterMutation = true;
@@ -2453,24 +2454,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
               latestLeaseState.currentLease,
             );
             if (latestStaleSyncReason) {
-              markdown = replaceFrontMatterValue(
-                markdown,
-                "apply_checked_at",
-                new Date().toISOString(),
-              );
-              writeReportAfterDiscardingIssueLabelBatch(path, markdown);
-              results.push({
-                number,
-                action: "skipped_stale_review_comment_sync",
-                reason: latestStaleSyncReason,
-                ...(emitEventApplyProof &&
-                verifiedNewerReviewTuple(markdown, existingReviewComment, latestStaleSyncReason)
-                  ? { newerReviewTupleVerified: true }
-                  : {}),
-              });
-              processedCount += 1;
-              maybeLogProgress(`skipped stale review comment sync #${number}`);
-              if (processedCount >= processedLimit) break;
+              if (recordRefreshedReviewStaleReason(latestStaleSyncReason, existingReviewComment, false)) break;
               continue;
             }
             const lowSignalCommentSyncBlockReason =
@@ -2490,10 +2474,10 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
                 break;
               continue;
             }
-            const delayIssueLabelBatchForRecoveryCleanup = Boolean(
-              exactEventPublication &&
-              complete &&
-              item.labels.includes(REVIEW_RECOVERY_STUCK_LABEL),
+            const readyAfterComment = unpublishedPass && currentPrStatusKind === "ready_for_maintainer_look";
+            const labelsAfterComment = issueLabelBatchActive && (
+              readyAfterComment ||
+              (complete && item.labels.includes(REVIEW_RECOVERY_STUCK_LABEL))
             );
             const flushIssueLabelBatchForDurableComment = (): void => {
               const labelMutationPublished = flushIssueLabelBatch(false);
@@ -2505,8 +2489,10 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
                 resetMutationGuardBoundary();
               }
             };
-            if (!delayIssueLabelBatchForRecoveryCleanup) {
+            if (!labelsAfterComment) {
               flushIssueLabelBatchForDurableComment();
+            } else {
+              resetMutationGuardBoundary();
             }
             try {
               syncedComment = upsertReviewComment(
@@ -2525,6 +2511,20 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
               rememberSelfMutationUpdatedAt({ ownedWriteUpdatedAt: commentUpdatedAt(syncedComment) });
               deferredSelfMutationReceipt = false;
               syncReasons.push("updated durable Codex review comment");
+              // The ready label needs its own final check. A veto discards that
+              // batch, but the accepted comment and recovery cleanup still stand.
+              if (readyAfterComment && issueLabelBatchActive) {
+                try {
+                  flushIssueLabelBatchForDurableComment();
+                } catch (error) {
+                  if (!(error instanceof ApplyMutationReviewGuardError) ||
+                      error.message !== "required checks changed since review") throw error;
+                  preserveGuardReadCacheAfterMutation = false;
+                  resetMutationGuardBoundary();
+                  syncReasons.push("withheld ready label after required checks changed");
+                }
+              }
+              reviewGuards.markReviewPublished();
               if (complete && item.labels.includes(REVIEW_RECOVERY_STUCK_LABEL)) {
                 try {
                   clearResolvedReviewRecoveryLabel({
@@ -2557,7 +2557,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
                   );
                 }
               }
-              if (delayIssueLabelBatchForRecoveryCleanup) {
+              if (labelsAfterComment) {
                 flushIssueLabelBatchForDurableComment();
               }
             } catch (error) {

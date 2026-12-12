@@ -286,6 +286,7 @@ export function writePreparedReviewReport(
   const reportPath = join(artifactDir, reportFileName(item.repo, item.number));
   const markdown = markdownFor({
     ...docs,
+    targetDir: options.targetDir,
     item,
     context,
     decision,
