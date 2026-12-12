@@ -19,6 +19,8 @@ import {
   MERGE_RISK_LABEL_VALUES,
   MERGE_RISK_OPTION_CATEGORIES,
   MERGE_RISK_OPTION_SCHEMA_KEYS,
+  MODEL_DECISION_DEFAULTS,
+  modelReviewLabelApplies,
   OVERALL_CORRECTNESS_VALUES,
   LOW_VALUE_TEST_SCHEMA_KEYS,
   MAX_LOW_VALUE_TESTS,
@@ -62,7 +64,6 @@ import type {
   Evidence,
   FeatureShowcase,
   ImpactLabelName,
-  LabelJustification,
   LikelyOwner,
   MaturityLabelName,
   MergeRiskOption,
@@ -296,7 +297,7 @@ export function createDecisionParser({
     }
   }
 
-  function parseLabelJustification(value: unknown, path: string): LabelJustification {
+  function parseLabelJustification(value: unknown, path: string) {
     const record = requireRecord(value, path);
     rejectUnexpectedKeys(record, LABEL_JUSTIFICATION_SCHEMA_KEYS, path);
     const label = requireEnum(record.label, REVIEW_LABEL_VALUES, `${path}.label`);
@@ -305,7 +306,7 @@ export function createDecisionParser({
     return { label, reason };
   }
 
-  function requireLabelJustifications(value: unknown): LabelJustification[] {
+  function requireLabelJustifications(value: unknown) {
     if (!Array.isArray(value)) throw new Error("decision.labelJustifications must be an array");
     const justifications = value.map((entry, index) =>
       parseLabelJustification(entry, `decision.labelJustifications[${index}]`),
@@ -947,7 +948,11 @@ export function createDecisionParser({
     item: RootCauseNormalizationItem | undefined,
     source: "model" | "stored",
   ): Decision {
-    const record = requireRecord(value, "decision");
+    const input = requireRecord(value, "decision");
+    const modelKind = source === "model" ? item?.kind : undefined;
+    const record: Record<string, unknown> = modelKind
+      ? { ...input, ...MODEL_DECISION_DEFAULTS[modelKind] }
+      : input;
     rejectUnexpectedKeys(record, DECISION_SCHEMA_KEYS, "decision");
     const optional = <
       K extends
@@ -1001,7 +1006,6 @@ export function createDecisionParser({
       record.nextStep === undefined
         ? undefined
         : parseNextStep(record.nextStep, "decision.nextStep", source);
-    const isPrModel = source === "model" && item?.kind === "pull_request";
     const decision: Decision = {
       decision: requireEnum(record.decision, DECISIONS, "decision.decision"),
       closeReason: requireEnum(record.closeReason, ALL_REASONS, "decision.closeReason"),
@@ -1032,19 +1036,18 @@ export function createDecisionParser({
           reason: neutralizeOwnedSectionSpoofing(maintainerDecision.likelyOwner.reason),
         },
       },
-      triagePriority: isPrModel
-        ? "none"
-        : requireEnum(record.triagePriority, TRIAGE_PRIORITIES, "decision.triagePriority"),
-      impactLabels: isPrModel ? [] : requireImpactLabels(record.impactLabels),
+      triagePriority: requireEnum(
+        record.triagePriority,
+        TRIAGE_PRIORITIES,
+        "decision.triagePriority",
+      ),
+      impactLabels: requireImpactLabels(record.impactLabels),
       mergeRiskLabels: requireMergeRiskLabels(record.mergeRiskLabels),
       maturityLabels: requireMaturityLabels(record.maturityLabels),
       mergeRiskOptions: requireMergeRiskOptions(record.mergeRiskOptions),
       reviewMetrics: requireReviewMetrics(record.reviewMetrics),
       labelJustifications: requireLabelJustifications(record.labelJustifications).filter(
-        (entry) =>
-          !isPrModel ||
-          (!TRIAGE_PRIORITIES.has(entry.label as Decision["triagePriority"]) &&
-            !IMPACT_LABEL_VALUES.has(entry.label as ImpactLabelName)),
+        (entry) => !modelKind || modelReviewLabelApplies(modelKind, entry.label),
       ),
       itemCategory: requireEnum(record.itemCategory, ITEM_CATEGORIES, "decision.itemCategory"),
       reproductionStatus: requireEnum(

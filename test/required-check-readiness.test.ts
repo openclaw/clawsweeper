@@ -209,7 +209,7 @@ test("only a retirement citation for the exact failure and fetched policy clears
     assert.equal(pass(policyReview("Parser regression")), false);
     const url = `https://github.com/${subject.repo}/actions/runs/900`;
     const linked = (description) => ({
-      ...checks([{ ...status, url, description }]),
+      ...checks([{ ...status, url, description, failedJobIds: [job.id] }]),
       headSha: reviewed,
       complete: true,
       checkRuns: [{ ...job, url }],
@@ -222,14 +222,20 @@ test("only a retirement citation for the exact failure and fetched policy clears
     assert.equal(pass(policyReport({ ...checks([foreign]), headSha: reviewed }, claim)), false);
     const gate = linked(diagnostic);
     assert.equal(pass(policyReport({ ...gate, ...partial }, claim)), false);
-    const mixed = { ...gate, checkRuns: [...gate.checkRuns, { ...other, url }] };
+    const mixed = {
+      ...gate,
+      requiredChecks: checks([{ ...status, url, description: diagnostic, failedJobIds: [1, 2] }])
+        .requiredChecks,
+      checkRuns: [...gate.checkRuns, { ...other, url }],
+    };
+    assert.equal(pass(policyReport({ ...mixed, checkRuns: gate.checkRuns }, claim)), false);
     assert.equal(
       pass(policyReport(mixed, { ...claim, detail: claim.detail + "; Parser regression" })),
       false,
     );
     const workflow = {
       ...snapshot,
-      ...checks([{ ...failed, id: "workflow-run:900", url }]),
+      ...checks([{ ...failed, id: "workflow-run:900", url, failedJobIds: [1, 2] }]),
       headSha: reviewed,
       checkRuns: [
         { ...job, url },
@@ -264,6 +270,8 @@ test("only a retirement citation for the exact failure and fetched policy clears
     };
     assert.equal(assess(unrelated, deletion), true);
     assert.equal(assess(unrelated, { ...deletion, sha }), true);
+    git("checkout", "--quiet", "--detach", reviewed);
+    assert.equal(assess(commit(active, "CHANGELOG.md"), deletion), true);
     git("checkout", "--quiet", "--detach", reviewed);
     const reintroduced = commit(active, "new-policy.md");
     assert.equal(assess(reintroduced, deletion), false);

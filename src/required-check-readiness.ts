@@ -99,6 +99,12 @@ export function retirementDiagnostics(failure: Attempt, repo: string, pullChecks
             : run && actionsRunId(repo, job.url) === run && requiredRunFailure(job) !== false),
       );
     if (!related.length) return null;
+    if (!individual) {
+      const expected = failure.failedJobIds;
+      const actual = new Set(related.map((job) => job.id));
+      if (!expected || actual.size !== expected.length || expected.some((id) => !actual.has(id)))
+        return null;
+    }
     for (const job of related) {
       const messages = asRecord(job.failureDetails).messages;
       if (
@@ -160,7 +166,17 @@ export function retiredRequiredChecks(
     // workflow does not put it back in the required one. Policy can move.
     const scope = entry.file.startsWith(".github/workflows/") ? path : "";
     if (!additions.has(scope)) {
-      const patch = diff(head, ...(scope ? [scope] : []));
+      const patch = diff(
+        head,
+        ...(scope
+          ? [scope]
+          : [
+              ":(exclude,glob,icase)**/changelog.md",
+              ":(exclude,glob)**/changelog.d/**",
+              ":(exclude,glob)**/examples/**",
+              ":(exclude,glob)**/fixtures/**",
+            ]),
+      );
       if (patch === undefined) return false;
       additions.set(
         scope,

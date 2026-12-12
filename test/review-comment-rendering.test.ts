@@ -1493,11 +1493,11 @@ Full review comments:
     [...visible.matchAll(/^## (.+)$/gm)].map((match) => match[1]),
     [
       "What this changes",
-      "Review scores",
-      "Product",
       "Merge readiness",
       "Before merge",
       "Findings",
+      "Review scores",
+      "Product",
     ],
   );
   assert.equal(comment.match(/^<details>$/gm)?.length, 1);
@@ -1511,7 +1511,7 @@ Full review comments:
   );
   assert.match(
     visible,
-    /## What this changes\n\nTelegram replies with several attachments now send every attachment\.\n\n\*\*Example:\*\* An agent replies in Telegram with three attachments\n- \*\*Before:\*\* Telegram shows only the first two attachments\.\n- \*\*After:\*\* Telegram shows all three attachments\.\n\n## Review scores/,
+    /## What this changes\n\nTelegram replies with several attachments now send every attachment\.\n\n\*\*Example:\*\* An agent replies in Telegram with three attachments\n- \*\*Before:\*\* Telegram shows only the first two attachments\.\n- \*\*After:\*\* Telegram shows all three attachments\.\n\n## Merge readiness/,
   );
   assert.match(visible, /## Before merge\n\nNone\.\n\n## Findings\n\nNone\.\n/);
   assert.equal(comment.split(proof).length - 1, 1);
@@ -2341,6 +2341,9 @@ test("keep-open reports and review comments show a finding's priority once", () 
 
   assert.ok(report.includes("- **[P1] Validate replace paths:** `src/config/apply.ts:42-44`"));
   assert.ok(comment.includes("- [ ] **Validate replace paths (P1)**"));
+  assert.ok(
+    comment.indexOf("- [ ] **Validate replace paths") < comment.indexOf("## Review scores"),
+  );
   assert.match(comment, /Codex review: needs changes before merge\./);
   assert.doesNotMatch(comment, /\*\*Workflow note:\*\*/);
   assert.match(comment, /### Workflow/);
