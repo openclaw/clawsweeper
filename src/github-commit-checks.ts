@@ -351,9 +351,15 @@ export function readRequiredChecks(
   const workflows = needsRuns
     ? readList(`actions/runs?head_sha=${headSha}&`, "workflow_runs")
     : { rows: [], complete: true };
-  function observeRun(kind: string, key: string, name: string, run: Record<string, unknown>) {
+  function observeRun(
+    kind: string,
+    key: string,
+    name: string,
+    run: Record<string, unknown>,
+    partialInventory = false,
+  ) {
     const failed = requiredRunFailure(run);
-    if (!Number.isSafeInteger(run.id) || failed === null) {
+    if (!Number.isSafeInteger(run.id) || failed === null || (partialInventory && failed)) {
       unavailable(key, name);
       return;
     }
@@ -452,6 +458,13 @@ export function readRequiredChecks(
     }
     return workflowSources.get(run);
   }
+  function associated(run: Record<string, unknown>) {
+    return (
+      workflowPullMatch(run, pullNumber, branch, headSha) ??
+      workflowSource(run, null)?.matched ??
+      null
+    );
+  }
   const bySuite = new Map(workflows.rows.map((run) => [run.check_suite_id, run]));
   const unknownSuites = new Set<string>();
   const jobs = requiredRuns.flatMap((node) => {
@@ -475,8 +488,7 @@ export function readRequiredChecks(
       unavailable(id === null ? JSON.stringify(["check-run", name]) : `check-run:${id}`, name);
       return [];
     }
-    let matched = workflow ? workflowPullMatch(workflow, pullNumber, branch, headSha) : null;
-    if (workflow && matched === null) matched = workflowSource(workflow, matched)?.matched ?? null;
+    const matched = workflow ? associated(workflow) : null;
     const key = JSON.stringify(["check-run", name, app.databaseId, workflow?.workflow_id ?? null]);
     return [
       {
@@ -520,7 +532,7 @@ export function readRequiredChecks(
               run.workflow_id === workflow.workflow_id &&
               run.head_sha === headSha &&
               Number(run.id) > job.runId &&
-              workflowPullMatch(run, pullNumber, branch, headSha) === true,
+              associated(run) !== false,
           )
           .sort((a, b) => Number(b.id) - Number(a.id))
       : [];
@@ -529,6 +541,7 @@ export function readRequiredChecks(
       if (
         !Number.isSafeInteger(attempt.id) ||
         !Number.isSafeInteger(attempt.run_attempt) ||
+        !associated(attempt) ||
         (sha !== headSha && attempt !== workflow && !workflowSource(attempt, true))
       ) {
         unavailable(job.key, job.name);
@@ -547,7 +560,7 @@ export function readRequiredChecks(
         current.run_id === Number(attempt.id) &&
         (current.run_attempt === undefined || current.run_attempt === attempt.run_attempt)
       ) {
-        observeRun("check-run", job.key, job.name, current);
+        observeRun("check-run", job.key, job.name, current, !workflows.complete);
         continue jobLoop;
       }
       // A selected-job rerun can finish without running this job. Its prior
@@ -578,7 +591,7 @@ export function readRequiredChecks(
       unavailable(job.key, job.name);
       continue;
     }
-    observeRun("check-run", job.key, job.name, run);
+    observeRun("check-run", job.key, job.name, run, Boolean(workflow) && !workflows.complete);
   }
   const resolvedContexts = new Set<string>();
   for (const entry of contexts) {
