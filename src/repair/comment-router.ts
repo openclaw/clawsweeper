@@ -283,7 +283,9 @@ if (execute && !exactCommentVersionFastPath.suppress) {
       writeLedger(ledgerPath(), ledger);
       for (const command of claimedCommands) recordCommandClaimed(command);
     }
-    for (const command of commands) convergePrecreatedCommandAckComments(command);
+    for (const command of commands) {
+      if (!commandNeedsDurableDispatchClaim(command)) convergePrecreatedCommandAckComments(command);
+    }
     for (const command of commands) acknowledgeTerminalNoopMaintainerCommand(command);
     for (const command of commands) {
       if (command.status !== "ready") {
@@ -684,6 +686,8 @@ function executeCommand(command: LooseRecord) {
     if (!command.trusted_bot) reactToComment(command, "eyes");
     if (command.intent === "re_review" && command.issue_number && shouldDispatchClawSweeper) {
       const clawsweeper = enqueueClawSweeperReReview(command);
+      // A duplicate admission won't run the queue's acknowledgement cleanup again.
+      if (clawsweeper.deduped) convergePrecreatedCommandAckComments(command);
       const stale = clawsweeper.admission === "stale";
       if (stale) command.reason = clawsweeper.reason;
       dispatched = { clawsweeper };
