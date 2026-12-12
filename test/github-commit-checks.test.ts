@@ -112,7 +112,7 @@ function required({
   workflows = [workflow],
   workflowCount = workflows.length,
   attemptJobs = [],
-  graphqlErrorOnPage = -1,
+  graphqlErrorOnPage,
   pullRequest = { headRefOid: head, baseRefName: "main" },
   classicChecks = [],
   sourceRepo = "policy/checks",
@@ -164,12 +164,11 @@ function required({
           requiredStatusChecks: classicChecks,
         },
       };
-      const object = {
-        oid: head,
-        statusCheckRollup: nativePages ? { contexts: nativePages[page++] } : null,
-      };
+      const index = page++;
+      const statusCheckRollup = nativePages ? { contexts: nativePages[index] } : null;
+      const object = { oid: head, statusCheckRollup };
       return {
-        ...(page - 1 === graphqlErrorOnPage ? { errors: [{ message: "unavailable field" }] } : {}),
+        ...(index === graphqlErrorOnPage ? { errors: [{ message: "unavailable field" }] } : {}),
         data: { repository: { ref, object, pullRequest } },
       };
     },
@@ -186,29 +185,25 @@ const nativeRun = {
     commit: { oid: head },
   },
 };
+const outcome = (options) => required(options).attempts[0].failed;
+const states = (options) => required(options).attempts.map((a) => a.failed);
 const nativeStatus = { id: "status-node", context: "gate", state: "FAILURE", isRequired: true };
 
 test("native requiredness and suite latest state distinguish failures, retries and unknown evidence", () => {
-  const manual = { ...workflow, id: 12, check_suite_id: 20, event: "workflow_dispatch" };
+  const newer = { ...workflow, id: 12, check_suite_id: 20 };
+  const manual = { ...newer, event: "workflow_dispatch" };
+  const native = [nativeRun];
   const interrupted = { ...run, conclusion: "timed_out" };
-  assert.equal(
-    required({ native: [nativeRun], latest: [interrupted], workflows: [workflow, manual] })
-      .attempts[0].failed,
-    true,
-  );
+  assert.equal(outcome({ native, latest: [interrupted], workflows: [workflow, manual] }), true);
   assert.deepEqual(required({ native: [{ ...nativeRun, isRequired: false }] }).attempts, []);
-  assert.equal(
-    required({ native: [nativeRun], latest: [{ ...run, head_sha: "other" }] }).attempts[0].failed,
-    null,
-  );
+  assert.equal(outcome({ native, latest: [{ ...run, head_sha: "other" }] }), null);
   const partial = required({
     native: [nativeRun],
     workflowCount: 2,
     latest: [{ ...run, id: 2, status: "queued", conclusion: null }],
   });
   assert.deepEqual([partial.complete, partial.attempts[0].failed], [false, false]);
-  assert.equal(required({ native: [nativeRun], latest: [] }).attempts[0].failed, null);
-  const newer = { ...workflow, id: 12, check_suite_id: 20 };
+  assert.equal(outcome({ native, latest: [] }), null);
   const next = { ...nativeRun, checkSuite: { ...nativeRun.checkSuite, databaseId: 20 } };
   const latest = [
     run,
@@ -218,14 +213,8 @@ test("native requiredness and suite latest state distinguish failures, retries a
     [workflow.pull_requests, false],
     [[{ number: 456 }], true],
   ]) {
-    assert.equal(
-      required({
-        native: [nativeRun, next],
-        latest,
-        workflows: [workflow, { ...newer, pull_requests }],
-      }).attempts.some((attempt) => attempt.failed),
-      failed,
-    );
+    const workflows = [workflow, { ...newer, pull_requests }];
+    assert.equal(states({ native: [nativeRun, next], latest, workflows }).includes(true), failed);
   }
 });
 
@@ -245,16 +234,13 @@ test("a test merge with results takes precedence over checks on the branch", () 
   const potentialMergeCommit = { oid: "c".repeat(40), parents, statusCheckRollup: { contexts } };
   const pullRequest = { headRefOid: head, baseRefOid, baseRefName: "main", potentialMergeCommit };
   const native = [{ ...nativeStatus, state: "SUCCESS" }];
-  const rules = policy();
-  assert.deepEqual(
-    required({ native, pullRequest, rules }).attempts.map((a) => a.failed),
-    [true, true],
-  );
+  assert.deepEqual(states({ native, pullRequest, rules: policy() }), [true, true]);
   contexts.nodes = [];
-  assert.equal(required({ native, pullRequest }).attempts[0].failed, false);
+  assert.equal(outcome({ native, pullRequest }), false);
   pullRequest.baseRefName = "other";
   assert.deepEqual(required({ native, pullRequest }), { complete: false, attempts: [] });
   assert.equal(required({ nativePages: null }).complete, true);
+  assert.equal(required({ nativePages: null, graphqlErrorOnPage: 0 }).complete, false);
 });
 
 test("a configured context stays unresolved until its required source is observed", () => {
@@ -286,21 +272,15 @@ test("a configured context stays unresolved until its required source is observe
       state: "PENDING",
       creator: { __typename: "Bot", url: "https://github.com/apps/" + slug },
     };
-    const states = required({ rules, classicChecks, native: [status] }).attempts.map(
-      (a) => a.failed,
-    );
-    assert.deepEqual(states, unresolved ? [false, null] : [false]);
-    const pinned = required({ rules, native: [{ ...status, state: "FAILURE" }] });
     assert.deepEqual(
-      pinned.attempts.map((a) => a.failed),
-      unresolved ? [null] : [true],
+      states({ rules, classicChecks, native: [status] }),
+      unresolved ? [false, null] : [false],
     );
+    const pinned = { rules, native: [{ ...status, state: "FAILURE" }] };
+    assert.deepEqual(states(pinned), unresolved ? [null] : [true]);
   }
   const foreign = { ...workflow, pull_requests: [{ number: 456 }] };
-  assert.equal(
-    required({ rules, native: [nativeRun], workflows: [foreign] }).attempts[0].failed,
-    true,
-  );
+  assert.equal(outcome({ rules, native: [nativeRun], workflows: [foreign] }), true);
   const pages = [
     { nodes: [], pageInfo: { hasNextPage: true, endCursor: "next" } },
     { nodes: [nativeRun], pageInfo: { hasNextPage: false } },
@@ -331,11 +311,8 @@ test("a named Actions rerun supersedes the old result only when its attempt iden
     ["completed", [{ ...queued, run_attempt: 1 }], null],
     ["completed", [{ ...queued, name: "another job" }], true],
   ]) {
-    assert.equal(
-      required({ native: [nativeRun], workflows: [{ ...rerun, status }], attemptJobs }).attempts[0]
-        .failed,
-      expected,
-    );
+    const workflows = [{ ...rerun, status }];
+    assert.equal(outcome({ native: [nativeRun], workflows, attemptJobs }), expected);
   }
   const cancelled = required({ native: [nativeRun], latest: [{ ...run, conclusion: "cancelled" }] })
     .attempts[0];
@@ -345,38 +322,30 @@ test("a named Actions rerun supersedes the old result only when its attempt iden
 test("workflow-only rules require exact source, head and PR, and use the newest associated attempt", () => {
   const rules = policy({ ref: "main" });
   const local = { ...workflow, path: ".github/workflows/required.yml@main", conclusion: "success" };
-  assert.equal(
-    required({ rules, workflows: [local], sourceRepo: "target/repo" }).attempts[0].failed,
-    false,
-  );
-  assert.equal(required({ rules, workflows: [local] }).attempts[0].failed, null);
-  assert.equal(
-    required({
-      rules: policy(),
-      workflows: [{ ...workflow, path: workflow.path.replace("@main", "@refs/heads/main") }],
-    }).attempts[0].failed,
-    true,
-  );
+  const sourceRepo = "target/repo";
+  assert.equal(outcome({ rules, workflows: [local], sourceRepo }), false);
+  assert.equal(outcome({ rules, workflows: [local] }), null);
+  const qualified = { ...workflow, path: workflow.path.replace("@main", "@refs/heads/main") };
+  assert.equal(outcome({ rules: policy(), workflows: [qualified] }), true);
   for (const changes of [
     { head_sha: "b".repeat(40) },
     { path: "other/path@main" },
     { event: "workflow_dispatch" },
   ]) {
-    const result = required({ rules, workflows: [{ ...workflow, ...changes }] });
-    assert.equal(result.attempts[0].failed, null);
+    assert.equal(outcome({ rules, workflows: [{ ...workflow, ...changes }] }), null);
   }
   for (const path of [".github/workflows/required.yml", local.path]) {
     const advanced = {
       rules,
       workflows: [{ ...local, path }],
-      sourceRepo: "target/repo",
+      sourceRepo,
       fileSha: "b".repeat(40),
     };
-    assert.equal(required(advanced).attempts[0].failed, false);
-    assert.equal(required({ ...advanced, workflowChanged: true }).attempts[0].failed, null);
+    assert.equal(outcome(advanced), false);
+    assert.equal(outcome({ ...advanced, workflowChanged: true }), null);
   }
   const other = { ...workflow, id: 12, conclusion: "success", pull_requests: [{ number: 124 }] };
-  assert.equal(required({ rules, workflows: [workflow, other] }).attempts[0].failed, true);
+  assert.equal(outcome({ rules, workflows: [workflow, other] }), true);
   for (const workflows of [
     [{ ...workflow, pull_requests: [] }],
     [workflow, { ...other, pull_requests: [] }],
@@ -385,9 +354,6 @@ test("workflow-only rules require exact source, head and PR, and use the newest 
     assert.equal(unknown.complete, false);
     assert.equal(unknown.attempts[0].failed, null);
   }
-  assert.equal(
-    required({ rules, workflows: [workflow, { ...workflow, run_attempt: 2, status: "queued" }] })
-      .attempts[0].failed,
-    false,
-  );
+  const retry = { ...workflow, run_attempt: 2, status: "queued" };
+  assert.equal(outcome({ rules, workflows: [workflow, retry] }), false);
 });

@@ -290,7 +290,10 @@ export function readRequiredChecks(
     else complete = false;
   }
   const issuerIds = new Map<string, number | null>();
-  function hasIssuer(node: Record<string, unknown>, expected: number): boolean {
+  function matchesApp(node: Record<string, unknown>, expected: number): boolean {
+    if (!(expected > 0)) return true;
+    if (typeof node.name === "string")
+      return asRecord(asRecord(node.checkSuite).app).databaseId === expected;
     const actor = asRecord(node.creator);
     if (actor.__typename !== "Bot" || typeof actor.url !== "string") return false;
     const slug = /^https:\/\/github\.com\/apps\/([a-zA-Z0-9-]+)$/.exec(actor.url)?.[1];
@@ -301,9 +304,8 @@ export function readRequiredChecks(
     }
     return issuerIds.get(slug) === expected;
   }
-  const requiredRuns = native.filter(
-    (node) => node.isRequired === true && typeof node.name === "string",
-  );
+  const required = native.filter((node) => node.isRequired === true);
+  const requiredRuns = required.filter((node) => typeof node.name === "string");
   const needsRuns =
     rules.length ||
     requiredRuns.some((run) => asRecord(asRecord(run.checkSuite).app).slug === "github-actions");
@@ -335,16 +337,10 @@ export function readRequiredChecks(
       ]),
     });
   }
-  for (const node of native) {
-    if (node.isRequired !== true || typeof node.context !== "string") continue;
+  for (const node of required) {
+    if (typeof node.context !== "string") continue;
     const sources = contexts.filter((entry) => entry.context === node.context);
-    if (
-      sources.length &&
-      !sources.some(
-        (entry) =>
-          !(Number(entry.integration_id) > 0) || hasIssuer(node, Number(entry.integration_id)),
-      )
-    )
+    if (sources.length && !sources.some((entry) => matchesApp(node, Number(entry.integration_id))))
       continue;
     const key = JSON.stringify(["status", node.context]);
     if (typeof node.id !== "string" || typeof node.state !== "string") {
@@ -461,17 +457,9 @@ export function readRequiredChecks(
     const name = entry.context,
       app = Number(entry.integration_id ?? 0);
     const key = JSON.stringify(["required-context", name, app]);
-    const knownRun = requiredRuns.some(
-      (node) =>
-        node.name === name &&
-        (!(app > 0) || asRecord(asRecord(node.checkSuite).app).databaseId === app),
+    const known = required.some(
+      (node) => (node.name === name || node.context === name) && matchesApp(node, app),
     );
-    const known =
-      knownRun ||
-      native.some(
-        (node) =>
-          node.isRequired === true && node.context === name && (!(app > 0) || hasIssuer(node, app)),
-      );
     if (known) resolvedContexts.push(key);
     else if (!attempts.some((attempt) => attempt.key === key)) unavailable(key, name);
   }
