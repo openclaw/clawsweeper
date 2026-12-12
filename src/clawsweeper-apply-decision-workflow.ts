@@ -1692,7 +1692,8 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         continue;
       }
       const version = sameReview ? reviewVersionMarkerFromReport(markdown) : "";
-      const retractedChecks = version && syncCommentsOnly && !exactEventPublication && !suppressAutomationMarkers
+      const routineSync = syncCommentsOnly && !exactEventPublication && !suppressAutomationMarkers;
+      let retractedChecks = version && routineSync
         ? reviewGuards.prepareRequiredCheckRetraction(earlyStaleReason, existingReviewComment) : "";
       const checkRetraction = (checks: string) => ({
         reportHeadSha: initialReviewHeadSha, liveHeadSha: initialReviewHeadSha,
@@ -1716,14 +1717,23 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           number, stale: checkRetraction(checks), previousReviewCommentBody: body,
         })).trimEnd()) {
           const recorded = frontMatterValue(markdown, "review_comment_sha256") === reviewCommentBodyDigest(body);
-          if (recorded && !emitEventApplyProof && !exactEventPublication &&
-              reportLabelsBeforeApply.length === item.labels.length &&
-              item.labels.every(label => reportLabelsBeforeApply.includes(label))) continue;
           if (!recorded) retainCheckHold(existingReviewComment, body, checks);
-          markdown = replaceFrontMatterValue(markdown, "labels", JSON.stringify(item.labels));
-          // A matching withdrawn review already completed publication. Only a never-published pass can retry on CI drift.
-          if (recordApplySkipped("review_comment_synced", "confirmed required-check retraction", false, syncedProof)) break;
-          continue;
+          if (routineSync && !restrictedPublication && item.labels.includes(prStatusLabelForKind("ready_for_maintainer_look").name)) {
+            // Reuse normal lease and label handling, pinned to this exact withdrawal.
+            retractedChecks = checks;
+            reviewGuards.markReviewPublished();
+            canonicalBoundStaleReviewReason = (source, comment, lease, pull) =>
+              canPatchReviewComment(comment) && clearInPlaceReviewStartStatus(rawCommentBody(comment), number) === body
+                ? reviewGuards.canonicalBoundStaleReviewReason(source, comment, lease, pull)
+                : "durable review changed before ready label cleanup";
+          } else {
+            if (recorded && !emitEventApplyProof && !exactEventPublication &&
+                reportLabelsBeforeApply.length === item.labels.length &&
+                item.labels.every(label => reportLabelsBeforeApply.includes(label))) continue;
+            markdown = replaceFrontMatterValue(markdown, "labels", JSON.stringify(item.labels));
+            if (recordApplySkipped("review_comment_synced", "confirmed required-check retraction", false, syncedProof)) break;
+            continue;
+          }
         }
       }
       if (state === "open" && earlyStaleReason && !retractedChecks) {

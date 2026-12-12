@@ -274,6 +274,10 @@ test("only a retirement citation for the exact failure and fetched policy clears
       assert.equal(staleReason(exempt, incomplete, sha), drift);
       assert.equal(staleReason(exempt, incomplete, sha, published), false);
     }
+    const uncertain = checks([{ ...missing, key: "other", version: "unverified-merge" }], false);
+    const merge = { ...uncertain, headSha: reviewed };
+    assert.equal(staleReason(exempt, merge, sha), drift);
+    assert.equal(staleReason(exempt, merge, sha, published), false);
     assert.equal(staleReason(exempt, mixed, sha, published), true);
     assert.equal(pass(policyReport(linked("Service unavailable"), claim)), false);
     assert.equal(pass(policyReport(linked(null), claim)), false);
