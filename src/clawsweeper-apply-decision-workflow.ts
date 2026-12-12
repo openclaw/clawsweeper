@@ -1315,7 +1315,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         sourceMarkdown: string,
         comment: Record<string, unknown> | undefined,
         liveLease?: AcquiredReviewStartLease | null,
-        refreshChecks?: boolean,
+        freshPull?: Record<string, unknown>,
       ) => string | null;
       const {
         acquireApplyMutationLease,
@@ -1374,8 +1374,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           : null;
       const reviewGuards = createApplyReviewGuards(dependencies, {
         currentItemContext,
-        currentPullChecks: (withDiagnostics) => {
-          const pull = asRecord(ghJson(["api", `repos/${repo}/pulls/${number}`]));
+        currentPullChecks: (pull, withDiagnostics) => {
           const head = asRecord(pull.head).sha;
           const base = asRecord(pull.base).ref;
           if (typeof head !== "string" || typeof base !== "string") return null;

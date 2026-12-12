@@ -1,3 +1,4 @@
+import { asRecord } from "./value-coerce.js";
 import { requiredChecksForHead } from "./github-commit-checks.js";
 import { pullRequestReviewReadinessFromReport } from "./clawsweeper-report-comment-helpers.js";
 import { addRequiredCheckRisks, retiredRequiredChecks } from "./required-check-readiness.js";
@@ -935,8 +936,9 @@ ${renderReviewContextBudget(options.context)}
     options.decision.decision === "keep_open" &&
     pullRequestReviewReadinessFromReport(markdown).state === "ready";
   const blockers = ready ? required.attempts.filter((check) => check.failed !== false) : [];
+  const base = asRecord(asRecord(options.context.pullRequest).base);
   const retired = retiredRequiredChecks(
-    blockers.filter((check) => check.failed),
+    base.sha === options.git.mainSha ? blockers.filter((check) => check.failed) : [],
     options.decision.evidence,
     options.item.repo,
     options.git.mainSha,

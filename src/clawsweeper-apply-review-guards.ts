@@ -46,7 +46,7 @@ export interface ApplyReviewGuardState {
 
 interface ApplyReviewGuardOptions {
   currentItemContext: () => ItemContext;
-  currentPullChecks: (withDiagnostics: boolean) => unknown;
+  currentPullChecks: (pull: Record<string, unknown>, withDiagnostics: boolean) => unknown;
   decision: string | undefined;
   dryRun: boolean;
   emitEventApplyProof: boolean;
@@ -271,7 +271,7 @@ export function createApplyReviewGuards(
     sourceMarkdown: string,
     comment: Record<string, unknown> | undefined,
     liveLease?: AcquiredReviewStartLease | null,
-    refreshChecks = false,
+    freshPull?: Record<string, unknown>,
   ): string | null => {
     const staleReason = staleReviewCommentSyncReason(
       sourceMarkdown,
@@ -309,8 +309,11 @@ export function createApplyReviewGuards(
         pullRequestReviewReadinessFromReport(sourceMarkdown).state !== "ready"
       )
         return staleReason;
-      const liveChecks = refreshChecks
-        ? currentPullChecks(recorded.some((entry) => entry.held === false))
+      const liveChecks = freshPull
+        ? currentPullChecks(
+            freshPull,
+            recorded.some((entry) => entry.held === false),
+          )
         : currentItemContext().pullChecks;
       const reviewedHead = frontMatterValue(sourceMarkdown, "pull_head_sha") ?? "";
       const liveHead = asRecord(liveChecks).headSha;
