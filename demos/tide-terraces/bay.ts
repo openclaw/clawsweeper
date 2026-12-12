@@ -112,6 +112,8 @@ function upd() {
   $("wide").setAttribute("aria-pressed", st.focus === "all");
 }
 function frame(cinema = false) {
+  const wide = String(st.focus === "all");
+  if ($("wide").getAttribute("aria-pressed") !== wide) $("wide").setAttribute("aria-pressed", wide);
   if (!scene) return;
   let effective = {
     ...st,
