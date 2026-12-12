@@ -95,6 +95,13 @@ export interface RequiredCheckAttempt {
   version: string;
 }
 
+export function actionsRunId(repo: string, url: unknown): string | undefined {
+  const prefix = `https://github.com/${repo}/actions/runs/`;
+  return typeof url === "string" && url.startsWith(prefix)
+    ? url.slice(prefix.length).match(/^\d+(?=[/?#]|$)/)?.[0]
+    : undefined;
+}
+
 export interface RequiredCheckState {
   resolvedContexts?: string[];
   complete: boolean;
@@ -456,8 +463,7 @@ export function readRequiredChecks(
       const qualified = `${sourceName}/${suffix}`;
       return local ? [qualified, suffix] : [qualified];
     });
-    // A bare REST path lacks the source revision. Verify it against the
-    // run's workflow file, which GitHub links at the exact source commit.
+    // Neither a bare path nor a branch name identifies the revision that ran.
     let resolvedSha: unknown = rule.sha || undefined;
     const verifyFile = (run: Record<string, unknown>): boolean | null => {
       if (typeof run.node_id !== "string") return null;
@@ -502,8 +508,10 @@ export function readRequiredChecks(
         continue;
       let matched = workflowPullMatch(run, pullNumber, branch, sha);
       if (matched === false) continue;
-      if (!accepted.includes(run.path)) {
-        if (run.path !== rule.path && run.path !== `${sourceName}/${String(rule.path)}`) continue;
+      const qualified = accepted.includes(run.path);
+      if (!qualified && run.path !== rule.path && run.path !== `${sourceName}/${String(rule.path)}`)
+        continue;
+      if (!qualified || !rule.sha) {
         try {
           const verified = verifyFile(run);
           if (verified === false) continue;

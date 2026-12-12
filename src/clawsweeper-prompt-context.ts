@@ -39,6 +39,7 @@ function checksOutline(value: unknown, headSha: string): unknown {
   const statusOutcome = (status: Record<string, unknown>) => outcome(status.state);
   return {
     complete: checks.complete,
+    requiredChecksComplete: required.complete,
     currentRequiredFailures: required.attempts.filter((attempt) => attempt.failed),
     unresolvedRequiredChecks: required.attempts
       .filter((check) => check.failed === null)
