@@ -134,7 +134,7 @@ function jump(j) {
   st.load = "normal";
   playing = false;
   lastBeat = j;
-  close(false);
+  close();
   upd();
   frame();
 }
@@ -151,7 +151,7 @@ function setPlaying(v) {
     paused = false;
     if (st.time >= total - 0.1) jump(0);
     playing = true;
-    close(false);
+    close();
   }
   upd();
   frame();
@@ -159,7 +159,9 @@ function setPlaying(v) {
 function open(k, title, sub) {
   playing = false;
   st.panel = k;
-  if (!document.querySelector("#drawer.open")) storedFocus = document.activeElement;
+  if (!$("drawer").contains(document.activeElement)) {
+    storedFocus = document.activeElement === document.body ? $("finder") : document.activeElement;
+  }
   txt("panelk", sub);
   txt("paneltitle", title);
   $("pane").replaceChildren();
@@ -169,11 +171,13 @@ function open(k, title, sub) {
   upd();
   return $("pane");
 }
-function close(ref = true) {
+function close() {
+  const restore = $("drawer").contains(document.activeElement);
   lastDraw = performance.now();
   st.panel = "";
   $("drawer").classList.remove("open");
-  if (ref && storedFocus?.isConnected) storedFocus.focus({ preventScroll: true });
+  if (restore && storedFocus?.isConnected) storedFocus.focus({ preventScroll: true });
+  storedFocus = null;
 }
 function health() {
   if (st.weather !== "fresh") return st.weather;
@@ -188,6 +192,7 @@ function finder(q = "", go = false) {
   input.setAttribute("aria-label", "Find a crab");
   input.value = q;
   let div = el("div");
+  div.setAttribute("aria-live", "polite");
   f.append(input);
   let b = el("button", "Find");
   f.append(b);
@@ -237,6 +242,7 @@ function finder(q = "", go = false) {
       for (let a of matches)
         btn(div, a.id, () => {
           input.value = a.id;
+          input.focus();
           search(a.id);
         });
       return;
@@ -280,7 +286,7 @@ function finder(q = "", go = false) {
     item(div, a);
     if (appeared)
       btn(div, "Keep highlighted on the island", () => {
-        close(false);
+        close();
         frame();
       });
   }
@@ -701,7 +707,7 @@ $("range").oninput = (e) => {
   st.record = false;
   st.focus = "follow";
   st.selected = "";
-  close(false);
+  close();
   upd();
   frame();
 };
@@ -774,7 +780,7 @@ hud.onpointermove = (e) => {
 };
 hud.onlostpointercapture = () => (drag = null);
 hud.ondblclick = () => {
-  close(false);
+  close();
   st.focus = "all";
   st.orbit = { angle: 0, zoom: 1 };
   frame();
