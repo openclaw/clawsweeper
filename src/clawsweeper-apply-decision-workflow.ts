@@ -2474,8 +2474,9 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
                 break;
               continue;
             }
+            const readyAfterComment = unpublishedPass && currentPrStatusKind === "ready_for_maintainer_look";
             const labelsAfterComment = issueLabelBatchActive && (
-              (unpublishedPass && currentPrStatusKind === "ready_for_maintainer_look") ||
+              readyAfterComment ||
               (complete && item.labels.includes(REVIEW_RECOVERY_STUCK_LABEL))
             );
             const flushIssueLabelBatchForDurableComment = (): void => {
@@ -2501,7 +2502,6 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
                 undefined,
                 { suppressAutomationMarkers, preserveReviewStartLease: currentPublicationLease() },
               );
-              reviewGuards.markReviewPublished();
               oversizedActivityGuard?.recordOwnComment(syncedComment);
               if (oversizedActivityGuard) {
                 markdown = updateReviewCommentMetadata(markdown, syncedComment, markedReviewComment);
@@ -2511,6 +2511,20 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
               rememberSelfMutationUpdatedAt({ ownedWriteUpdatedAt: commentUpdatedAt(syncedComment) });
               deferredSelfMutationReceipt = false;
               syncReasons.push("updated durable Codex review comment");
+              // The ready label needs its own final check. A veto discards that
+              // batch, but the accepted comment and recovery cleanup still stand.
+              if (readyAfterComment && issueLabelBatchActive) {
+                try {
+                  flushIssueLabelBatchForDurableComment();
+                } catch (error) {
+                  if (!(error instanceof ApplyMutationReviewGuardError) ||
+                      error.message !== "required checks changed since review") throw error;
+                  preserveGuardReadCacheAfterMutation = false;
+                  resetMutationGuardBoundary();
+                  syncReasons.push("withheld ready label after required checks changed");
+                }
+              }
+              reviewGuards.markReviewPublished();
               if (complete && item.labels.includes(REVIEW_RECOVERY_STUCK_LABEL)) {
                 try {
                   clearResolvedReviewRecoveryLabel({
