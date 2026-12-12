@@ -370,12 +370,18 @@ test("a named Actions rerun supersedes the old result only when its attempt iden
   }
   const targetUrl = "https://github.com/target/repo/actions/runs/11";
   const status = { ...nativeStatus, targetUrl, description: "Gate failed" };
-  const attempts = required({
-    native: [status, nativeRun],
-    workflows: [{ ...rerun, status: "completed" }],
-    attemptJobs: [{ ...run, run_id: 11 }],
-  }).attempts;
-  assert.equal(attempts[0].failedJobIds, undefined);
+  for (const execution of [
+    rerun,
+    { ...workflow, event: "workflow_dispatch" },
+    { ...workflow, pull_requests: [{ number: 456 }] },
+  ]) {
+    const [gate] = required({
+      native: [status, nativeRun],
+      workflows: [{ ...execution, status: "completed" }],
+      attemptJobs: [{ ...run, run_id: 11 }],
+    }).attempts;
+    assert.deepEqual([gate.failed, gate.failedJobIds], [true, undefined]);
+  }
   const cancelled = required({ native: [nativeRun], latest: [{ ...run, conclusion: "cancelled" }] })
     .attempts[0];
   assert.deepEqual([cancelled.failed, cancelled.conclusion], [true, "cancelled"]);

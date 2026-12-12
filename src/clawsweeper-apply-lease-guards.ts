@@ -1,3 +1,4 @@
+import { pullRequestReviewReadinessFromReport } from "./clawsweeper-report-comment-helpers.js";
 import { reviewedRequiredChecks } from "./required-check-readiness.js";
 import type { CreateApplyDecisionWorkflowDependencies } from "./clawsweeper-apply-dependencies.js";
 import { trimMiddle } from "./clawsweeper-text.js";
@@ -227,8 +228,8 @@ export function createApplyLeaseGuards({
     }
   };
 
-  const ownedApplyMutationLeaseBlockReason = (
-    lease: AcquiredReviewStartLease,
+  const applyMutationBlockReason = (
+    lease: AcquiredReviewStartLease | null,
     reviewActivityChecked = false,
   ): string | null => {
     try {
@@ -268,10 +269,12 @@ export function createApplyLeaseGuards({
           [...PATCHABLE_REVIEW_COMMENT_AUTHORS].map((author) => author.toLowerCase()),
         ),
       });
+      if (!lease && winner) return "a review lease was acquired during publication";
       if (
-        winner?.owner !== lease.owner ||
-        winner.commentId !== lease.commentId ||
-        lease.headSha !== revisionAfter
+        lease &&
+        (winner?.owner !== lease.owner ||
+          winner.commentId !== lease.commentId ||
+          lease.headSha !== revisionAfter)
       ) {
         return `apply mutation lease ${lease.commentId} is no longer the elected ${item.kind === "pull_request" ? "same-head" : "same-revision"} lease`;
       }
@@ -326,7 +329,7 @@ export function createApplyLeaseGuards({
       return postApplyMutationLease(leaseState.headSha);
     }
     setActiveApplyMutationLease({ itemNumber: number, lease });
-    return ownedApplyMutationLeaseBlockReason(lease);
+    return applyMutationBlockReason(lease);
   };
 
   const postApplyMutationLease = (headSha: string): string | null => {
@@ -344,20 +347,28 @@ export function createApplyLeaseGuards({
       return `${item.kind === "pull_request" ? "same-head" : "same-revision"} ClawSweeper lease was acquired concurrently`;
     }
     setActiveApplyMutationLease({ itemNumber: number, lease: posted.lease });
-    return ownedApplyMutationLeaseBlockReason(posted.lease);
+    return applyMutationBlockReason(posted.lease);
   };
 
   const currentApplyMutationLeaseBlockReason = (): string | null => {
     const reviewActivityBlock = currentReviewActivityBlock();
     if (reviewActivityBlock) return reviewActivityBlock;
-    if (dryRun || !requiresApplyMutationLease) return null;
+    if (dryRun) return null;
+    if (!requiresApplyMutationLease) {
+      // Legacy reports have no lease to adopt, but a pass still needs a fresh CI read.
+      return item.kind === "pull_request" &&
+        expectedPullState() === "open" &&
+        pullRequestReviewReadinessFromReport(markdownBeforeApplyDecisionMutations).state === "ready"
+        ? applyMutationBlockReason(null, true)
+        : null;
+    }
     const active = getActiveApplyMutationLease();
     // A deferred lease is posted by the mutation runner right before the first write.
     if ((!active || active.itemNumber !== number) && deferredLeaseHeadSha !== null) return null;
     if (!active || active.itemNumber !== number) return "apply mutation lease is not held";
     // The live two-read activity barrier above already ran for this boundary;
     // repeating it back to back would only add two GraphQL round trips.
-    return ownedApplyMutationLeaseBlockReason(active.lease, true);
+    return applyMutationBlockReason(active.lease, true);
   };
 
   const postDeferredApplyMutationLease = (): string | null => {
