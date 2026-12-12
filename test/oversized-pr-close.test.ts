@@ -205,7 +205,9 @@ for (const scenario of [
     const metadataOnlySync = scenario === "failed-label-metadata-sync-rate-limit";
     const confirmedReceipt = scenario === "confirmed-label-receipt";
     const unconfirmedRemoval =
-      scenario === "failed-label-readback" || scenario === "stale-label-readback";
+      scenario === "failed-label-guard" ||
+      scenario === "failed-label-readback" ||
+      scenario === "stale-label-readback";
     const pendingRetry = scenario === "pending-removal-retry";
     withApplyTestWorkspace(join(process.env.TMPDIR || "/tmp", "oversized-pr-"), (workspace) => {
       const admissionPath = join(workspace.root, "admission.json");
