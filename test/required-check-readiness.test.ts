@@ -214,6 +214,12 @@ test("only a retirement citation for the exact failure and fetched policy clears
       complete: true,
       checkRuns: [{ ...job, url }],
     });
+    const foreign = {
+      ...status,
+      description: diagnostic,
+      url: "https://github.com/other/ci/actions/runs/900",
+    };
+    assert.equal(pass(policyReport({ ...checks([foreign]), headSha: reviewed }, claim)), false);
     const gate = linked(diagnostic);
     assert.equal(pass(policyReport({ ...gate, ...partial }, claim)), false);
     const mixed = { ...gate, checkRuns: [...gate.checkRuns, { ...other, url }] };
@@ -291,6 +297,7 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels }) {
         const body = fs.readFileSync(".artifacts/" + name, "utf8");
         return body.includes(summary) && body.includes("clawsweeper-verdict:pass");
       });
+      if (phase === "recovery" && failure) fs.writeFileSync(boundary, "staged pass");
     }
     const nodes = [
       { id: "build", context: "build", state: failure ? "FAILURE" : "PENDING", isRequired: true },
@@ -386,6 +393,7 @@ for (const phase of ["early", "labels", "recovery", "cleanup"]) {
       );
       const [result] = JSON.parse(readText(w.reportPath));
       assert.equal(existsSync(inputs.writes), false);
+      if (phase === "recovery") assert.equal(readText(inputs.boundary), "staged pass");
       if (phase === "cleanup") {
         assert.equal(existsSync(inputs.boundary), true);
         assert.equal(result.durableReviewSynced, true, JSON.stringify(result));

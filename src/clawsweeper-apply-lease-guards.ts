@@ -1,3 +1,4 @@
+import { reviewedRequiredChecks } from "./required-check-readiness.js";
 import type { CreateApplyDecisionWorkflowDependencies } from "./clawsweeper-apply-dependencies.js";
 import { trimMiddle } from "./clawsweeper-text.js";
 import type { AcquiredReviewStartLease, Item } from "./clawsweeper-types.js";
@@ -248,7 +249,7 @@ export function createApplyLeaseGuards({
         lease,
         reviewActivityChecked ? pull : undefined,
       );
-      const revisionAfter = fetchLiveReviewRevision().sha;
+      const { sha: revisionAfter, pull: after } = fetchLiveReviewRevision();
       if (
         !revisionBefore ||
         revisionBefore !== revisionAfter ||
@@ -273,6 +274,17 @@ export function createApplyLeaseGuards({
         lease.headSha !== revisionAfter
       ) {
         return `apply mutation lease ${lease.commentId} is no longer the elected ${item.kind === "pull_request" ? "same-head" : "same-revision"} lease`;
+      }
+      if (reviewActivityChecked && pull && !staleReason) {
+        const beforeBase = asRecord(pull.base);
+        const afterBase = asRecord(after?.base);
+        if (
+          (beforeBase.ref !== afterBase.ref || beforeBase.sha !== afterBase.sha) &&
+          reviewedRequiredChecks(markdownBeforeApplyDecisionMutations).some(
+            (check) => check.held === false,
+          )
+        )
+          return "required checks changed since review";
       }
       return staleReason;
     } catch (error) {

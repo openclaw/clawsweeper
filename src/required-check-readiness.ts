@@ -70,8 +70,13 @@ export function retirementDiagnostics(failure: Attempt, repo: string, pullChecks
   const run = actionsRunId(repo, failure.url);
   const status = failure.id.startsWith("status:");
   const description = failure.description?.trim();
-  // A status publisher's link alone cannot prove why the status failed.
-  if (status && !description) return null;
+  // A status description cannot account for jobs outside the reviewed repository.
+  if (
+    status &&
+    (!description ||
+      (!run && /^https?:\/\/github\.com\/[^/]+\/[^/]+\/actions\/runs\//i.test(failure.url ?? "")))
+  )
+    return null;
   const sources = description ? [{ id: failure.id, messages: [description] }] : [];
   if (!(status && !run)) {
     const individual = failure.id.startsWith("check-run:");
