@@ -20,6 +20,16 @@ that the repair lane can parse without relying on prose. ClawSweeper owns review
 marker emission, branch mutation, duplicate guards, audit logging, and PR repair
 inside this repo.
 
+## Model output and stored decisions
+
+The review runner derives a strict schema for the item kind. Issues request
+triage, impact and maturity, not patch findings, merge risks or PR ratings.
+PRs request merge risks; the independent classifier owns priority and impact.
+Both still require evidence and a security assessment. The first response and
+any correction use the same schema. `MODEL_DECISION_DEFAULTS` supplies the
+omitted fields before validation, so reports still contain a full version-one
+decision. Stored records never receive these model defaults.
+
 ## Durable Comment Shape
 
 Each synced comment includes the durable identity marker:
@@ -197,6 +207,11 @@ complete reviewed source/activity receipt. This reports no delivered review and
 no close. Failed reads, missing dates, incomplete receipts and arbitrary
 `kept_open` results remain unproven; changed source requires a fresh review.
 
+When a completed review rejects its own close proposal and apply finds no
+eligible close retry, exact publication records a policy veto. The matching
+command can finish without claiming a posted review or a close. An empty
+apply result or an unverified skip is not proof of a veto.
+
 Interactive re-review commands have a separate durable intake marker. The
 ExactReviewQueue records the exact source-comment version before creating or
 editing its acknowledgement, then converges on one status comment containing
@@ -297,34 +312,16 @@ merge, and why not yet" in this order:
    should define unfamiliar subsystem terms briefly and explain the effect in
    plain language. When the typed `changeExample` has a scenario, before,
    and after, an `Example:` block shows that concrete case under the summary.
-3. `## Review scores` separates the three ratings into a scannable
-   `Measure | Result | What it means` table. Crab ranks stay visible, and every
-   ranked value also shows its six-point score: S is `6/6`, A is `5/6`, B is
-   `4/6`, C is `3/6`, D is `2/6`, and F is `1/6`. The `Proof confidence` row
-   pairs the reviewer's tier with their recorded evidence assessment. When host
-   policy waives a recorded request for contributor action, the score table uses
-   the recorded proof status and the rating rubric so it can omit the request.
-   The comment explains the waiver below the scores. The reviewer's grades still
-   supply the rating label. When missing proof
-   blocks merge, the row only points to `Before merge`, which owns the proof
-   ask. Evidence entries that only repeat the proof statement are dropped, and
-   label justifications state only the label meaning. The rating scale and
-   workflow notes in the details are one line each.
-4. `## Product` shows the typed `productReview` in one compact block: kind,
-   worth it, fix scope (omitted when not applicable), user problem, and reason.
-   Reports written before `productReview` existed omit the section.
-5. `## Regression provenance` appears only when a verified or suspected
-   regression source exists.
-6. `## Merge readiness` leads with one dynamic plain-language outcome, the
+3. `## Merge readiness` leads with one dynamic plain-language outcome, the
    number of real items remaining, a short bottom line, priority, the reviewed
    head, and an owner-decision pointer only when a decision packet exists. A PR
    whose only open hold is that decision reads
    `⏳ Ready, awaiting maintainer decision` with no remaining items: the
    decision is the owner's work, not a defect in the PR.
-7. `## Decision needed` appears only when a maintainer decision packet exists.
+4. `## Decision needed` appears only when a maintainer decision packet exists.
    It lists the concrete question, the recommended option (or every option when
    none is recommended), and why, as bullet points.
-8. `## Before merge` uses native Markdown task checkboxes for real remaining
+5. `## Before merge` uses native Markdown task checkboxes for real remaining
    actions or risks. Routine CI, ordinary maintainer review, and no-op guidance
    collapse to `None.` These items are the one source of merge readiness: the
    PR status label is `status: 👀 ready for maintainer look` only when this
@@ -341,15 +338,36 @@ merge, and why not yet" in this order:
    Unknown ownership never implies maintainer-only work. When a duplicate close is kept open because the
    close check did not confirm coverage, the item asks a maintainer to close or
    keep the PR, not the author.
-9. `## Findings` always renders for completed reviews. Its leading block lists
-   up to three review findings and three security concerns as
-   `- [P1] title — \`file:line\``, or `None.`; review history and the comment
-   router parse only this block. A `### Provenance`subsection lists`overrides_without_reason`and`unknown`provenance entries, and a`### Tests` subsection lists low-value tests (file and reason) and the
+   Required findings and security concerns include their priority or severity
+   and source location, when available, on the task itself.
+6. `## Findings` appears only for additional information. It lists up to three
+   advisory P3 findings. `### Provenance` lists `overrides_without_reason` and
+   `unknown` entries. `### Tests` lists low-value tests and the
    missing end-to-end scenario. Neither subsection uses P-severity labels, so
    neither starts repair routing. When either of two tests can be removed, the
    review keeps the earlier repository path (then the earlier line in the same
    file). Each removed behavior needs a verified assertion or input in the
    named surviving case. A test with distinct coverage can still be the sole survivor.
+7. `## Review scores` separates the three ratings into a scannable
+   `Measure | Result | What it means` table. Crab ranks stay visible, and every
+   ranked value also shows its six-point score: S is `6/6`, A is `5/6`, B is
+   `4/6`, C is `3/6`, D is `2/6`, and F is `1/6`. The `Proof confidence` row
+   pairs the reviewer's tier with their recorded evidence assessment. When host
+   policy waives a recorded request for contributor action, the score table uses
+   the recorded proof status and the rating rubric so it can omit the request.
+   The comment explains the waiver below the scores. The reviewer's grades still
+   supply the rating label. When missing proof
+   blocks merge, the row only points to `Before merge`, which owns the proof
+   ask. Evidence entries that only repeat the proof statement are dropped, and
+   label justifications state only the label meaning. The rating scale and
+   workflow notes in the details are one line each.
+8. `## Regression provenance` appears only when a verified or suspected
+   regression source exists.
+
+The collapsed `Agent review details` block starts with `### Product` when
+available: kind, worth, fix scope, user problem and reason.
+Prior-review readers use `Full review comments:` for the complete
+finding list, including an explicit `None.` on completed reviews with no findings.
 
 Maintainer decision packets are reserved for unresolved choices between at least
 two distinct viable options that evidence cannot settle and a maintainer has not
@@ -541,8 +559,7 @@ The [next-step intent proof recipe](proof/review-next-step-intent/README.md)
 compares identical synthetic reports against pinned baseline and candidate
 renderers and exercises producer-to-report persistence without live publication.
 
-Everything else lives under one collapsed `Agent review details` section, in
-this order: how this fits together (system context and Mermaid flowchart), live
+The remaining sections under `Agent review details` follow in this order: how this fits together (system context and Mermaid flowchart), live
 verification, technical review (best solution, reproduction and solution
 questions, full review comments, AGENTS.md status, remaining risk), merge-risk
 options, provenance entries that respect or explain the original intent, the
@@ -593,18 +610,42 @@ without a usable PR rating shows `NA` tiers and asks for a fresh review; code do
 not compute a replacement rating, and an attached verification receipt does not
 change the model's tiers.
 
+Stored records retain the legacy single-object `nextStep` shape and can also
+carry a nonempty list of typed obligations in that same field. List entries
+use `required`, `maintainer`, or `author_hold`; `none` is valid only as the
+legacy scalar `{"kind":"none","text":""}`, never inside a list. Empty lists,
+nested lists, unexpected keys, and invalid entries fail closed. Readers do not
+convert scalar records into lists, and the canonical record and compatibility
+`next_step` field preserve their input shape. Compound checklists keep every
+obligation, with independent actions before author holds. Similar list entries
+stay separate. An exact match shares a finding or rating action’s row only
+while that row still requests contributor changes. A proof waiver clears
+only the proof request, even when a required list action uses the same words.
+
 Stored records can carry `nextStep.kind: author_hold`. Readers preserve it as an
 author-owned blocked item after independent repair fallbacks, even when proof
 is waived. Keep-open reviews with a hold use the existing `human-review` verdict,
 not an automated repair request. Separate maintainer decisions and security
 concerns remain blockers; close policies are unchanged.
 
-This is reader compatibility only. The generation prompt, output schema, and
-model-output parser still accept only `none`, `required`, and `maintainer`.
-Nothing in this change starts producing holds or infers them from prose.
-Older readers reject the new kind, so generation must wait until capable readers
-are adopted and old pinned jobs finish naturally. This adds no operator action,
-rollout barrier, or record-version change.
+PR reviews emit one object for a single action or no action, and a flat list
+for multiple independent actions. An explicit author hold names the release
+condition or waits for author clearance. A fresh review checks later author
+statements and evidence against that condition. Draft status and optional
+evidence alone do not create a hold. Issue replies omit `nextStep` and the
+parser supplies `none`. The stored record and comment marker versions are
+unchanged.
+
+Before enabling generation, make sure all readers accept both a single
+`author_hold` object and lists of actions. Readers that predate author holds
+reject even a single hold. Readers that support only single actions reject
+lists. Let apply, reconciliation and comment-sync jobs pinned to either older
+reader finish naturally. A failed read can remove a derived maintainer
+decision packet or interrupt an apply batch.
+
+Keep support for both forms as long as any such records remain in use,
+including during a rollback. Disabling generation leaves existing records
+in place.
 
 Historical post-review verification receipts and recording attachments are
 ignored. They do not alter the recorded proof assessment, readiness, automation

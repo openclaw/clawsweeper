@@ -12,7 +12,6 @@ import type {
   ItemKind,
   LikelyOwner,
   MergeRiskOption,
-  NextStepAssessment,
   PublicBeforeMergeItem,
   PullRequestReviewReadiness,
   RegressionAssessment,
@@ -38,6 +37,7 @@ import {
   reportRiskEntries,
   reviewFindingLocation,
   securityConcernDetailedLine,
+  securityConcernLocation,
   securityReviewLine,
   sentence,
   stripListMarker,
@@ -70,6 +70,7 @@ import type { RepositoryProfile } from "./repository-profiles.js";
 import { formatReviewFreshnessTimestamp } from "./clawsweeper-status-presentation.js";
 import { markdownRepository } from "./clawsweeper-repository-paths.js";
 import { pullHeadShaFromReport } from "./clawsweeper-record-metadata.js";
+import { nextStepAssessments } from "./clawsweeper-next-step.js";
 
 export function beforeMergeItemNeedsAuthor(item: Pick<PublicBeforeMergeItem, "state" | "owner">) {
   return item.state === "needs-changes" || item.owner === "author";
@@ -82,7 +83,7 @@ function publicBeforeMergeItems(options: {
   findings: readonly ReviewFinding[];
   securityReview: SecurityReview;
   risks: string;
-  nextStepAssessment: NextStepAssessment | undefined;
+  nextStepAssessment: Decision["nextStep"];
   patchQualityBlocked: boolean;
   requiredRatingSteps: readonly string[];
 }) {
@@ -91,7 +92,7 @@ function publicBeforeMergeItems(options: {
   const add = (
     label: string,
     detail: string,
-    identity?: { distinctKey: string },
+    identity?: { distinctKey: string; location?: string },
     state: PublicBeforeMergeItem["state"] = "needs-changes",
     owner?: PublicBeforeMergeItem["owner"],
   ) => {
@@ -100,10 +101,11 @@ function publicBeforeMergeItems(options: {
     // Typed findings pass a distinct key (title and location) so independent
     // findings that share remediation wording are all kept; free-form guidance
     // still de-duplicates on the detail text across sections.
-    const key =
-      (owner ?? "unspecified") +
-      ":" +
-      normalizePublicReviewText(identity ? `${identity.distinctKey} ${cleanDetail}` : cleanDetail);
+    const key = JSON.stringify([
+      owner,
+      identity?.location,
+      normalizePublicReviewText(identity ? `${identity.distinctKey} ${cleanDetail}` : cleanDetail),
+    ]);
     if (!cleanDetail || /^none[.!]?$/i.test(rawDetail) || isReportNoneList(cleanDetail)) return;
     const duplicate =
       seen.get(key) ??
@@ -116,7 +118,13 @@ function publicBeforeMergeItems(options: {
       if (state === "blocked") duplicate.state = "blocked";
       return duplicate;
     }
-    const item = { label, detail: cleanDetail, state, ...(owner ? { owner } : {}) };
+    const item = {
+      label,
+      detail: cleanDetail,
+      state,
+      ...(identity?.location ? { location: identity.location } : {}),
+      ...(owner ? { owner } : {}),
+    };
     seen.set(key, item);
     items.push(item);
     return item;
@@ -148,16 +156,18 @@ function publicBeforeMergeItems(options: {
       `${title} (${priorityLabel(finding.priority)})`,
       typedBlockerDetail(finding.body, `Resolve ${title} before merge.`),
       {
-        distinctKey: `${finding.title} ${reviewFindingLocation(finding)}`,
+        distinctKey: finding.title,
+        location: reviewFindingLocation(finding),
       },
     );
   }
   for (const concern of options.securityReview.concerns) {
     add(
-      `Resolve security concern: ${concern.title.trim()}`,
+      `Resolve security concern: ${concern.title.trim()} (${concern.severity})`,
       typedBlockerDetail(concern.body, `Resolve ${concern.title.trim()} before merge.`),
       {
-        distinctKey: `security ${concern.title}`,
+        distinctKey: `security ${concern.severity} ${concern.title}`,
+        ...(concern.file ? { location: securityConcernLocation(concern) } : {}),
       },
       "blocked",
     );
@@ -183,6 +193,7 @@ function publicBeforeMergeItems(options: {
   // The model owns next-step intent. A report without a typed next step fails closed.
   if (
     options.nextStepAssessment &&
+    !Array.isArray(options.nextStepAssessment) &&
     options.nextStepAssessment.kind !== "none" &&
     options.nextStepAssessment.kind !== "author_hold"
   ) {
@@ -268,15 +279,39 @@ function publicBeforeMergeItems(options: {
       options.maintainerDecisionPending,
     );
   }
+
+  // Keep list entries out of free-text matching. Only exact contributor work
+  // already represented by a finding or required rating step can cover them.
+  if (Array.isArray(options.nextStepAssessment)) {
+    const covered = new Set(
+      items.filter((item) => item.state === "needs-changes").map((item) => item.detail),
+    );
+    for (const step of options.nextStepAssessment) {
+      if (step.kind === "none" || step.kind === "author_hold") continue;
+      const detail = sentence(
+        typedBlockerDetail(
+          stripListMarker(step.text),
+          "Complete the required follow-up from this review before merge.",
+        ),
+      );
+      if (step.kind === "maintainer") {
+        items.push({
+          state: "blocked",
+          label: "Await maintainer action",
+          detail,
+          owner: "maintainer",
+        });
+      } else if (!covered.has(detail)) {
+        items.push({ state: "needs-changes", label: "Complete next step", detail });
+      }
+    }
+  }
   return { items, upgradeProof };
 }
 
 function typedBlockerDetail(detail: string, fallback: string): string {
-  return detail.trim() &&
-    !isReportNoneList(detail) &&
-    !/^(?:none|n\/a|not applicable)[.!]?$/i.test(detail.trim())
-    ? detail
-    : fallback;
+  const text = stripListMarker(detail);
+  return !text || /^(?:none|n\/a|not applicable)[.!]?$/i.test(text) ? fallback : detail;
 }
 
 export function pullRequestReviewReadinessFromReport(markdown: string): PullRequestReviewReadiness {
@@ -398,19 +433,23 @@ export function pullRequestReviewReadinessFromReport(markdown: string): PullRequ
         detail: "Apply the queued review repair and run a fresh exact-head review before merge.",
       });
     }
-    block(
-      decision.nextStep?.kind === "author_hold",
-      "Wait for the author",
-      sentence(
-        stripListMarker(
-          typedBlockerDetail(
-            decision.nextStep?.text ?? "",
-            "Complete the required follow-up from this review before merge.",
+    const authorHolds: PublicBeforeMergeItem[] = nextStepAssessments(decision.nextStep)
+      .filter((step) => step.kind === "author_hold")
+      .map((step) => ({
+        state: "blocked",
+        label: "Wait for the author",
+        detail: sentence(
+          stripListMarker(
+            typedBlockerDetail(
+              step.text,
+              "Complete the required follow-up from this review before merge.",
+            ),
           ),
         ),
-      ),
-      "author",
-    );
+        owner: "author",
+      }));
+    // Preserve scalar checklist ordering; compound holds follow all independent work.
+    if (!Array.isArray(decision.nextStep)) items.push(...authorHolds);
     for (const entry of decision.provenance) {
       if (entry.verdict !== "overrides_without_reason") continue;
       items.push({
@@ -419,6 +458,7 @@ export function pullRequestReviewReadinessFromReport(markdown: string): PullRequ
         detail: `${entry.introducedBy}: ${entry.originalReason || "reason not recorded"}`,
       });
     }
+    if (Array.isArray(decision.nextStep)) items.push(...authorHolds);
     // A decision beside remaining work keeps the PR blocked, as before. Only a
     // decision with nothing else left is awaiting the maintainer.
     const state: PullRequestReviewReadiness["state"] = items.some(
@@ -853,6 +893,10 @@ export function publicChecklistText(value: string): string {
     .trim();
 }
 
+export function publicInlineCode(value: string): string {
+  return `\`${publicChecklistText(value).replaceAll("`", "'")}\``;
+}
+
 function publicChecklistLabel(value: string): string {
   return publicChecklistText(value)
     .replace(/\\/g, "\\\\")
@@ -864,7 +908,7 @@ export function publicBeforeMergeBlock(items: readonly PublicBeforeMergeItem[]):
   return items
     .map(
       (item) =>
-        `- [ ] **${publicChecklistLabel(item.label)}** - ${publicChecklistText(item.detail)}`,
+        `- [ ] **${publicChecklistLabel(item.label)}** - ${publicChecklistText(item.detail)}${item.location ? ` ${publicInlineCode(item.location)}` : ""}`,
     )
     .join("\n");
 }

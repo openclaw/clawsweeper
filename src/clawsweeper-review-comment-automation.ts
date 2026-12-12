@@ -11,6 +11,7 @@ import { frontMatterValue } from "./report-front-matter.js";
 import { pullHeadShaFromReport } from "./clawsweeper-record-metadata.js";
 import { pullRequestReviewReadinessFromReport } from "./clawsweeper-report-comment-helpers.js";
 import { reportRealBehaviorProofPolicy } from "./clawsweeper-proof-policy.js";
+import { nextStepAssessments } from "./clawsweeper-next-step.js";
 
 function canonicalReviewTimestamp(value: string | undefined): string | null {
   const parsed = parseIsoMs(value);
@@ -125,7 +126,7 @@ export function reviewAutomationMarkersFromReport(
       ? 0
       : reviewed.reviewFindings.length;
   const needsHumanVerdict = (hold: NeedsHumanHold): string =>
-    `<!-- clawsweeper-verdict:${decision === "keep_open" && reviewed.nextStep?.kind === "author_hold" ? "human-review" : "needs-human"} ${baseAttrs} hold=${hold} findings=${findingCount} -->`;
+    `<!-- clawsweeper-verdict:${decision === "keep_open" && nextStepAssessments(reviewed.nextStep).some((step) => step.kind === "author_hold") ? "human-review" : "needs-human"} ${baseAttrs} hold=${hold} findings=${findingCount} -->`;
   if (reviewReadiness.normalizationFailed) {
     return withReviewState(needsHumanVerdict("normalization_failed"));
   }

@@ -665,7 +665,7 @@ export interface Decision {
   workConfidence: Confidence;
   workPriority: Confidence;
   workReason: string;
-  nextStep?: NextStepAssessment;
+  nextStep?: NextStepAssessment | NextStepAssessment[];
   workPrompt: string;
   workClusterRefs: string[];
   workValidation: string[];
@@ -1451,6 +1451,7 @@ export type PullRequestReviewState = "ready" | "awaiting-maintainer" | "blocked"
 export type PullRequestReviewMarkerState = Exclude<PullRequestReviewState, "awaiting-maintainer">;
 
 export interface PublicBeforeMergeItem {
+  location?: string;
   label: string;
   detail: string;
   state: Exclude<PullRequestReviewState, "ready" | "awaiting-maintainer">;

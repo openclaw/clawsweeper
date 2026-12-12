@@ -1,0 +1,1 @@
+- Finish requested reviews instead of repeatedly retrying publication when the review rejects a close proposal and no close retry is eligible.

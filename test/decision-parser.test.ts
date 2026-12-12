@@ -4,7 +4,9 @@ import test from "node:test";
 
 import { assertMatchesJsonSchema } from "../scripts/hosted-review-canary-proof.mjs";
 
-import { parseDecision } from "../dist/clawsweeper.js";
+import { decisionOutputError } from "../dist/review-decision-repair.js";
+import { requireReviewRecord, reviewRecordFrontMatterLine } from "../dist/review-record.js";
+import { parseDecision, reviewDecisionSchemaText } from "../dist/clawsweeper.js";
 import { createDecisionParser } from "../dist/clawsweeper-decision-parser.js";
 import { changelogReviewDecision, closeDecision, item, reviewFinding } from "./helpers.ts";
 import { neutralizeOwnedSectionSpoofing } from "../dist/clawsweeper-report-helpers.js";
@@ -40,6 +42,45 @@ test("PR model output has no classification ownership; issue and stored fields r
     parser.parseStoredDecisionFields(raw, item({ kind: "pull_request" })).triagePriority,
     "P2",
   );
+});
+
+test("issue replies omit patch judgments but persist a full version-one decision", () => {
+  const subject = item({ kind: "issue" });
+  const source = closeDecision();
+  const { reason: _reason, ...owner } = source.likelyOwners[0]!;
+  const raw = {
+    ...source,
+    likelyOwners: [{ ...owner, history: null }],
+    agentsPolicyStatus: { status: "found_applied" },
+    maintainerDecision: { ...source.maintainerDecision, likelyOwner: { person: "" } },
+  };
+  const schema = JSON.parse(reviewDecisionSchemaText("issue"));
+  const reply = Object.fromEntries(
+    Object.entries(raw).filter(([key]) => Object.hasOwn(schema.properties, key)),
+  );
+  assert.ok(!("testingReview" in reply));
+  assert.ok(!("prRating" in reply));
+  assertMatchesJsonSchema(reply, schema);
+  assert.equal(decisionOutputError(JSON.stringify(reply), subject), undefined);
+  const parsed = parseDecision(reply, subject);
+  assert.deepEqual(parsed.testingReview, source.testingReview);
+  assert.equal(parsed.prRating.overallTier, "NA");
+  assert.equal(parsed.overallCorrectness, "not a patch");
+  assert.equal(parsed.triagePriority, "P2");
+  assert.deepEqual(parsed.reviewFindings, []);
+  const line = reviewRecordFrontMatterLine({ decision: parsed }, subject);
+  assert.ok(line);
+  assert.deepEqual(
+    requireReviewRecord(
+      `---\nrepository: openclaw/openclaw\ntype: issue\nnumber: 123\n${line}\n---\n`,
+    ).decision,
+    parsed,
+  );
+  assert.throws(
+    () => parseDecision({ ...reply, securityReview: undefined }, subject),
+    /securityReview/,
+  );
+  assert.throws(() => parseDecision(reply, item({ kind: "pull_request" })), /reviewFindings/);
 });
 
 test("model close decisions validate subject kind while stored reports remain readable", () => {

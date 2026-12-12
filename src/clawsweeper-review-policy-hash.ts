@@ -33,7 +33,8 @@ export function reviewPolicyHash(
         : {}),
       repositoryProfile: targetProfile(),
       prompts: reviewPromptTemplates(),
-      schema: reviewDecisionSchemaText("issue", Boolean(targetProfile().docsUrl)),
+      issueSchema: reviewDecisionSchemaText("issue", Boolean(targetProfile().docsUrl)),
+      prSchema: reviewDecisionSchemaText("pull_request"),
     }),
   ).slice(0, 16);
 }

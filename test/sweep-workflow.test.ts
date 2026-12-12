@@ -49,6 +49,7 @@ test("review completion forwards admission holds and preserves locked and oversi
   const evaluate = new Function("steps", `return (${expression})`);
   for (const [live, locked, oversized, expected] of [
     ["maintainer_request_required", "", "", "maintainer_request_required"],
+    ["security_review_hold", "", "", "security_review_hold"],
     ["", "skipped_locked_conversation", "", "locked_conversation"],
     ["", "", "true", "oversized_pull_request"],
     ["", "", "", ""],

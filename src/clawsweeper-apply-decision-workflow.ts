@@ -947,7 +947,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         actionTaken: ActionTaken,
         reason: string,
         liveGuardVerified = false,
-        publicationProof: Pick<ApplyResult, "commentMutationOccurred" | "guardedOpenStateVerified" | "oversizedClosePolicyDeferred" | "closePolicyHoldVerified"> = {},
+        publicationProof: Pick<ApplyResult, "commentMutationOccurred" | "guardedOpenStateVerified" | "oversizedClosePolicyDeferred" | "closePolicyHoldVerified" | "terminalPolicyNoopVerified"> = {},
       ): boolean => {
         const { closePolicyHoldVerified, ...otherPublicationProof } = publicationProof;
         let policyHoldVerified = false;
@@ -1648,6 +1648,14 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           isCloseProposal = isApplyCloseCandidateReport(markdown);
         }
         if (!isCloseProposal) {
+          // The reviewer rejected this close, and apply has no eligible retry.
+          // Replaying the immutable proposal cannot turn it into a valid close.
+          if (
+            exactEventPublication && emitEventApplyProof && !dryRun &&
+            action === "skipped_invalid_decision" && decision === "close" &&
+            frontMatterValue(markdown, "review_status") === "complete" &&
+            recordApplySkipped(action, "review rejected the close proposal", false, { terminalPolicyNoopVerified: true })
+          ) break;
           continue;
         }
       }
