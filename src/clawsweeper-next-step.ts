@@ -1,9 +1,29 @@
-import type { NextStepAssessment } from "./clawsweeper-types.js";
+import type { Decision, NextStepAssessment } from "./clawsweeper-types.js";
+
+export function nextStepAssessments(value: Decision["nextStep"]): NextStepAssessment[] {
+  return value === undefined ? [] : Array.isArray(value) ? value : [value];
+}
 
 export function parseNextStep(
   value: unknown,
   path = "nextStep",
   source: "model" | "stored" = "stored",
+): NextStepAssessment | NextStepAssessment[] {
+  if (source === "stored" && Array.isArray(value)) {
+    if (value.length === 0) throw new Error(`${path} must not be an empty list`);
+    return value.map((entry, index) => {
+      const step = parseNextStepAssessment(entry, `${path}[${index}]`, source);
+      if (step.kind === "none") throw new Error(`${path}[${index}].kind must not be none`);
+      return step;
+    });
+  }
+  return parseNextStepAssessment(value, path, source);
+}
+
+function parseNextStepAssessment(
+  value: unknown,
+  path: string,
+  source: "model" | "stored",
 ): NextStepAssessment {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error(`${path} must be an object`);
