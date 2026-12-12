@@ -438,7 +438,7 @@ export function publicReviewScoresBlock(
     securityReview.status === "needs_attention" || securityReview.concerns.length > 0
       ? "Security review found an item that needs attention."
       : findings.length > 0
-        ? `${findings.length} actionable review ${findings.length === 1 ? "finding" : "findings"} remain.`
+        ? `${findings.length} actionable review ${findings.length === 1 ? "finding remains" : "findings remain"}.`
         : rating.patchTier === "F" || rating.patchTier === "D"
           ? ratingSummary || "Patch quality blocks readiness; see the Before merge checklist."
           : "No actionable review findings were identified.";

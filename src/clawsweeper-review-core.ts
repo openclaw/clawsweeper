@@ -18,7 +18,12 @@ import {
 import { AgentInputScanError, type AgentScanSource } from "./agent-input-scan.js";
 import { serializeReviewContext } from "./agent-input-scan-classifier.js";
 import { stringArg, type Args } from "./clawsweeper-args.js";
-import { CLASSIFICATION_RUBRIC } from "./clawsweeper-policy.js";
+import { closeReasonItemKindError } from "./clawsweeper-close-reasons.js";
+import {
+  CLASSIFICATION_RUBRIC,
+  MODEL_DECISION_DEFAULTS,
+  modelReviewLabelApplies,
+} from "./clawsweeper-policy.js";
 
 import {
   mediaProofRuntimeHints,
@@ -33,12 +38,14 @@ import { reviewPromptContext } from "./clawsweeper-prompt-context.js";
 import { verifyTestCutSources } from "./review-test-cuts.js";
 import { verifyLikelyOwnerHistory } from "./clawsweeper-regression-provenance.js";
 import type {
+  CloseReason,
   Decision,
   FileModeSnapshot,
   GitInfo,
   Item,
   ItemContext,
   PromptGitMetadata,
+  ReviewLabelName,
   ReviewPromptBuild,
   ReviewPromptRuntimeHints,
   ReviewPromptTelemetry,
@@ -267,8 +274,34 @@ export function createReviewCoreRuntime({
 
   function reviewDecisionSchemaText(kind?: Item["kind"], hasLinkedDocs = false): string {
     reviewDecisionSchemaCache ??= readFileSync(CLAWSWEEPER_DECISION_SCHEMA_PATH, "utf8");
+    if (!kind) return reviewDecisionSchemaCache;
+    const schema = JSON.parse(reviewDecisionSchemaCache);
+    for (const key of Object.keys(MODEL_DECISION_DEFAULTS[kind])) delete schema.properties[key];
+    schema.required = schema.required.filter((key: string) =>
+      Object.hasOwn(schema.properties, key),
+    );
+    const reasons = schema.properties.closeReason;
+    reasons.enum = reasons.enum.filter(
+      (reason: CloseReason) => !closeReasonItemKindError(reason, kind),
+    );
+    const justifications = schema.properties.labelJustifications;
+    const labels = justifications.items.properties.label;
+    labels.enum = labels.enum.filter((label: ReviewLabelName) =>
+      modelReviewLabelApplies(kind, label),
+    );
+    justifications.description =
+      kind === "issue"
+        ? "One per selected priority, impact and maturity label."
+        : "One per selected merge-risk label.";
+    if (kind === "pull_request") {
+      const nextStep = schema.properties.nextStep;
+      const action = nextStep.anyOf[1];
+      action.properties.kind.enum.push("author_hold");
+      nextStep.anyOf.push({ type: "array", minItems: 1, items: action });
+      nextStep.description +=
+        " Use author_hold for an active author pause. Return a list for multiple independent actions.";
+    }
     if (kind === "issue" && hasLinkedDocs) {
-      const schema = JSON.parse(reviewDecisionSchemaCache);
       schema.properties.incidentalDocsPages = {
         type: "array",
         items: { type: "string" },
@@ -276,27 +309,8 @@ export function createReviewCoreRuntime({
           "Exact URLs from linkedDocsPages used only for background. Do not exempt the reported procedure even if the proposed fix is runtime-only. When the issue body is shortened or usage is uncertain, do not claim an exemption. For a main-only close cite each remaining page (target repo, docs source file, full fetched main SHA) and say what its instructions establish in evidence.detail. Keep a reported docs mismatch open if affected release users still get failing steps. A link supplied only as background is not a docs defect.",
       };
       schema.required.push("incidentalDocsPages");
-      return JSON.stringify(schema, null, 2);
     }
-    if (kind !== "pull_request") return reviewDecisionSchemaCache;
-    const schema = JSON.parse(reviewDecisionSchemaCache);
-    const nextStep = schema.properties.nextStep;
-    const action = nextStep.anyOf[1];
-    action.properties.kind.enum.push("author_hold");
-    nextStep.anyOf.push({ type: "array", minItems: 1, items: action });
-    nextStep.description +=
-      " Use author_hold for an active author pause. Return a list for multiple independent actions.";
-    delete schema.properties.triagePriority;
-    delete schema.properties.impactLabels;
-    schema.required = schema.required.filter(
-      (key: string) => key !== "triagePriority" && key !== "impactLabels",
-    );
-    const justifications = schema.properties.labelJustifications;
-    justifications.items.properties.label.enum = justifications.items.properties.label.enum.filter(
-      (label: string) => !/^P[0-3]$/.test(label) && !label.startsWith("impact:"),
-    );
-    justifications.description = "One per selected maturity and merge-risk label.";
-    return JSON.stringify(schema, null, 2);
+    return JSON.stringify(schema);
   }
 
   function buildReviewPrompt(

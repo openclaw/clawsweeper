@@ -453,19 +453,6 @@ function renderKeepOpenCommentFromReport(
       !reviewFailed && (prRating.patchTier === "F" || prRating.patchTier === "D");
     const beforeMergeItems = reviewReadiness.items;
     appendHeadingSection(lines, "What this changes", changeSummaryLine);
-    if (!reviewFailed) {
-      // The proof summary renders here, or only in Before merge when proof blocks merge.
-      appendHeadingSection(
-        lines,
-        "Review scores",
-        publicReviewScoresBlock(reviewDecision, scoreProof, proofPolicy),
-      );
-    }
-    const productBlock = publicProductBlock(reviewDecision.productReview);
-    if (productBlock) appendHeadingSection(lines, "Product", productBlock);
-    if (regressionPublicLine) {
-      appendHeadingSection(lines, "Regression provenance", regressionPublicLine);
-    }
     appendHeadingSection(
       lines,
       "Merge readiness",
@@ -498,6 +485,17 @@ function renderKeepOpenCommentFromReport(
           reviewReadiness.maintainerDecisionPending,
         ),
       );
+      // The proof summary renders here, or only in Before merge when proof blocks merge.
+      appendHeadingSection(
+        lines,
+        "Review scores",
+        publicReviewScoresBlock(reviewDecision, scoreProof, proofPolicy),
+      );
+    }
+    const productBlock = publicProductBlock(reviewDecision.productReview);
+    if (productBlock) appendHeadingSection(lines, "Product", productBlock);
+    if (regressionPublicLine) {
+      appendHeadingSection(lines, "Regression provenance", regressionPublicLine);
     }
 
     const agentDetails: string[] = [];

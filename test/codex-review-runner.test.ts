@@ -1280,11 +1280,15 @@ if (resumed && scenario === "repair-rate-limited") {
   process.stderr.write("ERROR: stream disconnected: Rate limit reached for model-test on tokens per min (TPM). Please try again in 1ms.\\n");
   process.exit(1);
 }
+const schema = JSON.parse(fs.readFileSync(args[args.indexOf("--output-schema") + 1], "utf8"));
+if (schema.properties.testingReview || !schema.properties.securityReview) throw Error("wrong issue schema");
+const valid = ${validDecision};
+const reply = JSON.stringify(Object.fromEntries(Object.entries(valid).filter(([field]) => Object.hasOwn(schema.properties, field))));
 const output = resumed
   ? scenario === "inactive-decision-invalid-twice" || scenario === "wrong-item-kind-invalid-twice" ? ${JSON.stringify(invalidDecision)}
-    : scenario === "invalid-twice" ? "not json" : ${JSON.stringify(validDecision)}
+    : scenario === "invalid-twice" ? "not json" : reply
   : scenario.startsWith("inactive-decision-") || scenario.startsWith("wrong-item-kind-") ? ${JSON.stringify(invalidDecision)}
-    : scenario === "valid-first" ? ${JSON.stringify(validDecision)} : '{"decision":"keep_open"}';
+    : scenario === "valid-first" ? reply : '{"decision":"keep_open"}';
 process.stdout.write(output + "\\n");
 `,
     );
@@ -1338,6 +1342,7 @@ process.stdout.write(output + "\\n");
       } else {
         const decision = review();
         assert.equal(decision.summary, "Repaired decision.");
+        assert.equal(decision.testingReview.proofPath, "not_applicable");
         assert.equal(decision.maintainerDecision.required, false);
         assert.equal(decision.maintainerDecision.likelyOwner.person, "");
       }

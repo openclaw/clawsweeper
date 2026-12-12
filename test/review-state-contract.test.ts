@@ -504,7 +504,10 @@ test("stored next-step lists preserve every obligation through report rendering 
   for (const value of [hold, steps]) {
     assert.deepEqual(reviewDecisionParser.parseDecision(raw(value), subject).nextStep, value);
   }
-  assert.throws(() => reviewDecisionParser.parseDecision(raw(steps), item()), /must be an object/);
+  assert.deepEqual(reviewDecisionParser.parseDecision(raw(steps), item()).nextStep, {
+    kind: "none",
+    text: "",
+  });
 });
 
 test("stored next-step lists share exact finding actions but remain independent of proof", () => {
