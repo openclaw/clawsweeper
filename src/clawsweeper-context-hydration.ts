@@ -413,10 +413,7 @@ function pullChecksContext(number: number, headSha: string, baseRef?: string): u
         checks.checkRuns.push(run);
     });
     const linked = new Set(
-      failures
-        .filter((c) => c.id.startsWith("status:"))
-        .map((c) => actionsRunId(repo, c.url))
-        .filter(Boolean),
+      failures.flatMap((c) => (c.id.startsWith("status:") ? (c.failedJobIds ?? []) : [])),
     );
     const diagnostics = new Map<Record<string, unknown>, boolean>();
     for (const run of checks.checkRuns) {
@@ -428,7 +425,7 @@ function pullChecksContext(number: number, headSha: string, baseRef?: string): u
         (workflow && byId.has(`workflow-run:${workflow}`))
       )
         diagnostics.set(run, false);
-      else if (workflow && linked.has(workflow)) diagnostics.set(run, true);
+      else if (workflow && linked.has(Number(run.id))) diagnostics.set(run, true);
     }
     const annotated = [...diagnostics.keys()].filter(
       (run) => Number.isSafeInteger(run.id) && Number(asRecord(run.output).annotations_count) > 0,
