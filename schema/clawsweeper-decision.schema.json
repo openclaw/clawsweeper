@@ -723,7 +723,7 @@
         "lowValueTests": {
           "type": "array",
           "maxItems": 10,
-          "description": "Propose a deletion only after trying to find a plausible faulty implementation that passes all remaining checks but fails a removed check. Current-code agreement and a shared failure are insufficient. Omit the deletion or use a null survivor for a distinguishing fault or an unresolved comparison.",
+          "description": "Assess each proposed test deletion. Every removed behavior needs its own fault and existing witness. Omit a deletion or use a null survivor when coverage is missing.",
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -791,12 +791,12 @@
                     "behavior": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "State the complete ordered test-side interactions and the removed assertion's actual acceptance predicate. A matcher name or expected example is not its acceptance rule."
+                      "description": "Name the input, precondition and observable promise of this check."
                     },
                     "fault": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "After establishing the coverage implication, give a representative narrow implementation fault that violates this removed promise. A fault caught by both checks illustrates the witness; it does not prove the implication."
+                      "description": "A narrow implementation fault on this input that violates this promise while adjacent behavior works."
                     },
                     "survivor": {
                       "description": "Use null when the remaining tests can pass, or the source does not establish a witness. A hypothetical replacement cannot count.",
@@ -824,7 +824,7 @@
                             "failure": {
                               "type": "string",
                               "minLength": 1,
-                              "description": "Derive why the surviving path implies the removed promise under the test-owned input and setup constraints, using the actual assertion acceptance rules. Rule out attempted distinguishing faults, then trace why this assertion fails for the recorded representative fault. Unknown predicate semantics or an unproved implication require a null survivor."
+                              "description": "Trace why this assertion fails for this specific fault on this input after the selected cuts."
                             },
                             "inputs": {
                               "type": "array",
