@@ -138,10 +138,31 @@ test("persisted receipts allow only the owned comment and readiness removal", ()
     ownedComment: own,
     ghJson: f.read as any,
   };
+  const headSha = initial.head.sha;
+  const comment = {
+    ...own,
+    id: 100,
+    updated_at: "2026-09-01T01:15:00Z",
+    body: `<!-- clawsweeper-review-status:started item=1 sha=${headSha} started_at=2026-09-01T01:15:00Z lease_expires_at=2026-09-01T01:30:00Z owner=apply v=1 -->\n<!-- clawsweeper-review-lease item=1 -->`,
+  };
+  const worker = createOversizedPrFreshnessGuard({
+    ...options,
+    activeLease: () => ({ owner: "apply", commentId: comment.id, headSha, comment }),
+  });
+  assert.equal(worker.check(1), null);
+  const priorReceipt = worker.receipt();
+  f.comments.push(comment);
+  f.pull.comments++;
+  f.pull.updated_at = comment.updated_at;
+  f.timeline.push({ ...comment, event: "commented" });
+  assert.equal(createOversizedPrFreshnessGuard({ ...options, priorReceipt }).check(1), null);
+  comment.body += " changed";
+  assert.ok(createOversizedPrFreshnessGuard({ ...options, priorReceipt }).check(1));
+  f.comments.pop();
+  f.timeline.pop();
+  f.pull.comments--;
   f.pull.updated_at = "2026-09-01T01:15:02Z";
   assert.match(createOversizedPrFreshnessGuard(options).check(1) ?? "", /updated_at changed/);
-  const releasedApplyLease = { id: 100, updatedAt: "2026-09-01T01:15:00Z" };
-  const priorReceipt = { ...options.priorReceipt, releasedApplyLease };
   assert.equal(createOversizedPrFreshnessGuard({ ...options, priorReceipt }).check(1), null);
   f.pull.updated_at = "2026-09-01T01:21:00Z";
   assert.match(

@@ -85,11 +85,11 @@ require that exact event and the label's continued absence. If a guard read or
 confirmation fails, apply keeps the proposal open for retry without advancing
 the cursor past it. Scheduled OpenClaw apply selects only unfinished removals
 with a recorded proposal. That retry can finish the label edit but cannot close
-the PR. If an attempt releases its own apply lease before cleanup finishes,
-the receipt records that lease’s ID and GitHub timestamp. The next attempt
-checks that the lease is gone and that the PR update fell within the existing
-release window. All other activity still has to match. A maintainer removing
-readiness ends the retry.
+the PR. Before the next read, apply records its acquired lease’s ID, timestamp
+and comment fingerprint. If GitHub throttles that attempt, the next worker
+recognizes only the exact expired lease and leaves its removal to the existing
+lease cleanup. A deleted lease still requires the bounded release window.
+All other activity must match. A maintainer removing readiness ends the retry.
 Older receipts without a removal remain outside scheduled cleanup.
 The baseline is persisted before
 publication, and the exact owned write identity is persisted before any

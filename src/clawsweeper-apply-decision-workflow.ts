@@ -490,13 +490,13 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       withGitHubRuntimeBudget(leaseCleanupBudget, () =>
         deleteOwnedDedicatedReviewStartLease(itemNumber, lease, { throwOnError: true }),
       );
-    const releaseActiveApplyMutationLease = () => {
+    const releaseActiveApplyMutationLease = (): void => {
       const active = activeApplyMutationLease;
       activeApplyMutationLease = null;
       delete runtimeBudget.leaseCleanupReserveMs;
       if (!active) return;
       try {
-        if (releaseOwnedApplyLease(active.itemNumber, active.lease)) return active;
+        releaseOwnedApplyLease(active.itemNumber, active.lease);
       } catch (error) {
         if (error instanceof GitHubRateLimitError) throw error;
         console.error(
@@ -1344,6 +1344,8 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         requiresApplyMutationLease,
         setActiveApplyMutationLease: (lease) => {
           activeApplyMutationLease = lease;
+          // The next guard read can exhaust quota and leave this lease in place.
+          if (labelRetry && lease?.lease.comment) persistOversizedActivityReceipt();
           // Allow time for the ownership read and release without extending the run.
           runtimeBudget.leaseCleanupReserveMs = Math.min(
             10_000,
@@ -2068,7 +2070,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           const pending = pendingOversizedLabelRemoval(frontMatterValue(markdown, "oversized_activity_receipt"));
           if (pending) {
             delete pending.ownedLabelRemoval;
-            delete pending.releasedApplyLease;
+            delete pending.applyLease;
             markdown = replaceFrontMatterValue(markdown, "oversized_activity_receipt", JSON.stringify(pending));
           }
         }
@@ -2084,7 +2086,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           repo, number, source: parseOversizedPrSourceSnapshot(frontMatterValue(markdown, "oversized_pr_source")),
           priorReceipt: priorOversizedReceipt,
           reviewLeaseId: reportReviewLeaseCommentId,
-          activeLeaseId: () => currentPublicationLease()?.commentId,
+          activeLease: currentPublicationLease,
           ...(existingReviewComment && commentBodyMatches(existingReviewComment, markedReviewComment) ? { ownedComment: existingReviewComment } : {}),
           ghJson,
         });
@@ -3109,18 +3111,9 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         throw error;
       } finally {
         discardIssueLabelBatch();
-        const released = releaseActiveApplyMutationLease();
+        releaseActiveApplyMutationLease();
         setGuardReadGeneration(null);
         dependencies.activeApplyMutationRunner = previousApplyMutationRunner;
-        // Deleting a newly posted apply lease advances updated_at even when the edit never ran.
-        if (released?.itemNumber === number && released.lease.comment) {
-          const pending = pendingOversizedLabelRemoval(frontMatterValue(markdown, "oversized_activity_receipt"));
-          const updatedAt = commentUpdatedAt(released.lease.comment);
-          if (pending && updatedAt && existsSync(path)) {
-            pending.releasedApplyLease = { id: released.lease.commentId, updatedAt };
-            writeReportMarkdown(path, replaceFrontMatterValue(markdown, "oversized_activity_receipt", JSON.stringify(pending)));
-          }
-        }
         if (!applyItemFailed) {
           const state = applyLedger.items.get(actionLedgerItemKey(entry));
           if (!applyLedger.terminal && state?.started && !state.terminal) {
