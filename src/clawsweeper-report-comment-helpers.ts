@@ -101,10 +101,11 @@ function publicBeforeMergeItems(options: {
     // Typed findings pass a distinct key (title and location) so independent
     // findings that share remediation wording are all kept; free-form guidance
     // still de-duplicates on the detail text across sections.
-    const key =
-      (owner ?? "unspecified") +
-      ":" +
-      normalizePublicReviewText(identity ? `${identity.distinctKey} ${cleanDetail}` : cleanDetail);
+    const key = JSON.stringify([
+      owner,
+      identity?.location,
+      normalizePublicReviewText(identity ? `${identity.distinctKey} ${cleanDetail}` : cleanDetail),
+    ]);
     if (!cleanDetail || /^none[.!]?$/i.test(rawDetail) || isReportNoneList(cleanDetail)) return;
     const duplicate =
       seen.get(key) ??
@@ -151,13 +152,12 @@ function publicBeforeMergeItems(options: {
   // P3 findings are advice: they stay in the Findings section but never gate merge.
   for (const finding of options.findings.filter((candidate) => candidate.priority < 3)) {
     const title = unprefixedFindingTitle(finding.title);
-    const location = reviewFindingLocation(finding);
     add(
       `${title} (${priorityLabel(finding.priority)})`,
       typedBlockerDetail(finding.body, `Resolve ${title} before merge.`),
       {
-        distinctKey: `${finding.title} ${location}`,
-        location,
+        distinctKey: finding.title,
+        location: reviewFindingLocation(finding),
       },
     );
   }
@@ -166,7 +166,7 @@ function publicBeforeMergeItems(options: {
       `Resolve security concern: ${concern.title.trim()} (${concern.severity})`,
       typedBlockerDetail(concern.body, `Resolve ${concern.title.trim()} before merge.`),
       {
-        distinctKey: `security ${concern.title}`,
+        distinctKey: `security ${concern.severity} ${concern.title}`,
         ...(concern.file ? { location: securityConcernLocation(concern) } : {}),
       },
       "blocked",

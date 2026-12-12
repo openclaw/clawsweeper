@@ -2254,16 +2254,14 @@ Reason: Normal maintainer review is sufficient.
           status: "needs_attention",
           summary:
             "The workflow now asks for issue write permission, so the permission scope needs maintainer confirmation.",
-          concerns: [
-            {
-              title: "Confirm issue write scope",
-              body: "The review shard now writes comments during review, so maintainers should confirm the app permission is intended.",
-              severity: "medium",
-              confidenceScore: 0.82,
-              file: ".github/workflows/sweep.yml",
-              line: 652,
-            },
-          ],
+          concerns: [652, 701].map((line) => ({
+            title: "Confirm issue write scope",
+            body: "The review shard now writes comments during review, so maintainers should confirm the app permission is intended.",
+            severity: "medium" as const,
+            confidenceScore: 0.82,
+            file: ".github/workflows/sweep.yml",
+            line,
+          })),
         },
         evidence: [
           {
@@ -2291,9 +2289,14 @@ Reason: Normal maintainer review is sufficient.
     "none",
   );
 
-  assert.match(
-    comment,
-    /Resolve security concern: Confirm issue write scope \(medium\)\*\*.*`\.github\/workflows\/sweep\.yml:652`/,
+  const tasks = publicSection(comment, "Before merge");
+  assert.deepEqual(
+    [
+      ...tasks.matchAll(
+        /Resolve security concern: Confirm issue write scope \(medium\)\*\*.*`\.github\/workflows\/sweep\.yml:(\d+)`/g,
+      ),
+    ].map((match) => match[1]),
+    ["652", "701"],
   );
   assert.match(comment, /### Security/);
   assert.match(comment, /Needs attention:/);
