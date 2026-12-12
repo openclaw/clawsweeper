@@ -44,7 +44,7 @@ function checksOutline(value: unknown, headSha: string): unknown {
     currentRequiredFailures: required.attempts.filter((attempt) => attempt.failed),
     unresolvedRequiredChecks: required.attempts
       .filter((check) => check.failed === null)
-      .map((check) => check.name),
+      .map(({ name, key }) => ({ name, key })),
     checkRunsTruncated: checks.checkRunsTruncated,
     statusesTruncated: checks.statusesTruncated,
     checkRunCounts: countBy(checkRuns.map(runOutcome)),
