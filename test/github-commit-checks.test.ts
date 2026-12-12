@@ -213,7 +213,7 @@ test("native requiredness and suite latest state distinguish failures, retries a
   const interrupted = { ...run, conclusion: "timed_out" };
   assert.equal(outcome({ native, latest: [interrupted], workflows: [workflow, manual] }), true);
   assert.equal(outcome({ native, workflows: [workflow, { ...newer, status: "queued" }] }), null);
-  assert.equal(outcome({ native, workflows: [workflow, newer] }), true);
+  assert.equal(outcome({ native, workflows: [workflow, newer] }), null);
   assert.equal(
     outcome({ native, workflows: [{ ...workflow, event: "push", pull_requests: [] }] }),
     true,
@@ -397,6 +397,12 @@ test("a named Actions rerun supersedes the old result only when its attempt iden
     }).attempts;
     assert.deepEqual([gate.failed, gate.failedJobIds], [true, undefined]);
   }
+  const [linked] = required({
+    native: [status, nativeRun],
+    workflows: [{ ...workflow, event: "pull_request_review" }],
+    attemptJobs: [{ ...run, run_id: 11 }],
+  }).attempts;
+  assert.deepEqual(linked.failedJobIds, [run.id]);
   const cancelled = required({ native: [nativeRun], latest: [{ ...run, conclusion: "cancelled" }] })
     .attempts[0];
   assert.deepEqual([cancelled.failed, cancelled.conclusion], [true, "cancelled"]);

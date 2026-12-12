@@ -466,12 +466,15 @@ export function readRequiredChecks(
       return false;
     return pullMatch(run, pullNumber, branch, headSha);
   }
+  function linkedJobMatch(run: Record<string, unknown>) {
+    if (run.event === "pull_request_review") return pullMatch(run, pullNumber, branch, headSha);
+    return workflowPullMatch(run);
+  }
   function namedJobMatch(run: Record<string, unknown>) {
     // GitHub evaluates these events on the commit, without a PR link.
     // https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks (checked 2026-12-12)
     if (["push", "deployment", "deployment_status"].includes(String(run.event))) return true;
-    if (run.event === "pull_request_review") return pullMatch(run, pullNumber, branch, headSha);
-    return workflowPullMatch(run);
+    return linkedJobMatch(run);
   }
   const bySuite = new Map(workflows.rows.map((run) => [run.check_suite_id, run]));
   const unknownSuites = new Set<string>();
@@ -579,9 +582,10 @@ export function readRequiredChecks(
         observeRun("check-run", job.key, job.name, current, !workflows.complete);
         continue jobLoop;
       }
-      // A selected-job rerun can finish without running this job. Its prior
-      // result remains applicable only after the complete attempt is known.
+      // Only a selected-job rerun of the same suite can retain an omitted job.
+      // https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks (checked 2026-12-12)
       if (
+        attempt.check_suite_id !== job.suiteId ||
         !page.complete ||
         matching.length ||
         page.rows.some((row) => typeof row.name !== "string") ||
@@ -765,7 +769,7 @@ export function readRequiredChecks(
         !(path === base && run.run_attempt === 1)
       )
         continue;
-      const match = workflowPullMatch(run);
+      const match = linkedJobMatch(run);
       if (match === false || !workflowSource(run, match)?.matched) continue;
     }
     const jobs = jobsFor(`actions/runs/${id}/attempts/${Number(run.run_attempt)}/jobs?`, "jobs");
