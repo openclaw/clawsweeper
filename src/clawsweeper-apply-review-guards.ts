@@ -337,7 +337,10 @@ export function createApplyReviewGuards(
         if (
           !entry &&
           check.failed === null &&
-          (check.version === "unverified-merge" ||
+          // An unresolved lookup uses the requirement key as its ID. It
+          // supplies no evidence of a replacement attempt.
+          (check.id === check.key ||
+            check.version === "unverified-merge" ||
             recorded.some(
               (row) => row.held === false && (row.key === check.key || row.id === check.id),
             ))

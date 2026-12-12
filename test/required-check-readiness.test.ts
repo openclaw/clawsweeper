@@ -281,6 +281,9 @@ test("only a retirement citation for the exact failure and fetched policy clears
     };
     assert.equal(staleReason(jobExemption, fallback, sha), drift);
     assert.equal(staleReason(jobExemption, fallback, sha, publishedReview(jobExemption)), false);
+    const passing = policyReport({ ...checks([pending]), headSha: reviewed });
+    assert.equal(staleReason(passing, fallback, sha), drift);
+    assert.equal(staleReason(passing, fallback, sha, publishedReview(passing)), false);
     const missing = { ...status, failed: null, id: status.key, version: "unresolved" };
     for (const incomplete of [
       { ...gate, ...partial },
