@@ -130,18 +130,12 @@ type RequiredBranch = {
 };
 
 // Empty or partial pull_requests lists cannot establish an association.
-function workflowPullMatch(
+function pullMatch(
   run: Record<string, unknown>,
   number: number,
   base: string,
   head: string,
 ): boolean | null {
-  if (
-    !["pull_request", "pull_request_target", "pull_request_review", "merge_group"].includes(
-      String(run.event),
-    )
-  )
-    return false;
   if (!Array.isArray(run.pull_requests) || !run.pull_requests.length) return null;
   let uncertain = false;
   for (const pull of run.pull_requests.map(asRecord)) {
@@ -465,11 +459,19 @@ export function readRequiredChecks(
     }
     return workflowSources.get(run);
   }
+  // Rulesets support a narrower event set than named checks.
+  // https://docs.github.com/en/enterprise-cloud@latest/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/troubleshooting-rules (checked 2026-12-12)
+  function workflowPullMatch(run: Record<string, unknown>) {
+    if (!["pull_request", "pull_request_target", "merge_group"].includes(String(run.event)))
+      return false;
+    return pullMatch(run, pullNumber, branch, headSha);
+  }
   function namedJobMatch(run: Record<string, unknown>) {
     // GitHub evaluates these events on the commit, without a PR link.
     // https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks (checked 2026-12-12)
     if (["push", "deployment", "deployment_status"].includes(String(run.event))) return true;
-    return workflowPullMatch(run, pullNumber, branch, headSha);
+    if (run.event === "pull_request_review") return pullMatch(run, pullNumber, branch, headSha);
+    return workflowPullMatch(run);
   }
   const bySuite = new Map(workflows.rows.map((run) => [run.check_suite_id, run]));
   const unknownSuites = new Set<string>();
@@ -668,6 +670,7 @@ export function readRequiredChecks(
       const { run } = candidate;
       const result = workflowSource(run, candidate.matched);
       if (!result) return null;
+      if (result.matched === false) return false;
       const { file } = result;
       candidate.matched = result.matched;
       if (candidate.pinned) return true;
@@ -701,7 +704,7 @@ export function readRequiredChecks(
     };
     for (const run of workflows.rows) {
       if (run.head_sha !== headSha || typeof run.path !== "string") continue;
-      const matched = workflowPullMatch(run, pullNumber, branch, headSha);
+      const matched = workflowPullMatch(run);
       if (matched === false) continue;
       const qualified = accepted.includes(run.path);
       if (!qualified && run.path !== rule.path && run.path !== `${sourceName}/${String(rule.path)}`)
@@ -722,7 +725,6 @@ export function readRequiredChecks(
     );
     // Only a disproved source lets an older run decide the requirement.
     const latest = candidates.find((candidate) => {
-      if (candidate.pinned && candidate.matched && sha === headSha) return true;
       try {
         const verified = verifyFile(candidate);
         if (verified !== null) return verified;
@@ -763,7 +765,7 @@ export function readRequiredChecks(
         !(path === base && run.run_attempt === 1)
       )
         continue;
-      const match = workflowPullMatch(run, pullNumber, branch, headSha);
+      const match = workflowPullMatch(run);
       if (match === false || !workflowSource(run, match)?.matched) continue;
     }
     const jobs = jobsFor(`actions/runs/${id}/attempts/${Number(run.run_attempt)}/jobs?`, "jobs");
