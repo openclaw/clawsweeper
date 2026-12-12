@@ -113,6 +113,7 @@ function required({
   workflowCount = workflows.length,
   attemptJobs = [],
   graphqlErrorOnPage = -1,
+  pullRequest = null,
   classicChecks = [],
   sourceRepo = "policy/checks",
   fileSha = head,
@@ -166,7 +167,7 @@ function required({
       const object = { oid: head, statusCheckRollup: { contexts: nativePages[page++] } };
       return {
         ...(page - 1 === graphqlErrorOnPage ? { errors: [{ message: "unavailable field" }] } : {}),
-        data: { repository: { ref, object } },
+        data: { repository: { ref, object, pullRequest } },
       };
     },
   });
@@ -225,6 +226,18 @@ test("native requiredness and suite latest state distinguish failures, retries a
   }
 });
 
+test("a test merge with results takes precedence over checks on the branch", () => {
+  const baseRefOid = "b".repeat(40);
+  const contexts = { nodes: [nativeStatus], pageInfo: { hasNextPage: false } };
+  const parents = { totalCount: 2, nodes: [{ oid: baseRefOid }, { oid: head }] };
+  const potentialMergeCommit = { oid: "c".repeat(40), parents, statusCheckRollup: { contexts } };
+  const pullRequest = { headRefOid: head, baseRefOid, baseRefName: "main", potentialMergeCommit };
+  const native = [{ ...nativeStatus, state: "SUCCESS" }];
+  assert.equal(required({ native, pullRequest }).attempts[0].failed, true);
+  contexts.nodes = [];
+  assert.equal(required({ native, pullRequest }).attempts[0].failed, false);
+});
+
 test("a configured context stays unresolved until its required source is observed", () => {
   const rules = [
     {
@@ -258,6 +271,11 @@ test("a configured context stays unresolved until its required source is observe
       (a) => a.failed,
     );
     assert.deepEqual(states, unresolved ? [false, null] : [false]);
+    const pinned = required({ rules, native: [{ ...status, state: "FAILURE" }] });
+    assert.deepEqual(
+      pinned.attempts.map((a) => a.failed),
+      unresolved ? [null] : [true],
+    );
   }
   const foreign = { ...workflow, pull_requests: [{ number: 456 }] };
   assert.equal(

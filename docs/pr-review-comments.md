@@ -500,8 +500,9 @@ field, body prose, and fenced examples cannot supply or override the typed
 record. This compatibility limit means old false-positive prose needs a fresh
 producer assessment, not a guess from its summary, rating, or automation markers.
 The producer keeps only unresolved concerns in `risks`: each entry becomes a
-blocking checklist item. A completed failed required check on the reviewed head
-is a hold even when the model omits it. If GitHub identifies a required check
+blocking checklist item. A failed required check blocks a pass even when the model omits it.
+Use checks on the test merge when it has results and its parents match the current
+base and head. Otherwise use the reviewed head. If GitHub identifies a required check
 but cannot confirm its latest result, the review names the check and holds the
 verdict until its result can be read. Pending-only checks may pass. Optional
 checks, other heads, and verified superseded attempts do not add a hold. A

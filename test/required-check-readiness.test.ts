@@ -138,9 +138,9 @@ test("only a retirement citation for the exact failure and fetched policy clears
     git("init", "-q");
     git("config", "user.name", "Fixture");
     git("config", "user.email", "fixture@example.invalid");
-    const commit = (line) => {
-      writeFileSync(join(root, "policy.md"), line ? line + "\n" : "");
-      git("add", "policy.md");
+    const commit = (line, file = "policy.md") => {
+      writeFileSync(join(root, file), line ? line + "\n" : "");
+      git("add", file);
       git("commit", "-qm", "policy");
       return git("rev-parse", "HEAD");
     };
@@ -221,21 +221,21 @@ test("only a retirement citation for the exact failure and fetched policy clears
     const deletion = { ...evidence, sha: deleted, detail: active + " was removed. " + diagnostic };
     git("checkout", "--quiet", "--detach", reviewed);
     const unrelated = commit(active + "\nUnrelated guidance.");
-    const review = { ...snapshot, headSha: unrelated, checkRuns: [{ ...job, headSha: unrelated }] };
-    assert.equal(
+    const assess = (revision, claim) =>
       pass(
-        report(review, { evidence: [deletion] }, { git: { mainSha: deleted }, targetDir: root }),
-      ),
-      true,
-    );
+        report(
+          { ...snapshot, headSha: revision, checkRuns: [{ ...job, headSha: revision }] },
+          { evidence: [claim] },
+          { git: { mainSha: claim.sha }, targetDir: root },
+        ),
+      );
+    assert.equal(assess(unrelated, deletion), true);
+    assert.equal(assess(commit(active, "new-policy.md"), deletion), false);
+    git("checkout", "--quiet", "--detach", reviewed);
+    const exception = commit(active + "\n" + policy);
+    assert.equal(assess(reviewed, { ...evidence, line: 2, sha: exception }), true);
     git("checkout", "--quiet", "--detach", sha);
-    const restored = commit(active);
-    const restoredSnapshot = {
-      ...snapshot,
-      headSha: restored,
-      checkRuns: [{ ...job, headSha: restored }],
-    };
-    assert.equal(pass(policyReport(restoredSnapshot)), false);
+    assert.equal(assess(commit(active), evidence), false);
   });
 });
 
@@ -253,6 +253,7 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels, repo
   }
   if (route === "graphql" && args.some((arg) => arg.includes("statusCheckRollup"))) {
     let failure = phase === "early" || phase === "published" || fs.existsSync(boundary);
+    // upsertReviewComment stages its payload before the final mutation guard.
     if (phase === "recovery" && fs.existsSync(".artifacts")) {
       failure = fs.readdirSync(".artifacts").some((name) => {
         if (!name.startsWith(`comment-${number}-`) || !name.endsWith(".json")) return false;
