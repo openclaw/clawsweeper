@@ -165,7 +165,7 @@ function required({
         };
         const checkSuite = {
           databaseId: workflow.check_suite_id,
-          commit: { oid: head },
+          commit: { oid: pullRequest.potentialMergeCommit?.oid ?? head },
           matchingPullRequests: { totalCount: suitePulls.length, nodes: suitePulls },
         };
         return { data: { node: { databaseId: workflow.id, file, checkSuite } } };
@@ -221,6 +221,9 @@ test("native requiredness and suite latest state distinguish failures, retries a
     run,
     { ...run, id: 2, check_suite: { id: 20 }, status: "queued", conclusion: null },
   ];
+  assert.deepEqual(states({ native: [nativeRun, next], latest, workflows: [workflow, manual] }), [
+    true,
+  ]);
   for (const [pull_requests, failed] of [
     [workflow.pull_requests, false],
     [[], null],
@@ -247,7 +250,20 @@ test("a test merge with results takes precedence over checks on the branch", () 
   const potentialMergeCommit = { oid: "c".repeat(40), parents, statusCheckRollup: { contexts } };
   const pullRequest = { headRefOid: head, baseRefOid, baseRefName: "main", potentialMergeCommit };
   const native = [{ ...nativeStatus, state: "SUCCESS" }];
-  assert.deepEqual(states({ native, pullRequest, rules: policy() }), [true, true]);
+  const fork = { ...workflow, pull_requests: [] };
+  const suitePulls = [
+    { ...pullRequest, number: 123, repository: { nameWithOwner: "target/repo" } },
+  ];
+  assert.deepEqual(
+    states({
+      native,
+      pullRequest,
+      rules: [...policy(), ...policy()],
+      workflows: [fork],
+      suitePulls,
+    }),
+    [true, true],
+  );
   contexts.nodes = [];
   assert.equal(outcome({ native, pullRequest }), false);
   pullRequest.baseRefName = "other";
@@ -291,7 +307,11 @@ test("a configured context stays unresolved until its required source is observe
       unresolved ? [false, null] : [false],
     );
     const pinned = { rules, native: [{ ...status, state: "FAILURE" }] };
-    assert.deepEqual(states(pinned), unresolved ? [null] : [true]);
+    const { attempts } = required(pinned);
+    assert.deepEqual(
+      attempts.map((a) => [a.failed, a.issuerAppId]),
+      unresolved ? [[null, undefined]] : [[true, 7]],
+    );
   }
   const foreign = { ...workflow, pull_requests: [{ number: 456 }] };
   assert.equal(outcome({ rules, native: [nativeRun], workflows: [foreign] }), true);
