@@ -518,7 +518,8 @@ Bounded failed-check output and annotations remain available for offline retirem
 
 A retirement exemption uses an ordinary evidence entry labeled `Retired <failure id>`.
 The reviewer assesses whether the cited change removed the failing requirement.
-The writer verifies the repository, fetched main SHA, and exact line in the target diff.
+The writer verifies the repository and exact line in the target diff. The fetched
+revision must match the pinned PR base for a retirement to apply.
 For a deletion, cite the old line number even when the same hunk adds text.
 Restoring that specific requirement in the PR keeps the hold.
 Publication rechecks the diagnostic set. A required job needs its own output.

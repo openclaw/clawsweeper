@@ -154,15 +154,18 @@ export function retiredRequiredChecks(
       const range = /^-(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(hunk);
       if (!range) return false;
       const rows = hunk.split("\n").slice(1);
-      const citedLine = (side: string, start: number) =>
-        rows
-          .filter((row) => row.startsWith(side))
-          [Number(entry.line) - start]?.slice(1)
-          .trim();
-      const removed = citedLine("-", Number(range[1]));
-      if (removed && entry.detail.includes(removed)) return !introduced.has(removed);
-      const added = citedLine("+", Number(range[2]));
-      return Boolean(added && entry.detail.includes(added));
+      const lines = (side: string) =>
+        rows.filter((row) => row.startsWith(side)).map((row) => row.slice(1).trim());
+      const removed = lines("-");
+      const old = removed[Number(entry.line) - Number(range[1])];
+      if (old && entry.detail.includes(old)) return !introduced.has(old);
+      const index = Number(entry.line) - Number(range[2]);
+      const added = lines("+")[index];
+      // For a replacement, check the old line paired with the cited addition.
+      const replaced = removed[index];
+      return Boolean(
+        added && entry.detail.includes(added) && !(replaced && introduced.has(replaced)),
+      );
     });
   });
   for (const failure of failures) {

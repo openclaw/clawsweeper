@@ -30,7 +30,7 @@ type ApplyLeaseGuardDependencies = Pick<
     markdown: string,
     comment: Record<string, unknown> | undefined,
     liveLease?: AcquiredReviewStartLease | null,
-    refreshChecks?: boolean,
+    freshPull?: Record<string, unknown>,
   ) => string | null;
   closeDelayMs: number;
   currentReviewActivityBlock: () => string | null;
@@ -124,14 +124,15 @@ export function createApplyLeaseGuards({
     };
   };
 
-  const fetchLiveReviewHeadSha = (): string => {
+  const fetchLiveReviewRevision = () => {
     if (item.kind !== "pull_request") {
-      return liveIssueSourceRevision(
+      const sha = liveIssueSourceRevision(
         number,
         liveReadGeneration
           ? { liveReadGeneration, bypassGenerationCache: true }
           : { bypassGenerationCache: true },
       );
+      return { sha, pull: undefined };
     }
     const args = ["api", `repos/${targetRepo()}/pulls/${number}`];
     const pull = asRecord(
@@ -156,12 +157,12 @@ export function createApplyLeaseGuards({
       throw new PullChangedDuringApply("PR body changed since context capture");
     }
     const sha = asRecord(pull.head).sha;
-    return typeof sha === "string" ? sha.trim().toLowerCase() : "";
+    return { sha: typeof sha === "string" ? sha.trim().toLowerCase() : "", pull };
   };
 
   const refreshReviewStartLeaseState = () => {
     try {
-      const headBefore = fetchLiveReviewHeadSha();
+      const headBefore = fetchLiveReviewRevision().sha;
       const refreshed = issueReviewCommentState(
         number,
         [],
@@ -169,7 +170,7 @@ export function createApplyLeaseGuards({
           ? { liveReadGeneration, bypassGenerationCache: true }
           : { bypassGenerationCache: true },
       );
-      const headAfter = fetchLiveReviewHeadSha();
+      const headAfter = fetchLiveReviewRevision().sha;
       if (!headBefore || headBefore !== headAfter || headAfter !== initialReviewHeadSha) {
         return {
           comment: refreshed.reviewComment,
@@ -232,7 +233,7 @@ export function createApplyLeaseGuards({
     try {
       const reviewActivityBlock = reviewActivityChecked ? null : currentReviewActivityBlock();
       if (reviewActivityBlock) return reviewActivityBlock;
-      const revisionBefore = fetchLiveReviewHeadSha();
+      const { sha: revisionBefore, pull } = fetchLiveReviewRevision();
       const refreshed = issueReviewCommentState(
         number,
         [],
@@ -245,9 +246,9 @@ export function createApplyLeaseGuards({
         markdownBeforeApplyDecisionMutations,
         refreshed.reviewComment,
         lease,
-        reviewActivityChecked,
+        reviewActivityChecked ? pull : undefined,
       );
-      const revisionAfter = fetchLiveReviewHeadSha();
+      const revisionAfter = fetchLiveReviewRevision().sha;
       if (
         !revisionBefore ||
         revisionBefore !== revisionAfter ||

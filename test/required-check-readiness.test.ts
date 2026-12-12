@@ -53,7 +53,10 @@ function report(pullChecks, decision = {}, source = {}) {
       issue: {},
       comments: [],
       timeline: [],
-      pullRequest: { head: { sha: source.targetDir ? pullChecks.headSha : head } },
+      pullRequest: {
+        head: { sha: source.targetDir ? pullChecks.headSha : head },
+        base: { sha: source.baseSha ?? source.git?.mainSha },
+      },
       pullChecks,
       pullReviewActivityCursor: emptyReviewedPrActivityCursor,
     },
@@ -178,6 +181,8 @@ test("only a retirement citation for the exact failure and fetched policy clears
     ]) {
       assert.equal(verdict([job], { ...evidence, ...change }), expected);
     }
+    const otherBase = { git: { mainSha: sha }, baseSha: reviewed, targetDir: root };
+    assert.equal(pass(report(snapshot, { evidence: [evidence] }, otherBase)), false);
     const silent = { ...job, failureDetails: { messages: [] } };
     assert.equal(verdict([silent, { ...job, id: 2 }], evidence), false);
     const other = {
@@ -222,7 +227,9 @@ test("only a retirement citation for the exact failure and fetched policy clears
     };
     assert.equal(assess(unrelated, deletion), true);
     assert.equal(assess(unrelated, { ...deletion, sha }), true);
-    assert.equal(assess(commit(active, "new-policy.md"), deletion), false);
+    const reintroduced = commit(active, "new-policy.md");
+    assert.equal(assess(reintroduced, deletion), false);
+    assert.equal(assess(reintroduced, evidence), false);
     git("checkout", "--quiet", "--detach", reviewed);
     const exception = commit(active + "\n" + policy + "\nsteps:");
     assert.equal(assess(reviewed, { ...evidence, line: 2, sha: exception }), true);
