@@ -501,11 +501,12 @@ test("stored next-step lists preserve every obligation through report rendering 
   ]) {
     assert.throws(() => parser.parseStoredDecisionFields(raw(invalid), subject), /nextStep/);
   }
-  assert.throws(() => reviewDecisionParser.parseDecision(raw(steps), subject), {
-    message: "decision.nextStep must be an object",
-  });
-  assert.throws(() => reviewDecisionParser.parseDecision(raw(hold), subject), {
-    message: "decision.nextStep.kind must be none, required, or maintainer",
+  for (const value of [hold, steps]) {
+    assert.deepEqual(reviewDecisionParser.parseDecision(raw(value), subject).nextStep, value);
+  }
+  assert.deepEqual(reviewDecisionParser.parseDecision(raw(steps), item()).nextStep, {
+    kind: "none",
+    text: "",
   });
 });
 

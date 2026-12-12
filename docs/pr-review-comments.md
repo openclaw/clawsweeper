@@ -671,13 +671,24 @@ is waived. Keep-open reviews with a hold use the existing `human-review` verdict
 not an automated repair request. Separate maintainer decisions and security
 concerns remain blockers; close policies are unchanged.
 
-This is reader compatibility only. The generation prompt, output schema, and
-model-output parser still accept only a single object with `none`, `required`,
-or `maintainer`, including model repair feedback. Nothing in this change starts
-producing lists or holds or infers them from prose. Older readers reject lists
-(and pre-hold readers reject the new kind), so generation must wait until capable readers
-are adopted and old pinned jobs finish naturally. This adds no operator action,
-rollout barrier, or record-version change.
+PR reviews emit one object for a single action or no action, and a flat list
+for multiple independent actions. An explicit author hold names the release
+condition or waits for author clearance. A fresh review checks later author
+statements and evidence against that condition. Draft status and optional
+evidence alone do not create a hold. Issue replies omit `nextStep` and the
+parser supplies `none`. The stored record and comment marker versions are
+unchanged.
+
+Before enabling generation, make sure all readers accept both a single
+`author_hold` object and lists of actions. Readers that predate author holds
+reject even a single hold. Readers that support only single actions reject
+lists. Let apply, reconciliation and comment-sync jobs pinned to either older
+reader finish naturally. A failed read can remove a derived maintainer
+decision packet or interrupt an apply batch.
+
+Keep support for both forms as long as any such records remain in use,
+including during a rollback. Disabling generation leaves existing records
+in place.
 
 Historical post-review verification receipts and recording attachments are
 ignored. They do not alter the recorded proof assessment, readiness, automation

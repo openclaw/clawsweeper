@@ -293,6 +293,14 @@ export function createReviewCoreRuntime({
       kind === "issue"
         ? "One per selected priority, impact and maturity label."
         : "One per selected merge-risk label.";
+    if (kind === "pull_request") {
+      const nextStep = schema.properties.nextStep;
+      const action = nextStep.anyOf[1];
+      action.properties.kind.enum.push("author_hold");
+      nextStep.anyOf.push({ type: "array", minItems: 1, items: action });
+      nextStep.description +=
+        " Use author_hold for an active author pause. Return a list for multiple independent actions.";
+    }
     if (kind === "issue" && hasLinkedDocs) {
       schema.properties.incidentalDocsPages = {
         type: "array",

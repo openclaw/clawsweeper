@@ -1005,7 +1005,11 @@ export function createDecisionParser({
     const nextStep =
       record.nextStep === undefined
         ? undefined
-        : parseNextStep(record.nextStep, "decision.nextStep", source);
+        : parseNextStep(
+            record.nextStep,
+            "decision.nextStep",
+            source === "stored" || modelKind === "pull_request" ? "combined" : "legacy",
+          );
     const decision: Decision = {
       decision: requireEnum(record.decision, DECISIONS, "decision.decision"),
       closeReason: requireEnum(record.closeReason, ALL_REASONS, "decision.closeReason"),
