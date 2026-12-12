@@ -167,7 +167,7 @@ export function readRequiredChecks(
   let sha = headSha;
   const [owner, name] = repository.split("/");
   const root = `repos/${repository}`;
-  const attempts: RequiredCheckAttempt[] = [];
+  let attempts: RequiredCheckAttempt[] = [];
   let complete = false;
   function unavailable(key: string, name: string) {
     complete = false;
@@ -401,6 +401,7 @@ export function readRequiredChecks(
     if (!pages.has(path)) pages.set(path, readList(path, field));
     return pages.get(path)!;
   }
+  const ambiguous = new Set<string>();
   for (const job of jobs) {
     if (
       jobs.some(
@@ -410,6 +411,14 @@ export function readRequiredChecks(
     )
       continue;
     const workflow = job.workflow;
+    // Fork runs can lack PR links. A newer PR run with the same job may
+    // replace this result, but a manual dispatch cannot establish that.
+    if (
+      job.matched === null &&
+      (workflow?.event === "pull_request" || workflow?.event === "pull_request_target") &&
+      jobs.some((other) => other.key === job.key && other.runId < job.runId)
+    )
+      ambiguous.add(job.key);
     if (workflow && Number(workflow.run_attempt) > 1) {
       const path = `actions/runs/${job.runId}/attempts/${String(workflow.run_attempt)}/jobs?`;
       const page = jobsFor(path, "jobs");
@@ -456,6 +465,12 @@ export function readRequiredChecks(
       continue;
     }
     observeRun("check-run", job.key, job.name, run);
+  }
+  for (const key of ambiguous) {
+    const failure = attempts.find((attempt) => attempt.key === key && attempt.failed);
+    if (!failure) continue;
+    attempts = attempts.filter((attempt) => attempt.key !== key);
+    unavailable(key, failure.name);
   }
   const resolvedContexts = new Set<string>();
   for (const entry of contexts) {
