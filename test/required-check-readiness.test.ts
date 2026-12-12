@@ -4,6 +4,7 @@ import { existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import test from "node:test";
+import { eventApplyAction } from "../src/repair/event-apply-proof.ts";
 import { retainRequiredChecks } from "../dist/required-check-readiness.js";
 import { createApplyReviewGuards } from "../dist/clawsweeper-apply-review-guards.js";
 import { markdownFor } from "../dist/clawsweeper-report-document.js";
@@ -408,14 +409,14 @@ for (const phase of ["early", "labels", "recovery", "published"]) {
         assert.deepEqual(JSON.parse(readText(w.reportPath)), []);
         writeFileSync(record.path, stored);
         publish(true);
-        assert.doesNotMatch(readText(trace), /"PATCH"/);
+        assert.doesNotMatch(readText(trace), /"(?:PATCH|POST)"/);
       }
       const [result] = JSON.parse(readText(w.reportPath));
       assert.equal(existsSync(inputs.writes), false);
       if (published) {
         assert.equal(result.action, "review_comment_synced");
         assert.equal(result.durableReviewSynced, true);
-        assert.equal(result.commentMutationOccurred, false);
+        assert.equal(eventApplyAction(result).commentMutationOccurred, false);
         assert.equal(result.sourceDriftVerified, undefined);
         return;
       }
