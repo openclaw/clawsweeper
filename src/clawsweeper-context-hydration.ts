@@ -302,7 +302,11 @@ function checkRunUrl(check: Record<string, unknown>) {
   return actionsRunId(targetRepo(), check.details_url) ? check.details_url : check.html_url;
 }
 
-function compactCheckRun(value: unknown, failureDetailLimit = 0): unknown {
+function compactCheckRun(
+  value: unknown,
+  failureDetailLimit = 0,
+  linkedFromStatus = false,
+): unknown {
   const check = asRecord(value);
   const basic = {
     name: check.name ?? null,
@@ -331,6 +335,7 @@ function compactCheckRun(value: unknown, failureDetailLimit = 0): unknown {
     id: check.id,
     headSha: check.head_sha,
     url: checkRunUrl(check) ?? null,
+    ...(linkedFromStatus ? { linkedFromStatus: true } : {}),
     failureDetails: complete ? { messages } : { excerpt: truncateText(text, failureDetailLimit) },
   };
 }
@@ -383,21 +388,46 @@ function pullChecksContext(number: number, headSha: string, baseRef?: string): u
         ),
     });
     const failures = required?.requiredChecks.attempts.filter((check) => check.failed) ?? [];
-    const aggregates = new Set(
+    // The commit list may omit a required job selected by its suite or rerun.
+    const byId = new Map(failures.map((check) => [check.id, check]));
+    const missing = [...byId.keys()].filter(
+      (id) =>
+        id.startsWith("check-run:") &&
+        !checks.checkRuns.some((run) => id === `check-run:${Number(run.id)}`),
+    );
+    const details = ghJsonEach<unknown>(
+      missing.map((id) => ["api", `repos/${repo}/check-runs/${id.slice("check-run:".length)}`]),
+    );
+    missing.forEach((id, index) => {
+      const result = details[index];
+      const run = asRecord(result?.ok ? result.value : null);
+      if (
+        `check-run:${Number(run.id)}` === id &&
+        run.name === byId.get(id)?.name &&
+        run.head_sha === sha &&
+        requiredRunFailure(run) === true
+      )
+        checks.checkRuns.push(run);
+    });
+    const linked = new Set(
       failures
-        .filter((check) => !check.id.startsWith("check-run:"))
-        .map((check) => actionsRunId(repo, check.url))
+        .filter((c) => c.id.startsWith("status:"))
+        .map((c) => actionsRunId(repo, c.url))
         .filter(Boolean),
     );
-    const diagnostics = checks.checkRuns.filter(
-      (run) =>
-        run.head_sha === sha &&
-        run.status === "completed" &&
-        requiredRunFailure(run) !== false &&
-        (failures.some((check) => check.id === `check-run:${Number(run.id)}`) ||
-          aggregates.has(actionsRunId(repo, checkRunUrl(run)))),
-    );
-    const annotated = diagnostics.filter(
+    const diagnostics = new Map<Record<string, unknown>, boolean>();
+    for (const run of checks.checkRuns) {
+      if (run.head_sha !== sha || run.status !== "completed" || requiredRunFailure(run) === false)
+        continue;
+      const workflow = actionsRunId(repo, checkRunUrl(run));
+      if (
+        byId.has(`check-run:${Number(run.id)}`) ||
+        (workflow && byId.has(`workflow-run:${workflow}`))
+      )
+        diagnostics.set(run, false);
+      else if (workflow && linked.has(workflow)) diagnostics.set(run, true);
+    }
+    const annotated = [...diagnostics.keys()].filter(
       (run) => Number.isSafeInteger(run.id) && Number(asRecord(run.output).annotations_count) > 0,
     );
     const reads = ghJsonEach<unknown>(
@@ -410,14 +440,16 @@ function pullChecksContext(number: number, headSha: string, baseRef?: string): u
       const result = reads[index];
       run.annotations = result?.ok && Array.isArray(result.value) ? result.value : null;
     });
-    const detailLimit = Math.floor(12000 / Math.max(1, diagnostics.length));
+    const detailLimit = Math.floor(12000 / Math.max(1, diagnostics.size));
     // Order by code unit: these feed pullChecksDigest, independent of API response order.
     return {
       headSha,
       requiredChecks: required?.requiredChecks,
       complete: checks.complete,
       checkRuns: checks.checkRuns
-        .map((run) => compactCheckRun(run, diagnostics.includes(run) ? detailLimit : 0))
+        .map((run) =>
+          compactCheckRun(run, diagnostics.has(run) ? detailLimit : 0, diagnostics.get(run)),
+        )
         .sort((a, b) => compareCodeUnits(stableJson(a), stableJson(b))),
       checkRunsTruncated: !checks.complete,
       statuses: checks.statuses

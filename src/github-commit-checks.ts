@@ -457,7 +457,7 @@ export function readRequiredChecks(
     }
     observeRun("check-run", job.key, job.name, run);
   }
-  const resolvedContexts: string[] = [];
+  const resolvedContexts = new Set<string>();
   for (const entry of contexts) {
     if (typeof entry.context !== "string") {
       complete = false;
@@ -469,7 +469,7 @@ export function readRequiredChecks(
     const known = required.some(
       (node) => (node.name === name || node.context === name) && matchesApp(node, app),
     );
-    if (known) resolvedContexts.push(key);
+    if (known) resolvedContexts.add(key);
     else if (!attempts.some((attempt) => attempt.key === key)) unavailable(key, name);
   }
   // Workflow-only rules need an exact source and PR association; job names are not authority.
@@ -544,7 +544,8 @@ export function readRequiredChecks(
         ? true
         : null;
     };
-    const candidates: { run: Record<string, unknown>; matched: boolean | null }[] = [];
+    const candidates: { run: Record<string, unknown>; matched: boolean | null; pinned: boolean }[] =
+      [];
     for (const run of workflows.rows) {
       if (
         run.head_sha !== headSha ||
@@ -552,21 +553,12 @@ export function readRequiredChecks(
         !["pull_request", "pull_request_target", "merge_group"].includes(String(run.event))
       )
         continue;
-      let matched = workflowPullMatch(run, pullNumber, branch, headSha);
+      const matched = workflowPullMatch(run, pullNumber, branch, headSha);
       if (matched === false) continue;
       const qualified = accepted.includes(run.path);
       if (!qualified && run.path !== rule.path && run.path !== `${sourceName}/${String(rule.path)}`)
         continue;
-      if (!qualified || !rule.sha) {
-        try {
-          const verified = verifyFile(run);
-          if (verified === false) continue;
-          if (!verified) matched = null;
-        } catch {
-          matched = null;
-        }
-      }
-      candidates.push({ run, matched });
+      candidates.push({ run, matched, pinned: qualified && Boolean(rule.sha) });
     }
     if (
       candidates.some(
@@ -580,12 +572,28 @@ export function readRequiredChecks(
       ({ run: a }, { run: b }) =>
         Number(b.id) - Number(a.id) || Number(b.run_attempt) - Number(a.run_attempt),
     );
-    const latest = candidates[0];
+    // Only a disproved source lets an older run decide the requirement.
+    const latest = candidates.find((candidate) => {
+      if (candidate.pinned) return true;
+      try {
+        const verified = verifyFile(candidate.run);
+        if (verified !== null) return verified;
+      } catch {
+        // Unreadable source remains unresolved.
+      }
+      candidate.matched = null;
+      return true;
+    });
     if (!latest?.matched) {
       unavailable(key, path);
       continue;
     }
     observeRun("workflow-run", key, path, latest.run);
   }
-  return { complete, attempts, resolvedContexts, ...(sha !== headSha ? { mergeSha: sha } : {}) };
+  return {
+    complete,
+    attempts,
+    resolvedContexts: [...resolvedContexts].sort(),
+    ...(sha !== headSha ? { mergeSha: sha } : {}),
+  };
 }
