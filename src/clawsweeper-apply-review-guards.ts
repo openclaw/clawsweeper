@@ -241,6 +241,7 @@ export function createApplyReviewGuards(
     }
     return { skipCurrentItem: false, stopApply: false };
   };
+  let reviewPublished = false;
   const canonicalBoundStaleReviewReason = (
     sourceMarkdown: string,
     comment: Record<string, unknown> | undefined,
@@ -267,6 +268,9 @@ export function createApplyReviewGuards(
         `live durable review comment is not bound to stored canonical PR #${pendingCanonicalNumber}; fresh review required before stale comment correction`
       );
     }
+    // CI can veto the comment write, but cannot undo a verified receipt
+    // while the lease guard checks subsequent label cleanup.
+    if (reviewPublished) return staleReason;
     const newerReview = Boolean(
       staleReason && newerDurableReviewTupleVerified(sourceMarkdown, comment, number),
     );
@@ -350,6 +354,9 @@ export function createApplyReviewGuards(
 
   return {
     applyCanonicalCommentSyncGuard,
+    markReviewPublished() {
+      reviewPublished = true;
+    },
     canonicalBoundStaleReviewReason,
     recordActiveReviewLeaseSkip,
     recordRefreshedReviewStaleReason,

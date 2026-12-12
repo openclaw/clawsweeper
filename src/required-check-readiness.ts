@@ -72,21 +72,24 @@ export function retirementDiagnostics(failure: Attempt, repo: string, pullChecks
   if (status && !description) return null;
   const sources = description ? [{ id: failure.id, messages: [description] }] : [];
   if (!(status && !run)) {
-    if (checks.checkRunsTruncated || checks.complete !== true || !Array.isArray(checks.checkRuns))
-      return null;
-    // A required job owns only its own result. A workflow or linked
-    // status needs the diagnostics of every failed job in that run.
     const individual = failure.id.startsWith("check-run:");
+    // Only aggregates depend on the completeness of the surrounding inventory.
+    if (
+      !Array.isArray(checks.checkRuns) ||
+      (!individual && (checks.checkRunsTruncated || checks.complete !== true))
+    )
+      return null;
     const related = checks.checkRuns
       .map(asRecord)
       .filter(
         (job) =>
           job.headSha === revision &&
           job.status === "completed" &&
-          requiredRunFailure(job) !== false &&
           (individual
-            ? `check-run:${String(job.id)}` === failure.id
-            : run && actionsRunId(repo, job.url) === run),
+            ? `check-run:${String(job.id)}` === failure.id &&
+              job.name === failure.name &&
+              requiredRunFailure(job) === true
+            : run && actionsRunId(repo, job.url) === run && requiredRunFailure(job) !== false),
       );
     if (!related.length) return null;
     for (const job of related) {
@@ -131,14 +134,7 @@ export function retiredRequiredChecks(
   const args = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "-U0", base];
   const diff = (revision: string, ...paths: string[]) =>
     readReviewGit(dir, [...args, revision, "--", ...paths], options)?.toString("utf8");
-  const patch = diff(head);
-  if (patch === undefined) return retired;
-  const introduced = new Set(
-    patch
-      .split("\n")
-      .filter((row) => row.startsWith("+") && !row.startsWith("+++ "))
-      .map((row) => row.slice(1).trim()),
-  );
+  const additions = new Map<string, Set<string>>();
   const cited = evidence.filter((entry) => {
     if (
       entry.repo !== repo ||
@@ -150,8 +146,26 @@ export function retiredRequiredChecks(
       entry.line < 1
     )
       return false;
-    const target = diff(sha, `:(literal)${entry.file}`);
+    const path = `:(literal)${entry.file}`;
+    const target = diff(sha, path);
     if (!target) return false;
+    // Workflow rules identify the file. Running a step in a different
+    // workflow does not put it back in the required one. Policy can move.
+    const scope = entry.file.startsWith(".github/workflows/") ? path : "";
+    if (!additions.has(scope)) {
+      const patch = diff(head, ...(scope ? [scope] : []));
+      if (patch === undefined) return false;
+      additions.set(
+        scope,
+        new Set(
+          patch
+            .split("\n")
+            .filter((row) => row.startsWith("+") && !row.startsWith("+++ "))
+            .map((row) => row.slice(1).trim()),
+        ),
+      );
+    }
+    const introduced = additions.get(scope)!;
     return target.split(/^@@ /m).some((hunk) => {
       const range = /^-(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(hunk);
       if (!range) return false;

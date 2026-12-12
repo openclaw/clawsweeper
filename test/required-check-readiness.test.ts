@@ -190,6 +190,8 @@ test("only a retirement citation for the exact failure and fetched policy clears
     }
     const otherBase = { git: { mainSha: sha }, baseSha: reviewed, targetDir: root };
     assert.equal(pass(report(snapshot, { evidence: [evidence] }, otherBase)), false);
+    const partial = { complete: false, checkRunsTruncated: true };
+    assert.equal(pass(policyReport({ ...snapshot, ...partial })), true);
     const silent = { ...job, failureDetails: { messages: [] } };
     assert.equal(verdict([silent, { ...job, id: 2 }], evidence), false);
     const other = {
@@ -213,6 +215,7 @@ test("only a retirement citation for the exact failure and fetched policy clears
       checkRuns: [{ ...job, url }],
     });
     const gate = linked(diagnostic);
+    assert.equal(pass(policyReport({ ...gate, ...partial }, claim)), false);
     const mixed = { ...gate, checkRuns: [...gate.checkRuns, { ...other, url }] };
     assert.equal(
       pass(policyReport(mixed, { ...claim, detail: claim.detail + "; Parser regression" })),
@@ -259,6 +262,8 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels }) {
   const args = process.argv.slice(2);
   const route = args[1] ?? "";
   const method = args[args.indexOf("--method") + 1];
+  if (phase === "cleanup" && method === "POST" && route.endsWith("/comments"))
+    fs.writeFileSync(boundary, "publishing");
   function reply(value) {
     console.log(JSON.stringify(value));
     process.exit(0);
@@ -289,16 +294,21 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels }) {
   }
   const mutation =
     args.includes("--method") || ["edit", "close", "create", "delete", "comment"].includes(args[1]);
-  if (mutation && !(method === "DELETE" && route.endsWith("/issues/comments/1"))) {
+  if (
+    phase !== "cleanup" &&
+    mutation &&
+    !(method === "DELETE" && route.endsWith("/issues/comments/1"))
+  ) {
     fs.appendFileSync(writes, JSON.stringify(args) + "\n");
     throw new Error("Unexpected publication write");
   }
 }
 
-for (const phase of ["early", "labels", "recovery"]) {
+for (const phase of ["early", "labels", "recovery", "cleanup"]) {
   test(`required CI changes during ${phase} publication`, () => {
     withApplyTestWorkspace(join(tmpdir(), "required-sync-"), (w) => {
-      const labels = phase === "recovery" ? ["clawsweeper-recovery-stuck"] : [];
+      const labels =
+        phase === "recovery" || phase === "cleanup" ? ["clawsweeper-recovery-stuck"] : [];
       const summary = `Required result for ${basename(w.root)}`;
       const markdown = report(checks([pending]), { changeSummary: summary });
       const stored = replaceFrontMatterValue(markdown, "labels", JSON.stringify(labels));
@@ -362,6 +372,12 @@ for (const phase of ["early", "labels", "recovery"]) {
       );
       const [result] = JSON.parse(readText(w.reportPath));
       assert.equal(existsSync(inputs.writes), false);
+      if (phase === "cleanup") {
+        assert.equal(existsSync(inputs.boundary), true);
+        assert.equal(result.durableReviewSynced, true, JSON.stringify(result));
+        assert.match(result.reason, /cleared resolved review recovery label/);
+        return;
+      }
       assert.equal(result.action, "skipped_changed_since_review", JSON.stringify(result));
       assert.equal(result.reason, drift);
       assert.equal(result.sourceDriftVerified, true);

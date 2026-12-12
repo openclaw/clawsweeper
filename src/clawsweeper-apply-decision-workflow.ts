@@ -2485,6 +2485,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
                 undefined,
                 { suppressAutomationMarkers, preserveReviewStartLease: currentPublicationLease() },
               );
+              reviewGuards.markReviewPublished();
               oversizedActivityGuard?.recordOwnComment(syncedComment);
               if (oversizedActivityGuard) {
                 markdown = updateReviewCommentMetadata(markdown, syncedComment, markedReviewComment);

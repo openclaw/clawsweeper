@@ -525,7 +525,9 @@ If the PR restores any removed line in a replacement hunk, cite the exact
 removed requirement to distinguish it from those restored lines.
 Publication rechecks the pinned base and diagnostic set. A required job needs its own output.
 A required workflow or linked status needs evidence for every failed job in its run.
-A linked status also needs its own diagnostic.
+A linked status also needs its own diagnostic. One verified job can stand on
+its complete output despite gaps elsewhere. A workflow step repeated in a
+different workflow does not by itself restore the step in the required file.
 The optional `reviewed_required_checks` receipt preserves observed requirements
 across PR reports, including close proposals. Only a potential pass gains CI risks.
 A partial re-review on the same commit carries unreadable requirements forward until GitHub resolves them. An independently blocked decision can publish its findings during a CI change.
