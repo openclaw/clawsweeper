@@ -233,6 +233,26 @@ export function oversizedPullRequestDecision(
   };
 }
 
+// An incomplete read blocks closing but cannot retire a pending readiness edit.
+export function oversizedPullRequestDriftReason(
+  size: OversizedPullRequestEvidence,
+  pull: Record<string, unknown>,
+): string | null {
+  const head = (pull.head as { sha?: unknown } | undefined)?.sha;
+  if (typeof head !== "string" || !/^[0-9a-f]{40}$/i.test(head)) return null;
+  if (head.toLowerCase() !== size.head) return "PR head changed since oversized admission";
+  if (
+    pull.state !== "open" ||
+    !Array.isArray(pull.labels) ||
+    !count(pull.additions) ||
+    !count(pull.deletions) ||
+    !count(pull.changed_files) ||
+    !Number.isSafeInteger(pull.additions + pull.deletions)
+  )
+    return null;
+  return oversizedPullRequestLiveBlockReason(size, pull);
+}
+
 export function oversizedPullRequestLiveBlockReason(
   size: OversizedPullRequestEvidence | null,
   pull: Record<string, unknown>,

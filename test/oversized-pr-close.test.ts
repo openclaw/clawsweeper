@@ -404,9 +404,16 @@ ${mock}`;
               assert.equal(readFileSync(observations, "utf8").trim().split("\n").length, 1);
             } else assert.equal(items[0].commentMutationOccurred, true);
             if (scenario === "failed-label-guard") {
-              for (const headSha of ["", "c".repeat(40)]) {
-                apply(promotionGhMock({ ...live, headSha }));
-                assert.equal(selected(), headSha ? "" : String(pull.number));
+              apply(promotionGhMock({ ...live, headSha: "" }));
+              assert.equal(selected(), String(pull.number));
+              for (const change of [
+                { headSha: "c".repeat(40) },
+                { labels: [...pull.labels, "size: accepted-large"] },
+                { additions: 1, deletions: 0 },
+              ]) {
+                writeFileSync(report, saved);
+                apply(promotionGhMock({ ...live, ...change }));
+                assert.equal(selected(), "");
                 assert.equal(existsSync(labelState), false);
               }
             }

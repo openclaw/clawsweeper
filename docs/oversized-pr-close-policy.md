@@ -90,7 +90,9 @@ and comment fingerprint. If GitHub throttles that attempt, the next worker
 recognizes only the exact expired lease and leaves its removal to the existing
 lease cleanup. The receipt keeps the lease alongside the verified removal so a
 later authorized apply can account for its deletion within the existing release
-window. All other activity must match. A maintainer removing readiness ends the retry.
+window. All other activity must match. A maintainer removing readiness, a new
+head or a verified change in size-policy eligibility ends the retry. Incomplete
+metadata alone cannot retire the edit.
 Older receipts without a removal remain outside scheduled cleanup.
 The baseline is persisted before
 publication, and the exact owned write identity is persisted before any

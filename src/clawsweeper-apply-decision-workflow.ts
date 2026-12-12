@@ -26,6 +26,7 @@ import {
   oversizedPrCloseEnabled,
   parseOversizedPullRequestEvidence,
   oversizedPullRequestContext,
+  oversizedPullRequestDriftReason,
 } from "./clawsweeper-oversized-pr-policy.js";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -1303,10 +1304,12 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         markApplyChecked();
         return retry || processedCount >= processedLimit;
       };
-      if (labelRetry && state === "open" && item.kind === "pull_request" &&
-          /^[0-9a-f]{40}$/i.test(initialReviewHeadSha) && initialReviewHeadSha.toLowerCase() !== oversizedEvidence.head) {
-        if (keepOversizedProposalOpen("PR head changed since oversized admission", false)) break;
-        continue;
+      if (labelRetry && state === "open" && item.kind === "pull_request") {
+        const drift = oversizedPullRequestDriftReason(oversizedEvidence, asRecord(currentItemContext().pullRequest));
+        if (drift) {
+          if (keepOversizedProposalOpen(drift, false)) break;
+          continue;
+        }
       }
       if (state === "open" && exactEventPublication && !oversizedMetadataDecision) {
         const exactLeaseDisposition = exactEventReviewLeaseDisposition(
