@@ -117,12 +117,11 @@ export function syncStalePullRequestReviewLabels(
   },
   removeIssueLabel: LabelMutations["removeIssueLabel"],
 ): { labels: string[]; changed: boolean } {
-  const labelsToRemove =
-    options.stale?.kind === "required_checks"
-      ? options.labels.filter(
-          (label) => label === prStatusLabelForKind("ready_for_maintainer_look").name,
-        )
-      : options.labels.filter(isStalePullRequestReviewLabel);
+  const labelsToRemove = options.stale?.retractedReviewVersion
+    ? options.labels.filter(
+        (label) => label === prStatusLabelForKind("ready_for_maintainer_look").name,
+      )
+    : options.labels.filter(isStalePullRequestReviewLabel);
   if (labelsToRemove.length === 0) return { labels: [...options.labels], changed: false };
   const nextLabels = options.labels.filter((label) => !labelsToRemove.includes(label));
   if (!options.dryRun) {
@@ -138,13 +137,12 @@ export function stalePullRequestReviewComment(options: {
   stale: StalePullRequestReviewHead;
   previousReviewCommentBody?: string;
 }): string {
-  const changedChecks = options.stale.kind === "required_checks";
+  const retractedVersion = options.stale.retractedReviewVersion;
   const attrs = [
     `item=${markerAttributeValue(String(options.number))}`,
     `reviewed_sha=${markerAttributeValue(options.stale.reportHeadSha)}`,
     `current_sha=${markerAttributeValue(options.stale.liveHeadSha)}`,
-    changedChecks ? "reason=required_checks_changed" : "reason=stale_head",
-    ...(options.stale.retractedReview ? [`review=${options.stale.retractedReview}`] : []),
+    retractedVersion ? "reason=required_checks_changed" : "reason=stale_head",
   ].join(" ");
   const history = renderReviewHistorySection(
     reviewHistoryForStaleComment(options.previousReviewCommentBody),
@@ -153,17 +151,23 @@ export function stalePullRequestReviewComment(options: {
     "Codex review: stale review; fresh review needed.",
     "",
     "**Summary**",
-    changedChecks
+    retractedVersion
       ? "Required check results have changed since this review. Its passing verdict is no longer current."
       : `The latest durable ClawSweeper review was for head \`${options.stale.reportHeadSha}\`, but the PR head is now \`${options.stale.liveHeadSha}\`. Its old verdict and PR readiness labels are no longer current.`,
     "",
     "**Next step**",
-    changedChecks
+    retractedVersion
       ? "Comment `@clawsweeper re-review` to review the current check results."
       : "Comment `@clawsweeper re-review` when the current head is ready; pushes after the first review are not reviewed automatically.",
     ...(history ? ["", history] : []),
     "",
     `<!-- clawsweeper-review-status:stale ${attrs} -->`,
+    ...(retractedVersion
+      ? [
+          `<!-- clawsweeper-review-state:blocked item=${options.number} sha=${options.stale.reportHeadSha} v=1 -->`,
+          retractedVersion,
+        ]
+      : []),
   ].join("\n");
 }
 

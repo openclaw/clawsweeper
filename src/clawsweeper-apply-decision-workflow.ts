@@ -1681,20 +1681,17 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       const earlyStaleReason = refreshedReviewStaleReason(existingReviewComment, earlyLeaseState.currentLease);
       const routineVerdictSync = state === "open" && syncCommentsOnly && !exactEventPublication &&
         !restrictedPublication && !isCloseProposal && item.kind === "pull_request" && decision === "keep_open";
-      const reviewVersion = routineVerdictSync ? reviewVersionMarkerFromReport(markdown) : "";
+      const reviewVersion = routineVerdictSync && initialReviewHeadSha === reportReviewRevision ? reviewVersionMarkerFromReport(markdown) : "";
       const checkRetraction = {
-        kind: "required_checks" as const, reportHeadSha: initialReviewHeadSha, liveHeadSha: initialReviewHeadSha,
-        reason: "required checks changed since review", retractedReview: sha256(reviewVersion),
+        reportHeadSha: initialReviewHeadSha, liveHeadSha: initialReviewHeadSha,
+        reason: "required checks changed since review", retractedReviewVersion: reviewVersion,
       };
       const retainCheckHold = (comment: Record<string, unknown> | undefined, body: string) => {
         markdown = addRequiredCheckRisks(markdown, ["Required check results changed since this review. Request a fresh review of the current results."]);
-        markdown = replaceFrontMatterValue(markdown, "reviewed_required_checks", "[]");
         markdown = updateReviewCommentMetadata(markdown, comment, body);
       };
       const retireRequiredCheckPass = Boolean(reviewVersion) && reviewGuards.prepareRequiredCheckRetraction(earlyStaleReason, existingReviewComment);
-      if (reviewVersion && !retireRequiredCheckPass &&
-          canPatchReviewComment(existingReviewComment) && initialReviewHeadSha === reportReviewRevision &&
-          commentId(existingReviewComment) === Number(frontMatterValue(markdown, "review_comment_id"))) {
+      if (reviewVersion && !retireRequiredCheckPass && canPatchReviewComment(existingReviewComment)) {
         const body = rawCommentBody(existingReviewComment);
         const expected = markedReviewCommentBody(number, stalePullRequestReviewComment({
           number,
@@ -1853,7 +1850,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       ) {
         if (action === "skipped_changed_since_review" && !stalePrReviewHead) continue;
         if (
-          stalePrReviewHead && !retireRequiredCheckPass &&
+          stalePrReviewHead &&
           frontMatterValue(markdown, "review_status") === "complete" &&
           isReviewedPrActivityCursor(expectedReviewActivityCursor) &&
           canPatchReviewComment(existingReviewComment)

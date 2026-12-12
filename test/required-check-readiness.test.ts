@@ -303,7 +303,7 @@ for (const phase of ["early", "labels", "recovery", "published"]) {
           : [];
       const summary = `Required result for ${basename(w.root)}`;
       const markdown = report(checks([pending]), { changeSummary: summary });
-      let stored = replaceFrontMatterValue(markdown, "labels", JSON.stringify(labels));
+      const stored = replaceFrontMatterValue(markdown, "labels", JSON.stringify(labels));
       const comment = (id, body) => ({
         id,
         body,
@@ -325,10 +325,14 @@ for (const phase of ["early", "labels", "recovery", "published"]) {
         comments.push(comment(1, lease));
       }
       if (published) {
-        const id = 9000 + subject.number;
-        stored = replaceFrontMatterValue(stored, "review_comment_id", String(id));
-        const prior = renderReviewCommentFromReport(markdown, "none");
-        comments.push(comment(id, markedReviewCommentForTest(subject.number, prior)));
+        const prior = markedReviewCommentForTest(
+          subject.number,
+          renderReviewCommentFromReport(markdown, "none"),
+        );
+        comments.push(comment(9000 + subject.number, prior));
+        comments.push(
+          comment(2, prior.replace(/reviewed_at=[^ ]+/g, "reviewed_at=2025-01-01T00:00:00.000Z")),
+        );
       }
       const record = {
         path: join(w.itemsDir, subject.number + ".md"),
@@ -357,6 +361,7 @@ for (const phase of ["early", "labels", "recovery", "published"]) {
           labels,
           comment: "",
           comments,
+          reviews: published ? [{ id: 7, state: "APPROVED", user: { login: "maintainer" } }] : [],
           commandLogPath: trace,
         });
       const publish = () =>
@@ -394,7 +399,9 @@ for (const phase of ["early", "labels", "recovery", "published"]) {
         writeFileSync(record.path, stored);
         writeFileSync(trace, "");
         publish();
-        assert.equal(pullRequestReviewReadinessFromReport(readText(record.path)).state, "blocked");
+        const recovered = readText(record.path);
+        assert.equal(pullRequestReviewReadinessFromReport(recovered).state, "blocked");
+        assert.equal(pass(report(retainRequiredChecks(checks([], false), head, recovered))), false);
         assert.doesNotMatch(readText(trace), /"PATCH"/);
       } else {
         const [result] = JSON.parse(readText(w.reportPath));
