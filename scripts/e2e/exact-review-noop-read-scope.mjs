@@ -236,7 +236,12 @@ function scenarios() {
           decision: priorIssueDecision,
           candidateOnly: true,
           readsSecurityComments: true,
-          expected: { proceed: "false", scheduled_semantic_noop: "true" },
+          // Without a hold the queue re-offers the unchanged item every tick.
+          expected: {
+            proceed: "false",
+            scheduled_semantic_noop: "true",
+            review_hold: "security_review_hold",
+          },
         }),
       );
     }

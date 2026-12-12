@@ -120,6 +120,7 @@ export const EXACT_REVIEW_HOLD_REASONS = [
   "locked_conversation",
   "oversized_pull_request",
   "maintainer_request_required",
+  "security_review_hold",
 ] as const;
 export type ExactReviewHoldReason = (typeof EXACT_REVIEW_HOLD_REASONS)[number];
 
@@ -129,15 +130,19 @@ export function exactReviewHoldReason(value: unknown): ExactReviewHoldReason | n
 
 /**
  * A completed generation may keep its row as a hold only without command
- * context (commands own their status lifecycle). The oversized hold also needs
- * the pinned PR head, so a pushed head can be told apart from the held one.
+ * context (commands own their status lifecycle). The oversized hold, and a PR
+ * security hold (its finding marker names a head), also need the pinned PR head,
+ * so a pushed head can be told apart from the held one.
  */
 export function exactReviewHoldApplies(
   reason: ExactReviewHoldReason,
   decision: ExactReviewDecision,
 ): boolean {
   if (decision.publication || exactReviewDecisionHasCommandContext(decision)) return false;
-  if (reason !== "oversized_pull_request") return true;
+  const headPinned =
+    reason === "oversized_pull_request" ||
+    (reason === "security_review_hold" && decision.itemKind === "pull_request");
+  if (!headPinned) return true;
   return (
     decision.itemKind === "pull_request" &&
     /^[0-9a-f]{40}$/.test(String(decision.sourceHeadSha || ""))
