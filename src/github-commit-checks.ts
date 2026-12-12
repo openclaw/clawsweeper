@@ -103,6 +103,7 @@ export function actionsRunId(repo: string, url: unknown): string | undefined {
 }
 
 export interface RequiredCheckState {
+  mergeSha?: string;
   resolvedContexts?: string[];
   complete: boolean;
   attempts: RequiredCheckAttempt[];
@@ -112,6 +113,7 @@ export function requiredChecksForHead(value: unknown, headSha: string): Required
   const checks = asRecord(value);
   const state = headSha && checks.headSha === headSha ? asRecord(checks.requiredChecks) : {};
   return {
+    mergeSha: typeof state.mergeSha === "string" ? state.mergeSha : undefined,
     attempts: Array.isArray(state.attempts) ? state.attempts : [],
     complete: state.complete === true,
     resolvedContexts: Array.isArray(state.resolvedContexts) ? state.resolvedContexts : [],
@@ -159,9 +161,10 @@ export function requiredRunFailure(run: Record<string, unknown>): boolean | null
 
 export function readRequiredChecks(
   repository: string,
-  sha: string,
+  headSha: string,
   { branch, pullNumber, read, readGraphql }: RequiredBranch,
 ): RequiredCheckState {
+  let sha = headSha;
   const [owner, name] = repository.split("/");
   const root = `repos/${repository}`;
   const attempts: RequiredCheckAttempt[] = [];
@@ -183,11 +186,18 @@ export function readRequiredChecks(
         repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) {
           ${
             cursor === null
-              ? `ref(qualifiedName: ${JSON.stringify("refs/heads/" + branch)}) { branchProtectionRule {
+              ? `pullRequest(number: ${pullNumber}) {
+                headRefOid baseRefOid baseRefName
+                potentialMergeCommit { parents(first: 2) { totalCount nodes { oid } } ...Results }
+              }
+              ref(qualifiedName: ${JSON.stringify("refs/heads/" + branch)}) { branchProtectionRule {
             requiresStatusChecks requiredStatusChecks { context app { databaseId } } } }`
               : ""
           }
-          object(oid: ${JSON.stringify(sha)}) { ... on Commit { oid statusCheckRollup {
+          object(oid: ${JSON.stringify(sha)}) { ...Results }
+        }
+      }
+      fragment Results on Commit { oid statusCheckRollup {
             contexts(first: 100, after: ${JSON.stringify(cursor)}) {
               pageInfo { hasNextPage endCursor }
               nodes {
@@ -198,12 +208,36 @@ export function readRequiredChecks(
                   isRequired(pullRequestNumber: ${pullNumber}) }
               }
             }
-          } } }
-        }
+          }
       }`),
       );
       const source = asRecord(asRecord(response.data).repository);
+      let commit = asRecord(source.object);
       if (cursor === null) {
+        // GitHub checks a test merge with results in preference to the head.
+        // https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks (checked 2026-12-11)
+        const pull = asRecord(source.pullRequest);
+        const merge = asRecord(pull.potentialMergeCommit);
+        const parents = asRecord(merge.parents);
+        const results = asRecord(asRecord(merge.statusCheckRollup).contexts);
+        if (Array.isArray(results.nodes) && results.nodes.length) {
+          if (
+            pull.headRefOid !== headSha ||
+            pull.baseRefName !== branch ||
+            typeof pull.baseRefOid !== "string" ||
+            parents.totalCount !== 2 ||
+            !Array.isArray(parents.nodes) ||
+            asRecord(parents.nodes[0]).oid !== pull.baseRefOid ||
+            asRecord(parents.nodes[1]).oid !== headSha ||
+            typeof merge.oid !== "string" ||
+            !/^[a-f0-9]{40}$/.test(merge.oid)
+          )
+            partialRollup = true;
+          else {
+            sha = merge.oid;
+            commit = merge;
+          }
+        }
         const classic = asRecord(asRecord(source.ref).branchProtectionRule);
         if (classic.requiresStatusChecks === true && Array.isArray(classic.requiredStatusChecks))
           for (const check of classic.requiredStatusChecks.map(asRecord)) {
@@ -213,7 +247,6 @@ export function readRequiredChecks(
             });
           }
       }
-      const commit = asRecord(source.object);
       const pageData = asRecord(asRecord(commit.statusCheckRollup).contexts);
       if (commit.oid !== sha || !Array.isArray(pageData.nodes)) break;
       native.push(...pageData.nodes.map(asRecord));
@@ -251,6 +284,18 @@ export function readRequiredChecks(
       (rule.type === "workflows" ? rules : contexts).push(...entries.map(asRecord));
     else complete = false;
   }
+  const issuerIds = new Map<string, number | null>();
+  function hasIssuer(node: Record<string, unknown>, expected: number): boolean {
+    const actor = asRecord(node.creator);
+    if (actor.__typename !== "Bot" || typeof actor.url !== "string") return false;
+    const slug = /^https:\/\/github\.com\/apps\/([a-zA-Z0-9-]+)$/.exec(actor.url)?.[1];
+    if (!slug) return false;
+    if (!issuerIds.has(slug)) {
+      const app = asRecord(read(`apps/${slug}`));
+      issuerIds.set(slug, app.html_url === actor.url && typeof app.id === "number" ? app.id : null);
+    }
+    return issuerIds.get(slug) === expected;
+  }
   const requiredRuns = native.filter(
     (node) => node.isRequired === true && typeof node.name === "string",
   );
@@ -286,6 +331,15 @@ export function readRequiredChecks(
   }
   for (const node of native) {
     if (node.isRequired !== true || typeof node.context !== "string") continue;
+    const sources = contexts.filter((entry) => entry.context === node.context);
+    if (
+      sources.length &&
+      !sources.some(
+        (entry) =>
+          !(Number(entry.integration_id) > 0) || hasIssuer(node, Number(entry.integration_id)),
+      )
+    )
+      continue;
     const key = JSON.stringify(["status", node.context]);
     if (typeof node.id !== "string" || typeof node.state !== "string") {
       unavailable(key, node.context);
@@ -322,7 +376,7 @@ export function readRequiredChecks(
       unavailable(id === null ? JSON.stringify(["check-run", name]) : `check-run:${id}`, name);
       return [];
     }
-    const matched = workflow ? workflowPullMatch(workflow, pullNumber, branch, sha) : null;
+    const matched = workflow ? workflowPullMatch(workflow, pullNumber, branch, headSha) : null;
     const key = JSON.stringify(["check-run", name, app.databaseId, workflow?.workflow_id ?? null]);
     return [
       {
@@ -392,18 +446,6 @@ export function readRequiredChecks(
     observeRun("check-run", job.key, job.name, run);
   }
   const resolvedContexts: string[] = [];
-  const issuerIds = new Map<string, number | null>();
-  function hasIssuer(node: Record<string, unknown>, expected: number): boolean {
-    const actor = asRecord(node.creator);
-    if (actor.__typename !== "Bot" || typeof actor.url !== "string") return false;
-    const slug = /^https:\/\/github\.com\/apps\/([a-zA-Z0-9-]+)$/.exec(actor.url)?.[1];
-    if (!slug) return false;
-    if (!issuerIds.has(slug)) {
-      const app = asRecord(read(`apps/${slug}`));
-      issuerIds.set(slug, app.html_url === actor.url && typeof app.id === "number" ? app.id : null);
-    }
-    return issuerIds.get(slug) === expected;
-  }
   for (const entry of contexts) {
     if (typeof entry.context !== "string") {
       complete = false;
@@ -506,7 +548,7 @@ export function readRequiredChecks(
         !["pull_request", "pull_request_target", "merge_group"].includes(String(run.event))
       )
         continue;
-      let matched = workflowPullMatch(run, pullNumber, branch, sha);
+      let matched = workflowPullMatch(run, pullNumber, branch, headSha);
       if (matched === false) continue;
       const qualified = accepted.includes(run.path);
       if (!qualified && run.path !== rule.path && run.path !== `${sourceName}/${String(rule.path)}`)
@@ -541,5 +583,5 @@ export function readRequiredChecks(
     }
     observeRun("workflow-run", key, path, latest.run);
   }
-  return { complete, attempts, resolvedContexts };
+  return { complete, attempts, resolvedContexts, ...(sha !== headSha ? { mergeSha: sha } : {}) };
 }

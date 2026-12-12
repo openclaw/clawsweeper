@@ -901,14 +901,15 @@ console.log(JSON.stringify(args.includes("--slurp") ? [value] : value));
 
 githubTest("hydration carries native required failures through the production context", (t) => {
   const head = "a".repeat(40);
+  const run = "https://github.com/openclaw/openclaw/actions/runs/42";
   installGhFixture(
     t,
     `
 const route=args.find(arg=>arg.startsWith("repos/")||arg==="graphql")||"";
-const value=route==="graphql"?{errors:[{message:"An unrelated field is unavailable"}],data:{repository:{object:{oid:"${head}",statusCheckRollup:{contexts:{nodes:[{id:"gate",context:"required-gate",state:"FAILURE",isRequired:true}],pageInfo:{hasNextPage:false}}}}}}}
+const value=route==="graphql"?{errors:[{message:"An unrelated field is unavailable"}],data:{repository:{object:{oid:"${head}",statusCheckRollup:{contexts:{nodes:[{id:"gate",context:"required-gate",targetUrl:"${run}",state:"FAILURE",isRequired:true}],pageInfo:{hasNextPage:false}}}}}}}
 :route.includes("/rules/")?[]
 :route.includes("/annotations")?[{annotation_level:"failure",message:"Test-line allocation record is missing.",path:"test/imap.test.ts",start_line:1}]
-:route.includes("/check-runs")?{total_count:1,check_runs:[{id:44,name:"baseline-ratchets",head_sha:"${head}",check_suite:{id:10},status:"completed",conclusion:"failure",output:{title:"Baseline ratchets",summary:"Required allocation is absent.",annotations_count:1}}]}
+:route.includes("/check-runs")?{total_count:1,check_runs:[{id:44,name:"baseline-ratchets",html_url:"${run}/job/44",head_sha:"${head}",check_suite:{id:10},status:"completed",conclusion:"failure",output:{title:"Baseline ratchets",summary:"Required allocation is absent.",annotations_count:1}}]}
 :{total_count:0,statuses:[]};
 console.log(JSON.stringify(value));if(route==="graphql")process.exitCode=1;`,
   );
