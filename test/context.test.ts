@@ -915,9 +915,10 @@ const nodes=[
 ];
 const object={...commit,statusCheckRollup:{contexts:{nodes,pageInfo:{hasNextPage:false}}}};
 const pullRequest={headRefOid:commit.oid,baseRefName:"main"};
-const value=route==="graphql"?{errors:[{message:"An unrelated field is unavailable"}],data:{repository:{pullRequest,object}}}
+const value=args.some(arg=>arg.includes("... on WorkflowRun"))?{data:{node:{databaseId:42,checkSuite:{databaseId:10,commit}}}}
+:route==="graphql"?{errors:[{message:"An unrelated field is unavailable"}],data:{repository:{pullRequest,object}}}
 :route.includes("/rules/")?[]
-:route.endsWith("/actions/runs/42")?{id:42,head_sha:commit.oid,run_attempt:2,status:"completed"}
+:route.endsWith("/actions/runs/42")?{id:42,node_id:"run",event:"pull_request",pull_requests:[{number:123,head:{sha:commit.oid},base:{ref:"main"}}],check_suite_id:10,head_sha:commit.oid,run_attempt:2,status:"completed"}
 :route.includes("/attempts/2/jobs?")?{total_count:1,jobs:[{...job,id:44,run_id:42}]}
 :route.includes("/check-suites/11/")?{total_count:1,check_runs:[job]}
 :route.endsWith("/check-runs/45")?{...job,output:{summary:"Verified job failed",annotations_count:0}}

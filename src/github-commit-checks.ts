@@ -749,6 +749,8 @@ export function readRequiredChecks(
         !(path === base && run.run_attempt === 1)
       )
         continue;
+      const match = workflowPullMatch(run, pullNumber, branch, headSha);
+      if (match === false || !workflowSource(run, match)?.matched) continue;
     }
     const jobs = jobsFor(`actions/runs/${id}/attempts/${Number(run.run_attempt)}/jobs?`, "jobs");
     if (
