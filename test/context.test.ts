@@ -923,6 +923,7 @@ console.log(JSON.stringify(value));if(route==="graphql")process.exitCode=1;`,
     },
     { agentCanReadGitHub: false },
   );
+  assert.equal(pullChecks.requiredChecksComplete, false);
   assert.deepEqual(
     pullChecks.currentRequiredFailures.map((entry) => entry.id),
     ["status:gate"],

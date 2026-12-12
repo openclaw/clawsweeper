@@ -518,9 +518,9 @@ Bounded failed-check output and annotations remain available for offline retirem
 A retirement exemption uses an ordinary evidence entry labeled `Retired <failure id>`.
 The reviewer assesses whether the cited change removed the failing requirement.
 The writer verifies the repository, fetched main SHA, and exact line in the target diff.
-For a pure deletion, the citation uses the removed line number. Restoring that line in the PR keeps the hold. It binds the exemption
-to the actual diagnostic set and checks it again during publication. A sibling
-job alone cannot explain a silent required job. Unexplained failures stay held.
+For a deletion, cite the removed line number. Restoring it in the PR keeps the hold.
+Publication rechecks the diagnostic set. A required job needs its own output.
+A required workflow or linked status needs evidence for every failed job in its run.
 The optional `reviewed_required_checks` receipt binds publication to those results.
 A partial re-review on the same commit carries unreadable requirements forward until GitHub resolves them.
 If a routine sync discovers a new hold on an already published pass, it retracts
@@ -625,6 +625,18 @@ without a usable PR rating shows `NA` tiers and asks for a fresh review; code do
 not compute a replacement rating, and an attached verification receipt does not
 change the model's tiers.
 
+Stored records retain the legacy single-object `nextStep` shape and can also
+carry a nonempty list of typed obligations in that same field. List entries
+use `required`, `maintainer`, or `author_hold`; `none` is valid only as the
+legacy scalar `{"kind":"none","text":""}`, never inside a list. Empty lists,
+nested lists, unexpected keys, and invalid entries fail closed. Readers do not
+convert scalar records into lists, and the canonical record and compatibility
+`next_step` field preserve their input shape. Compound checklists keep every
+obligation, with independent actions before author holds. Similar list entries
+stay separate. An exact match shares a finding or rating action’s row only
+while that row still requests contributor changes. A proof waiver clears
+only the proof request, even when a required list action uses the same words.
+
 Stored records can carry `nextStep.kind: author_hold`. Readers preserve it as an
 author-owned blocked item after independent repair fallbacks, even when proof
 is waived. Keep-open reviews with a hold use the existing `human-review` verdict,
@@ -632,9 +644,10 @@ not an automated repair request. Separate maintainer decisions and security
 concerns remain blockers; close policies are unchanged.
 
 This is reader compatibility only. The generation prompt, output schema, and
-model-output parser still accept only `none`, `required`, and `maintainer`.
-Nothing in this change starts producing holds or infers them from prose.
-Older readers reject the new kind, so generation must wait until capable readers
+model-output parser still accept only a single object with `none`, `required`,
+or `maintainer`, including model repair feedback. Nothing in this change starts
+producing lists or holds or infers them from prose. Older readers reject lists
+(and pre-hold readers reject the new kind), so generation must wait until capable readers
 are adopted and old pinned jobs finish naturally. This adds no operator action,
 rollout barrier, or record-version change.
 

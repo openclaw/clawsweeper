@@ -3,6 +3,7 @@ import { AgentInputScanError } from "./agent-input-scan.js";
 import { GitHubOperationDeadlineError } from "./clawsweeper-github-runtime.js";
 import { ghJson, ghJsonEach, ghJsonOnce } from "./clawsweeper-github-execution.js";
 import {
+  actionsRunId,
   readCommitChecks,
   readRequiredChecks,
   requiredRunFailure,
@@ -325,7 +326,6 @@ function compactCheckRun(value: unknown, failureDetailLimit = 0): unknown {
     ...basic,
     id: check.id,
     headSha: check.head_sha,
-    checkSuiteId: asRecord(check.check_suite).id,
     url: check.html_url ?? null,
     failureDetails: complete ? { messages } : { excerpt: truncateText(text, failureDetailLimit) },
   };
@@ -376,16 +376,26 @@ function pullChecksContext(number: number, headSha: string, baseRef?: string): u
         ),
     });
     const required = baseRef ? requiredPullChecksContext(number, headSha, baseRef) : undefined;
-    const failed = required?.requiredChecks.attempts.some((attempt) => attempt.failed)
-      ? checks.checkRuns.filter(
-          (run) =>
-            run.head_sha === headSha &&
-            run.status === "completed" &&
-            requiredRunFailure(run) !== false,
-        )
-      : [];
-    // Keep underlying gate diagnostics available to offline retirement assessment.
-    const annotated = failed.filter(
+    const failures = required?.requiredChecks.attempts.filter((check) => check.failed) ?? [];
+    const repo = targetRepo();
+    const aggregates = new Set(
+      failures
+        .filter((check) => !check.id.startsWith("check-run:"))
+        .map((check) => actionsRunId(repo, check.url)),
+    );
+    const unlinked = aggregates.delete(undefined);
+    const failed = checks.checkRuns.filter(
+      (run) =>
+        run.head_sha === headSha && run.status === "completed" && requiredRunFailure(run) !== false,
+    );
+    // A status without a run link can still have one possible underlying job.
+    const diagnostics = failed.filter(
+      (run) =>
+        failures.some((check) => check.id === `check-run:${Number(run.id)}`) ||
+        aggregates.has(actionsRunId(repo, run.html_url)) ||
+        (failed.length === 1 && unlinked),
+    );
+    const annotated = diagnostics.filter(
       (run) => Number.isSafeInteger(run.id) && Number(asRecord(run.output).annotations_count) > 0,
     );
     const reads = ghJsonEach<unknown>(
@@ -398,14 +408,14 @@ function pullChecksContext(number: number, headSha: string, baseRef?: string): u
       const result = reads[index];
       run.annotations = result?.ok && Array.isArray(result.value) ? result.value : null;
     });
-    const detailLimit = Math.floor(12000 / Math.max(1, failed.length));
+    const detailLimit = Math.floor(12000 / Math.max(1, diagnostics.length));
     // Order by code unit: these feed pullChecksDigest, independent of API response order.
     return {
       headSha,
       requiredChecks: required?.requiredChecks,
       complete: checks.complete,
       checkRuns: checks.checkRuns
-        .map((run) => compactCheckRun(run, failed.includes(run) ? detailLimit : 0))
+        .map((run) => compactCheckRun(run, diagnostics.includes(run) ? detailLimit : 0))
         .sort((a, b) => compareCodeUnits(stableJson(a), stableJson(b))),
       checkRunsTruncated: !checks.complete,
       statuses: checks.statuses

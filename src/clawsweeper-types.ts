@@ -665,7 +665,7 @@ export interface Decision {
   workConfidence: Confidence;
   workPriority: Confidence;
   workReason: string;
-  nextStep?: NextStepAssessment;
+  nextStep?: NextStepAssessment | NextStepAssessment[];
   workPrompt: string;
   workClusterRefs: string[];
   workValidation: string[];

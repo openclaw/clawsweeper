@@ -96,6 +96,7 @@ const run = {
 const workflow = {
   id: 11,
   workflow_id: 3,
+  node_id: "workflow",
   run_attempt: 1,
   check_suite_id: 10,
   head_sha: head,
@@ -129,7 +130,7 @@ function required({
         return { status: "ahead", merge_base_commit: { sha: fileSha } };
       if (path.includes("/contents/"))
         return { sha: workflowChanged && path.endsWith(head) ? "new" : "original" };
-      if (path === "repos/target/repo/commits/main") return { sha: head };
+      if (path === `repos/${sourceRepo}/commits/main`) return { sha: head };
       if (path === "repositories/7")
         return { id: 7, full_name: sourceRepo, default_branch: "main" };
       if (path === "apps/verified") return { id: 7, html_url: "https://github.com/apps/verified" };
@@ -335,12 +336,16 @@ test("workflow-only rules require exact source, head and PR, and use the newest 
     const result = required({ rules, workflows: [{ ...workflow, ...changes }] });
     assert.equal(result.attempts[0].failed, null);
   }
-  const bare = { ...local, node_id: "workflow", path: ".github/workflows/required.yml" };
-  const source = { rules, workflows: [bare], sourceRepo: "target/repo" };
-  assert.equal(required(source).attempts[0].failed, false);
-  const advanced = { ...source, fileSha: "b".repeat(40) };
-  assert.equal(required(advanced).attempts[0].failed, false);
-  assert.equal(required({ ...advanced, workflowChanged: true }).attempts[0].failed, null);
+  for (const path of [".github/workflows/required.yml", local.path]) {
+    const advanced = {
+      rules,
+      workflows: [{ ...local, path }],
+      sourceRepo: "target/repo",
+      fileSha: "b".repeat(40),
+    };
+    assert.equal(required(advanced).attempts[0].failed, false);
+    assert.equal(required({ ...advanced, workflowChanged: true }).attempts[0].failed, null);
+  }
   const other = { ...workflow, id: 12, conclusion: "success", pull_requests: [{ number: 124 }] };
   assert.equal(required({ rules, workflows: [workflow, other] }).attempts[0].failed, true);
   for (const workflows of [

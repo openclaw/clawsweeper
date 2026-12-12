@@ -128,6 +128,7 @@ test("CI drift does not displace an independently blocked review", () => {
     risks: ["Repair the independently observed data loss."],
   });
   assert.equal(staleReason(markdown, checks()), null);
+  assert.equal(pass(report(retainRequiredChecks(checks([], false), head, markdown))), false);
 });
 
 test("only a retirement citation for the exact failure and fetched policy clears the hold", () => {
@@ -185,10 +186,7 @@ test("only a retirement citation for the exact failure and fetched policy clears
       name: "unit",
       failureDetails: { messages: ["Parser regression"] },
     };
-    assert.equal(
-      verdict([job, other], { ...evidence, detail: evidence.detail + "; Parser regression" }),
-      false,
-    );
+    assert.equal(verdict([job, other], evidence), true);
     const status = {
       ...failed,
       id: "status:external",
@@ -208,13 +206,15 @@ test("only a retirement citation for the exact failure and fetched policy clears
       checkRuns: [{ ...job, url }],
     });
     const gate = linked(diagnostic);
+    const mixed = { ...gate, checkRuns: [...gate.checkRuns, { ...other, url }] };
+    assert.equal(
+      pass(policyReport(mixed, { ...claim, detail: claim.detail + "; Parser regression" })),
+      false,
+    );
     const exempt = policyReport(gate, claim);
     assert.equal(pass(exempt), true);
     assert.equal(staleReason(exempt, gate), null);
-    assert.equal(
-      staleReason(exempt, { ...gate, checkRuns: [...gate.checkRuns, { ...other, url }] }),
-      drift,
-    );
+    assert.equal(staleReason(exempt, mixed), drift);
     assert.equal(pass(policyReport(linked("Service unavailable"), claim)), false);
     git("checkout", "--quiet", "--detach", reviewed);
     const deleted = commit("");

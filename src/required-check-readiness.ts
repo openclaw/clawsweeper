@@ -2,6 +2,7 @@ import { sha256 } from "./content-hash.js";
 import { stableJsonCodeUnit } from "./stable-json.js";
 import type { Evidence } from "./clawsweeper-types.js";
 import {
+  actionsRunId,
   requiredChecksForHead,
   requiredRunFailure,
   type RequiredCheckState,
@@ -59,34 +60,27 @@ export function retainRequiredChecks(value: unknown, headSha: string, previous: 
 /** The same jobs and messages must still explain an exemption at publication. */
 export function retirementDiagnostics(failure: Attempt, repo: string, pullChecks: unknown) {
   const checks = asRecord(pullChecks);
-  const prefix = `https://github.com/${repo}/actions/runs/`;
-  const runId = (url: unknown) =>
-    typeof url === "string" && url.startsWith(prefix)
-      ? url.slice(prefix.length).match(/^\d+(?=[/?#]|$)/)?.[0]
-      : undefined;
-  const run = runId(failure.url);
+  const run = actionsRunId(repo, failure.url);
   const status = failure.id.startsWith("status:");
   const description = failure.description?.trim();
   const sources = description ? [{ id: failure.id, messages: [description] }] : [];
   if (!(status && !run)) {
     if (checks.checkRunsTruncated || checks.complete !== true || !Array.isArray(checks.checkRuns))
       return null;
-    const jobs = checks.checkRuns
+    // A required job owns only its own result. A workflow or linked
+    // status needs the diagnostics of every failed job in that run.
+    const individual = failure.id.startsWith("check-run:");
+    const related = checks.checkRuns
       .map(asRecord)
       .filter(
         (job) =>
           job.headSha === checks.headSha &&
           job.status === "completed" &&
-          requiredRunFailure(job) !== false,
+          requiredRunFailure(job) !== false &&
+          (individual
+            ? `check-run:${String(job.id)}` === failure.id
+            : run && actionsRunId(repo, job.url) === run),
       );
-    const own = jobs.find((job) => `check-run:${String(job.id)}` === failure.id);
-    if (failure.id.startsWith("check-run:") && !own) return null;
-    const related = jobs.filter(
-      (job) =>
-        job === own ||
-        (own && Number.isSafeInteger(own.checkSuiteId) && job.checkSuiteId === own.checkSuiteId) ||
-        (run && runId(job.url) === run),
-    );
     if (!related.length) return null;
     for (const job of related) {
       const messages = asRecord(job.failureDetails).messages;
