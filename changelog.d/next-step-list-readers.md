@@ -1,0 +1,1 @@
+- Prepare stored review readers for combined contributor actions, maintainer actions, and author holds without changing existing records or enabling generation. Thanks @daniel-lxs.

@@ -12,7 +12,6 @@ import type {
   ItemKind,
   LikelyOwner,
   MergeRiskOption,
-  NextStepAssessment,
   PublicBeforeMergeItem,
   PullRequestReviewReadiness,
   RegressionAssessment,
@@ -70,6 +69,7 @@ import type { RepositoryProfile } from "./repository-profiles.js";
 import { formatReviewFreshnessTimestamp } from "./clawsweeper-status-presentation.js";
 import { markdownRepository } from "./clawsweeper-repository-paths.js";
 import { pullHeadShaFromReport } from "./clawsweeper-record-metadata.js";
+import { nextStepAssessments } from "./clawsweeper-next-step.js";
 
 export function beforeMergeItemNeedsAuthor(item: Pick<PublicBeforeMergeItem, "state" | "owner">) {
   return item.state === "needs-changes" || item.owner === "author";
@@ -82,7 +82,7 @@ function publicBeforeMergeItems(options: {
   findings: readonly ReviewFinding[];
   securityReview: SecurityReview;
   risks: string;
-  nextStepAssessment: NextStepAssessment | undefined;
+  nextStepAssessment: Decision["nextStep"];
   patchQualityBlocked: boolean;
   requiredRatingSteps: readonly string[];
 }) {
@@ -183,6 +183,7 @@ function publicBeforeMergeItems(options: {
   // The model owns next-step intent. A report without a typed next step fails closed.
   if (
     options.nextStepAssessment &&
+    !Array.isArray(options.nextStepAssessment) &&
     options.nextStepAssessment.kind !== "none" &&
     options.nextStepAssessment.kind !== "author_hold"
   ) {
@@ -267,6 +268,33 @@ function publicBeforeMergeItems(options: {
       runtimeProof.detail,
       options.maintainerDecisionPending,
     );
+  }
+
+  // Keep list entries out of free-text matching. Only exact contributor work
+  // already represented by a finding or required rating step can cover them.
+  if (Array.isArray(options.nextStepAssessment)) {
+    const covered = new Set(
+      items.filter((item) => item.state === "needs-changes").map((item) => item.detail),
+    );
+    for (const step of options.nextStepAssessment) {
+      if (step.kind === "none" || step.kind === "author_hold") continue;
+      const detail = sentence(
+        typedBlockerDetail(
+          stripListMarker(step.text),
+          "Complete the required follow-up from this review before merge.",
+        ),
+      );
+      if (step.kind === "maintainer") {
+        items.push({
+          state: "blocked",
+          label: "Await maintainer action",
+          detail,
+          owner: "maintainer",
+        });
+      } else if (!covered.has(detail)) {
+        items.push({ state: "needs-changes", label: "Complete next step", detail });
+      }
+    }
   }
   return { items, upgradeProof };
 }
@@ -395,19 +423,23 @@ export function pullRequestReviewReadinessFromReport(markdown: string): PullRequ
         detail: "Apply the queued review repair and run a fresh exact-head review before merge.",
       });
     }
-    block(
-      decision.nextStep?.kind === "author_hold",
-      "Wait for the author",
-      sentence(
-        stripListMarker(
-          typedBlockerDetail(
-            decision.nextStep?.text ?? "",
-            "Complete the required follow-up from this review before merge.",
+    const authorHolds: PublicBeforeMergeItem[] = nextStepAssessments(decision.nextStep)
+      .filter((step) => step.kind === "author_hold")
+      .map((step) => ({
+        state: "blocked",
+        label: "Wait for the author",
+        detail: sentence(
+          stripListMarker(
+            typedBlockerDetail(
+              step.text,
+              "Complete the required follow-up from this review before merge.",
+            ),
           ),
         ),
-      ),
-      "author",
-    );
+        owner: "author",
+      }));
+    // Preserve scalar checklist ordering; compound holds follow all independent work.
+    if (!Array.isArray(decision.nextStep)) items.push(...authorHolds);
     for (const entry of decision.provenance) {
       if (entry.verdict !== "overrides_without_reason") continue;
       items.push({
@@ -416,6 +448,7 @@ export function pullRequestReviewReadinessFromReport(markdown: string): PullRequ
         detail: `${entry.introducedBy}: ${entry.originalReason || "reason not recorded"}`,
       });
     }
+    if (Array.isArray(decision.nextStep)) items.push(...authorHolds);
     // A decision beside remaining work keeps the PR blocked, as before. Only a
     // decision with nothing else left is awaiting the maintainer.
     const state: PullRequestReviewReadiness["state"] = items.some(

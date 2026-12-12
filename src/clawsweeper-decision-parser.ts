@@ -1138,10 +1138,15 @@ export function createDecisionParser({
       ...(nextStep === undefined
         ? {}
         : {
-            nextStep: {
-              ...nextStep,
-              text: requireReportText(nextStep.text, "decision.nextStep.text"),
-            },
+            nextStep: Array.isArray(nextStep)
+              ? nextStep.map((step, index) => ({
+                  ...step,
+                  text: requireReportText(step.text, `decision.nextStep[${index}].text`),
+                }))
+              : {
+                  ...nextStep,
+                  text: requireReportText(nextStep.text, "decision.nextStep.text"),
+                },
           }),
       workPrompt: requireReportText(record.workPrompt, "decision.workPrompt"),
       workClusterRefs: requireSingleLineStringArray(
