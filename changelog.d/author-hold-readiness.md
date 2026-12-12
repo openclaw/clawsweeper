@@ -1,0 +1,1 @@
+- Keep explicit author holds visible in PR merge readiness even when contributor proof is waived, without treating draft status or optional evidence gaps as defects.
