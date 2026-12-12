@@ -106,6 +106,8 @@ test("only current required failures and unreadable required results hold a pass
 test("a partial same-head re-review keeps a known hold until the check is resolved", () => {
   const prior = report(checks());
   const missing = checks([], false);
+  const proposed = report(checks(), { decision: "close", closeReason: "implemented_on_main" });
+  assert.equal(pass(report(retainRequiredChecks(missing, head, proposed))), false);
   const held = report(retainRequiredChecks(missing, head, prior));
   assert.equal(pass(held), false);
   assert.equal(staleReason(held, checks([pending], false)), drift);
@@ -143,7 +145,7 @@ test("only a retirement citation for the exact failure and fetched policy clears
       return git("rev-parse", "HEAD");
     };
     const active = "A test-line allocation record is required.";
-    const reviewed = commit(active);
+    const reviewed = commit(active + "\nsteps:");
     const sha = commit(policy);
     const diagnostic = "Missing test-line allocation record";
     const job = {
@@ -218,7 +220,7 @@ test("only a retirement citation for the exact failure and fetched policy clears
     const deleted = commit("");
     const deletion = { ...evidence, sha: deleted, detail: active + " was removed. " + diagnostic };
     git("checkout", "--quiet", "--detach", reviewed);
-    const unrelated = commit(active + "\nUnrelated guidance.");
+    const unrelated = commit("steps:", "other-workflow.yml");
     const assess = (revision, claim) =>
       pass(
         report(
@@ -228,9 +230,10 @@ test("only a retirement citation for the exact failure and fetched policy clears
         ),
       );
     assert.equal(assess(unrelated, deletion), true);
+    assert.equal(assess(unrelated, { ...deletion, sha }), true);
     assert.equal(assess(commit(active, "new-policy.md"), deletion), false);
     git("checkout", "--quiet", "--detach", reviewed);
-    const exception = commit(active + "\n" + policy);
+    const exception = commit(active + "\n" + policy + "\nsteps:");
     assert.equal(assess(reviewed, { ...evidence, line: 2, sha: exception }), true);
     git("checkout", "--quiet", "--detach", sha);
     assert.equal(assess(commit(active), evidence), false);
@@ -263,6 +266,7 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels }) {
     reply({
       data: {
         repository: {
+          pullRequest: { headRefOid: head, baseRefName: "main" },
           object: {
             oid: head,
             statusCheckRollup: { contexts: { nodes, pageInfo: { hasNextPage: false } } },

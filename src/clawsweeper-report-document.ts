@@ -930,13 +930,10 @@ ${renderReviewContextBudget(options.context)}
     options.context.pullChecks,
     pullHeadShaFromContext(options.context) ?? "",
   );
-  if (
-    !required.attempts.length ||
-    options.item.kind !== "pull_request" ||
-    options.decision.decision !== "keep_open"
-  )
-    return markdown;
-  const ready = pullRequestReviewReadinessFromReport(markdown).state === "ready";
+  if (!required.attempts.length || options.item.kind !== "pull_request") return markdown;
+  const ready =
+    options.decision.decision === "keep_open" &&
+    pullRequestReviewReadinessFromReport(markdown).state === "ready";
   const blockers = ready ? required.attempts.filter((check) => check.failed !== false) : [];
   const retired = retiredRequiredChecks(
     blockers.filter((check) => check.failed),

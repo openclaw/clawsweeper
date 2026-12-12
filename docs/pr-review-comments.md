@@ -519,10 +519,12 @@ Bounded failed-check output and annotations remain available for offline retirem
 A retirement exemption uses an ordinary evidence entry labeled `Retired <failure id>`.
 The reviewer assesses whether the cited change removed the failing requirement.
 The writer verifies the repository, fetched main SHA, and exact line in the target diff.
-For a deletion, cite the removed line number. Restoring it in the PR keeps the hold.
+For a deletion, cite the old line number even when the same hunk adds text.
+Restoring that specific requirement in the PR keeps the hold.
 Publication rechecks the diagnostic set. A required job needs its own output.
 A required workflow or linked status needs evidence for every failed job in its run.
-The optional `reviewed_required_checks` receipt binds publication to those results.
+The optional `reviewed_required_checks` receipt preserves observed requirements
+across PR reports, including close proposals. Only a potential pass gains CI risks.
 A partial re-review on the same commit carries unreadable requirements forward until GitHub resolves them. An independently blocked decision can publish its findings during a CI change.
 Explicit maintainer acceptance resolves only the
 specific tradeoff it covers at the reviewed change. The limitation and cited
