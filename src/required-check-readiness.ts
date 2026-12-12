@@ -1,3 +1,4 @@
+import { parse } from "yaml";
 import { sha256 } from "./content-hash.js";
 import { stableJsonCodeUnit } from "./stable-json.js";
 import type { Evidence } from "./clawsweeper-types.js";
@@ -162,14 +163,62 @@ export function retiredRequiredChecks(
     const path = `:(literal)${entry.file}`;
     const target = diff(sha, path);
     if (!target) return false;
-    // Workflow rules identify the file. Running a step in a different
-    // workflow does not put it back in the required one. Policy can move.
-    const scope = entry.file.startsWith(".github/workflows/") ? path : "";
+    // A named check can move between workflows. A workflow rule pins its path.
+    const workflow = entry.file.startsWith(".github/workflows/");
+    const named =
+      workflow &&
+      failures.find(
+        (check) => !check.id.startsWith("workflow-run:") && entry.label === `Retired ${check.id}`,
+      );
+    const scope = workflow ? JSON.stringify([path, named && named.name]) : "";
     if (!additions.has(scope)) {
+      const paths = [path];
+      if (named) {
+        const files = readReviewGit(
+          dir,
+          [
+            "diff",
+            "--no-renames",
+            "--name-only",
+            "-z",
+            "--diff-filter=AM",
+            base,
+            head,
+            "--",
+            ".github/workflows/",
+          ],
+          options,
+        );
+        if (!files) return false;
+        for (const file of files.toString("utf8").split("\0")) {
+          if (file === entry.file || !/\.ya?ml$/i.test(file)) continue;
+          const content = readReviewGit(dir, ["show", `${head}:${file}`], options);
+          if (!content) return false;
+          try {
+            const jobs = asRecord(
+              asRecord(parse(content.toString("utf8"), { logLevel: "error" })).jobs,
+            );
+            if (
+              Object.entries(jobs).some(([id, job]) => {
+                const name = asRecord(job).name ?? id;
+                return (
+                  typeof name !== "string" ||
+                  name.includes("${{") ||
+                  named.name === name ||
+                  named.name.startsWith(name + " (")
+                );
+              })
+            )
+              paths.push(`:(literal)${file}`);
+          } catch {
+            return false;
+          }
+        }
+      }
       const patch = diff(
         head,
-        ...(scope
-          ? [scope]
+        ...(workflow
+          ? paths
           : [
               ":(exclude,glob,icase)**/changelog.md",
               ":(exclude,glob)**/changelog.d/**",

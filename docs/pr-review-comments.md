@@ -542,8 +542,8 @@ For an aggregate, the failed job IDs must match the selected run attempt.
 For a required workflow, citations for all failed jobs cover the workflow.
 A linked status needs evidence for every failed job in its run.
 It also needs its own diagnostic. One verified job can stand on
-its complete output despite gaps elsewhere. A workflow step repeated in a
-different workflow does not by itself restore the step in the required file.
+its complete output despite gaps elsewhere. A named job can restore the requirement in a different workflow. A rule tied to a
+specific workflow stays scoped to that file.
 A new ready label waits for confirmed publication of the passing verdict.
 The optional `reviewed_required_checks` receipt preserves observed requirements
 across PR reports, including close proposals. Only a potential pass gains CI risks.

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import test from "node:test";
@@ -283,6 +283,25 @@ test("only a retirement citation for the exact failure and fetched policy clears
     assert.equal(assess(reviewed, { ...evidence, line: 2, sha: exception }), true);
     git("checkout", "--quiet", "--detach", sha);
     assert.equal(assess(commit(active), evidence), false);
+    mkdirSync(join(root, ".github/workflows"), { recursive: true });
+    const original = ".github/workflows/ci.yml";
+    const step = "- run: node check.mjs";
+    const build =
+      "on: pull_request\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      " + step;
+    const from = commit(build, original);
+    const removed = commit("", original);
+    git("checkout", "--quiet", "--detach", from);
+    const moved = commit(build, ".github/workflows/build.yml");
+    assert.equal(
+      assess(moved, {
+        ...deletion,
+        file: original,
+        sha: removed,
+        line: 6,
+        detail: step + " " + diagnostic,
+      }),
+      false,
+    );
   });
 });
 
