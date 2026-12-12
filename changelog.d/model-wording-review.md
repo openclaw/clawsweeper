@@ -1,0 +1,1 @@
+- OpenClaw PR reviews now suggest clearer instructions for models without making wording preferences a reason to block a change.

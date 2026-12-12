@@ -85,6 +85,8 @@ function snapshot(ref, capsule, runtimes) {
     ? [
         classifierPath,
         "src/repair/exact-review-admission.ts",
+        "src/maintainer-review-policy.ts",
+        "src/scheduled-advisory-policy.ts",
         "src/repair/exact-review-live-item.ts",
         "src/github-item-identity.ts",
         "src/repair/workflow-utils.ts",
@@ -193,11 +195,51 @@ function scenarios() {
       targetBranch: "main",
     };
     const maintainer = { ...issue, author_association: "MEMBER" };
+    const priorIssueDecision = {
+      sourceAction: "scheduled_normal_backfill",
+      targetBranch: "main",
+      itemNumber: 41,
+      itemKind: "issue",
+      sourceEvent: "issues",
+      targetRepo: "example/project",
+      publicationPolicy: "record_comment_only",
+      priorIssueReviewAt: "2026-10-02T00:00:00Z",
+    };
+    const legacy = { ...maintainer, created_at: "2026-10-01T00:00:00Z" };
     const skipped = {
       proceed: "false",
       scheduled_semantic_noop: "true",
       review_hold: "maintainer_request_required",
     };
+    if (kind === "issue") {
+      cases.push(
+        make("legacy-reviewed", "scheduled_normal_backfill", {
+          issue: legacy,
+          decision: priorIssueDecision,
+          candidateOnly: true,
+          readsSecurityComments: true,
+        }),
+        make("legacy-reviewed-now-manual", "scheduled_normal_backfill", {
+          issue: { ...legacy, labels: ["clawsweeper:manual-only"] },
+          decision: priorIssueDecision,
+          candidateOnly: true,
+          expected: skipped,
+        }),
+        make("legacy-reviewed-security-finding", "scheduled_normal_backfill", {
+          issue: legacy,
+          comments: [
+            {
+              user: { login: "clawsweeper[bot]" },
+              body: "<!-- clawsweeper-security:security-sensitive item=41 -->",
+            },
+          ],
+          decision: priorIssueDecision,
+          candidateOnly: true,
+          readsSecurityComments: true,
+          expected: { proceed: "false", scheduled_semantic_noop: "true" },
+        }),
+      );
+    }
     cases.push(
       make("maintainer-event", "edited", {
         issue: maintainer,
@@ -909,7 +951,9 @@ export function runReadScopeProof({
         );
         assert.equal(
           hydration.filter((event) => event.kind === "comments").length,
-          issueSourceRead ? Math.ceil(scenario.comments.length / 100) : 0,
+          issueSourceRead || scenario.readsSecurityComments
+            ? Math.ceil(scenario.comments.length / 100)
+            : 0,
           `${scenario.name}: unexpected non-hot comment reads`,
         );
       }

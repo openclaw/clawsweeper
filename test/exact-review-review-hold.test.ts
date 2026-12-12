@@ -622,3 +622,82 @@ test("completion rejects malformed or non-terminal holds", async () => {
     assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
   });
 });
+
+test("a canonical completed issue review retires only the maintainer park; a fresh scheduled offer owns the review", async () => {
+  const number = 172814;
+  const key = repo + "#" + number;
+  const h = createExactReviewAdmissionHarness(() =>
+    jsonResponse({
+      number,
+      state: "open",
+      locked: false,
+      labels: ["maintainer"],
+      assignees: [],
+      created_at: "2026-10-01T00:00:00Z",
+    }),
+  );
+  const realNow = Date.now;
+  let now = Date.parse("2026-12-11T05:00:00Z");
+  Date.now = () => now;
+  try {
+    await withExactReviewAdmissionHarness(h, async () => {
+      const forged = await post(h, "/enqueue", {
+        delivery_id: "forged",
+        decision: decision(number, "scheduled_normal_backfill", {
+          priorIssueReviewAt: "2026-10-02T00:00:00Z",
+          publicationPolicy: "record_comment_only",
+        }),
+      });
+      assert.equal(forged.status, 400);
+      await enqueue(h, "opened", decision(number, "opened"));
+      await h.queue.alarm();
+      assert.equal((await queueState(h)).items[key]?.parkedReason, "maintainer_request_required");
+      now += 6 * 60_000;
+      await h.queue.alarm();
+      assert.equal((await queueState(h)).items[key]?.state, "parked");
+      const report = [
+        "---",
+        "repository: " + repo,
+        "number: " + number,
+        "type: issue",
+        "reviewed_at: 2026-10-02T00:00:00Z",
+        "review_status: complete",
+        "local_checkout_access: verified",
+        "local_checkout_access_source: runner_preflight_v1",
+        "decision: keep_open",
+        "---",
+        "",
+      ].join("\n");
+      const recorded = await post(h, "/records/tuples", {
+        deliveryId: "tuple-legacy-issue",
+        key: "openclaw-openclaw/" + number,
+        operations: ["items", "closed", "plans", "decision-packets"].map((section) => ({
+          path:
+            "records/openclaw-openclaw/" +
+            section +
+            "/" +
+            number +
+            (section === "decision-packets" ? ".json" : ".md"),
+          expectedDigest: null,
+          ...(section === "items" ? { contentBase64: Buffer.from(report).toString("base64") } : {}),
+        })),
+      });
+      assert.equal(recorded.status, 202, JSON.stringify(recorded.body));
+      now += 6 * 60_000;
+      await h.queue.alarm();
+      assert.equal((await queueState(h)).items[key], undefined);
+      assert.equal(h.dispatched.length, 0, "retiring the obsolete hold is not a dispatch");
+      assert.equal(
+        (await enqueue(h, "fresh", decision(number, "scheduled_normal_backfill"))).queued,
+        true,
+      );
+      const tuple = await claimOnce(h, number);
+      const item = (await queueState(h)).items[key]!;
+      assert.equal(item.leaseDecision?.publicationPolicy, "record_comment_only");
+      assert.equal(item.leaseDecision?.priorIssueReviewAt, "2026-10-02T00:00:00Z");
+      assert.ok(tuple.claim_generation);
+    });
+  } finally {
+    Date.now = realNow;
+  }
+});

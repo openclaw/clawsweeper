@@ -317,7 +317,13 @@ set by admission or lease acquisition.
 
 Maintainer-authored and `maintainer`-labeled items created before 2026-10-15
 03:50 UTC (`MAINTAINER_AUTOMATIC_FIRST_REVIEW_FROM`) require an explicit review
-request; newer ones are admitted like everyone else's. Automatic intake,
+request for the first review; newer ones are admitted like everyone else's.
+An open older issue with a verified completed review in its canonical open
+record is eligible on the ordinary issue schedule. The queue checks the same
+repository and issue number before allowing record/comment-only publication.
+A superseded maintainer hold is retired, not dispatched: the next due offer
+still competes for normal capacity. Other holds and PR behavior do not change.
+Automatic intake,
 scheduled selection, claimed reviews, and hosted publication apply this policy,
 and an unknown creation time keeps the request rule. The periodic parked-item
 check releases a `maintainer_request_required` hold once the live item no
@@ -349,7 +355,7 @@ id that uses either one as `reserved_delivery_id`. When a retry that still
 carries a request is skipped because it lacks that verification, its review job
 answers the request's status as "Waiting" with a request to re-review, so the
 status never stays "Review in progress". A push after the request is
-answered and a scheduled pass also need a new request.
+answered and a scheduled PR pass also need a new request.
 The direct webhook posts one opt-in reminder per older maintainer item, only when
 it is opened or marked ready for review; the target dispatcher posts none.
 Edits, pushes, and sweeps do not post reminders. Request reviews only when

@@ -49,7 +49,9 @@ This workflow forwards maintainer-authored items like everyone else's. The queue
 applies the maintainer rule: items created from 2026-10-15 03:50 UTC get the
 ordinary first review, and older maintainer items are held until someone
 requests `@clawsweeper review`, without starting a review run. Old opt-in
-reminder comments cannot trigger the command router.
+reminder comments cannot trigger the command router. Separately, the scheduler
+may nominate an older issue with a completed canonical review; the dispatcher
+does not grant that exception to webhook events or PRs.
 
 Before enabling the workflow:
 

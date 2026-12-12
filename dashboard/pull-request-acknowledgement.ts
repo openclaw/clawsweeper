@@ -61,12 +61,11 @@ export async function resolvePullRequestAcknowledgement(
   }
 }
 
-export function supersededAcknowledgementBody(
+function ownedAcknowledgementBody(
   comment: Record<string, unknown>,
   targetRepo: string,
   itemNumber: number,
   commentId: number,
-  runUrl: string,
 ): string | null {
   const body = comment.body;
   if (
@@ -83,6 +82,18 @@ export function supersededAcknowledgementBody(
     body.indexOf(REVIEW_PROGRESS_END) !== body.lastIndexOf(REVIEW_PROGRESS_END)
   )
     return null;
+  return body;
+}
+
+export function supersededAcknowledgementBody(
+  comment: Record<string, unknown>,
+  targetRepo: string,
+  itemNumber: number,
+  commentId: number,
+  runUrl: string,
+): string | null {
+  const body = ownedAcknowledgementBody(comment, targetRepo, itemNumber, commentId);
+  if (body === null) return null;
   const start = automaticReviewStartSection(runUrl);
   const complete = automaticReviewCompleteSection(runUrl);
   const generationFinished = body.includes(complete);
@@ -101,6 +112,44 @@ export function supersededAcknowledgementBody(
       REVIEW_PROGRESS_END,
     ].join("\n"),
   );
+}
+
+export async function completedReviewHoldEdit(
+  options: Pick<PullRequestAcknowledgementOptions, "githubJson" | "targetRepo" | "itemNumber">,
+  reviewHeadSha: string,
+  holdBefore: number,
+  runUrl: string,
+) {
+  const comments = await listPullRequestAcknowledgements(options, null);
+  const comment = comments.sort(compareAcknowledgementKeepPriority)[0];
+  if (!comment || !(Date.parse(String(comment.updated_at)) < Math.floor(holdBefore / 1000) * 1000))
+    return null;
+  const id = Number(comment.id);
+  if (!Number.isSafeInteger(id) || id < 1) return null;
+  const body = ownedAcknowledgementBody(comment, options.targetRepo, options.itemNumber, id);
+  if (!body) return null;
+  const start = body.indexOf(REVIEW_PROGRESS_START + "\n### ClawSweeper review blocked\n");
+  const end = body.indexOf(REVIEW_PROGRESS_END);
+  if (start < 0 || end < start) return null;
+  const pull = objectValue(
+    await options.githubJson({
+      path: `/repos/${options.targetRepo}/pulls/${options.itemNumber}`,
+      errorLabel: "completed review head",
+    }),
+  );
+  if (
+    (pull.state !== "open" && pull.state !== "closed") ||
+    objectValue(pull.head).sha !== reviewHeadSha
+  )
+    return null;
+  return {
+    id,
+    body: refreshLegacyReceiptIntro(
+      body.slice(0, start) +
+        automaticReviewCompleteSection(runUrl) +
+        body.slice(end + REVIEW_PROGRESS_END.length),
+    ),
+  };
 }
 
 export async function settlePullRequestAcknowledgement(options: PullRequestAcknowledgementOptions) {
@@ -168,7 +217,7 @@ async function prunePullRequestAcknowledgements(
 }
 
 async function listPullRequestAcknowledgements(
-  options: PullRequestAcknowledgementOptions,
+  options: Omit<PullRequestAcknowledgementOptions, "sourceAction">,
   sinceMs: number | null,
 ) {
   const comments: Record<string, unknown>[] = [];
@@ -183,7 +232,7 @@ async function listPullRequestAcknowledgements(
       method: "GET",
       errorLabel: "ClawSweeper ack comment lookup",
     });
-    if (!Array.isArray(payload)) return comments;
+    if (!Array.isArray(payload)) throw new Error("invalid pull request acknowledgement page");
     const records = payload.map(objectValue);
     comments.push(
       ...records.filter((comment) => {
@@ -233,7 +282,9 @@ function isStatusBearingAcknowledgement(comment: Record<string, unknown>) {
   );
 }
 
-function acknowledgementPrefix(options: PullRequestAcknowledgementOptions) {
+function acknowledgementPrefix(
+  options: Pick<PullRequestAcknowledgementOptions, "maintainerOptIn">,
+) {
   return options.maintainerOptIn ? "clawsweeper-maintainer-opt-in:" : "clawsweeper-pr-ack:";
 }
 
