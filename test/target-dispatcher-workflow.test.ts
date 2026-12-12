@@ -44,6 +44,9 @@ type Workflow = {
 const liveWorkflow = parse(
   readFileSync(".github/workflows/clawsweeper-dispatch.yml", "utf8"),
 ) as Workflow;
+const reusableWorkflow = parse(
+  readFileSync(".github/workflows/target-dispatch.yml", "utf8"),
+) as Workflow;
 const documentation = readFileSync("docs/target-dispatcher.md", "utf8").replace(/\r\n/g, "\n");
 const dispatcherTemplates = new MarkdownIt()
   .parse(documentation, {})
@@ -59,7 +62,7 @@ assert.equal(dispatcherTemplates.length, 1, "expected one canonical target dispa
 const documentedWorkflow = parse(dispatcherTemplates[0]!.content) as Workflow;
 
 function dispatchSteps(workflow: Workflow): WorkflowStep[] {
-  return workflow.jobs?.dispatch?.steps ?? [];
+  return (workflow.jobs?.dispatch?.uses ? reusableWorkflow : workflow).jobs?.dispatch?.steps ?? [];
 }
 
 function namedStep(steps: WorkflowStep[], name: string): WorkflowStep {
@@ -70,6 +73,24 @@ function namedStep(steps: WorkflowStep[], name: string): WorkflowStep {
 
 test("documented target dispatcher template matches the live workflow", () => {
   assert.deepEqual(documentedWorkflow, liveWorkflow);
+});
+
+test("PR callers use trusted reusable code without executing a checkout", () => {
+  const source = readFileSync(".github/workflows/clawsweeper-dispatch.yml", "utf8");
+  const execution = readFileSync(".github/workflows/target-dispatch.yml", "utf8");
+  assert.match(source, /  pull_request:/);
+  assert.doesNotMatch(source, /pull_request_target|checkout@|run:/);
+  assert.equal(
+    liveWorkflow.jobs?.dispatch?.uses,
+    "openclaw/clawsweeper/.github/workflows/target-dispatch.yml@6beabd4206de89974b08c4082947aade9ee34683",
+  );
+  assert.match(execution, /workflow_call:/);
+  assert.doesNotMatch(execution, /checkout@|secrets\.|inputs\./);
+  assert.match(
+    execution,
+    /github.event.pull_request.base.ref == github.event.repository.default_branch/,
+  );
+  assert.match(execution, /github.event.pull_request.head.repo.full_name == github.repository/);
 });
 
 test("copied dispatchers isolate comment and ignored bot-label concurrency", () => {
@@ -258,7 +279,7 @@ test("dispatcher uses OIDC only and fails transient intake errors while warning 
             TARGET_BRANCH: "main",
             ITEM_NUMBER: "42",
             ITEM_KIND: "pull_request",
-            SOURCE_EVENT: "pull_request_target",
+            SOURCE_EVENT: "pull_request",
             SOURCE_ACTION: options.comment ? "created" : "opened",
             COMMENT_ID: "9001",
             SUPERSEDES_IN_PROGRESS: "false",

@@ -550,7 +550,7 @@ test("arithmetic probe executes with the harness scalar present", () => {
 test("workflow shell boundaries", { concurrency: 4 }, async (t) => {
   const rows = candidates();
   assert.ok(rows.length >= 30, "enumerate workflows and composite actions");
-  assert.ok(rows.some((row) => row.file === "docs/target-dispatcher.md"));
+  assert.ok(rows.some((row) => row.file === ".github/workflows/target-dispatch.yml"));
   t.diagnostic(
     `${rows.length} steps; ${rows.reduce((count, row) => count + row.variables.length, 0)} untrusted variables; no exemptions`,
   );
@@ -607,10 +607,7 @@ test("workflow shell boundaries", { concurrency: 4 }, async (t) => {
               : valueFor(name);
         for (const [name, value] of Object.entries(scannerArchive.outputs))
           if (Object.hasOwn(base, name)) base[name] = value;
-        if (
-          file === ".github/workflows/clawsweeper-dispatch.yml" ||
-          file === "docs/target-dispatcher.md"
-        )
+        if (file === ".github/workflows/target-dispatch.yml")
           base.TARGET_DISPATCH_URL = "https://queue.invalid/github/target-dispatch";
         const run = (env: Record<string, string>) => {
           // The reset step removes transport bytes; each input probe needs the

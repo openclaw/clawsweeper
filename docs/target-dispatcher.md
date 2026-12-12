@@ -27,9 +27,17 @@ not run ClawSweeper review/apply; it feeds compact activity to the agent, which
 posts to `#clawsweeper` only when the event is surprising or actionable. See
 [openclaw-event-hooks.md](openclaw-event-hooks.md#github-activity-stream).
 
-For issue and PR dispatch, copy this workflow into each target repository as
+For issue and PR dispatch, copy this caller workflow into each target repository as
 `.github/workflows/clawsweeper-dispatch.yml`. Keep that canonical dispatcher filename
-when combining it with other triggers: OIDC rejects other workflow paths.
+when combining it with other triggers: OIDC rejects other workflow paths. The
+caller invokes `openclaw/clawsweeper/.github/workflows/target-dispatch.yml@6beabd4206de89974b08c4082947aade9ee34683`;
+that trusted reusable workflow constructs payloads from the original GitHub event,
+accepts no inputs or secrets, and never checks out code. Pull requests cannot
+replace the dispatch implementation. Fork PRs use the independent App webhook
+route because their Actions token cannot request write permissions. The reusable
+workflow also restricts PRs to the repository default branch. The caller and
+Worker pin the same reviewed immutable implementation commit; a later callee
+update must update both pins together before callers are propagated.
 
 Target repositories no longer need a TypeScript profile before exact event
 review can run. Any installed `openclaw/*` repository that is not denied in
@@ -61,7 +69,7 @@ Before enabling the workflow:
 3. Install exactly one dispatcher using the canonical filename below. Do not add
    separate comment, spam, or generic-activity dispatch workflows for the same event.
 4. Grant only `contents: read` and job-scoped `id-token: write`. Do not configure
-   a ClawSweeper secret, token action, hosted-admission reusable job, or PAT.
+   a ClawSweeper secret, token action, secret-bearing admission job, or PAT.
    The Worker owns eligibility, visibility checks, and all acknowledgement writes.
 
 ```yaml
@@ -72,7 +80,7 @@ on:
     types: [opened, reopened, edited, labeled, unlabeled]
   issue_comment:
     types: [created, edited]
-  pull_request_target: # zizmor: ignore[dangerous-triggers] maintainer-owned external dispatch; no checkout or untrusted PR code execution
+  pull_request:
     types: [opened, reopened, synchronize, ready_for_review, edited, labeled, unlabeled]
 
 permissions:
@@ -84,246 +92,12 @@ concurrency:
 
 jobs:
   dispatch:
-    runs-on: ubuntu-latest
-    # id-token proves this repository, event, branch, and run to the queue.
-    # The job never checks out or executes pull request code.
+    # The caller never checks out code. OIDC binds execution to this trusted callee.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     permissions:
       contents: read
       id-token: write
-    if: ${{ !(endsWith(github.actor, '[bot]') && (github.event.action == 'labeled' || github.event.action == 'unlabeled')) }}
-    env:
-      SUPERSEDES_IN_PROGRESS: ${{ (github.event.action == 'edited' || github.event.action == 'synchronize' || github.event.action == 'ready_for_review') && 'true' || 'false' }}
-    steps:
-      - name: Debounce bursty metadata events
-        if: ${{ github.event.action == 'labeled' || github.event.action == 'unlabeled' }}
-        run: sleep 20
-
-      - name: Pre-filter ClawSweeper comment
-        id: comment_filter
-        if: ${{ github.event_name == 'issue_comment' }}
-        env:
-          COMMENT_BODY: ${{ github.event.comment.body }}
-        run: |
-          set -euo pipefail
-          if [[ "$COMMENT_BODY" == *"<!-- clawsweeper-maintainer-opt-in:"* ]]; then
-            echo "is_command=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if grep -Eiq '(^|[[:space:]])@(clawsweeper|openclaw-clawsweeper)\b(\[bot\])?|(^|[[:space:]])/(clawsweeper|review|re-review|rerun([[:space:]]+|-)?review|status|explain|fix|build|implement|create([[:space:]]+|-)?pr|fix([[:space:]]+|-)?issue|autofix|auto([[:space:]]+|-)?fix|automerge|auto([[:space:]]+|-)?merge|approve|stop|autoclose)\b' <<< "$COMMENT_BODY"; then
-            echo "is_command=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "is_command=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Dispatch exact ClawSweeper review
-        if: ${{ github.event_name != 'issue_comment' }}
-        env:
-          TARGET_REPO: ${{ github.repository }}
-          TARGET_BRANCH: ${{ github.event.repository.default_branch }}
-          ITEM_NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
-          ITEM_KIND: ${{ github.event_name == 'pull_request_target' && 'pull_request' || 'issue' }}
-          SOURCE_EVENT: ${{ github.event_name }}
-          SOURCE_ACTION: ${{ github.event.action }}
-          TARGET_DISPATCH_URL: https://clawsweeper.openclaw.ai/github/target-dispatch
-        run: |
-          set -euo pipefail
-          source_identity_json="$(node <<'NODE'
-          const crypto = require("node:crypto");
-          const fs = require("node:fs");
-          const event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
-          const pullRequest = event.pull_request && typeof event.pull_request === "object"
-            ? event.pull_request
-            : {};
-          const issue = event.issue && typeof event.issue === "object" ? event.issue : {};
-          const source = process.env.ITEM_KIND === "pull_request" ? pullRequest : issue;
-          const headSha = String(pullRequest.head?.sha || "").trim().toLowerCase();
-          const baseSha = String(pullRequest.base?.sha || "").trim().toLowerCase();
-          const updatedAt = String(pullRequest.updated_at || "").trim();
-          const queueClaim = {};
-          const result = { queue_claim: queueClaim };
-          const sourceUpdatedAt = String(source.updated_at || "").trim();
-          if (sourceUpdatedAt && Number.isFinite(Date.parse(sourceUpdatedAt))) {
-            queueClaim.source_updated_at = sourceUpdatedAt;
-          }
-          if (
-            typeof source.title === "string" &&
-            (source.body === null || typeof source.body === "string") &&
-            typeof source.locked === "boolean" &&
-            Array.isArray(source.labels)
-          ) {
-            const labels = [
-              ...new Set(
-                source.labels
-                  .map((label) => String(label?.name || "").trim().toLowerCase())
-                  .filter((label) => {
-                    if (!label) return false;
-                    if (label === "proof: override") return true;
-                    if (/^(?:status|rating|proof|merge-risk|impact|issue-rating):/.test(label)) return false;
-                    if (/^p[0-3]$/.test(label)) return false;
-                    if ([
-                      "maturity:stable",
-                      "feature: ✨ showcase",
-                      "good first issue",
-                      "mantis: telegram-visible-proof",
-                      "proof: telegram-e2e",
-                      "triage: needs-real-behavior-proof",
-                      "clawsweeper-recovery-stuck",
-                      "no-stale",
-                      "stale",
-                    ].includes(label)) return false;
-                    return !label.startsWith("clawsweeper:") || [
-                      "clawsweeper:autofix",
-                      "clawsweeper:automerge",
-                      "clawsweeper:human-review",
-                      "clawsweeper:manual-only",
-                      "clawsweeper:bulk-filed",
-                    ].includes(label);
-                  }),
-              ),
-            ].sort();
-            queueClaim.source_content_revision = crypto
-              .createHash("sha256")
-              .update(
-                JSON.stringify({
-                  version: 2,
-                  title: source.title,
-                  body: source.body || "",
-                  locked: source.locked,
-                  close_guard_labels: labels,
-                }),
-              )
-              .digest("hex");
-          }
-          if (process.env.ITEM_KIND === "pull_request") {
-            if (/^[0-9a-f]{40}$/.test(headSha)) queueClaim.source_head_sha = headSha;
-            if (/^[0-9a-f]{40}$/.test(baseSha)) queueClaim.source_base_sha = baseSha;
-            if (typeof pullRequest.draft === "boolean") {
-              queueClaim.source_is_draft = pullRequest.draft;
-            }
-          }
-          if (
-            process.env.ITEM_KIND !== "pull_request" ||
-            !/^[0-9a-f]{40}$/.test(headSha) ||
-            !updatedAt
-          ) {
-            process.stdout.write(JSON.stringify(result));
-          } else {
-            result.ingress_route = "target_dispatcher";
-            result.ingress_fingerprint = crypto
-              .createHash("sha256")
-              .update(
-                JSON.stringify({
-                  version: 1,
-                  target_repo: String(process.env.TARGET_REPO || "").toLowerCase(),
-                  item_number: Number(process.env.ITEM_NUMBER),
-                  action: String(process.env.SOURCE_ACTION || ""),
-                  head_sha: headSha,
-                  updated_at: updatedAt,
-                  body: typeof pullRequest.body === "string" ? pullRequest.body : "",
-                  label: String(event.label?.name || ""),
-                }),
-              )
-              .digest("hex");
-            process.stdout.write(JSON.stringify(result));
-          }
-          NODE
-          )"
-          client_payload="$(jq -nc \
-            --arg target_repo "$TARGET_REPO" \
-            --arg target_branch "$TARGET_BRANCH" \
-            --argjson item_number "$ITEM_NUMBER" \
-            --arg item_kind "$ITEM_KIND" \
-            --arg source_event "$SOURCE_EVENT" \
-            --arg source_action "$SOURCE_ACTION" \
-            --argjson source_identity "$source_identity_json" \
-            --argjson supersedes_in_progress "$SUPERSEDES_IN_PROGRESS" \
-            '{target_repo:$target_repo,target_branch:$target_branch,item_number:$item_number,item_kind:$item_kind,source_event:$source_event,source_action:$source_action,supersedes_in_progress:$supersedes_in_progress} + $source_identity')"
-          # The App webhook remains an independent delivery route.
-          if [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] &&
-            [ -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ] &&
-            oidc_token="$(curl --fail --silent --show-error --connect-timeout 5 --max-time 15 \
-              --header "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-              --get --data-urlencode "audience=$TARGET_DISPATCH_URL" \
-              "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -er '.value | strings | select(length > 0)')" &&
-            [ -n "$oidc_token" ]; then
-            echo "::add-mask::$oidc_token"
-            direct_body="$RUNNER_TEMP/clawsweeper-direct-intake.json"
-            if direct_status="$(curl --silent --show-error --connect-timeout 5 --max-time 20 \
-              --request POST \
-              --header "authorization: Bearer $oidc_token" \
-              --header "content-type: application/json" \
-              --data "$client_payload" \
-              --output "$direct_body" \
-              --write-out '%{http_code}' \
-              "$TARGET_DISPATCH_URL")" &&
-              [[ "$direct_status" == 2[0-9][0-9] ]]; then
-              echo "Queued ClawSweeper intake directly: $(jq -c . "$direct_body" 2>/dev/null || echo '{}')"
-              exit 0
-            fi
-            # Only non-transient 4xx is a deliberate refusal; the App webhook covers it.
-            # Timeouts, throttling, and verifier/Worker failures must stay re-runnable.
-            if [[ "${direct_status:-}" == 4[0-9][0-9] && "$direct_status" != 408 && "$direct_status" != 429 ]]; then
-              echo "::warning::ClawSweeper intake declined this event (HTTP $direct_status); the App webhook route still applies."
-              exit 0
-            fi
-            echo "::error::ClawSweeper intake unavailable (HTTP ${direct_status:-none}); re-run this job after the Worker recovers."
-          else
-            echo "::error::ClawSweeper OIDC token unavailable; the dispatch job needs id-token: write."
-          fi
-          exit 1
-      - name: Dispatch ClawSweeper comment
-        if: >-
-          ${{
-            github.event_name == 'issue_comment' &&
-            steps.comment_filter.outputs.is_command == 'true'
-          }}
-        env:
-          TARGET_REPO: ${{ github.repository }}
-          ITEM_NUMBER: ${{ github.event.issue.number }}
-          COMMENT_ID: ${{ github.event.comment.id }}
-          SOURCE_ACTION: ${{ github.event.action }}
-          TARGET_DISPATCH_URL: https://clawsweeper.openclaw.ai/github/target-dispatch
-        run: |
-          set -euo pipefail
-          client_payload="$(jq -nc \
-            --arg target_repo "$TARGET_REPO" \
-            --argjson item_number "$ITEM_NUMBER" \
-            --argjson comment_id "$COMMENT_ID" \
-            --arg source_action "$SOURCE_ACTION" \
-            '{target_repo:$target_repo,item_number:$item_number,comment_id:$comment_id,source_event:"issue_comment",source_action:$source_action}')"
-          # The App webhook remains an independent delivery route.
-          if [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] &&
-            [ -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ] &&
-            oidc_token="$(curl --fail --silent --show-error --connect-timeout 5 --max-time 15 \
-              --header "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-              --get --data-urlencode "audience=$TARGET_DISPATCH_URL" \
-              "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -er '.value | strings | select(length > 0)')" &&
-            [ -n "$oidc_token" ]; then
-            echo "::add-mask::$oidc_token"
-            direct_body="$RUNNER_TEMP/clawsweeper-direct-intake.json"
-            if direct_status="$(curl --silent --show-error --connect-timeout 5 --max-time 20 \
-              --request POST \
-              --header "authorization: Bearer $oidc_token" \
-              --header "content-type: application/json" \
-              --data "$client_payload" \
-              --output "$direct_body" \
-              --write-out '%{http_code}' \
-              "$TARGET_DISPATCH_URL")" &&
-              [[ "$direct_status" == 2[0-9][0-9] ]]; then
-              echo "Queued ClawSweeper intake directly: $(jq -c . "$direct_body" 2>/dev/null || echo '{}')"
-              exit 0
-            fi
-            # Only non-transient 4xx is a deliberate refusal; the App webhook covers it.
-            # Timeouts, throttling, and verifier/Worker failures must stay re-runnable.
-            if [[ "${direct_status:-}" == 4[0-9][0-9] && "$direct_status" != 408 && "$direct_status" != 429 ]]; then
-              echo "::warning::ClawSweeper intake declined this event (HTTP $direct_status); the App webhook route still applies."
-              exit 0
-            fi
-            echo "::error::ClawSweeper intake unavailable (HTTP ${direct_status:-none}); re-run this job after the Worker recovers."
-          else
-            echo "::error::ClawSweeper OIDC token unavailable; the dispatch job needs id-token: write."
-          fi
-          exit 1
+    uses: openclaw/clawsweeper/.github/workflows/target-dispatch.yml@6beabd4206de89974b08c4082947aade9ee34683
 ```
 
 `target_branch` is branch authority from the signed event repository payload,
@@ -342,11 +116,17 @@ authenticated by a GitHub Actions OIDC token whose audience is that URL. The
 Worker accepts it only when the signed token proves all of the following:
 
 - the token was issued for the payload's `target_repo`;
-- the run was triggered by `issues`, `pull_request_target`, or `issue_comment`,
+- the run was triggered by `issues`, `pull_request`, or `issue_comment`,
   matching the payload's `source_event` (and item payloads' `item_kind`);
-- its `ref` is `refs/heads/<target_branch>` and the running workflow is that
-  repository's `.github/workflows/clawsweeper-dispatch.yml` at that ref; other
-  workflows, including reusable-workflow callers, are refused.
+- the caller is that repository's `.github/workflows/clawsweeper-dispatch.yml`
+  at its signed ref, and `job_workflow_ref` identifies the trusted central
+  `openclaw/clawsweeper/.github/workflows/target-dispatch.yml@6beabd4206de89974b08c4082947aade9ee34683`;
+- issue/comment refs are `refs/heads/<target_branch>`; PR refs are
+  `refs/pull/<item_number>/merge`, binding the payload to the signed PR number.
+
+Existing inline issue/comment dispatchers and `pull_request_target` copies remain
+accepted during migration under their original default-branch identity contract.
+A PR merge ref without the exact trusted reusable workflow is always rejected.
 
 The payload may carry only the copied dispatcher's fields (`target_repo`,
 `target_branch`, `item_number`, `item_kind`, `source_event`, `source_action`,
@@ -370,7 +150,8 @@ The inert [review authority classifier](review-authority.md) is not activated.
 
 OIDC validation checks RS256 against GitHub's JWKS, exact issuer and audience,
 bounded `iat`/`nbf`/`exp`, repository and repository ID, supported event, branch ref,
-canonical `workflow_ref`, absent or identical `job_workflow_ref`, and positive
+canonical caller `workflow_ref`, trusted reusable `job_workflow_ref` (or the
+legacy inline identity during migration), and positive
 run ID/attempt. Repository, event, and ref are bound to payload/live authority;
 OIDC never grants authority to a payload-provided comment body or association.
 
@@ -390,14 +171,14 @@ writes. These cases previously fell back and now rely solely on the App webhook
 route (or a re-run once the Worker recovers):
 
 - every configured issue, PR, or command event during OIDC or Worker failure;
-- PRs targeting a non-default base branch (their token ref is that base branch);
-- combined dispatchers installed under another filename, reusable-workflow callers,
-  or runs whose workflow/ref claims differ from the canonical default-branch file;
+- PRs targeting a non-default base branch, or fork PRs without write-capable OIDC;
+- combined dispatchers installed under another filename, untrusted reusable workflows,
+  or runs whose workflow/ref claims differ from the canonical caller and callee;
 - legacy/custom payloads with relay-only fields such as `installation_id`,
   `additional_prompt`, or command markers, and malformed or oversized payloads;
 - events during a default-branch rename when the dispatched ref no longer matches.
 
-The App handles `issues`, `pull_request` (the counterpart of `pull_request_target`),
+The App handles `issues`, `pull_request`,
 and `issue_comment` created/edited independently of workflow filename or PR base.
 Non-command comments, unauthorized commands, and label-only observations retain
 the existing classifier/admission policy. They do not gain review authority.
@@ -543,7 +324,9 @@ and verify a failed, re-runnable run.
 
 ### Rollout checklist (separate operation)
 
-1. Deploy the compatible Worker after approval, then verify all three App event
+1. Merge the canonical caller, reusable workflow, and compatible Worker changes
+   first. Deploy the Worker through its separately authorized release process;
+   do not copy callers before the new OIDC verifier is live. Verify all three App event
    subscriptions and signed deliveries on each installation.
 2. Inventory the 83 copies and the separate `openclaw/openclaw` variant; preserve
    repository-specific triggers/concurrency while using the canonical filename.
