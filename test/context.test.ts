@@ -926,7 +926,7 @@ const value=args.some(arg=>arg.includes("... on WorkflowRun"))?{data:{node:{data
 :route.endsWith("/check-runs/44")?{id:44,name:"baseline-ratchets",html_url:"https://github.com/openclaw/openclaw/runs/44",details_url:"${run}/job/44",head_sha:"${head}",check_suite:{id:10},status:"completed",conclusion:"failure",output:{title:"Baseline ratchets",summary:"Required allocation is absent.",annotations_count:1}}
 :route.includes("/check-runs")?{total_count:0,check_runs:[]}
 :{total_count:0,statuses:[]};
-console.log(JSON.stringify(value));if(route==="graphql")process.exitCode=1;`,
+console.log(JSON.stringify(value));if(value.errors?.length)process.exitCode=1;`,
   );
   const checks = hydration.pullChecksContext(123, head, "main");
   const { pullChecks } = reviewPromptContext(
