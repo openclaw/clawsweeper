@@ -83,7 +83,12 @@ persists the label and write start time. Readback, or a retry after interrupted
 readback, must find one new `unlabeled` event by that same bot. Subsequent checks
 require that exact event and the label's continued absence. If a guard read or
 confirmation fails, apply keeps the proposal open for retry without advancing
-the cursor past it. All other activity remains fingerprinted. The baseline is persisted before
+the cursor past it. Scheduled OpenClaw apply selects only unfinished removals
+with a recorded proposal. That retry can finish the label edit but cannot close
+the PR. It accounts for the original review lease and its own apply lease while
+checking all other activity. A maintainer removing readiness ends the retry.
+Older receipts without a removal remain outside scheduled cleanup.
+The baseline is persisted before
 publication, and the exact owned write identity is persisted before any
 post-publication read, including when subsequent validation fails. Forced checks before closing catch
 body edits and same-second human comments after publication, and persisted

@@ -19,6 +19,7 @@ import {
 import {
   createOversizedPrFreshnessGuard,
   parseOversizedPrSourceSnapshot,
+  pendingOversizedLabelRemoval,
 } from "./clawsweeper-oversized-pr-freshness.js";
 import { REVIEW_SECTIONS, requiresPrCloseCoverageProof } from "./clawsweeper-policy.js";
 import {
@@ -822,6 +823,8 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       let requiredMaintainerDecision: MaintainerDecision | null;
       const oversizedMetadataDecision = closeReason === "oversized_pull_request" &&
         parseOversizedPullRequestEvidence(frontMatterValue(markdown, "oversized_pull_request")) !== null;
+      const priorOversizedReceipt = oversizedMetadataDecision ? frontMatterValue(markdown, "oversized_activity_receipt") : undefined;
+      const labelRetry = oversizedMetadataDecision && pendingOversizedLabelRemoval(priorOversizedReceipt) !== null;
       let oversizedActivityGuard: ReturnType<typeof createOversizedPrFreshnessGuard> | undefined;
       const persistOversizedActivityReceipt = (): void => {
         const receipt = oversizedActivityGuard?.receipt();
@@ -2061,6 +2064,13 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       const keepOversizedProposalOpen = (reason: string, retry: boolean): boolean => {
         // A later item would advance the cursor past this unfinished removal.
         if (retry) removeCurrentCursorTraceItem(examinedItemNumbers, number);
+        else {
+          const pending = pendingOversizedLabelRemoval(frontMatterValue(markdown, "oversized_activity_receipt"));
+          if (pending) {
+            delete pending.ownedLabelRemoval;
+            markdown = replaceFrontMatterValue(markdown, "oversized_activity_receipt", JSON.stringify(pending));
+          }
+        }
         if (!oversizedPublicationResult) return markApplySkipped("kept_open", reason) || retry;
         oversizedPublicationResult.action = "kept_open";
         oversizedPublicationResult.reason += "; " + reason;
@@ -2071,7 +2081,9 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       if (oversizedMetadataDecision && state === "open") {
         oversizedActivityGuard = createOversizedPrFreshnessGuard({
           repo, number, source: parseOversizedPrSourceSnapshot(frontMatterValue(markdown, "oversized_pr_source")),
-          priorReceipt: frontMatterValue(markdown, "oversized_activity_receipt"),
+          priorReceipt: priorOversizedReceipt,
+          reviewLeaseId: reportReviewLeaseCommentId,
+          activeLeaseId: () => currentPublicationLease()?.commentId,
           ...(existingReviewComment && commentBodyMatches(existingReviewComment, markedReviewComment) ? { ownedComment: existingReviewComment } : {}),
           ghJson,
         });
@@ -2676,12 +2688,18 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           markdown = replaceFrontMatterValue(markdown, "labels", JSON.stringify(item.labels));
           rememberPublishedLabelSync();
           persistOversizedActivityReceipt();
-          if (!needsReviewCommentSync && closedCount >= limit) {
+          if (!labelRetry && !needsReviewCommentSync && closedCount >= limit) {
             removeCurrentCursorTraceItem(examinedItemNumbers, number);
             markApplySkipped("kept_open", "removed stale maintainer readiness; close limit reached");
             break;
           }
         }
+      }
+      if (labelRetry) {
+        // Scheduled cleanup has no authority to close an oversized PR.
+        if (!needsReviewCommentSync) markApplySkipped("kept_open", "confirmed oversized PR readiness removal");
+        if (processedCount >= processedLimit) break;
+        continue;
       }
       if (needsReviewCommentSync && processedCount >= processedLimit) break;
       if (closeBlockedForCommentSync) {

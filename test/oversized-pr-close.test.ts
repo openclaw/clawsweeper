@@ -1,8 +1,8 @@
 import { parseDecision } from "../dist/clawsweeper.js";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import test from "node:test";
 import {
   evaluateOversizedPullRequest,
@@ -371,6 +371,22 @@ ${mock}`;
           const items = result.filter((entry: any) => entry.number === pull.number);
           assert.equal(items.length, 1);
           assert.equal(items[0].durableReviewSynced, true);
+          if (scenario === "failed-label-guard" || scenario === "proposal-only") {
+            const records = join(workspace.root, "records/openclaw-openclaw/items");
+            mkdirSync(records, { recursive: true });
+            writeFileSync(join(records, `${pull.number}.md`), saved);
+            const selected = execFileSync(
+              process.execPath,
+              [
+                resolve("dist/repair/workflow-utils.js"),
+                "proposed-item-numbers",
+                "--target-repo",
+                "openclaw/openclaw",
+              ],
+              { cwd: workspace.root, encoding: "utf8" },
+            );
+            assert.equal(selected, pending ? String(pull.number) : "");
+          }
           if (pending) {
             assert.equal(
               items[0].action,

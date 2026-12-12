@@ -139,6 +139,11 @@ test("persisted receipts allow only the owned comment and readiness removal", ()
     ghJson: f.read as any,
   });
   assert.match(retry.check(1, true) ?? "", /no unique receipt/);
+  assert.equal(retry.needsLabelRetry(), true);
+  f.timeline.push({ ...removed, actor: { login: "maintainer" } });
+  assert.match(retry.check(1, true) ?? "", /metadata changed/);
+  assert.equal(retry.needsLabelRetry(), false);
+  f.timeline.pop();
   f.timeline.push(removed);
   assert.equal(retry.check(1, true), null);
   f.pull.labels.push(label);
