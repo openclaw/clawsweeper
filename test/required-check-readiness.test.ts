@@ -169,8 +169,8 @@ test("only a retirement citation for the exact failure and fetched policy clears
       command: null,
       sha,
     };
-    const policyReport = (checks, claim = evidence) =>
-      report(checks, { evidence: [claim] }, { git: { mainSha: sha }, targetDir: root });
+    const policyReport = (checks, claim = evidence, mainSha = sha) =>
+      report(checks, { evidence: [claim] }, { git: { mainSha }, targetDir: root });
     const verdict = (checkRuns, claim) => pass(policyReport({ ...snapshot, checkRuns }, claim));
     for (const [change, expected] of [
       [{}, true],
@@ -189,12 +189,7 @@ test("only a retirement citation for the exact failure and fetched policy clears
       failureDetails: { messages: ["Parser regression"] },
     };
     assert.equal(verdict([job, other], evidence), true);
-    const status = {
-      ...failed,
-      id: "status:external",
-      url: "https://ci.example.org/build",
-      description: diagnostic,
-    };
+    const status = { ...failed, id: "status:external", url: "https://ci.example.org/build" };
     const claim = { ...evidence, label: `Retired ${status.id}` };
     const policyReview = (description) =>
       policyReport({ ...checks([{ ...status, description }]), headSha: reviewed }, claim);
@@ -202,9 +197,9 @@ test("only a retirement citation for the exact failure and fetched policy clears
     assert.equal(pass(policyReview("Parser regression")), false);
     const url = `https://github.com/${subject.repo}/actions/runs/900`;
     const linked = (description) => ({
-      ...snapshot,
       ...checks([{ ...status, url, description }]),
       headSha: reviewed,
+      complete: true,
       checkRuns: [{ ...job, url }],
     });
     const gate = linked(diagnostic);
@@ -223,14 +218,10 @@ test("only a retirement citation for the exact failure and fetched policy clears
     const deletion = { ...evidence, sha: deleted, detail: active + " was removed. " + diagnostic };
     git("checkout", "--quiet", "--detach", reviewed);
     const unrelated = commit("steps:", "other-workflow.yml");
-    const assess = (revision, claim) =>
-      pass(
-        report(
-          { ...snapshot, headSha: revision, checkRuns: [{ ...job, headSha: revision }] },
-          { evidence: [claim] },
-          { git: { mainSha: claim.sha }, targetDir: root },
-        ),
-      );
+    const assess = (headSha, claim) => {
+      const current = { ...snapshot, headSha, checkRuns: [{ ...job, headSha }] };
+      return pass(policyReport(current, claim, claim.sha));
+    };
     assert.equal(assess(unrelated, deletion), true);
     assert.equal(assess(unrelated, { ...deletion, sha }), true);
     assert.equal(assess(commit(active, "new-policy.md"), deletion), false);
@@ -268,17 +259,10 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels, repo
       { id: "build", context: "build", state: failure ? "FAILURE" : "PENDING", isRequired: true },
     ];
     if (phase === "published" && fs.existsSync(report.comment)) nodes.length = 0;
-    reply({
-      data: {
-        repository: {
-          pullRequest: { headRefOid: head, baseRefName: "main" },
-          object: {
-            oid: head,
-            statusCheckRollup: { contexts: { nodes, pageInfo: { hasNextPage: false } } },
-          },
-        },
-      },
-    });
+    const pullRequest = { headRefOid: head, baseRefName: "main" };
+    const contexts = { nodes, pageInfo: { hasNextPage: false } };
+    const object = { oid: head, statusCheckRollup: { contexts } };
+    reply({ data: { repository: { pullRequest, object } } });
   }
   if (route.includes("/rules/branches/")) reply([]);
   if (route.endsWith("/labels?per_page=100")) {

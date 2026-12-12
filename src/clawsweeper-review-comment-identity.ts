@@ -1,4 +1,3 @@
-import { prStatusLabelForKind } from "./clawsweeper-label-policy.js";
 import {
   IMPACT_LABEL_NAMES,
   MATURITY_LABEL_NAMES,
@@ -109,7 +108,6 @@ function isStalePullRequestReviewLabel(label: string): boolean {
 
 export function syncStalePullRequestReviewLabels(
   options: {
-    stale?: StalePullRequestReviewHead;
     number: number;
     labels: readonly string[];
     dryRun: boolean;
@@ -117,11 +115,7 @@ export function syncStalePullRequestReviewLabels(
   },
   removeIssueLabel: LabelMutations["removeIssueLabel"],
 ): { labels: string[]; changed: boolean } {
-  const labelsToRemove = options.stale?.retraction
-    ? options.labels.filter(
-        (label) => label === prStatusLabelForKind("ready_for_maintainer_look").name,
-      )
-    : options.labels.filter(isStalePullRequestReviewLabel);
+  const labelsToRemove = options.labels.filter(isStalePullRequestReviewLabel);
   if (labelsToRemove.length === 0) return { labels: [...options.labels], changed: false };
   const nextLabels = options.labels.filter((label) => !labelsToRemove.includes(label));
   if (!options.dryRun) {
