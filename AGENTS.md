@@ -120,22 +120,9 @@ not split reports into issue/PR subtrees.
 
 ## PR Validation and Landing
 
-- For code-bearing changes, run focused validation that exercises the changed
-  behavior, commit the final candidate, then obtain a fresh Codex review of the
-  entire committed branch against a pinned intended base. Require a clean index
-  and working tree; review the merge-base-to-HEAD range, not only the last commit.
-  Complete this review before publication, handoff, or landing, including direct
-  pushes where otherwise permitted. Early local review is optional feedback and
-  does not replace this final branch review. See `CONTRIBUTING.md` for the command.
-- Address every accepted or actionable finding and repeat the affected proof and
-  review after fixes. A changed head, parent or selected base/range, dirty source,
-  post-review hook edits, or changed review evidence, context, or applicable policy
-  invalidates the affected review. Verify the final source after hooks and before
-  publication or handoff. A failed or incomplete review never falls back to an
-  earlier clean result; repeat review when needed, not merely to obtain a nicer
-  verdict. An unchanged Git tree alone does not establish equivalent review inputs.
-  CI, an older ClawSweeper comment, prior review comments, or manual self-review
-  alone do not replace this loop or the separate gates below.
+- Follow [one ClawSweeper review route](CONTRIBUTING.md#one-clawsweeper-review).
+  Resolve actionable findings together. Recheck the affected proof and review
+  after changes. A failed or incomplete run cannot fall back to an older pass.
 - At task kickoff, define the `pr-behavior-proof` contract for every
   code-bearing PR: claim, exercised surface, scenario or fixture, command and
   environment, observable result, artifact or trace, and limits. Run its
@@ -154,23 +141,11 @@ not split reports into issue/PR subtrees.
   and job pages. Those canonical GET links are references, not action controls.
   It never calls GitHub from the browser and never triggers or offers queue,
   workflow, GitHub, DLQ, recovery, deploy, rollback, or other mutation controls.
-- A ClawSweeper result that requires proof or identifies an accepted/actionable
-  finding remains PR-owner work, not a handoff. Before a manually requested
-  review or re-review, put current proof and the finding disposition or evidence
-  in the main PR body. A head or review-content body change after the durable review marker
-  makes that review and any affected proof stale: rerun the affected proof and
-  obtain a review for the current head and body. CI, labels, readiness, and
-  maintainer permissions are evidence only; the explicit-user-approval boundary
-  below still controls landing.
-- Before merge or automerge, the latest ClawSweeper review must apply to the
-  current PR head and review-content body. The canonical preflight reader excludes
-  one valid advisory annotation only; human text, proof, and all outside whitespace
-  remain review content. Raw event and concurrency guards can still invalidate
-  after a metadata edit. Resolve every accepted finding. Apply each
-  applicable rating suggestion, or explicitly justify the exception in the
-  PR body. A suggestion in `Rating guidance` does not by itself block merge.
-  Do not merge while proof is missing or while the review has an unresolved
-  contributor-facing blocker.
+- Before merge or automerge, verify review coverage of the final change and
+  current PR evidence. Resolve contributor-facing blockers. Apply applicable
+  rating suggestions or explain exceptions in the PR body. Rating guidance
+  alone does not block merge. Never substitute a review for required checks,
+  independent approvals, proof or explicit merge authority.
 - Land only after the current review and status evidence is ready for
   maintainer look, including `proof: sufficient` or `proof: override` when the
   proof label applies. This does not replace the user's explicit merge approval
