@@ -1,6 +1,6 @@
 import { workerSwingLift } from "./worker-foot-gesture.ts";
 import { Matrix4, Vector3 } from "three";
-import { groundHeight } from "./layout.ts";
+import { supportHeight as groundHeight } from "../terrain.ts";
 import { workerAnatomy } from "./worker-anatomy.ts";
 import type { ActorPose } from "./types.ts";
 import type { SandFootfallSink } from "./footprints.ts";

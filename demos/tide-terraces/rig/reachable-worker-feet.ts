@@ -1,6 +1,6 @@
 import { workerSwingLift } from "./worker-foot-gesture.ts";
 import { Euler, Matrix4, Quaternion, Vector3 } from "three";
-import { groundHeight } from "./layout.ts";
+import { supportHeight as groundHeight } from "../terrain.ts";
 import type { WorkerFoot, WorkerMotionFrame } from "./worker-locomotion.ts";
 
 export const REACH_FORECAST_CACHE_LIMIT = 64;

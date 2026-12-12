@@ -62,11 +62,11 @@ function metric(parent, name, val) {
   v.append(el("small", name), el("b", val ?? "Unknown"));
   parent.append(v);
 }
+function loadAtCursor() {
+  return stageAt(st.time) === 18 ? (st.time - starts[18] < 2 ? "quiet" : "surge") : st.load;
+}
 function observe() {
-  return snapshot(
-    st.time,
-    stageAt(st.time) === 18 ? (st.time - starts[18] < 2 ? "quiet" : "surge") : st.load,
-  );
+  return snapshot(st.time, loadAtCursor());
 }
 function upd() {
   txt("fleet", rec() ? "Back to the Bay" : "Recorded fleet");
@@ -104,7 +104,12 @@ function upd() {
 }
 function frame(cinema = false) {
   if (!scene) return;
-  let effective = { ...st, record: rec() };
+  let effective = {
+    ...st,
+    record: rec(),
+    load: loadAtCursor(),
+    weather: rec() ? "fresh" : health(),
+  };
   ev = scene.frame(effective, (e) => vis.draw(effective, e, cinema));
 }
 function jump(j) {
@@ -465,7 +470,8 @@ function signals() {
     let cond = el("select");
     cond.setAttribute("aria-label", "Harbor load");
     for (let k of ["normal", "quiet", "surge"]) cond.add(new Option(k, k));
-    cond.value = st.load;
+    cond.value = loadAtCursor();
+    cond.disabled = stageAt(st.time) === 18;
     cond.onchange = () => {
       st.load = cond.value;
       frame();
@@ -474,7 +480,8 @@ function signals() {
     let avail = el("select");
     avail.setAttribute("aria-label", "Observation quality");
     for (let k of ["fresh", "partial", "stale", "unavailable"]) avail.add(new Option(k, k));
-    avail.value = st.weather;
+    avail.value = health();
+    avail.disabled = stageAt(st.time) === 16;
     avail.onchange = () => {
       st.weather = avail.value;
       st.selected = "";
@@ -483,10 +490,19 @@ function signals() {
       signals();
     };
     body.append(el("h3", "Test the observer"), cond, avail);
+    if (cond.disabled || avail.disabled)
+      p(
+        body,
+        "This chapter sets the disabled control during playback. Pick another chapter to adjust it.",
+      );
     let a = observe();
     p(
       body,
-      "Population " +
+      (health() === "partial"
+        ? "Population at least "
+        : health() === "stale"
+          ? "Last observed population (expired) "
+          : "Population ") +
         (health() === "unavailable"
           ? "unknown"
           : Object.values(a.counts).reduce((s, n) => s + n, 0)) +
@@ -664,6 +680,8 @@ $("range").oninput = (e) => {
   playing = false;
   st.act = "";
   st.time = +e.target.value;
+  st.load = "normal";
+  st.weather = "fresh";
   st.ambient = st.time;
   st.record = false;
   st.focus = "follow";

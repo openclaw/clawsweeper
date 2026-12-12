@@ -8,7 +8,7 @@ import {
   type WorkerMotionFrame,
 } from "./worker-locomotion.ts";
 import type { SandFootfallSink } from "./footprints.ts";
-import { groundHeight } from "./layout.ts";
+import { supportHeight as groundHeight } from "../terrain.ts";
 import { createWorkerLegReach } from "./reachable-worker-feet.ts";
 import { workerAnatomy } from "./worker-anatomy.ts";
 

@@ -1,5 +1,6 @@
 import * as T from "three";
-import { makeWorld, ground } from "./world.ts";
+import { makeWorld } from "./world.ts";
+import { groundY, supportHeight as deck } from "./terrain.ts";
 import { seascape } from "./sea.ts";
 import { places, byPlace, beats, starts, snapshot, stageAt, jobs, total } from "./voyage.ts";
 import { loadAuthoredHero } from "./rig/authored-hero-loader.ts";
@@ -12,8 +13,7 @@ const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x)),
   },
   v = (a) => new T.Vector3(...a),
   tau = Math.PI * 2;
-const groundY = (x, z) => Math.max(0.13, ground(x, z)),
-  deck = (x, z) => (x > 4.87 && x < 11.2 && Math.abs(z) < 1.36 ? 1.098 : groundY(x, z));
+
 const featureIds = {
   intake: "reef#184",
   admit: "reef#184",
@@ -346,8 +346,8 @@ export async function createStage(canvas, assets, capture) {
       beat = beats[j],
       dt = t - starts[j],
       kind = beat[6],
-      snap = snapshot(t, j === 18 ? (dt < 2 ? "quiet" : "surge") : load);
-    if (!record && j === 16 && weather === "fresh") weather = dt < 2.7 ? "partial" : "unavailable";
+      snap = snapshot(t, load);
+
     let k =
       focus === "follow"
         ? ["tunnel", "burrow", "hammock", "taxi", "chute"].includes(kind)
