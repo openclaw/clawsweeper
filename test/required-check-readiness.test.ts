@@ -80,18 +80,21 @@ function report(pullChecks, decision = {}, source = {}) {
 const pass = (markdown) =>
   renderReviewCommentFromReport(markdown, "none").includes("clawsweeper-verdict:pass");
 
-function staleReason(markdown, pullChecks, baseSha) {
+function staleReason(markdown, pullChecks, baseSha, published) {
   const guards = createApplyReviewGuards(
     { staleReviewCommentSyncReason: () => null, staleCanonicalPullRequestNumber: () => null },
     {
       item: subject,
+      number: subject.number,
+      markdownBeforeApplyDecisionMutations: markdown,
       getState: () => ({ markdown }),
       currentItemContext: () => ({ pullChecks }),
       currentPullChecks: () => pullChecks,
     },
   );
   const pull = baseSha ? { base: { sha: baseSha } } : undefined;
-  return guards.canonicalBoundStaleReviewReason(markdown, undefined, undefined, pull);
+  const reason = guards.canonicalBoundStaleReviewReason(markdown, published, undefined, pull);
+  return published ? Boolean(guards.prepareRequiredCheckRetraction(reason, published)) : reason;
 }
 
 test("only current required failures and unreadable required results hold a passing review", () => {
@@ -250,6 +253,17 @@ test("only a retirement citation for the exact failure and fetched policy clears
     assert.equal(staleReason(exempt, gate, sha), null);
     assert.equal(staleReason(exempt, gate, reviewed), drift);
     assert.equal(staleReason(exempt, mixed, sha), drift);
+    const published = {
+      user: { login: "clawsweeper[bot]" },
+      body: markedReviewCommentForTest(
+        subject.number,
+        renderReviewCommentFromReport(exempt, "none"),
+      ),
+    };
+    const incomplete = { ...gate, ...partial };
+    assert.equal(staleReason(exempt, incomplete, sha), drift);
+    assert.equal(staleReason(exempt, incomplete, sha, published), false);
+    assert.equal(staleReason(exempt, mixed, sha, published), true);
     assert.equal(pass(policyReport(linked("Service unavailable"), claim)), false);
     assert.equal(pass(policyReport(linked(null), claim)), false);
     git("checkout", "--quiet", "--detach", reviewed);
