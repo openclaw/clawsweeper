@@ -242,6 +242,7 @@ export function createApplyReviewGuards(
     }
     return { skipCurrentItem: false, stopApply: false };
   };
+  let reviewPublished = false;
   let confirmedHolds = "";
   let retractingRequiredCheckPass = false;
   const matchesPublishedReadyReview = (
@@ -293,6 +294,9 @@ export function createApplyReviewGuards(
         `live durable review comment is not bound to stored canonical PR #${pendingCanonicalNumber}; fresh review required before stale comment correction`
       );
     }
+    // CI can veto the comment write, but cannot undo a verified receipt
+    // while the lease guard checks subsequent label cleanup.
+    if (reviewPublished) return staleReason;
     if (retractingRequiredCheckPass && !matchesPublishedReadyReview(sourceMarkdown, comment))
       return staleReason ?? "durable review changed before required-check retraction";
     const newerReview = Boolean(
@@ -388,6 +392,9 @@ export function createApplyReviewGuards(
 
   return {
     applyCanonicalCommentSyncGuard,
+    markReviewPublished() {
+      reviewPublished = true;
+    },
     canonicalBoundStaleReviewReason,
     prepareRequiredCheckRetraction,
     recordActiveReviewLeaseSkip,

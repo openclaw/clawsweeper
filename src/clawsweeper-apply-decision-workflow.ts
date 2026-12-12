@@ -2527,6 +2527,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
                 undefined,
                 { suppressAutomationMarkers, preserveReviewStartLease: currentPublicationLease() },
               );
+              reviewGuards.markReviewPublished();
               if (retractedChecks) {
                 retainCheckHold(syncedComment, markedReviewComment, retractedChecks);
                 writeReportMarkdown(path, markdown);
