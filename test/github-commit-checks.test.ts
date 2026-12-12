@@ -168,7 +168,9 @@ function required({
           workflows.find((r) => query.includes(JSON.stringify(r.node_id))) ?? workflow;
         const checkSuite = {
           databaseId: selected.check_suite_id,
-          commit: { oid: suiteSha ?? pullRequest.potentialMergeCommit?.oid ?? head },
+          commit: {
+            oid: selected.suiteSha ?? suiteSha ?? pullRequest.potentialMergeCommit?.oid ?? head,
+          },
           matchingPullRequests: { totalCount: suitePulls.length, nodes: suitePulls },
         };
         return { data: { node: { databaseId: selected.id, file, checkSuite } } };
@@ -425,8 +427,24 @@ test("workflow-only rules require exact source, head and PR, and use the newest 
     assert.equal(outcome(advanced), false);
     assert.equal(outcome({ ...advanced, workflowChanged: true }), null);
   }
-  const other = { ...workflow, id: 12, conclusion: "success", pull_requests: [{ number: 124 }] };
-  assert.equal(outcome({ rules, workflows: [workflow, other] }), true);
+  const success = {
+    ...workflow,
+    id: 12,
+    node_id: "second",
+    check_suite_id: 20,
+    conclusion: "success",
+  };
+  const other = { ...success, pull_requests: [{ number: 124 }] };
+  const review = { ...success, event: "pull_request_review" };
+  const stale = { ...success, suiteSha: "c".repeat(40) };
+  for (const newer of [other, review, stale]) {
+    assert.equal(outcome({ rules, workflows: [workflow, newer] }), true);
+  }
+  const pinned = [workflow, stale].map((run) => ({
+    ...run,
+    path: run.path.replace("@main", "@" + head),
+  }));
+  assert.equal(outcome({ rules: policy({ sha: head }), workflows: pinned }), true);
   for (const workflows of [
     [{ ...workflow, pull_requests: [] }],
     [workflow, { ...other, pull_requests: [] }],
