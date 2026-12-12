@@ -267,6 +267,12 @@ test("a test merge with results takes precedence over checks on the branch", () 
     }),
     [true, true],
   );
+  const unreadable = {
+    ...pullRequest,
+    potentialMergeCommit: { ...potentialMergeCommit, statusCheckRollup: null },
+  };
+  assert.equal(outcome({ native, pullRequest: unreadable, graphqlErrorOnPage: 0 }), null);
+  assert.equal(outcome({ native, pullRequest: unreadable }), false);
   parents.nodes[0].oid = head;
   assert.deepEqual(states({ native: [nativeStatus], pullRequest }), [null]);
   contexts.nodes = [];
@@ -353,6 +359,14 @@ test("a named Actions rerun supersedes the old result only when its attempt iden
     const workflows = [{ ...rerun, status }];
     assert.equal(outcome({ native: [nativeRun], workflows, attemptJobs }), expected);
   }
+  const targetUrl = "https://github.com/target/repo/actions/runs/11";
+  const status = { ...nativeStatus, targetUrl, description: "Gate failed" };
+  const attempts = required({
+    native: [status, nativeRun],
+    workflows: [{ ...rerun, status: "completed" }],
+    attemptJobs: [{ ...run, run_id: 11 }],
+  }).attempts;
+  assert.equal(attempts[0].failedJobIds, undefined);
   const cancelled = required({ native: [nativeRun], latest: [{ ...run, conclusion: "cancelled" }] })
     .attempts[0];
   assert.deepEqual([cancelled.failed, cancelled.conclusion], [true, "cancelled"]);
@@ -400,6 +414,9 @@ test("workflow-only rules require exact source, head and PR, and use the newest 
     baseRefName: "main",
     repository: { nameWithOwner: "target/repo" },
   };
+  const lone = { native: [nativeRun], workflows: fork.workflows };
+  assert.equal(outcome(lone), null);
+  assert.equal(outcome({ ...lone, suitePulls: [pull] }), true);
   assert.equal(outcome({ ...fork, suitePulls: [pull] }), true);
   assert.equal(outcome({ ...fork, suitePulls: [pull, { ...pull, number: 124 }] }), null);
   const retry = { ...workflow, run_attempt: 2, status: "queued" };
