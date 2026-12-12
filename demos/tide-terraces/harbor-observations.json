@@ -1,0 +1,282 @@
+{
+  "date": "2026-12-11",
+  "contract": "d794009a9f9603c49556f3029e9c8af5d359f334",
+  "watch": [
+    {
+      "at": "2026-12-11T22:31:23.451Z",
+      "sha256": "f71292c25db02300861ae95d78277c93c8838b0061f06f85bd1ba037d2fbeaa9",
+      "activityComplete": false,
+      "review": {
+        "active": 7,
+        "capacity": 80,
+        "ready": 0,
+        "backoff": 9,
+        "pending": 9,
+        "parked": 199,
+        "leased": 7,
+        "dispatching": 0,
+        "completed_total": 542217,
+        "oldest_pending_age_seconds": 730
+      },
+      "publication": {
+        "active": 0,
+        "capacity": 32,
+        "ready": 0,
+        "backoff": 1,
+        "pending": 1,
+        "parked": 1,
+        "leased": 0,
+        "dispatching": 0,
+        "completed_total": 474931,
+        "published_total": 399309,
+        "retried_total": 98752,
+        "oldest_pending_age_seconds": 744
+      }
+    },
+    {
+      "at": "2026-12-11T22:31:53.417Z",
+      "sha256": "2be1a1538ab8758c4dd2680c59bd67087a047f824021508de4d2b83afd12b3b3",
+      "activityComplete": false,
+      "review": {
+        "active": 7,
+        "capacity": 80,
+        "ready": 0,
+        "backoff": 10,
+        "pending": 10,
+        "parked": 199,
+        "leased": 7,
+        "dispatching": 0,
+        "completed_total": 542217,
+        "oldest_pending_age_seconds": 760
+      },
+      "publication": {
+        "active": 0,
+        "capacity": 32,
+        "ready": 0,
+        "backoff": 1,
+        "pending": 1,
+        "parked": 1,
+        "leased": 0,
+        "dispatching": 0,
+        "completed_total": 474931,
+        "published_total": 399309,
+        "retried_total": 98752,
+        "oldest_pending_age_seconds": 774
+      }
+    },
+    {
+      "at": "2026-12-11T22:33:04.141Z",
+      "sha256": "6668877f534d0e953a3c1f06fd7de26652b1cf7d56ade268b90117ef22bf6315",
+      "activityComplete": false,
+      "review": {
+        "active": 4,
+        "capacity": 80,
+        "ready": 0,
+        "backoff": 11,
+        "pending": 11,
+        "parked": 199,
+        "leased": 4,
+        "dispatching": 0,
+        "completed_total": 542220,
+        "oldest_pending_age_seconds": 831
+      },
+      "publication": {
+        "active": 1,
+        "capacity": 32,
+        "ready": 0,
+        "backoff": 1,
+        "pending": 1,
+        "parked": 1,
+        "leased": 1,
+        "dispatching": 0,
+        "completed_total": 474934,
+        "published_total": 399312,
+        "retried_total": 98752,
+        "oldest_pending_age_seconds": 844
+      }
+    },
+    {
+      "at": "2026-12-11T22:34:14.773Z",
+      "sha256": "12d9231f5646bc6e59177efc4f729b07deb9050a1c96188804d0d484e95f79ce",
+      "activityComplete": false,
+      "review": {
+        "active": 5,
+        "capacity": 80,
+        "ready": 0,
+        "backoff": 10,
+        "pending": 10,
+        "parked": 199,
+        "leased": 5,
+        "dispatching": 0,
+        "completed_total": 542221,
+        "oldest_pending_age_seconds": 901
+      },
+      "publication": {
+        "active": 0,
+        "capacity": 32,
+        "ready": 0,
+        "backoff": 1,
+        "pending": 1,
+        "parked": 1,
+        "leased": 0,
+        "dispatching": 0,
+        "completed_total": 474935,
+        "published_total": 399313,
+        "retried_total": 98752,
+        "oldest_pending_age_seconds": 915
+      }
+    }
+  ],
+  "refs": [
+    {
+      "repository": "openclaw/openclaw",
+      "item_number": 218656,
+      "source": "queue",
+      "stage": "arriving"
+    },
+    {
+      "repository": "openclaw/openclaw",
+      "item_number": 218652,
+      "source": "queue",
+      "stage": "setting-up"
+    },
+    {
+      "repository": "openclaw/openclaw",
+      "item_number": 218659,
+      "source": "queue",
+      "stage": "arriving"
+    },
+    {
+      "repository": "openclaw/openclaw",
+      "item_number": 218654,
+      "source": "queue",
+      "stage": "setting-up"
+    },
+    {
+      "repository": "openclaw/openclaw",
+      "item_number": 218633,
+      "source": "queue",
+      "stage": "setting-up"
+    },
+    {
+      "repository": "openclaw/openclaw",
+      "item_number": 212488,
+      "source": "queue",
+      "stage": "setting-up"
+    },
+    {
+      "repository": "openclaw/openclaw",
+      "item_number": 218546,
+      "source": "queue",
+      "stage": "setting-up"
+    },
+    {
+      "repository": "openclaw/openclaw",
+      "item_number": 218640,
+      "source": "queue",
+      "stage": "setting-up"
+    },
+    {
+      "repository": "openclaw/openclaw",
+      "item_number": 218353,
+      "source": "queue",
+      "stage": "publishing",
+      "queue_disposition": "retry_scheduled"
+    }
+  ],
+  "refTime": "2026-12-11T22:57:22.229Z",
+  "refComplete": true,
+  "activityComplete": false,
+  "triage": {
+    "generated_at": "2026-12-11T22:58:20.508Z",
+    "complete": true,
+    "counts": {
+      "clawsweeper": 5634,
+      "ready-candidates": 538,
+      "queueable-blocked": 23,
+      "already-has-pr": 863,
+      "needs-info": 721,
+      "needs-maintainer-review": 2240,
+      "product-security": 2613,
+      "needs-live-repro": 306
+    }
+  },
+  "proof": {
+    "generated_at": "2026-12-11T22:57:22.406Z",
+    "complete": true,
+    "counts": {
+      "proof-triage": 1789,
+      "needs-proof": 0,
+      "missing-proof": 0,
+      "sufficient-proof": 1789,
+      "mock-only-proof": 0,
+      "sufficient-with-need-label": 0
+    }
+  },
+  "apply": {
+    "generated_at": "2026-12-11T22:57:22.411Z",
+    "range": "24h",
+    "telemetry_complete": true,
+    "totals": {
+      "arrivals": null,
+      "applied": 189,
+      "closed": 2,
+      "superseded": null,
+      "retried": null,
+      "dead_lettered": null,
+      "net_drain": null
+    },
+    "queue": {
+      "active": 2,
+      "capacity": 2,
+      "ready": null,
+      "backoff": null,
+      "dispatching": null,
+      "leased": null,
+      "oldest_ready_age_seconds": null,
+      "oldest_backoff_age_seconds": null,
+      "oldest_lease_age_seconds": null
+    },
+    "last_60_minutes": {
+      "arrivals": null,
+      "applied": 14,
+      "closed": 0,
+      "superseded": null,
+      "retried": null,
+      "dead_lettered": null,
+      "net_drain": null
+    }
+  },
+  "coverage": {
+    "generated_at": "2026-12-11T22:47:18.787Z",
+    "coverage_status": "unknown",
+    "census_status": "unknown",
+    "count_status": "observed",
+    "totals": {
+      "open_records": 12089,
+      "reviewable_records": null,
+      "reviewed_recent": null,
+      "stale": null,
+      "failed": null,
+      "expired": null,
+      "unreviewed_records": null,
+      "untracked_open": null,
+      "pending": null,
+      "excluded": null,
+      "record_drift": null,
+      "coverage_percent": null
+    }
+  },
+  "review": {
+    "generated_at": "2026-12-11T22:57:22.224Z",
+    "health": "passive",
+    "range": "24h",
+    "telemetry_complete": true
+  },
+  "pub": {
+    "at": "2026-12-11T22:57:22.229Z",
+    "window": "24h",
+    "direct": { "accepted": 2083, "deduped": 2, "superseded": 0, "fallback": 23 },
+    "batch": { "superseded": 0, "retryable": 15, "permanent": 189 }
+  }
+}

@@ -1,0 +1,1 @@
+- Restore Tide Terraces as a read-only, offline OpenClaw Bay demo with a guided shift and recorded public observations. Thanks @vyctorbrzezowski and @VACInc.
