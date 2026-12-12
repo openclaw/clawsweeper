@@ -113,7 +113,7 @@ function required({
   workflowCount = workflows.length,
   attemptJobs = [],
   graphqlErrorOnPage = -1,
-  pullRequest = null,
+  pullRequest = { headRefOid: head, baseRefName: "main" },
   classicChecks = [],
   sourceRepo = "policy/checks",
   fileSha = head,
@@ -138,7 +138,7 @@ function required({
       if (path === "apps/other") return { id: 8, html_url: "https://github.com/apps/other" };
       if (path.includes("/attempts/"))
         return { total_count: attemptJobs.length, jobs: attemptJobs };
-      if (path.includes("/actions/runs?"))
+      if (path.includes(`/actions/runs?head_sha=${head}&`))
         return path.endsWith("page=1")
           ? { total_count: workflowCount, workflow_runs: workflows }
           : null;
@@ -164,7 +164,10 @@ function required({
           requiredStatusChecks: classicChecks,
         },
       };
-      const object = { oid: head, statusCheckRollup: { contexts: nativePages[page++] } };
+      const object = {
+        oid: head,
+        statusCheckRollup: nativePages ? { contexts: nativePages[page++] } : null,
+      };
       return {
         ...(page - 1 === graphqlErrorOnPage ? { errors: [{ message: "unavailable field" }] } : {}),
         data: { repository: { ref, object, pullRequest } },
@@ -226,6 +229,15 @@ test("native requiredness and suite latest state distinguish failures, retries a
   }
 });
 
+const policy = (ref = {}) => [
+  {
+    type: "workflows",
+    parameters: {
+      workflows: [{ repository_id: 7, path: ".github/workflows/required.yml", ...ref }],
+    },
+  },
+];
+
 test("a test merge with results takes precedence over checks on the branch", () => {
   const baseRefOid = "b".repeat(40);
   const contexts = { nodes: [nativeStatus], pageInfo: { hasNextPage: false } };
@@ -233,9 +245,16 @@ test("a test merge with results takes precedence over checks on the branch", () 
   const potentialMergeCommit = { oid: "c".repeat(40), parents, statusCheckRollup: { contexts } };
   const pullRequest = { headRefOid: head, baseRefOid, baseRefName: "main", potentialMergeCommit };
   const native = [{ ...nativeStatus, state: "SUCCESS" }];
-  assert.equal(required({ native, pullRequest }).attempts[0].failed, true);
+  const rules = policy();
+  assert.deepEqual(
+    required({ native, pullRequest, rules }).attempts.map((a) => a.failed),
+    [true, true],
+  );
   contexts.nodes = [];
   assert.equal(required({ native, pullRequest }).attempts[0].failed, false);
+  pullRequest.baseRefName = "other";
+  assert.deepEqual(required({ native, pullRequest }), { complete: false, attempts: [] });
+  assert.equal(required({ nativePages: null }).complete, true);
 });
 
 test("a configured context stays unresolved until its required source is observed", () => {
@@ -324,14 +343,6 @@ test("a named Actions rerun supersedes the old result only when its attempt iden
 });
 
 test("workflow-only rules require exact source, head and PR, and use the newest associated attempt", () => {
-  const policy = (ref = {}) => [
-    {
-      type: "workflows",
-      parameters: {
-        workflows: [{ repository_id: 7, path: ".github/workflows/required.yml", ...ref }],
-      },
-    },
-  ];
   const rules = policy({ ref: "main" });
   const local = { ...workflow, path: ".github/workflows/required.yml@main", conclusion: "success" };
   assert.equal(
