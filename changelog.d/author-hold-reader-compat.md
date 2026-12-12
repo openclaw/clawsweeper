@@ -1,0 +1,1 @@
+- Let readers preserve author-held reviews without starting to generate them, while keeping independent repair and approval work visible. Thanks @daniel-lxs.

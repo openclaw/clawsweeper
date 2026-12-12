@@ -1,6 +1,30 @@
-import type { NextStepAssessment } from "./clawsweeper-types.js";
+import type { Decision, NextStepAssessment } from "./clawsweeper-types.js";
 
-export function parseNextStep(value: unknown, path = "nextStep"): NextStepAssessment {
+export function nextStepAssessments(value: Decision["nextStep"]): NextStepAssessment[] {
+  return value === undefined ? [] : Array.isArray(value) ? value : [value];
+}
+
+export function parseNextStep(
+  value: unknown,
+  path = "nextStep",
+  format: "legacy" | "combined" = "combined",
+): NextStepAssessment | NextStepAssessment[] {
+  if (format === "combined" && Array.isArray(value)) {
+    if (value.length === 0) throw new Error(`${path} must not be an empty list`);
+    return value.map((entry, index) => {
+      const step = parseNextStepAssessment(entry, `${path}[${index}]`, format);
+      if (step.kind === "none") throw new Error(`${path}[${index}].kind must not be none`);
+      return step;
+    });
+  }
+  return parseNextStepAssessment(value, path, format);
+}
+
+function parseNextStepAssessment(
+  value: unknown,
+  path: string,
+  format: "legacy" | "combined",
+): NextStepAssessment {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error(`${path} must be an object`);
   }
@@ -12,9 +36,11 @@ export function parseNextStep(value: unknown, path = "nextStep"): NextStepAssess
     record.kind !== "none" &&
     record.kind !== "required" &&
     record.kind !== "maintainer" &&
-    record.kind !== "author_hold"
+    (format === "legacy" || record.kind !== "author_hold")
   ) {
-    throw new Error(`${path}.kind must be none, required, maintainer, or author_hold`);
+    throw new Error(
+      `${path}.kind must be none, required, ${format === "legacy" ? "or maintainer" : "maintainer, or author_hold"}`,
+    );
   }
   if (typeof record.text !== "string") throw new Error(`${path}.text must be a string`);
   if (record.kind === "none" && record.text !== "") {

@@ -997,11 +997,15 @@ export function createDecisionParser({
       "decision.testingReview",
       source,
     );
+    const isPrModel = source === "model" && item?.kind === "pull_request";
     const nextStep =
       record.nextStep === undefined
         ? undefined
-        : parseNextStep(record.nextStep, "decision.nextStep");
-    const isPrModel = source === "model" && item?.kind === "pull_request";
+        : parseNextStep(
+            record.nextStep,
+            "decision.nextStep",
+            source === "stored" || isPrModel ? "combined" : "legacy",
+          );
     const decision: Decision = {
       decision: requireEnum(record.decision, DECISIONS, "decision.decision"),
       closeReason: requireEnum(record.closeReason, ALL_REASONS, "decision.closeReason"),
@@ -1138,10 +1142,15 @@ export function createDecisionParser({
       ...(nextStep === undefined
         ? {}
         : {
-            nextStep: {
-              ...nextStep,
-              text: requireReportText(nextStep.text, "decision.nextStep.text"),
-            },
+            nextStep: Array.isArray(nextStep)
+              ? nextStep.map((step, index) => ({
+                  ...step,
+                  text: requireReportText(step.text, `decision.nextStep[${index}].text`),
+                }))
+              : {
+                  ...nextStep,
+                  text: requireReportText(nextStep.text, "decision.nextStep.text"),
+                },
           }),
       workPrompt: requireReportText(record.workPrompt, "decision.workPrompt"),
       workClusterRefs: requireSingleLineStringArray(

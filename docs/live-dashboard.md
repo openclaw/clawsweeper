@@ -1122,12 +1122,15 @@ or `recover-fresh` these rows through the signed parked-review routes, and the
 periodic terminal check still removes closed or head-advanced targets. The lane
 breakdown counts them under `parked_reasons.source_drift_loop`.
 
-Review items parked as `locked_conversation`, `oversized_pull_request`, or
-`maintainer_request_required` are holds for deterministic no-ops, not failures.
+Review items parked as `locked_conversation`, `oversized_pull_request`,
+`maintainer_request_required`, or `security_review_hold` are holds for
+deterministic no-ops, not failures.
 A review run for an open but
 locked conversation completes without Codex, and a run for a PR above the size
 limit takes the metadata-only size path. Maintainer items without an explicit
-request or automation opt-in also skip review. None writes a completed review
+request or automation opt-in also skip review, and a scheduled read-only review
+skips an item that carries a current ClawSweeper security finding (for a PR, one
+not pinned to an older head). None writes a completed review
 the scheduled planners can see, so without the hold the same unchanged item is
 offered and claimed again every tick. The queue keeps the completed row parked instead,
 scheduled offers dedupe against it with that reason, and automatic recoveries
@@ -1136,8 +1139,8 @@ hold: an organic webhook event such as `unlocked` or `synchronize`, an explicit
 command, or a manual review. The periodic terminal check removes closed and
 head-advanced targets, and the parked-review reconciler recovers a row whose
 source identity changed (for example an unlock or a `size: accepted-large`
-label). Command reviews are never held; oversized PR holds also require a
-pinned head.
+label). Command reviews are never held; oversized PR holds and PR security
+holds also require a pinned head.
 
 A parked review is a hold, not running work. Dead-letter inventory reports a
 target whose fresh-recovery item is parked as `fresh_review_parked`: fresh

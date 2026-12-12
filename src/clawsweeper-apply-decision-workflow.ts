@@ -1,6 +1,7 @@
 import { ghPaged } from "./clawsweeper-github-context.js";
 import {
   isScheduledReadOnlyDecision,
+  isScheduledIssueRepeat,
   scheduledStalePrScope,
   STALE_PR_ONLY,
   hasScheduledSecurityHold,
@@ -13,6 +14,7 @@ import { GitHubItemMovedError } from "./github-item-identity.js";
 import {
   isExplicitReviewRequest,
   requiresMaintainerReviewRequest,
+  legacyIssueMayRepeat,
 } from "./maintainer-review-policy.js";
 import {
   createOversizedPrFreshnessGuard,
@@ -721,7 +723,10 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           if (!options.identity.startsWith("review_lease_") && (staleApply || (process.env.EXACT_REVIEW_DECISION &&
               isScheduledReadOnlyDecision(JSON.parse(process.env.EXACT_REVIEW_DECISION))))) {
             const live = fetchApplyItem(number, { bypassGenerationCache: true });
-            if ((staleApply && (!scheduledStalePrScope(repo, live.item.kind, live.item.labels) || applyBlockingProtectedLabels(live.item.labels, scopedReason, live.item).length > 0)) || live.state !== "open" || live.item.locked ||
+            if ((process.env.EXACT_REVIEW_DECISION &&
+                isScheduledIssueRepeat(JSON.parse(process.env.EXACT_REVIEW_DECISION), repo, number) &&
+                !legacyIssueMayRepeat(live.item, live.item.kind)) ||
+                (staleApply && (!scheduledStalePrScope(repo, live.item.kind, live.item.labels) || applyBlockingProtectedLabels(live.item.labels, scopedReason, live.item).length > 0)) || live.state !== "open" || live.item.locked ||
                 (live.item.assignees?.length ?? 0) > 0 ||
                 scheduledAdvisoryLabelHold(live.item.labels) ||
                 hasScheduledSecurityHold(ghPaged<unknown>(`repos/${repo}/issues/${number}/comments`),
@@ -940,7 +945,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         actionTaken: ActionTaken,
         reason: string,
         liveGuardVerified = false,
-        publicationProof: Pick<ApplyResult, "commentMutationOccurred" | "guardedOpenStateVerified" | "oversizedClosePolicyDeferred" | "closePolicyHoldVerified"> = {},
+        publicationProof: Pick<ApplyResult, "commentMutationOccurred" | "guardedOpenStateVerified" | "oversizedClosePolicyDeferred" | "closePolicyHoldVerified" | "terminalPolicyNoopVerified"> = {},
       ): boolean => {
         const { closePolicyHoldVerified, ...otherPublicationProof } = publicationProof;
         let policyHoldVerified = false;
@@ -1127,9 +1132,11 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       }
       const { item, state } = liveItem;
       let expectedPullState = state;
-      if (state === "open" && exactEventPublication && process.env.EXACT_REVIEW_DECISION &&
-        requiresMaintainerReviewRequest(item) &&
-        !isExplicitReviewRequest(JSON.parse(process.env.EXACT_REVIEW_DECISION))) {
+      const eventDecision = state === "open" && exactEventPublication && process.env.EXACT_REVIEW_DECISION
+        ? JSON.parse(process.env.EXACT_REVIEW_DECISION) : null;
+      if (eventDecision && requiresMaintainerReviewRequest(item) &&
+        !(restrictedPublication && isScheduledIssueRepeat(eventDecision, repo, number) && legacyIssueMayRepeat(item, item.kind)) &&
+        !isExplicitReviewRequest(eventDecision)) {
         if (markApplySkipped("skipped_maintainer_authored", "maintainer review requires an explicit request", true)) break;
         continue;
       }
@@ -1639,6 +1646,14 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           isCloseProposal = isApplyCloseCandidateReport(markdown);
         }
         if (!isCloseProposal) {
+          // The reviewer rejected this close, and apply has no eligible retry.
+          // Replaying the immutable proposal cannot turn it into a valid close.
+          if (
+            exactEventPublication && emitEventApplyProof && !dryRun &&
+            action === "skipped_invalid_decision" && decision === "close" &&
+            frontMatterValue(markdown, "review_status") === "complete" &&
+            recordApplySkipped(action, "review rejected the close proposal", false, { terminalPolicyNoopVerified: true })
+          ) break;
           continue;
         }
       }

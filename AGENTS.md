@@ -52,13 +52,15 @@ not split reports into issue/PR subtrees.
 - Maintainer-authored items and items labeled `maintainer` created from
   2026-10-15 03:50 UTC are reviewed like everyone else's: a PR gets its one
   automatic review. Older maintainer items need an explicit `@clawsweeper review`
-  request.
+  request for their first review. Once an older issue has a verified completed
+  review, it can return on the ordinary issue schedule for record/comment-only
+  publication. Older maintainer PRs remain request-only.
   Finish the work and validation first; request review only when it is needed.
   Agents must not request reviews automatically or repeat a queued/running request.
   An explicit review request stays open while the queue requeues its own review
   after source drift, in place or from the publisher still holding the request's
   publication; that retry continues the request. A finished or replaced
-  request, later changes after the answer, and scheduled passes need a new
+  request, later PR changes after the answer, and scheduled PR passes need a new
   request.
 - Apply lane mutates GitHub by syncing the durable Codex review comment and then
   closing only unchanged, high-confidence proposals.

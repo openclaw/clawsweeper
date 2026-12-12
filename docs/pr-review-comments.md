@@ -131,6 +131,10 @@ recovery, not successful supersession. Other workers' leases remain protected.
 When a re-review attempt ends without publishing a review or reporting a specific
 reason, the command acknowledgement says `Waiting` while the queue decides
 whether to retry. A known non-retryable failure can show `Failed` immediately.
+When a requested review finishes checking the changes, its command shows
+`Waiting` before publication begins. A failed handoff leaves that notice in
+place until the queue recovers. The terminal acknowledgement then shows the
+outcome, including when a different workflow finishes the handoff.
 
 A queued command can reuse its acknowledgement ID under a later review owner.
 For the same reviewed revision, a later report may replace the older durable
@@ -193,6 +197,11 @@ complete reviewed source/activity receipt. This reports no delivered review and
 no close. Failed reads, missing dates, incomplete receipts and arbitrary
 `kept_open` results remain unproven; changed source requires a fresh review.
 
+When a completed review rejects its own close proposal and apply finds no
+eligible close retry, exact publication records a policy veto. The matching
+command can finish without claiming a posted review or a close. An empty
+apply result or an unverified skip is not proof of a veto.
+
 Interactive re-review commands have a separate durable intake marker. The
 ExactReviewQueue records the exact source-comment version before creating or
 editing its acknowledgement, then converges on one status comment containing
@@ -208,13 +217,21 @@ Automatically received pull requests keep their lightweight
 `clawsweeper-pr-ack` receipt separate from command status. The opening text only
 confirms receipt, so it stays accurate when a requested review posts its own
 verdict. A status edit also replaces the old opening promise on existing receipts.
+The queue finalizes a completed requested review by refreshing
+the original receipt if it still shows a hold that predates the request and
+the PR head matches the reviewed revision. This runs on both direct delivery
+and publisher recovery. The receipt edit finishes before the queue dispatches
+another automatic writer. A writer that already has a lease takes precedence.
+Source drift, a newer notice, or missing revision
+evidence leaves the receipt alone. A missing or locked original receipt does
+not prevent the command acknowledgement.
 
 When a deterministic input refusal (any non-retryable agent-input scan reason,
-or `source_incompatible`) stops review, ClawSweeper edits that exact trusted-bot
+or `source_incompatible`) stops an automatic review, ClawSweeper edits that exact trusted-bot
 receipt with bounded, reason-specific guidance. It never reproduces scanner
 findings, detected values, paths, or source excerpts. The failure ledger records whether the edit was
 observed, failed, or unavailable; failed delivery raises operator health without
-restarting the unchanged review. A later queue claim replaces the blocked
+restarting the unchanged review. A later automatic queue claim replaces the blocked
 section with a start notice linked to the run. The notice records an event so it
 stays accurate if that run loses its lease and can no longer edit the receipt.
 When a newer revision supersedes an automatic attempt, the queue records the
@@ -397,7 +414,13 @@ guidance is only shown for keep-open reviews. While a maintainer decision is
 open, the public proof checklist and missing end-to-end scenario explain that
 the requested scenario applies if the current proposal is chosen; otherwise,
 proof must cover the selected approach. This presentation does not change the
-review prompt, stored assessments, ratings, findings, provenance, or proof gates. Each
+review prompt, stored assessments, ratings, findings, provenance, or proof gates.
+The producer is instructed to write a self-contained public proof summary,
+including any compatibility-only or redaction requirements. The detailed
+scenario does not replace the summary. Internal output-field names are not
+public shorthand for missing proof. The producer is instructed to preserve
+supplied commands and source references; existing publication sanitization
+still applies. No public prose rewriting is added. Each
 `overrides_without_reason` provenance entry adds a needs-changes item asking the
 author to explain or restore the original intent. Low-value tests never block.
 The rating is the reviewer's judgement: the rules rubric tells the model how
@@ -575,18 +598,41 @@ without a usable PR rating shows `NA` tiers and asks for a fresh review; code do
 not compute a replacement rating, and an attached verification receipt does not
 change the model's tiers.
 
-An explicit author hold remains blocking even when contributor proof is waived.
-The reviewer records it once as `nextStep.kind: author_hold`, with its release
-condition or pending author clearance when no condition was stated. It renders
-as an author-owned blocked item and keeps the waiting-on-author status. For
-keep-open reviews it emits the existing `human-review` verdict, even when
-findings coexist, rather than a repair request. A merge hold adds no close
-protection; the existing close policies still apply. Independent proof
-requirements and waivers do not replace or clear the hold. Draft status
-alone and optional evidence gaps do not create holds. A fresh review reconciles
-later author statements and completed evidence; existing records are not
-reclassified from prose. The stored record and readiness wire versions stay
-unchanged; older readers reject the unknown next-step kind rather than pass it.
+Stored records retain the legacy single-object `nextStep` shape and can also
+carry a nonempty list of typed obligations in that same field. List entries
+use `required`, `maintainer`, or `author_hold`; `none` is valid only as the
+legacy scalar `{"kind":"none","text":""}`, never inside a list. Empty lists,
+nested lists, unexpected keys, and invalid entries fail closed. Readers do not
+convert scalar records into lists, and the canonical record and compatibility
+`next_step` field preserve their input shape. Compound checklists keep every
+obligation, with independent actions before author holds. Similar list entries
+stay separate. An exact match shares a finding or rating action’s row only
+while that row still requests contributor changes. A proof waiver clears
+only the proof request, even when a required list action uses the same words.
+
+Stored records can carry `nextStep.kind: author_hold`. Readers preserve it as an
+author-owned blocked item after independent repair fallbacks, even when proof
+is waived. Keep-open reviews with a hold use the existing `human-review` verdict,
+not an automated repair request. Separate maintainer decisions and security
+concerns remain blockers; close policies are unchanged.
+
+PR reviews emit one object for a single action or no action, and a flat list
+for multiple independent actions. An explicit author hold names the release
+condition or waits for author clearance. A fresh review checks later author
+statements and evidence against that condition. Draft status and optional
+evidence alone do not create a hold. Issue reviews retain their single-object
+schema. The stored record and comment marker versions are unchanged.
+
+Before enabling generation, make sure all readers accept both a single
+`author_hold` object and lists of actions. Readers that predate author holds
+reject even a single hold. Readers that support only single actions reject
+lists. Let apply, reconciliation and comment-sync jobs pinned to either older
+reader finish naturally. A failed read can remove a derived maintainer
+decision packet or interrupt an apply batch.
+
+Keep support for both forms as long as any such records remain in use,
+including during a rollback. Disabling generation leaves existing records
+in place.
 
 Historical post-review verification receipts and recording attachments are
 ignored. They do not alter the recorded proof assessment, readiness, automation

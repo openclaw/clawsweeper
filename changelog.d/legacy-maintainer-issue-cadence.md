@@ -1,0 +1,1 @@
+- Resume scheduled, review-only checks for older maintainer issues with a completed review; never-reviewed issues and maintainer PRs keep their existing holds.

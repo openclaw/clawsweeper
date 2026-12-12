@@ -12,6 +12,7 @@ import {
 import { itemSourceRevisionSha256 } from "../dist/clawsweeper-source-revision.js";
 import { shouldSyncReviewComment } from "../dist/clawsweeper-record-metadata.js";
 import { capturedCanonicalRecordBaselineKeys } from "../dist/repair/canonical-record-baseline.js";
+import { eventApplyAction, exactEventApplyProof } from "../dist/repair/event-apply-proof.js";
 import { createReviewedPrActivityCursor } from "../dist/review-activity-cursor.js";
 import { shouldReviewItem } from "../dist/scheduler-policy.js";
 import {
@@ -780,6 +781,61 @@ if (args[0] === "api" && /\\/issues\\/321$/.test(path)) {
     }
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("exact publication finishes a rejected close without reporting a review or closing the PR", () => {
+  withApplyTestWorkspace(tmpPrefix, (workspace) => {
+    const { root, itemsDir, closedDir, reportPath } = workspace;
+    const action = "skipped_invalid_decision";
+    const mutations = join(root, "mutations.log");
+    const report = join(itemsDir, "321.md");
+    writeFileSync(
+      report,
+      implementedCloseReport({
+        repository: "openclaw/openclaw",
+        type: "pull_request",
+        action_taken: action,
+        confidence: "low",
+        pull_head_sha: "head-sha",
+        review_lease_owner: "github-run-12345-1",
+        review_lease_comment_id: 9321,
+      }),
+    );
+    withMockGh(
+      root,
+      promotionGhMock({
+        number: 321,
+        comment: "",
+        commentWriteLogPath: mutations,
+        closeCommandLogPath: mutations,
+      }),
+      () =>
+        runApplyDecisionsForTest({
+          ...workspace,
+          targetRepo: "openclaw/openclaw",
+          extraArgs: [
+            "--item-number",
+            "321",
+            "--skip-dashboard",
+            "--exact-event-publication",
+            "--event-apply-proof",
+          ],
+        }),
+    );
+    const actions = JSON.parse(readText(reportPath)).map(eventApplyAction);
+    const proof = exactEventApplyProof(actions, 321, action);
+    assert.equal(proof.disposition, "terminal_policy_noop");
+    assert.equal(proof.syncedCount, 0);
+    assert.equal(proof.guardedOpenAction, null);
+    assert.equal(exactEventApplyProof(actions, 321, "proposed_close").disposition, "unproven");
+    const extra = [...actions, ...actions];
+    assert.equal(exactEventApplyProof(extra, 321, action).disposition, "unproven");
+    const unverified = [eventApplyAction({ number: 321, action })];
+    assert.equal(exactEventApplyProof(unverified, 321, action).disposition, "unproven");
+    assert.equal(existsSync(mutations), false);
+    assert.equal(existsSync(join(closedDir, "321.md")), false);
+    assert.match(readText(report), /^action_taken: skipped_invalid_decision$/m);
+  });
 });
 
 test("event apply emits proof only while a captured protected-label guard remains live", () => {

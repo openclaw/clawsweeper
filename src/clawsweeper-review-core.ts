@@ -280,6 +280,12 @@ export function createReviewCoreRuntime({
     }
     if (kind !== "pull_request") return reviewDecisionSchemaCache;
     const schema = JSON.parse(reviewDecisionSchemaCache);
+    const nextStep = schema.properties.nextStep;
+    const action = nextStep.anyOf[1];
+    action.properties.kind.enum.push("author_hold");
+    nextStep.anyOf.push({ type: "array", minItems: 1, items: action });
+    nextStep.description +=
+      " Use author_hold for an active author pause. Return a list for multiple independent actions.";
     delete schema.properties.triagePriority;
     delete schema.properties.impactLabels;
     schema.required = schema.required.filter(

@@ -1,6 +1,7 @@
 import { scheduledAdvisoryLabelHold } from "../clawsweeper-item-policy.js";
 import {
   isScheduledReadOnlyDecision,
+  isScheduledIssueRepeat,
   hasScheduledSecurityHold,
 } from "../scheduled-advisory-policy.js";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -12,6 +13,7 @@ import { issueSourceRevisionSha256 } from "./issue-source-guard.js";
 import { readExactReviewLiveItem } from "./exact-review-live-item.js";
 import {
   isExplicitReviewRequest,
+  legacyIssueMayRepeat,
   requiresMaintainerReviewRequest,
   verifiedMaintainerAuthorAssociation,
 } from "../maintainer-review-policy.js";
@@ -132,11 +134,14 @@ export function exactReviewAdmission(output: Output): void {
       );
     }
   }
+  const issueRepeat = isScheduledIssueRepeat(decision, repo, Number(number));
+  const repeatEligible =
+    issueRepeat && legacyIssueMayRepeat(issue, pullRequest ? "pull_request" : "issue");
   if (
     open &&
     !locked &&
-    requiresMaintainerReviewRequest(issue) &&
-    !isExplicitReviewRequest(decision)
+    !isExplicitReviewRequest(decision) &&
+    (issueRepeat ? !repeatEligible : requiresMaintainerReviewRequest(issue))
   ) {
     output({
       ...terminal,
@@ -170,10 +175,16 @@ export function exactReviewAdmission(output: Output): void {
     const comments: unknown[] = JSON.parse(
       read(`issues/${number}/comments?per_page=100`, "--paginate", "--slurp"),
     ).flat();
-    if (hold || assigned || hasScheduledSecurityHold(comments, Number(number), head)) {
+    const securityHold =
+      !hold && !assigned && hasScheduledSecurityHold(comments, Number(number), head);
+    if (hold || assigned || securityHold) {
       output({
         ...terminal,
         scheduled_semantic_noop: "true",
+        // Scheduled planning already drops label-held and assigned items, but
+        // it cannot see the finding comment: without a hold the queue would
+        // re-offer this unchanged item every tick. New input releases it.
+        ...(securityHold ? { review_hold: "security_review_hold" } : {}),
         item_kind: pullRequest ? "pull_request" : "issue",
       });
       console.error(

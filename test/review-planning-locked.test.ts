@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { withReviewRecord } from "./helpers.ts";
 
 import { shouldPlanItem } from "../dist/clawsweeper-item-policy.js";
 import { createReviewPlanning } from "../dist/clawsweeper-review-planning.js";
@@ -21,8 +25,9 @@ function listItem(number: number, locked: boolean, pullRequest = false) {
   };
 }
 
-function planning(listings: string[][]) {
+function planning(listings: string[][], extra: ReturnType<typeof listItem>[] = []) {
   const page = [
+    ...extra,
     listItem(56312, true),
     listItem(56313, false),
     listItem(119055, true, true),
@@ -97,4 +102,54 @@ test("scheduled planning excludes locked and maintainer items regardless of auto
       .sort((a: number, b: number) => a - b),
     [56313],
   );
+});
+
+test("only reviewed legacy maintainer issues enter ordinary scheduled selection", (t) => {
+  const itemsDir = mkdtempSync(join(tmpdir(), "legacy-reviewed-issues-"));
+  t.after(() => rmSync(itemsDir, { recursive: true, force: true }));
+  const extra = [
+    { ...listItem(56317, false), labels: ["maintainer"] },
+    { ...listItem(56318, false), labels: ["maintainer", "no-stale"] },
+    { ...listItem(56319, false), author_association: "MEMBER" },
+    { ...listItem(56320, false), labels: ["maintainer"], assignees: [{ login: "owner" }] },
+    { ...listItem(56321, false), author_association: "MEMBER", created_at: "" },
+  ];
+  for (const number of [56312, 56314, 56315, 56317, 56318, 56319, 56320, 56321]) {
+    const kind = number === 56315 ? "pull_request" : "issue";
+    writeFileSync(
+      join(itemsDir, number + ".md"),
+      withReviewRecord(
+        [
+          "---",
+          "repository: " + repo,
+          "number: " + number,
+          "type: " + kind,
+          "reviewed_at: 2026-08-01T00:00:00Z",
+          "local_checkout_access: verified",
+          "local_checkout_access_source: runner_preflight_v1",
+          "review_status: " + (number === 56319 ? "failed" : "complete"),
+          "---",
+          "",
+        ].join("\n"),
+      ),
+    );
+  }
+  const planner = planning([], extra);
+  const options = {
+    itemsDir,
+    batchSize: 50,
+    shardCount: 1,
+    shardIndex: 0,
+    maxPages: 2,
+    reviewPolicy: "policy",
+  };
+  for (const hotIntake of [false, true]) {
+    for (const result of [
+      planner.planCandidates({ ...options, hotIntake }),
+      planner.selectCandidates({ ...options, hotIntake }),
+    ]) {
+      assert.deepEqual(result.candidates.map((i) => i.number).sort(), [56313, 56314, 56317]);
+    }
+  }
+  assert.equal(planner.planCandidates({ ...options, batchSize: 1 }).candidates.length, 1);
 });

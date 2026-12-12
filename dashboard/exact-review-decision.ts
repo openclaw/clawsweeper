@@ -48,6 +48,7 @@ export type ExactReviewBaseDecision = {
   expectedSourceRevision?: string;
   sourceHeadVerified?: boolean;
   sourceAuthoritySeq?: number;
+  priorIssueReviewAt?: string;
   sourceUpdatedAt?: string;
   sourceDeliveryId?: string;
   codexTimeoutMs?: number;
@@ -126,6 +127,7 @@ export type ExactReviewTargetItemState =
       prReview?: { signature: string };
       // Automatic work whose author must request a review (maintainer policy).
       maintainerRequestRequired?: true;
+      legacyIssueMayRepeat?: true;
       sourceIdentity?: Pick<
         ExactReviewDecision,
         | "sourceHeadSha"
@@ -487,6 +489,9 @@ export function exactReviewBaseDecisionFrom(value: unknown): ExactReviewBaseDeci
     sourceAction,
     ...(typeof expectedSourceRevision === "string" ? { expectedSourceRevision } : {}),
     ...(publicationPolicy ? { publicationPolicy } : {}),
+    ...(typeof decision.priorIssueReviewAt === "string"
+      ? { priorIssueReviewAt: decision.priorIssueReviewAt }
+      : {}),
     supersedesInProgress: Boolean(decision.supersedesInProgress),
     ...(sourceHeadSha === undefined ? {} : { sourceHeadSha }),
     ...(sourceBaseSha === undefined ? {} : { sourceBaseSha }),

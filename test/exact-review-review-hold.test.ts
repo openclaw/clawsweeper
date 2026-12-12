@@ -546,6 +546,88 @@ test("an organic synchronize releases an oversized hold immediately", async () =
   });
 });
 
+for (const kind of ["issue", "pull_request"] as const) {
+  test(`a scheduled ${kind} skipped for a security finding holds until new input`, async () => {
+    const live = { head: headA };
+    const h = pullHarness(live);
+    await withExactReviewAdmissionHarness(h, async () => {
+      const number = kind === "issue" ? 127090 : 127091;
+      const key = `${repo}#${number}`;
+      const makeDecision = kind === "issue" ? decision : pullDecision;
+      await enqueue(h, "hot-1", makeDecision(number, "scheduled_hot_intake"));
+      const tuple = await claimOnce(h, number);
+      const completed = await post(h, "/complete", {
+        ...tuple,
+        outcome: "success",
+        lifecycle_terminal_disposition: "policy_noop",
+        review_hold: "security_review_hold",
+      });
+      assert.equal(completed.status, 200, JSON.stringify(completed.body));
+      assert.equal(completed.body.review_hold, "security_review_hold");
+      const held = (await queueState(h)).items[key]!;
+      assert.equal(held.state, "parked");
+      assert.equal(held.parkedReason, "security_review_hold");
+      if (kind === "pull_request") assert.equal(held.decision.sourceHeadSha, headA);
+
+      for (const lane of [
+        "scheduled_hot_intake",
+        "scheduled_normal_backfill",
+        "failed_review_shard_recovery",
+      ]) {
+        const repeat = await enqueue(h, `repeat-${lane}`, makeDecision(number, lane));
+        assert.equal(repeat.deduped, true);
+        assert.equal(repeat.dedupe_reason, "security_review_hold");
+        await h.queue.alarm();
+      }
+      assert.equal(h.dispatched.length, 1, "scheduled offers claim no further runs");
+      const projected = publicExactReviewQueueProjection(await stats(h), new Set([repo]));
+      assert.equal(projected.lanes.review.parked_reasons.security_review_hold, 1);
+      assert.equal(projected.lanes.review.parked_reasons.unknown, 0);
+
+      // New input releases the hold: a pushed head for a PR, an edit for an issue.
+      if (kind === "pull_request") live.head = headB;
+      const organic = await enqueue(
+        h,
+        "organic",
+        kind === "pull_request"
+          ? pullDecision(number, "synchronize", {
+              supersedesInProgress: true,
+              sourceHeadSha: headB,
+              sourceHeadVerified: true,
+              sourceAuthoritySeq: 2,
+              sourceUpdatedAt: "2026-12-12T00:00:00Z",
+            })
+          : decision(number, "edited", { supersedesInProgress: true }),
+      );
+      assert.equal(organic.queued, true);
+      const released = (await queueState(h)).items[key]!;
+      assert.equal(released.state, "pending");
+      assert.equal(released.parkedReason, undefined);
+    });
+  });
+}
+
+test("a security hold never holds command work", async () => {
+  const h = pullHarness({ head: headA });
+  await withExactReviewAdmissionHarness(h, async () => {
+    const number = 135522;
+    await enqueue(
+      h,
+      "command",
+      pullDecision(number, "re_review", {
+        commandStatusMarker: `<!-- clawsweeper-command-status:${number}:re_review:token -->`,
+      }),
+    );
+    const completed = await completeHeld(h, number, "security_review_hold");
+    assert.equal(completed.status, 200, JSON.stringify(completed.body));
+    assert.equal(completed.body.review_hold, undefined);
+    assert.notEqual(
+      (await queueState(h)).items[`${repo}#${number}`]?.parkedReason,
+      "security_review_hold",
+    );
+  });
+});
+
 test("holds retain live-bound PRs but not command work or input that arrived during the lease", async () => {
   const live = { locked: true, updatedAt: "2026-09-09T02:17:31Z" };
   const h = lockedIssueHarness(live);
@@ -621,4 +703,83 @@ test("completion rejects malformed or non-terminal holds", async () => {
     });
     assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
   });
+});
+
+test("a canonical completed issue review retires only the maintainer park; a fresh scheduled offer owns the review", async () => {
+  const number = 172814;
+  const key = repo + "#" + number;
+  const h = createExactReviewAdmissionHarness(() =>
+    jsonResponse({
+      number,
+      state: "open",
+      locked: false,
+      labels: ["maintainer"],
+      assignees: [],
+      created_at: "2026-10-01T00:00:00Z",
+    }),
+  );
+  const realNow = Date.now;
+  let now = Date.parse("2026-12-11T05:00:00Z");
+  Date.now = () => now;
+  try {
+    await withExactReviewAdmissionHarness(h, async () => {
+      const forged = await post(h, "/enqueue", {
+        delivery_id: "forged",
+        decision: decision(number, "scheduled_normal_backfill", {
+          priorIssueReviewAt: "2026-10-02T00:00:00Z",
+          publicationPolicy: "record_comment_only",
+        }),
+      });
+      assert.equal(forged.status, 400);
+      await enqueue(h, "opened", decision(number, "opened"));
+      await h.queue.alarm();
+      assert.equal((await queueState(h)).items[key]?.parkedReason, "maintainer_request_required");
+      now += 6 * 60_000;
+      await h.queue.alarm();
+      assert.equal((await queueState(h)).items[key]?.state, "parked");
+      const report = [
+        "---",
+        "repository: " + repo,
+        "number: " + number,
+        "type: issue",
+        "reviewed_at: 2026-10-02T00:00:00Z",
+        "review_status: complete",
+        "local_checkout_access: verified",
+        "local_checkout_access_source: runner_preflight_v1",
+        "decision: keep_open",
+        "---",
+        "",
+      ].join("\n");
+      const recorded = await post(h, "/records/tuples", {
+        deliveryId: "tuple-legacy-issue",
+        key: "openclaw-openclaw/" + number,
+        operations: ["items", "closed", "plans", "decision-packets"].map((section) => ({
+          path:
+            "records/openclaw-openclaw/" +
+            section +
+            "/" +
+            number +
+            (section === "decision-packets" ? ".json" : ".md"),
+          expectedDigest: null,
+          ...(section === "items" ? { contentBase64: Buffer.from(report).toString("base64") } : {}),
+        })),
+      });
+      assert.equal(recorded.status, 202, JSON.stringify(recorded.body));
+      now += 6 * 60_000;
+      await h.queue.alarm();
+      assert.equal((await queueState(h)).items[key], undefined);
+      assert.equal(h.dispatched.length, 0, "retiring the obsolete hold is not a dispatch");
+      assert.equal(
+        (await enqueue(h, "fresh", decision(number, "scheduled_normal_backfill"))).queued,
+        true,
+      );
+      const tuple = await claimOnce(h, number);
+      const item = (await queueState(h)).items[key]!;
+      assert.equal(item.leaseDecision?.publicationPolicy, "record_comment_only");
+      assert.equal(item.leaseDecision?.priorIssueReviewAt, "2026-10-02T00:00:00Z");
+      assert.ok(tuple.claim_generation);
+    });
+  } finally {
+    Date.now = realNow;
+  }
 });

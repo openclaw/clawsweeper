@@ -164,6 +164,7 @@ export type ExactReviewLifecycleProjection = {
   githubEffect: { commentId: number; digest: string; observedAt: number } | null;
   canonicalReceipts: Array<{
     producerRunId?: string;
+    reviewHeadSha?: string;
     outcome: "accepted" | "deduped" | "superseded";
     receiptId: string;
     observedAt: number;
@@ -504,6 +505,9 @@ export class ExactReviewLifecycleProjectionStore {
         projection.canonicalReceipts.push({
           ...(input.producerRunId && validRunId(input.producerRunId)
             ? { producerRunId: input.producerRunId }
+            : {}),
+          ...(input.reviewHeadSha && /^[0-9a-f]{40}$/.test(input.reviewHeadSha)
+            ? { reviewHeadSha: input.reviewHeadSha }
             : {}),
           outcome: input.outcome,
           receiptId: input.receiptId,

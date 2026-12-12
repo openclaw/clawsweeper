@@ -49,6 +49,7 @@ test("review completion forwards admission holds and preserves locked and oversi
   const evaluate = new Function("steps", `return (${expression})`);
   for (const [live, locked, oversized, expected] of [
     ["maintainer_request_required", "", "", "maintainer_request_required"],
+    ["security_review_hold", "", "", "security_review_hold"],
     ["", "skipped_locked_conversation", "", "locked_conversation"],
     ["", "", "true", "oversized_pull_request"],
     ["", "", "", ""],
@@ -1963,7 +1964,6 @@ test("exact event review publishes directly with a queue-bounded canonical fallb
   );
   const publishResult = step(publisher, "Export exact review publication result");
   const publishComplete = step(publisher, "Complete durable exact review publication");
-  const activeLeaseWaiting = step(publisher, "Mark active lease retry waiting");
   assert.equal(
     publisher.steps.some(
       (candidate) => candidate.name === "Probe GitHub pressure after publication failure",
@@ -2117,13 +2117,21 @@ test("exact event review publishes directly with a queue-bounded canonical fallb
     /exact-review-publication-result/,
   );
   assert.ok(publisher.steps.indexOf(publishResult) < publisher.steps.indexOf(publishComplete));
-  assert.ok(publisher.steps.indexOf(publishComplete) < publisher.steps.indexOf(activeLeaseWaiting));
-  assert.match(activeLeaseWaiting.if ?? "", /reason_code == 'review_lease_active'/);
-  assert.match(
-    activeLeaseWaiting.if ?? "",
-    /complete-exact-review-publication\.outcome == 'success'/,
+  assert.equal(
+    publisher.steps
+      .slice(publisher.steps.indexOf(publishComplete) + 1)
+      .some((candidate) => candidate.run?.includes("repair:update-command-status")),
+    false,
   );
-  assert.match(activeLeaseWaiting.run ?? "", /--state "Waiting"/);
+  const waiting = step(reviewer, "Mark requested review waiting for publication");
+  assert.ok(
+    reviewer.steps.indexOf(waiting) <
+      reviewer.steps.indexOf(step(reviewer, "Create exact review artifact bundle")),
+  );
+  assert.match(
+    step(reviewer, "Mark unsuccessful re-review").if ?? "",
+    /requested-review-waiting\.outcome == 'skipped'/,
+  );
 });
 
 // Recovery reviews do not need the command router. Other sources keep their router lifecycle.
