@@ -1,8 +1,8 @@
 import { parseDecision } from "../dist/clawsweeper.js";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import test from "node:test";
 import {
   evaluateOversizedPullRequest,
@@ -17,7 +17,7 @@ import { PR_AUTO_CLOSE_EXEMPT_LABEL_NAMES } from "../dist/repair/exact-review-gu
 import {
   closeDecision,
   promotionGhMock,
-  runOpenClawApplyDecisionsForTest,
+  runApplyDecisionsForTest,
   withApplyTestWorkspace,
   withMockGh,
 } from "./helpers.ts";
@@ -54,7 +54,7 @@ const pull = {
   draft: true,
   created_at: "2026-02-01T00:00:00Z",
   updated_at: "2026-05-01T00:00:00Z",
-  labels: [],
+  labels: ["status: 👀 ready for maintainer look", "bug"],
 };
 
 test("oversized PR predicate boundaries, missing metadata, exemptions and threshold configuration", () => {
@@ -171,6 +171,10 @@ for (const scenario of [
   "late-exempt",
   "late-body",
   "late-human-comment",
+  "proposal-only",
+  "failed-label-guard",
+  "failed-label-readback",
+  "throttled-label-guard",
   "close-error",
   "notice-error",
 ] as const) {
@@ -204,6 +208,13 @@ for (const scenario of [
       );
       const calls = join(workspace.root, "calls.log");
       const commandLog = join(workspace.root, "commands.log");
+      const cursor = join(workspace.root, "cursor.json");
+      const labelState = join(workspace.root, `label-state-${pull.number}.json`);
+      const guardFailure = scenario.endsWith("label-guard");
+      const pending = guardFailure || scenario === "failed-label-readback";
+      const publishOnly = pending || scenario === "proposal-only";
+      const observations = join(workspace.root, "throttles.jsonl");
+      const previousObservations = process.env.CLAWSWEEPER_GITHUB_RATE_LIMIT_OBSERVATION_PATH;
       const previousGate = process.env.CLAWSWEEPER_OVERSIZED_PR_CLOSE_ENABLED;
       const previousDecision = process.env.EXACT_REVIEW_DECISION;
       process.env.CLAWSWEEPER_OVERSIZED_PR_CLOSE_ENABLED =
@@ -244,12 +255,13 @@ for (const scenario of [
         if (scenario === "missing-metadata") {
           writeFileSync(report, markdown.replace(/^oversized_pull_request: .*\n/m, ""));
         }
-        const mock = promotionGhMock({
+        let mock = promotionGhMock({
           number: pull.number,
           title: pull.title,
           body: pull.body,
           draft: pull.draft,
           trackCommentActivity: true,
+          trackLabelActivity: true,
           itemUpdatedAt: scenario === "durable-reserved-lease" ? reservedAt : pull.updated_at,
           comment: "",
           comments: scenario.startsWith("durable-")
@@ -276,7 +288,7 @@ for (const scenario of [
                   },
                 ]
               : undefined,
-          labels: scenario === "exempt" ? ["size: accepted-large"] : [],
+          labels: scenario === "exempt" ? ["size: accepted-large"] : pull.labels,
           authorAssociation: "OWNER",
           headSha: scenario === "head-drift" ? "c".repeat(40) : size.head,
           changedFiles: size.changedFiles,
@@ -297,15 +309,39 @@ for (const scenario of [
           closeCommandLogPath: calls,
           closeCommandError: scenario === "close-error" ? "synthetic close rejection" : "",
         });
+        if (pending) {
+          process.env.CLAWSWEEPER_GITHUB_RATE_LIMIT_OBSERVATION_PATH = observations;
+          const failure =
+            scenario === "throttled-label-guard"
+              ? "gh: API rate limit exceeded; retry-after: 60 (HTTP 403)"
+              : "synthetic label readback failure";
+          mock = `{
+            const fs = require("node:fs");
+            if (process.argv.includes("repos/openclaw/openclaw/pulls/${pull.number}") &&
+                fs.readFileSync(${JSON.stringify(report)}, "utf8").includes('"ownedLabelRemoval":') &&
+                (${guardFailure} || fs.existsSync(${JSON.stringify(labelState)}))) {
+              console.error(${JSON.stringify(failure)});
+              process.exit(1);
+            }
+          }
+${mock}`;
+        }
         if (exactDecisions[scenario]) {
           process.env.EXACT_REVIEW_DECISION = JSON.stringify(exactDecisions[scenario]);
         }
         withMockGh(workspace.root, mock, () => {
           const apply = () =>
-            runOpenClawApplyDecisionsForTest({
+            runApplyDecisionsForTest({
               ...workspace,
-              dryRun: scenario === "dry-run",
+              targetRepo: "openclaw/openclaw",
               extraArgs: [
+                "--apply-kind",
+                "all",
+                "--processed-limit",
+                publishOnly ? "1" : "3",
+                "--cursor-trace",
+                cursor,
+                ...(scenario === "dry-run" ? ["--dry-run"] : []),
                 "--event-apply-proof",
                 ...(scenario === "comments-only" ? ["--sync-comments-only"] : []),
                 ...(scenario === "reason-disabled"
@@ -330,6 +366,46 @@ for (const scenario of [
             readFileSync(commandLog, "utf8"),
             /\/pulls\/141913\/(files|commits)|check-runs|git\/blobs/,
           );
+        if (publishOnly) {
+          const saved = readFileSync(report, "utf8");
+          const items = result.filter((entry: any) => entry.number === pull.number);
+          assert.equal(items.length, 1);
+          assert.equal(items[0].durableReviewSynced, true);
+          if (scenario === "failed-label-guard" || scenario === "proposal-only") {
+            const records = join(workspace.root, "records/openclaw-openclaw/items");
+            mkdirSync(records, { recursive: true });
+            writeFileSync(join(records, `${pull.number}.md`), saved);
+            const selected = execFileSync(
+              process.execPath,
+              [
+                resolve("dist/repair/workflow-utils.js"),
+                "proposed-item-numbers",
+                "--target-repo",
+                "openclaw/openclaw",
+              ],
+              { cwd: workspace.root, encoding: "utf8" },
+            );
+            assert.equal(selected, pending ? String(pull.number) : "");
+          }
+          if (pending) {
+            assert.equal(
+              items[0].action,
+              scenario === "throttled-label-guard" ? "skipped_runtime_budget" : "kept_open",
+            );
+            assert.doesNotMatch(saved, /^labels_synced_at:/m);
+            assert.deepEqual(JSON.parse(readFileSync(cursor, "utf8")).examined_item_numbers, []);
+            assert.equal(existsSync(labelState), !guardFailure);
+            if (scenario === "throttled-label-guard") {
+              // The read was throttled. The undispatched edit must not record a second throttle.
+              assert.equal(readFileSync(observations, "utf8").trim().split("\n").length, 1);
+            } else assert.equal(items[0].commentMutationOccurred, true);
+          } else {
+            assert.equal(items[0].action, "review_comment_synced");
+            assert.match(saved, /^labels_synced_at:/m);
+            assert.deepEqual(JSON.parse(saved.match(/^labels: (.+)$/m)![1]!), ["bug"]);
+            assert.deepEqual(JSON.parse(readFileSync(labelState, "utf8")).labels, ["bug"]);
+          }
+        }
         if (scenario === "durable-missing-lease") {
           assert.ok(
             result.some(
@@ -400,7 +476,9 @@ for (const scenario of [
         } else {
           assert.ok(existsSync(report), JSON.stringify(result));
           assert.equal(existsSync(join(workspace.closedDir, `${pull.number}.md`)), false);
-          if (scenario.startsWith("late-") || scenario === "close-error") {
+          if (!publishOnly && scenario !== "close-error")
+            assert.equal(existsSync(labelState), false);
+          if (publishOnly || scenario.startsWith("late-") || scenario === "close-error") {
             assert.match(readFileSync(report, "utf8"), /oversized_activity_receipt: /);
             assert.equal(
               mutations
@@ -429,6 +507,9 @@ for (const scenario of [
           assert.match(readFileSync(report, "utf8"), /decision: close/);
         }
       } finally {
+        if (previousObservations === undefined)
+          delete process.env.CLAWSWEEPER_GITHUB_RATE_LIMIT_OBSERVATION_PATH;
+        else process.env.CLAWSWEEPER_GITHUB_RATE_LIMIT_OBSERVATION_PATH = previousObservations;
         if (previousGate === undefined) delete process.env.CLAWSWEEPER_OVERSIZED_PR_CLOSE_ENABLED;
         else process.env.CLAWSWEEPER_OVERSIZED_PR_CLOSE_ENABLED = previousGate;
         if (previousDecision === undefined) delete process.env.EXACT_REVIEW_DECISION;

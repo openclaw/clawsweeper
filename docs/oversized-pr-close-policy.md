@@ -75,9 +75,23 @@ edit timestamp, so a PR update timestamp in that observation window also blocks
 initial receipt creation when reviews exist. Before comment
 publication, apply captures bounded issue-comment, timeline, inline-comment,
 and review metadata, with a maximum of three 100-entry pages per stream.
-Incomplete reads keep the proposal open. The receipt excludes only the exact
-owned review-comment ID and verifies that comment against its write response;
-all other activity remains fingerprinted. The baseline is persisted before
+Incomplete reads keep the proposal open. Publishing the proposal removes a stale
+`status: 👀 ready for maintainer look` label, without changing proof, rating, or
+unrelated labels. The receipt excludes the exact owned review-comment ID and
+verifies that comment against its write response. Before removing readiness, it
+persists the label and write start time. Readback, or a retry after interrupted
+readback, must find one new `unlabeled` event by that same bot. Subsequent checks
+require that exact event and the label's continued absence. If a guard read or
+confirmation fails, apply keeps the proposal open for retry without advancing
+the cursor past it. Scheduled OpenClaw apply selects only unfinished removals
+with a recorded proposal. That retry can finish the label edit but cannot close
+the PR. If an attempt releases its own apply lease before cleanup finishes,
+the receipt records that lease’s ID and GitHub timestamp. The next attempt
+checks that the lease is gone and that the PR update fell within the existing
+release window. All other activity still has to match. A maintainer removing
+readiness ends the retry.
+Older receipts without a removal remain outside scheduled cleanup.
+The baseline is persisted before
 publication, and the exact owned write identity is persisted before any
 post-publication read, including when subsequent validation fails. Forced checks before closing catch
 body edits and same-second human comments after publication, and persisted

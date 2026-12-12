@@ -29,6 +29,11 @@ import { repositoryProfileFor, slugForRepo } from "../repository-profiles.js";
 import { recoverReviewShard } from "../review-recovery.js";
 import { exactReviewAdmission } from "./exact-review-admission.js";
 import { exactReviewLiveItemState } from "./exact-review-live-item.js";
+import { pendingOversizedLabelRemoval } from "../clawsweeper-oversized-pr-freshness.js";
+import {
+  oversizedPrCloseEnabled,
+  parseOversizedPullRequestEvidence,
+} from "../clawsweeper-oversized-pr-policy.js";
 import { requiresPrCloseCoverageProof } from "../clawsweeper-policy.js";
 
 type ApplyAction = {
@@ -1437,7 +1442,17 @@ function selectedProposedItemCandidates(
             decision === "close" &&
             confidence === "high" &&
             isSelectableApplyCloseAction(action, reason) &&
-            allowedForTarget(options.targetRepo, type, reason, ALLOWED_CLOSE_REASONS) &&
+            (allowedForTarget(options.targetRepo, type, reason, ALLOWED_CLOSE_REASONS) ||
+              (reason === "oversized_pull_request" &&
+                type === "pull_request" &&
+                options.targetRepo === "openclaw/openclaw" &&
+                oversizedPrCloseEnabled() &&
+                parseOversizedPullRequestEvidence(
+                  frontMatterValue(markdown, "oversized_pull_request"),
+                ) &&
+                pendingOversizedLabelRemoval(
+                  frontMatterValue(markdown, "oversized_activity_receipt"),
+                ) !== null)) &&
             (!allowedCloseReasons || allowedCloseReasons.has(reason));
           const promotionCloseReasons = pullRequestClosePromotionReasons(
             markdown,

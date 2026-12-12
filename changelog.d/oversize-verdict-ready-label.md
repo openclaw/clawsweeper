@@ -1,0 +1,1 @@
+- Remove stale maintainer-readiness labels when publishing oversized pull-request closure proposals, while preserving close safety checks. Thanks @daniel-lxs.

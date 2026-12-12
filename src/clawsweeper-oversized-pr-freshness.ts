@@ -1,5 +1,10 @@
+import { clearInPlaceReviewStartStatus } from "./review-comment-markers.js";
+import { prStatusLabelForKind } from "./clawsweeper-label-policy.js";
+import { OWNED_LEASE_RELEASE_RECEIPT_WINDOW_MS } from "./clawsweeper-apply-source-freshness.js";
 import { sha256 } from "./content-hash.js";
+import { GitHubRuntimeBudgetError } from "./clawsweeper-github-runtime.js";
 import { labelNames } from "./clawsweeper-item-policy.js";
+import { GitHubRateLimitError } from "./github-retry.js";
 import { compareCodeUnits, stableJson } from "./stable-json.js";
 import { asRecord, stringOrEmpty } from "./value-coerce.js";
 
@@ -16,6 +21,8 @@ export interface OversizedPrActivityReceipt {
   activityFingerprint: string;
   ownedCommentId: number | null;
   ownedCommentFingerprint: string | null;
+  releasedApplyLease?: { id: number; updatedAt: string };
+  ownedLabelRemoval?: { label: string; startedAt: number; event?: Record<string, unknown> };
 }
 
 const hash = (value: unknown) => sha256(stableJson(value));
@@ -73,6 +80,20 @@ function jsonRecord(value: unknown): Record<string, unknown> {
     }
   }
   return asRecord(value);
+}
+
+export function pendingOversizedLabelRemoval(value: unknown) {
+  const receipt = jsonRecord(value);
+  const removal = asRecord(receipt.ownedLabelRemoval);
+  return count(receipt.ownedCommentId) &&
+    digest(receipt.ownedCommentFingerprint) &&
+    digest(receipt.sourceFingerprint) &&
+    digest(receipt.activityFingerprint) &&
+    removal.label === prStatusLabelForKind("ready_for_maintainer_look").name &&
+    count(removal.startedAt) &&
+    removal.event === undefined
+    ? receipt
+    : null;
 }
 
 export function parseOversizedPrSourceSnapshot(value: unknown): OversizedPrSourceSnapshot | null {
@@ -135,15 +156,40 @@ export function createOversizedPrFreshnessGuard(options: {
   number: number;
   source: OversizedPrSourceSnapshot | null;
   priorReceipt?: unknown;
+  reviewLeaseId?: number;
+  activeLeaseId?: () => number | undefined;
   ownedComment?: Record<string, unknown>;
   ghJson: <T>(args: string[]) => T;
 }) {
-  type Capture = { pull: OversizedPrSourceSnapshot; streams: Record<string, unknown>[][] };
+  type Capture = {
+    pull: OversizedPrSourceSnapshot;
+    labels: string[];
+    streams: Record<string, unknown>[][];
+  };
   let baseline: Capture | null = null;
   let ownedComment = options.ownedComment;
   let closed = false;
-  let cached: { generation: number; reason: string | null } | undefined;
+  let cached: { generation: number; reason: string | null; incomplete: boolean } | undefined;
   const prior = jsonRecord(options.priorReceipt);
+  const retry = pendingOversizedLabelRemoval(prior) !== null;
+  const lease = asRecord(prior.releasedApplyLease);
+  const releasedApplyLease =
+    retry && count(lease.id) && timestamp(lease.updatedAt)
+      ? { id: lease.id, updatedAt: lease.updatedAt }
+      : undefined;
+  const priorRemoval = asRecord(prior.ownedLabelRemoval);
+  let ownedLabelRemoval: OversizedPrActivityReceipt["ownedLabelRemoval"] =
+    typeof priorRemoval.label === "string" &&
+    typeof priorRemoval.startedAt === "number" &&
+    Number.isFinite(priorRemoval.startedAt)
+      ? {
+          label: priorRemoval.label,
+          startedAt: priorRemoval.startedAt,
+          ...(asRecord(priorRemoval.event).event === "unlabeled"
+            ? { event: asRecord(priorRemoval.event) }
+            : {}),
+        }
+      : undefined;
   const boundedList = (endpoint: string): Record<string, unknown>[] => {
     const items: Record<string, unknown>[] = [];
     const identities = new Set<string>();
@@ -163,9 +209,8 @@ export function createOversizedPrFreshnessGuard(options: {
   };
   const capture = (): Capture => {
     const root = `repos/${options.repo}`;
-    const pull = oversizedPrSourceSnapshot(
-      asRecord(options.ghJson(["api", `${root}/pulls/${options.number}`])),
-    );
+    const rawPull = asRecord(options.ghJson(["api", `${root}/pulls/${options.number}`]));
+    const pull = oversizedPrSourceSnapshot(rawPull);
     if (!pull) throw new Error("live PR metadata snapshot is incomplete");
     const comments = boundedList(`${root}/issues/${options.number}/comments`);
     const timeline = boundedList(`${root}/issues/${options.number}/timeline`);
@@ -194,17 +239,50 @@ export function createOversizedPrFreshnessGuard(options: {
     );
     if (!confirmed || stableJson(confirmed) !== stableJson(pull))
       throw new Error("PR metadata changed during activity capture");
-    return { pull, streams: [comments, timeline, inline, reviews] };
+    const labels = labelNames(rawPull.labels);
+    const removal = ownedLabelRemoval;
+    if (removal && !labels.includes(removal.label)) {
+      // Reconstruct the admitted labels and exclude only our exact timeline event.
+      const author = stringOrEmpty(asRecord(ownedComment?.user).login);
+      const matches = timeline.filter((entry) =>
+        removal.event
+          ? hash(entry) === hash(removal.event)
+          : entry.event === "unlabeled" &&
+            asRecord(entry.label).name === removal.label &&
+            timestamp(entry.created_at) &&
+            Date.parse(entry.created_at) >= Math.floor(removal.startedAt / 1000) * 1000 &&
+            !baseline?.streams[1]!.some(
+              (prior) => activityIdentity(prior, true) === activityIdentity(entry, true),
+            ),
+      );
+      if (!matches.length) throw new Error("no unique receipt for the owned label removal");
+      // A different actor is evidence of drift. Leave the live snapshot unchanged.
+      if (matches.length !== 1 || !author || asRecord(matches[0]!.actor).login !== author)
+        return { pull, labels, streams: [comments, timeline, inline, reviews] };
+      removal.event = matches[0]!;
+      timeline.splice(timeline.indexOf(removal.event), 1);
+      pull.fingerprint = oversizedPrSourceSnapshot({
+        ...rawPull,
+        labels: [...labels, removal.label],
+      })!.fingerprint;
+    } else if (removal?.event) {
+      throw new Error("the owned label removal changed or disappeared");
+    }
+    return { pull, labels, streams: [comments, timeline, inline, reviews] };
   };
-  const activityFingerprint = (current: Capture): string =>
+  // Label cleanup can span two leases. Close checks keep the complete baseline.
+  const leaseComment = (entry: Record<string, unknown>) =>
+    count(entry.id) &&
+    (entry.id === options.reviewLeaseId || entry.id === options.activeLeaseId?.());
+  const activityFingerprint = (current: Capture, excludeLease = retry): string =>
     hash(
       current.streams.map((stream, index) =>
         stream
           .filter(
             (entry) =>
               !(
-                ownedComment &&
-                entry.id === ownedComment.id &&
+                ((ownedComment && entry.id === ownedComment.id) ||
+                  (excludeLease && leaseComment(entry))) &&
                 (index === 0 || (index === 1 && entry.event === "commented"))
               ),
           )
@@ -212,6 +290,15 @@ export function createOversizedPrFreshnessGuard(options: {
           .sort((left, right) => compareCodeUnits(stableJson(left), stableJson(right))),
       ),
     );
+  const ownedCommentFingerprint = (pending: boolean) => {
+    if (!ownedComment) return null;
+    // Releasing an in-place lease clears the status marker on the proposal itself.
+    if (pending && ownedComment.id === options.reviewLeaseId) {
+      const body = clearInPlaceReviewStartStatus(stringOrEmpty(ownedComment.body), options.number);
+      return hash(commentIdentity({ ...ownedComment, body, updated_at: null }));
+    }
+    return hash(commentIdentity(ownedComment));
+  };
   const ownCommentMatches = (current: Capture): boolean =>
     !ownedComment ||
     current.streams[0]!.some(
@@ -229,9 +316,21 @@ export function createOversizedPrFreshnessGuard(options: {
       return "oversized PR metadata changed since admission";
     if (!ownCommentMatches(current)) return "the owned size-policy comment changed or disappeared";
     if (!baseline) {
+      const leaseId = releasedApplyLease?.id ?? options.reviewLeaseId;
+      const lastWrite = releasedApplyLease?.updatedAt ?? ownedComment?.updated_at;
+      const released =
+        retry &&
+        leaseId &&
+        ownedComment &&
+        !current.streams[0]!.some((entry) => entry.id === leaseId) &&
+        timestamp(lastWrite) &&
+        Date.parse(current.pull.updatedAt) >= Date.parse(lastWrite) &&
+        Date.parse(current.pull.updatedAt) - Date.parse(lastWrite) <=
+          OWNED_LEASE_RELEASE_RECEIPT_WINDOW_MS;
       const countDelta = current.pull.comments - source.comments;
       if (
         countDelta !== 0 &&
+        !(released && countDelta === -1) &&
         !(
           countDelta === 1 &&
           ownedComment &&
@@ -241,8 +340,10 @@ export function createOversizedPrFreshnessGuard(options: {
       )
         return "PR comment activity changed since admission";
       if (
+        !released &&
         current.pull.updatedAt !== source.updatedAt &&
-        (!ownedComment || current.pull.updatedAt !== ownedComment.updated_at)
+        current.pull.updatedAt !== ownedComment?.updated_at &&
+        current.pull.updatedAt !== ownedLabelRemoval?.event?.created_at
       ) {
         return "PR updated_at changed since admission";
       }
@@ -281,8 +382,7 @@ export function createOversizedPrFreshnessGuard(options: {
         (prior.sourceFingerprint !== source.fingerprint ||
           prior.activityFingerprint !== activityFingerprint(current) ||
           prior.ownedCommentId !== (ownedComment?.id ?? null) ||
-          prior.ownedCommentFingerprint !==
-            (ownedComment ? hash(commentIdentity(ownedComment)) : null))
+          prior.ownedCommentFingerprint !== ownedCommentFingerprint(retry))
       )
         return "persisted PR activity receipt no longer matches";
       return null;
@@ -291,7 +391,14 @@ export function createOversizedPrFreshnessGuard(options: {
       return "non-owned PR activity changed during apply";
     if (
       current.pull.updatedAt !== baseline.pull.updatedAt &&
-      current.pull.updatedAt !== ownedComment?.updated_at
+      current.pull.updatedAt !== ownedComment?.updated_at &&
+      current.pull.updatedAt !== ownedLabelRemoval?.event?.created_at &&
+      !(
+        retry &&
+        current.streams[0]!.some(
+          (entry) => leaseComment(entry) && entry.updated_at === current.pull.updatedAt,
+        )
+      )
     )
       return "PR updated_at changed beyond the owned comment write";
     return null;
@@ -300,29 +407,50 @@ export function createOversizedPrFreshnessGuard(options: {
     if (closed) return null;
     if (!force && cached?.generation === generation) return cached.reason;
     let reason: string | null;
+    let incomplete = false;
     try {
       const current = capture();
       reason = checkCapture(current);
       if (!reason && !baseline) baseline = current;
     } catch (error) {
+      if (error instanceof GitHubRuntimeBudgetError || error instanceof GitHubRateLimitError)
+        throw error;
+      incomplete = true;
       reason = `oversized PR activity revalidation failed: ${error instanceof Error ? error.message : String(error)}`;
     }
-    cached = { generation, reason };
+    cached = { generation, reason, incomplete };
     return reason;
   };
   return {
     check,
+    needsLabelRetry(): boolean {
+      // A confirmed source change is a refusal, not an interrupted read.
+      return Boolean(
+        ownedLabelRemoval && !ownedLabelRemoval.event && (!cached?.reason || cached.incomplete),
+      );
+    },
+    labels(): string[] {
+      if (!baseline) throw new Error("PR activity has not been validated");
+      return [...baseline.labels];
+    },
     recordOwnComment(comment: Record<string, unknown>): void {
       ownedComment = comment;
       cached = undefined;
     },
+    prepareOwnLabelRemoval(label: string, startedAt: number): void {
+      ownedLabelRemoval = { label, startedAt };
+      cached = undefined;
+    },
     receipt(): OversizedPrActivityReceipt | null {
+      const pending = Boolean(ownedLabelRemoval && !ownedLabelRemoval.event);
       return baseline && options.source
         ? {
             sourceFingerprint: options.source.fingerprint,
-            activityFingerprint: activityFingerprint(baseline),
+            activityFingerprint: activityFingerprint(baseline, pending),
             ownedCommentId: typeof ownedComment?.id === "number" ? ownedComment.id : null,
-            ownedCommentFingerprint: ownedComment ? hash(commentIdentity(ownedComment)) : null,
+            ownedCommentFingerprint: ownedCommentFingerprint(pending),
+            ...(pending && releasedApplyLease ? { releasedApplyLease } : {}),
+            ...(ownedLabelRemoval ? { ownedLabelRemoval } : {}),
           }
         : null;
     },
