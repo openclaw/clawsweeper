@@ -113,7 +113,7 @@ export function requiredChecksForHead(value: unknown, headSha: string): Required
   const checks = asRecord(value);
   const state = headSha && checks.headSha === headSha ? asRecord(checks.requiredChecks) : {};
   return {
-    mergeSha: typeof state.mergeSha === "string" ? state.mergeSha : undefined,
+    ...(typeof state.mergeSha === "string" ? { mergeSha: state.mergeSha } : {}),
     attempts: Array.isArray(state.attempts) ? state.attempts : [],
     complete: state.complete === true,
     resolvedContexts: Array.isArray(state.resolvedContexts) ? state.resolvedContexts : [],
