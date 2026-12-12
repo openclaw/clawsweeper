@@ -174,11 +174,11 @@ export function createOversizedPrFreshnessGuard(options: {
   let cached: { generation: number; reason: string | null; incomplete: boolean } | undefined;
   const prior = jsonRecord(options.priorReceipt);
   const priorRemoval = asRecord(prior.ownedLabelRemoval);
+  const readyLabel = prStatusLabelForKind("ready_for_maintainer_look").name;
   let ownedLabelRemoval: OversizedPrActivityReceipt["ownedLabelRemoval"] =
-    priorRemoval.label === prStatusLabelForKind("ready_for_maintainer_look").name &&
-    count(priorRemoval.startedAt)
+    priorRemoval.label === readyLabel && count(priorRemoval.startedAt)
       ? {
-          label: priorRemoval.label,
+          label: readyLabel,
           startedAt: priorRemoval.startedAt,
           ...(asRecord(priorRemoval.event).event === "unlabeled"
             ? { event: asRecord(priorRemoval.event) }
