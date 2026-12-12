@@ -21,7 +21,7 @@ instruction file for agents.
   `changelog.d/<pr-or-slug>.md` fragment with a single bullet line instead of
   editing `CHANGELOG.md`; see the [fragment rules](changelog.d/README.md).
   Fragments do not conflict with other pull requests, so changelog edits no
-  longer force a merge from `main` and the fresh review every new head needs.
+  longer force a merge from `main` just to resolve release notes.
 - Read the root `AGENTS.md`, then any scoped instructions for files you touch.
   Coding agents must follow those instructions even when this guide is shorter.
 
@@ -46,29 +46,9 @@ default shell.
 
 Use the narrowest meaningful validation for the changed surface first. For a
 docs-only change, run `git diff --check` and verify the changed links and
-commands. For code, test, workflow, queue, API, UI, package, or integration
-changes, follow `AGENTS.md`: satisfy the real-behavior proof contract and
-final committed whole-branch Codex review before publication or handoff, including
-opening even a draft PR, updating one, or a direct push where otherwise permitted.
-Early local review is optional; the final review and any required repeats remain
-mandatory before landing. This does not replace the separate current-head/body
-ClawSweeper, CI, security, proof, or explicit merge-approval gates.
-Only Martin may expressly approve an evidence-in-progress exception.
-
-Use the [shared AutoReview helper](https://github.com/openclaw/agent-skills/tree/main/skills/autoreview)
-from the clean final branch. Set `AUTOREVIEW` to its installed helper path and
-`review_base` to the verified full commit ID of the intended target branch:
-
-```bash
-python3 "$AUTOREVIEW" --engine codex --mode branch --base "$review_base" \
-  --max-priority P3 --prompt-file AGENTS.md --prompt-file CONTRIBUTING.md
-```
-
-Branch mode reviews merge-base(`review_base`, HEAD) through HEAD, excluding dirty
-work. Supply applicable scoped instructions and needed unchanged owner context
-through the helper's existing context options. Resolve findings and repeat the
-affected proof/review under `AGENTS.md`; a saved clean report or equal final tree
-does not certify changed inputs.
+commands. For code-bearing changes, run focused validation and
+meet the real-behavior proof requirements in `AGENTS.md` before opening even a
+draft PR. Only Martin may expressly approve an evidence-in-progress exception.
 
 Documentation-only changes should also classify new pages as active, proposed,
 compatibility-only, or historical. Active runbooks need a role owner, owning
@@ -115,33 +95,53 @@ URLs, or conversation contents. Proof must be publicly inspectable independently
 of these links. Collaborator status alone or a PR-body identity claim does not
 establish eligibility.
 
+## One ClawSweeper review
+
+Reuse a complete, current ClawSweeper review before starting another. Do not
+stack local and hosted reviews of the same change or request a second tool.
+
+- **External PRs:** use the hosted review. Contributors need no local setup.
+- **Maintainer changes:** review the clean, committed branch before publication,
+  handoff or a permitted direct push. Use the [local review skill](.agents/skills/local-clawsweeper-review/SKILL.md)
+  from a trusted checkout. Pin the intended base and review the entire
+  `merge-base(base, HEAD)..HEAD` range. If local review is unavailable, use
+  hosted review on a PR rather than an unreviewed direct push.
+
+Record the reviewed base, head, outcome and limits. Verify the source after
+hooks. A changed head, parent, range, dirty source, evidence, context or policy
+invalidates affected coverage. Recheck the affected proof and review. A local
+range report covers code, not unseen PR text: check the current body and proof
+separately. Use an exact-item review when the decision depends on PR context.
+Never dismiss a newer blocker or replace an enforced hosted check with a local
+report. Review does not authorize landing.
+
 ## Review Conversations Are Author-Owned
 
 The first automatic PR review waits for ten quiet minutes after observing the
 current head, title, body, and draft state. Further changes restart that window.
-After a completed review, pushes and edits do not start another review: finish
-the fixes and request `@clawsweeper re-review`. Failed or stale-source attempts
-continue through the queue. This includes maintainer-authored PRs opened from 2026-10-15 03:50
+After a completed review, pushes and edits do not start another review.
+Request a re-review only when the hosted route needs a fresh result.
+Failed or stale-source attempts continue through the queue. This includes maintainer-authored PRs opened from 2026-10-15 03:50
 UTC; older maintainer PRs still require an explicit initial request.
 
 Treat a ClawSweeper or maintainer result as the next-step checklist for the PR,
 not as a handoff.
 
-1. Read the latest durable ClawSweeper comment, its reviewed head, proof
-   guidance, accepted findings, and any contributor-facing blocker.
+1. Read the current report and any durable ClawSweeper comment. Check the
+   reviewed head, proof guidance, findings and contributor-facing blockers.
 2. Address every accepted or actionable finding. Apply an applicable
    rating suggestion, or explain the exception in the main PR body. A suggestion
    in `Rating guidance` does not by itself block merge.
 3. Put the updated proof and each finding's disposition or supporting evidence
    in the main PR body. Do not leave required proof only in a comment.
-4. If the branch head or review-content body changed after the latest durable review, treat
+4. For hosted review, if the head or review-content body changed, treat
    that review and any affected proof as stale. Rerun the affected proof and
    wait until the next review applies to the current head and body.
    The canonical preflight reader excludes one valid advisory annotation from
    review content; human text, proof, and outside whitespace remain material.
    Metadata edits can still trigger raw event or concurrency guards.
-5. Request `@clawsweeper re-review` only after the branch, body, proof, and
-   relevant checks are current. PR authors and users with repository write
+5. If hosted review is needed, request `@clawsweeper re-review` only after the
+   branch, body, proof, and relevant checks are current. PR authors and users with repository write
    access may use `@clawsweeper re-review`, `@clawsweeper re-run`, or
    `@clawsweeper review`. These aliases use the same review admission path.
    Do not dispatch a review workflow directly.
