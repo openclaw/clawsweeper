@@ -238,6 +238,7 @@ export function createApplyReviewGuards(
     }
     return { skipCurrentItem: false, stopApply: false };
   };
+  let confirmedHolds = "";
   let retractingRequiredCheckPass = false;
   const matchesPublishedReadyReview = (
     markdown: string,
@@ -255,11 +256,12 @@ export function createApplyReviewGuards(
   const prepareRequiredCheckRetraction = (
     reason: string | null,
     comment: Record<string, unknown> | undefined,
-  ): boolean => {
+  ): string => {
     retractingRequiredCheckPass =
+      Boolean(confirmedHolds) &&
       reason === "required checks changed since review" &&
       matchesPublishedReadyReview(markdownBeforeApplyDecisionMutations, comment);
-    return retractingRequiredCheckPass;
+    return retractingRequiredCheckPass ? confirmedHolds : "";
   };
   const canonicalBoundStaleReviewReason = (
     sourceMarkdown: string,
@@ -321,6 +323,16 @@ export function createApplyReviewGuards(
         (entry.held !== false ||
           (typeof entry.diagnostics === "string" &&
             entry.diagnostics === retirementDiagnostics(check, item.repo, liveChecks)?.digest));
+      const added = held.filter((check) => !recorded.some((entry) => same(entry, check)));
+      // Missing rows can veto a new pass but cannot withdraw an existing one.
+      const holds = added.length
+        ? Buffer.from(JSON.stringify(added.map(({ key, name }) => ({ key, name })))).toString(
+            "base64",
+          )
+        : "";
+      if (retractingRequiredCheckPass)
+        return holds === confirmedHolds ? staleReason : "required checks changed since review";
+      confirmedHolds = holds;
       const changed =
         (!complete &&
           recorded.some(
@@ -329,7 +341,7 @@ export function createApplyReviewGuards(
               !attempts.some((check) => check.key === entry.key || check.id === entry.key) &&
               !resolvedContexts?.includes(String(entry.key)),
           )) ||
-        held.some((check) => !recorded.some((entry) => same(entry, check))) ||
+        added.length > 0 ||
         recorded.some(
           (entry) =>
             entry.held === true &&
@@ -338,7 +350,7 @@ export function createApplyReviewGuards(
               resolvedContexts?.includes(String(entry.key)) ||
               attempts.some((check) => check.key === entry.key || check.id === entry.key)),
         );
-      if (changed !== retractingRequiredCheckPass) return "required checks changed since review";
+      if (changed) return "required checks changed since review";
     }
     return staleReason;
   };

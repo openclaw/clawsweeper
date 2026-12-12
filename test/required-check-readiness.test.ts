@@ -264,6 +264,7 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels, repo
     const nodes = [
       { id: "build", context: "build", state: failure ? "FAILURE" : "PENDING", isRequired: true },
     ];
+    if (phase === "published" && fs.existsSync(report.comment)) nodes.length = 0;
     reply({
       data: {
         repository: {
@@ -402,7 +403,11 @@ for (const phase of ["early", "labels", "recovery", "published"]) {
         publish();
         const recovered = readText(record.path);
         assert.equal(pullRequestReviewReadinessFromReport(recovered).state, "blocked");
-        assert.equal(pass(report(retainRequiredChecks(checks([], false), head, recovered))), false);
+        // A partial read must remember both the original check and the new status.
+        for (const key of [pending.key, JSON.stringify(["status", "build"])]) {
+          const partial = checks([{ ...pending, key }], false);
+          assert.equal(pass(report(retainRequiredChecks(partial, head, recovered))), false);
+        }
         assert.doesNotMatch(readText(trace), /"PATCH"/);
       } else {
         const [result] = JSON.parse(readText(w.reportPath));

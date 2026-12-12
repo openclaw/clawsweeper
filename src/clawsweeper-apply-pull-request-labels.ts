@@ -76,7 +76,7 @@ export function syncApplyPullRequestLabels(
         onMutation,
       }),
     );
-    if (!staleReviewHead.retractedReviewVersion)
+    if (!staleReviewHead.retraction)
       markdown = replaceFrontMatterValue(
         markdown,
         "current_pull_head_sha",

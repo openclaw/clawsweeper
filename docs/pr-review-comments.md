@@ -527,6 +527,8 @@ A partial re-review on the same commit carries unreadable requirements forward u
 If a routine sync discovers a new hold on an already published pass, it retracts
 that review and clears the ready label. It can finish recording the retraction
 on retry using the confirmed comment, without posting another one.
+The blocked comment carries the review version and the names and keys of the
+checks that triggered retraction so a partial retry cannot forget a new hold.
 An independently blocked decision can publish its findings during a CI change.
 Explicit maintainer acceptance resolves only the
 specific tradeoff it covers at the reviewed change. The limitation and cited

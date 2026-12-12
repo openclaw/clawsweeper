@@ -117,7 +117,7 @@ export function syncStalePullRequestReviewLabels(
   },
   removeIssueLabel: LabelMutations["removeIssueLabel"],
 ): { labels: string[]; changed: boolean } {
-  const labelsToRemove = options.stale?.retractedReviewVersion
+  const labelsToRemove = options.stale?.retraction
     ? options.labels.filter(
         (label) => label === prStatusLabelForKind("ready_for_maintainer_look").name,
       )
@@ -137,12 +137,12 @@ export function stalePullRequestReviewComment(options: {
   stale: StalePullRequestReviewHead;
   previousReviewCommentBody?: string;
 }): string {
-  const retractedVersion = options.stale.retractedReviewVersion;
+  const retraction = options.stale.retraction;
   const attrs = [
     `item=${markerAttributeValue(String(options.number))}`,
     `reviewed_sha=${markerAttributeValue(options.stale.reportHeadSha)}`,
     `current_sha=${markerAttributeValue(options.stale.liveHeadSha)}`,
-    retractedVersion ? "reason=required_checks_changed" : "reason=stale_head",
+    retraction ? `reason=required_checks_changed checks=${retraction.checks}` : "reason=stale_head",
   ].join(" ");
   const history = renderReviewHistorySection(
     reviewHistoryForStaleComment(options.previousReviewCommentBody),
@@ -151,21 +151,21 @@ export function stalePullRequestReviewComment(options: {
     "Codex review: stale review; fresh review needed.",
     "",
     "**Summary**",
-    retractedVersion
+    retraction
       ? "Required check results have changed since this review. Its passing verdict is no longer current."
       : `The latest durable ClawSweeper review was for head \`${options.stale.reportHeadSha}\`, but the PR head is now \`${options.stale.liveHeadSha}\`. Its old verdict and PR readiness labels are no longer current.`,
     "",
     "**Next step**",
-    retractedVersion
+    retraction
       ? "Comment `@clawsweeper re-review` to review the current check results."
       : "Comment `@clawsweeper re-review` when the current head is ready; pushes after the first review are not reviewed automatically.",
     ...(history ? ["", history] : []),
     "",
     `<!-- clawsweeper-review-status:stale ${attrs} -->`,
-    ...(retractedVersion
+    ...(retraction
       ? [
           `<!-- clawsweeper-review-state:blocked item=${options.number} sha=${options.stale.reportHeadSha} v=1 -->`,
-          retractedVersion,
+          retraction.version,
         ]
       : []),
   ].join("\n");

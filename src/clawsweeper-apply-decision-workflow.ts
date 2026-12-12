@@ -1,5 +1,5 @@
 import { reviewVersionMarkerFromReport } from "./clawsweeper-review-comment-automation.js";
-import { addRequiredCheckRisks } from "./required-check-readiness.js";
+import { addRequiredCheckRisks, reviewedRequiredChecks } from "./required-check-readiness.js";
 import { ghPaged } from "./clawsweeper-github-context.js";
 import {
   isScheduledReadOnlyDecision,
@@ -1679,33 +1679,39 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         continue;
       }
       const earlyStaleReason = refreshedReviewStaleReason(existingReviewComment, earlyLeaseState.currentLease);
-      const routineVerdictSync = state === "open" && syncCommentsOnly && !exactEventPublication &&
-        !restrictedPublication && !isCloseProposal && item.kind === "pull_request" && decision === "keep_open";
-      const reviewVersion = routineVerdictSync && initialReviewHeadSha === reportReviewRevision ? reviewVersionMarkerFromReport(markdown) : "";
-      const checkRetraction = {
+      const sameReview = state === "open" && !isCloseProposal && item.kind === "pull_request" &&
+        decision === "keep_open" && initialReviewHeadSha === reportReviewRevision;
+      const version = sameReview ? reviewVersionMarkerFromReport(markdown) : "";
+      const retractedChecks = version && syncCommentsOnly && !exactEventPublication && !suppressAutomationMarkers
+        ? reviewGuards.prepareRequiredCheckRetraction(earlyStaleReason, existingReviewComment) : "";
+      const checkRetraction = (checks: string) => ({
         reportHeadSha: initialReviewHeadSha, liveHeadSha: initialReviewHeadSha,
-        reason: "required checks changed since review", retractedReviewVersion: reviewVersion,
-      };
-      const retainCheckHold = (comment: Record<string, unknown> | undefined, body: string) => {
+        reason: "required checks changed since review", retraction: { version, checks },
+      });
+      const retainCheckHold = (comment: Record<string, unknown> | undefined, body: string, checks: string) => {
+        const known = reviewedRequiredChecks(markdown);
+        const added: unknown = JSON.parse(Buffer.from(checks, "base64").toString("utf8"));
+        if (!Array.isArray(added)) throw new Error("invalid retracted checks");
+        for (const {key, name} of added.map(asRecord)) {
+          if (typeof key === "string" && !known.some(entry => entry.key === key)) known.push({key, name});
+        }
+        markdown = replaceFrontMatterValue(markdown, "reviewed_required_checks", JSON.stringify(known));
         markdown = addRequiredCheckRisks(markdown, ["Required check results changed since this review. Request a fresh review of the current results."]);
         markdown = updateReviewCommentMetadata(markdown, comment, body);
       };
-      const retireRequiredCheckPass = Boolean(reviewVersion) && reviewGuards.prepareRequiredCheckRetraction(earlyStaleReason, existingReviewComment);
-      if (reviewVersion && !retireRequiredCheckPass && canPatchReviewComment(existingReviewComment)) {
+      if (version && !retractedChecks && canPatchReviewComment(existingReviewComment)) {
         const body = rawCommentBody(existingReviewComment);
-        const expected = markedReviewCommentBody(number, stalePullRequestReviewComment({
-          number,
-          stale: checkRetraction,
-          previousReviewCommentBody: body,
-        }));
-        if (body.trimEnd() === expected.trimEnd() &&
-            frontMatterValue(markdown, "review_comment_sha256") !== reviewCommentBodyDigest(body)) {
-          retainCheckHold(existingReviewComment, body);
-          if (recordApplySkipped("review_comment_synced", "recovered confirmed required-check retraction")) break;
+        const checks = body.match(/ reason=required_checks_changed checks=([a-zA-Z0-9+/=]+) -->/)?.[1];
+        if (checks && body.trimEnd() === markedReviewCommentBody(number, stalePullRequestReviewComment({
+          number, stale: checkRetraction(checks), previousReviewCommentBody: body,
+        })).trimEnd()) {
+          if (frontMatterValue(markdown, "review_comment_sha256") !== reviewCommentBodyDigest(body))
+            retainCheckHold(existingReviewComment, body, checks);
+          if (recordApplySkipped("review_comment_synced", "confirmed required-check retraction")) break;
           continue;
         }
       }
-      if (state === "open" && earlyStaleReason && !retireRequiredCheckPass) {
+      if (state === "open" && earlyStaleReason && !retractedChecks) {
         if (recordRefreshedReviewStaleReason(earlyStaleReason, existingReviewComment)) break;
         continue;
       }
@@ -1839,8 +1845,8 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         setProcessedCount: (next) => { processedCount = next; },
         writeReportMarkdown: writeReportAfterDiscardingIssueLabelBatch,
       });
-      const stalePrReviewHead = retireRequiredCheckPass
-        ? checkRetraction
+      const stalePrReviewHead = retractedChecks
+        ? checkRetraction(retractedChecks)
         : state === "open" && item.kind === "pull_request"
           ? stalePullRequestReviewHead(markdown, currentItemContext())
           : null;
@@ -2515,8 +2521,8 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
                 undefined,
                 { suppressAutomationMarkers, preserveReviewStartLease: currentPublicationLease() },
               );
-              if (retireRequiredCheckPass) {
-                retainCheckHold(syncedComment, markedReviewComment);
+              if (retractedChecks) {
+                retainCheckHold(syncedComment, markedReviewComment, retractedChecks);
                 writeReportMarkdown(path, markdown);
               }
               oversizedActivityGuard?.recordOwnComment(syncedComment);
