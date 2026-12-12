@@ -173,9 +173,9 @@ export function readRequiredChecks(
   const root = `repos/${repository}`;
   const attempts: RequiredCheckAttempt[] = [];
   let complete = false;
-  function unavailable(key: string, name: string) {
+  function unavailable(key: string, name: string, version = "unresolved") {
     complete = false;
-    attempts.push({ key, name, id: key, url: null, failed: null, version: "unresolved" });
+    attempts.push({ key, name, id: key, url: null, failed: null, version });
   }
   const native: Record<string, unknown>[] = [];
   const contexts: Record<string, unknown>[] = [];
@@ -339,7 +339,7 @@ export function readRequiredChecks(
     for (const node of [...required, ...rules, ...contexts]) {
       const name = node.name ?? node.context ?? node.path;
       if (typeof name === "string" && !attempts.some((a) => a.name === name))
-        unavailable(JSON.stringify(["unverified-merge", name]), name);
+        unavailable(JSON.stringify(["unverified-merge", name]), name, "unverified-merge");
     }
     return { complete: false, attempts };
   }
@@ -405,14 +405,14 @@ export function readRequiredChecks(
     const response = asRecord(
       readGraphql(`query { node(id: ${JSON.stringify(run.node_id)}) {
         ... on WorkflowRun { databaseId file { path repositoryName repositoryFileUrl }
-          ${
-            matched
-              ? ""
-              : `checkSuite { databaseId commit { oid }
-            matchingPullRequests(first: 1, baseRefName: ${JSON.stringify(branch)}) {
+          checkSuite { databaseId commit { oid }
+            ${
+              matched
+                ? ""
+                : `matchingPullRequests(first: 1, baseRefName: ${JSON.stringify(branch)}) {
               totalCount nodes { number headRefOid baseRefName repository { nameWithOwner } }
+            }`
             }
-          }`
           }
         }
       } }`),
@@ -420,15 +420,17 @@ export function readRequiredChecks(
     const node = asRecord(asRecord(response.data).node);
     const file = asRecord(node.file);
     if (node.databaseId !== run.id) return null;
+    const suite = asRecord(node.checkSuite);
+    if (
+      !Number.isSafeInteger(run.check_suite_id) ||
+      suite.databaseId !== run.check_suite_id ||
+      asRecord(suite.commit).oid !== sha
+    )
+      return null;
     if (!matched) {
-      const suite = asRecord(node.checkSuite);
-      const suiteSha = asRecord(suite.commit).oid;
       const pulls = asRecord(suite.matchingPullRequests);
       const pr = asRecord(Array.isArray(pulls.nodes) ? pulls.nodes[0] : null);
       if (
-        Number.isSafeInteger(run.check_suite_id) &&
-        suite.databaseId === run.check_suite_id &&
-        (suiteSha === headSha || suiteSha === sha) &&
         pulls.totalCount === 1 &&
         pr.number === pullNumber &&
         pr.headRefOid === headSha &&
@@ -493,7 +495,7 @@ export function readRequiredChecks(
     if (!pages.has(path)) pages.set(path, readList(path, field));
     return pages.get(path)!;
   }
-  for (const job of jobs) {
+  jobLoop: for (const job of jobs) {
     if (
       jobs.some(
         (next) =>
@@ -509,8 +511,30 @@ export function readRequiredChecks(
       if (!attempts.some((attempt) => attempt.key === job.key)) unavailable(job.key, job.name);
       continue;
     }
-    if (workflow && Number(workflow.run_attempt) > 1) {
-      const path = `actions/runs/${job.runId}/attempts/${String(workflow.run_attempt)}/jobs?`;
+    // The Actions run list can lead the check rollup. Inspect newer PR
+    // attempts in order, retaining the prior result for omitted jobs only.
+    const replacements = workflow
+      ? workflows.rows
+          .filter(
+            (run) =>
+              run.workflow_id === workflow.workflow_id &&
+              run.head_sha === headSha &&
+              Number(run.id) > job.runId &&
+              workflowPullMatch(run, pullNumber, branch, headSha) === true,
+          )
+          .sort((a, b) => Number(b.id) - Number(a.id))
+      : [];
+    if (workflow && Number(workflow.run_attempt) > 1) replacements.push(workflow);
+    for (const attempt of replacements) {
+      if (
+        !Number.isSafeInteger(attempt.id) ||
+        !Number.isSafeInteger(attempt.run_attempt) ||
+        (sha !== headSha && attempt !== workflow && !workflowSource(attempt, true))
+      ) {
+        unavailable(job.key, job.name);
+        continue jobLoop;
+      }
+      const path = `actions/runs/${Number(attempt.id)}/attempts/${Number(attempt.run_attempt)}/jobs?`;
       const page = jobsFor(path, "jobs");
       const matching = page.rows.filter((run) => run.name === job.name);
       const [current] = matching;
@@ -520,11 +544,11 @@ export function readRequiredChecks(
         page.complete &&
         matching.length === 1 &&
         current?.head_sha === headSha &&
-        current.run_id === job.runId &&
-        (current.run_attempt === undefined || current.run_attempt === workflow.run_attempt)
+        current.run_id === Number(attempt.id) &&
+        (current.run_attempt === undefined || current.run_attempt === attempt.run_attempt)
       ) {
         observeRun("check-run", job.key, job.name, current);
-        continue;
+        continue jobLoop;
       }
       // A selected-job rerun can finish without running this job. Its prior
       // result remains applicable only after the complete attempt is known.
@@ -532,10 +556,10 @@ export function readRequiredChecks(
         !page.complete ||
         matching.length ||
         page.rows.some((row) => typeof row.name !== "string") ||
-        workflow.status !== "completed"
+        attempt.status !== "completed"
       ) {
         unavailable(job.key, job.name);
-        continue;
+        continue jobLoop;
       }
     }
     const latest = jobsFor(
@@ -671,7 +695,7 @@ export function readRequiredChecks(
     );
     // Only a disproved source lets an older run decide the requirement.
     const latest = candidates.find((candidate) => {
-      if (candidate.pinned && candidate.matched) return true;
+      if (candidate.pinned && candidate.matched && sha === headSha) return true;
       try {
         const verified = verifyFile(candidate);
         if (verified !== null) return verified;
