@@ -18,6 +18,7 @@ import {
   prepareMediaProofArtifactsForTest,
   proofMediaUrlsFromContextForTest,
   proofVideoUrlsFromContextForTest,
+  reviewDecisionSchemaText,
   reviewPromptForTest,
 } from "../dist/clawsweeper.js";
 import {
@@ -54,16 +55,18 @@ test("PR review scopes upgrade proof to changes in stored data or its format", (
 });
 
 test("review prompt and generation schema deliver explicit next-step presentation intent", () => {
-  const schema = JSON.parse(readFileSync("schema/clawsweeper-decision.schema.json", "utf8"));
+  const schema = JSON.parse(reviewDecisionSchemaText("pull_request"));
   assert.ok(schema.required.includes("nextStep"));
-  const [none, required] = schema.properties.nextStep.anyOf;
+  const [none, required, list] = schema.properties.nextStep.anyOf;
   for (const branch of [none, required]) {
     assert.equal(branch.additionalProperties, false);
     assert.deepEqual(branch.required, ["kind", "text"]);
   }
   assert.deepEqual(none.properties.kind.enum, ["none"]);
   assert.deepEqual(none.properties.text.enum, [""]);
-  assert.deepEqual(required.properties.kind.enum, ["required", "maintainer"]);
+  assert.deepEqual(required.properties.kind.enum, ["required", "maintainer", "author_hold"]);
+  assert.deepEqual(list, { type: "array", minItems: 1, items: required });
+  assert.equal(JSON.parse(reviewDecisionSchemaText("issue")).properties.nextStep, undefined);
   const pattern = new RegExp(required.properties.text.pattern);
   for (const text of ["", " ", "\n", " Owner approval.", "Owner approval. "])
     assert.equal(pattern.test(text), false);
