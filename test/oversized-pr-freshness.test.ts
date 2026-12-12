@@ -157,6 +157,17 @@ test("persisted receipts allow only the owned comment and readiness removal", ()
   f.pull.updated_at = comment.updated_at;
   f.timeline.push({ ...comment, event: "commented" });
   assert.equal(createOversizedPrFreshnessGuard({ ...options, priorReceipt }).check(1), null);
+  f.pull.labels = [];
+  f.timeline.push(removed);
+  f.pull.updated_at = removed.created_at;
+  const recovered = createOversizedPrFreshnessGuard({ ...options, priorReceipt });
+  assert.equal(recovered.check(1), null);
+  assert.equal(recovered.receipt()?.ownedLabelRemoval?.event?.id, removed.id);
+  f.pull.updated_at = "2026-09-01T01:15:02Z";
+  assert.ok(createOversizedPrFreshnessGuard({ ...options, priorReceipt }).check(1));
+  f.timeline.pop();
+  f.pull.labels = [label];
+  f.pull.updated_at = comment.updated_at;
   comment.body += " changed";
   assert.ok(createOversizedPrFreshnessGuard({ ...options, priorReceipt }).check(1));
   f.comments.pop();
@@ -181,6 +192,10 @@ test("persisted receipts allow only the owned comment and readiness removal", ()
   f.pull = { ...complete, labels: [] };
   assert.match(retry.check(1, true) ?? "", /no unique receipt/);
   assert.equal(retry.needsLabelRetry(), true);
+  f.timeline.push({ ...removed, actor: {} });
+  assert.match(retry.check(1, true) ?? "", /actor is incomplete/);
+  assert.equal(retry.needsLabelRetry(), true);
+  f.timeline.pop();
   f.timeline.push({ ...removed, actor: { login: "maintainer" } });
   assert.match(retry.check(1, true) ?? "", /metadata changed/);
   assert.equal(retry.needsLabelRetry(), false);

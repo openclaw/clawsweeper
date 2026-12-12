@@ -244,27 +244,6 @@ export function createOversizedPrFreshnessGuard(options: {
     if (!confirmed || stableJson(confirmed) !== stableJson(pull))
       throw new Error("PR metadata changed during activity capture");
     const author = stringOrEmpty(asRecord(ownedComment?.user).login);
-    // Leave deletion to the lease reaper. Before reaping, only the recorded
-    // expired comment can account for a quota yield, never a later update.
-    const retained = priorLease && comments.find((entry) => entry.id === priorLease.id);
-    if (
-      retained &&
-      priorLease &&
-      (baseline || pull.updatedAt === priorLease.updatedAt) &&
-      hash(commentIdentity(retained)) === priorLease.fingerprint &&
-      expiredReviewStartStatusLeases({
-        comments: [retained],
-        itemNumber: options.number,
-        trustedAuthors: new Set([author.toLowerCase()]),
-      }).length === 1
-    ) {
-      comments.splice(comments.indexOf(retained), 1);
-      pull.comments--;
-      const index = timeline.findIndex(
-        (entry) => entry.event === "commented" && entry.id === retained.id,
-      );
-      if (index >= 0) timeline.splice(index, 1);
-    }
     const labels = labelNames(rawPull.labels);
     const removal = ownedLabelRemoval;
     if (removal && !labels.includes(removal.label)) {
@@ -281,8 +260,11 @@ export function createOversizedPrFreshnessGuard(options: {
             ),
       );
       if (!matches.length) throw new Error("no unique receipt for the owned label removal");
+      const actor = stringOrEmpty(asRecord(matches[0]!.actor).login);
+      if (matches.length === 1 && !actor.trim())
+        throw new Error("the label removal actor is incomplete");
       // A different actor is evidence of drift. Leave the live snapshot unchanged.
-      if (matches.length !== 1 || !author || asRecord(matches[0]!.actor).login !== author)
+      if (matches.length !== 1 || !author || actor !== author)
         return { pull, labels, streams: [comments, timeline, inline, reviews] };
       removal.event = matches[0]!;
       timeline.splice(timeline.indexOf(removal.event), 1);
@@ -292,6 +274,29 @@ export function createOversizedPrFreshnessGuard(options: {
       })!.fingerprint;
     } else if (removal?.event) {
       throw new Error("the owned label removal changed or disappeared");
+    }
+    // A throttled worker may have completed the edit before losing readback.
+    // Only the recorded lease or verified removal can explain that update.
+    const retained = priorLease && comments.find((entry) => entry.id === priorLease.id);
+    if (
+      retained &&
+      priorLease &&
+      (baseline ||
+        pull.updatedAt === priorLease.updatedAt ||
+        pull.updatedAt === removal?.event?.created_at) &&
+      hash(commentIdentity(retained)) === priorLease.fingerprint &&
+      expiredReviewStartStatusLeases({
+        comments: [retained],
+        itemNumber: options.number,
+        trustedAuthors: new Set([author.toLowerCase()]),
+      }).length === 1
+    ) {
+      comments.splice(comments.indexOf(retained), 1);
+      pull.comments--;
+      const index = timeline.findIndex(
+        (entry) => entry.event === "commented" && entry.id === retained.id,
+      );
+      if (index >= 0) timeline.splice(index, 1);
     }
     return { pull, labels, streams: [comments, timeline, inline, reviews] };
   };

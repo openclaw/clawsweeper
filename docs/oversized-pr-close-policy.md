@@ -82,16 +82,17 @@ unrelated labels. The receipt excludes the exact owned review-comment ID and
 verifies that comment against its write response. Before removing readiness, it
 persists the label and write start time. Readback, or a retry after interrupted
 readback, must find one new `unlabeled` event by that same bot. Subsequent checks
-require that exact event and the label's continued absence. If a guard read or
-confirmation fails, apply keeps the proposal open for retry without advancing
-the cursor past it. Scheduled OpenClaw apply selects only unfinished removals
+require that exact event and the label's continued absence. Incomplete reads,
+including a missing lease head or removal actor, keep the proposal open for
+retry without advancing the cursor. Scheduled OpenClaw apply selects only unfinished removals
 with a recorded proposal. That retry can finish the label edit but cannot close
 the PR. Before the next read, apply records its acquired lease’s ID, timestamp
 and comment fingerprint. If GitHub throttles that attempt, the next worker
 recognizes only the exact expired lease and leaves its removal to the existing
-lease cleanup. The receipt keeps the lease alongside the verified removal so a
-later authorized apply can account for its deletion within the existing release
-window. All other activity must match. A maintainer removing readiness, a new
+lease cleanup. The verified removal can explain a newer PR timestamp if its
+event time matches exactly. The receipt keeps both writes so a later authorized
+apply can account for lease deletion within the existing release window.
+All other activity must match. A maintainer removing readiness, a new
 head or a verified change in size-policy eligibility ends the retry. Incomplete
 metadata alone cannot retire the edit.
 Older receipts without a removal remain outside scheduled cleanup.
