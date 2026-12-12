@@ -348,13 +348,14 @@ export function createApplyReviewGuards(
           missingProof = true;
         else if (!entry) added.push(check);
         else if (entry.held === false) {
-          if (typeof liveBase !== "string") missingProof = true;
-          else if (liveBase !== frontMatterValue(sourceMarkdown, "main_sha")) added.push(check);
-          else {
-            const proof = retirementDiagnostics(check, item.repo, liveChecks);
-            if (!proof) missingProof = true;
-            else if (entry.diagnostics !== proof.digest) added.push(check);
-          }
+          const proof = retirementDiagnostics(check, item.repo, liveChecks);
+          if (
+            !proof ||
+            typeof liveBase !== "string" ||
+            liveBase !== frontMatterValue(sourceMarkdown, "main_sha")
+          )
+            missingProof = true;
+          if (proof && entry.diagnostics !== proof.digest) added.push(check);
         }
       }
       const holds = added.length

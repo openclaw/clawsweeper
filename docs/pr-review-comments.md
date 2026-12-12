@@ -550,7 +550,8 @@ A new ready label waits for confirmed publication of the passing verdict.
 The optional `reviewed_required_checks` receipt preserves observed requirements
 across PR reports, including close proposals. Only a potential pass gains CI risks.
 A partial re-review on the same commit carries unreadable requirements forward until GitHub resolves them.
-Losing access to a result prevents a fresh pass but does not withdraw a published one.
+Losing access to a result or moving the pinned retirement base prevents a fresh pass.
+Neither alone withdraws a published pass. A confirmed failure or changed diagnostics still count.
 If a routine sync discovers a new hold on an already published pass, it retracts
 that review and clears the ready label. It can finish recording the retraction
 on retry using the confirmed comment, without posting another one.

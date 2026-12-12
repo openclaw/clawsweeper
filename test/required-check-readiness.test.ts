@@ -274,6 +274,8 @@ test("only a retirement citation for the exact failure and fetched policy clears
       ),
     });
     const published = publishedReview(exempt);
+    assert.equal(staleReason(exempt, gate, reviewed, published), false);
+    assert.equal(staleReason(exempt, mixed, reviewed, published), true);
     const jobExemption = policyReport(snapshot);
     const fallback = {
       ...checks([{ ...failed, key: failed.id, failed: null, version: "unresolved" }], false),
