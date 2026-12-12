@@ -1682,6 +1682,15 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       const earlyStaleReason = refreshedReviewStaleReason(existingReviewComment, earlyLeaseState.currentLease);
       const sameReview = state === "open" && !isCloseProposal && item.kind === "pull_request" &&
         decision === "keep_open" && initialReviewHeadSha === reportReviewRevision;
+      const syncedProof = emitEventApplyProof ? { durableReviewSynced: true, commentMutationOccurred: false } : {};
+      // A label failure after the comment write can leave the local receipt missing.
+      if (sameReview && exactEventPublication && earlyStaleReason === "required checks changed since review" &&
+          pullRequestReviewReadinessFromReport(markdown).state === "ready" &&
+          reviewGuards.matchesPublishedReadyReview(markdown, existingReviewComment)) {
+        markdown = updateReviewCommentMetadata(markdown, existingReviewComment, rawCommentBody(existingReviewComment));
+        if (recordApplySkipped("review_comment_synced", "confirmed published review", false, syncedProof)) break;
+        continue;
+      }
       const version = sameReview ? reviewVersionMarkerFromReport(markdown) : "";
       const retractedChecks = version && syncCommentsOnly && !exactEventPublication && !suppressAutomationMarkers
         ? reviewGuards.prepareRequiredCheckRetraction(earlyStaleReason, existingReviewComment) : "";
@@ -1713,8 +1722,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           if (!recorded) retainCheckHold(existingReviewComment, body, checks);
           markdown = replaceFrontMatterValue(markdown, "labels", JSON.stringify(item.labels));
           // A matching withdrawn review already completed publication. Only a never-published pass can retry on CI drift.
-          const proof = emitEventApplyProof ? { durableReviewSynced: true, commentMutationOccurred: false } : {};
-          if (recordApplySkipped("review_comment_synced", "confirmed required-check retraction", false, proof)) break;
+          if (recordApplySkipped("review_comment_synced", "confirmed required-check retraction", false, syncedProof)) break;
           continue;
         }
       }

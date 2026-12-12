@@ -118,6 +118,7 @@ function required({
   sourceRepo = "policy/checks",
   fileSha = head,
   workflowChanged = false,
+  suiteSha,
   suitePulls = [],
   rules = [],
   nativePages = [{ nodes: native, pageInfo: { hasNextPage: false } }],
@@ -165,7 +166,7 @@ function required({
         };
         const checkSuite = {
           databaseId: workflow.check_suite_id,
-          commit: { oid: pullRequest.potentialMergeCommit?.oid ?? head },
+          commit: { oid: suiteSha ?? pullRequest.potentialMergeCommit?.oid ?? head },
           matchingPullRequests: { totalCount: suitePulls.length, nodes: suitePulls },
         };
         return { data: { node: { databaseId: workflow.id, file, checkSuite } } };
@@ -207,6 +208,8 @@ test("native requiredness and suite latest state distinguish failures, retries a
   const native = [nativeRun];
   const interrupted = { ...run, conclusion: "timed_out" };
   assert.equal(outcome({ native, latest: [interrupted], workflows: [workflow, manual] }), true);
+  assert.equal(outcome({ native, workflows: [workflow, { ...newer, status: "queued" }] }), null);
+  assert.equal(outcome({ native, workflows: [workflow, newer] }), true);
   assert.deepEqual(required({ native: [{ ...nativeRun, isRequired: false }] }).attempts, []);
   assert.equal(outcome({ native, latest: [{ ...run, head_sha: "other" }] }), null);
   const partial = required({
@@ -273,6 +276,10 @@ test("a test merge with results takes precedence over checks on the branch", () 
   };
   assert.equal(outcome({ native, pullRequest: unreadable, graphqlErrorOnPage: 0 }), null);
   assert.equal(outcome({ native, pullRequest: unreadable }), false);
+  assert.deepEqual(states({ pullRequest, rules: policy(), suiteSha: "d".repeat(40) }), [
+    true,
+    null,
+  ]);
   parents.nodes[0].oid = head;
   assert.deepEqual(states({ native: [nativeStatus], pullRequest }), [null]);
   contexts.nodes = [];

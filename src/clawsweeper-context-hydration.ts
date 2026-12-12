@@ -412,20 +412,18 @@ function pullChecksContext(number: number, headSha: string, baseRef?: string): u
       )
         checks.checkRuns.push(run);
     });
-    const linked = new Set(
-      failures.flatMap((c) => (c.id.startsWith("status:") ? (c.failedJobIds ?? []) : [])),
+    const linked = new Map(
+      failures.flatMap((check) =>
+        (check.failedJobIds ?? []).map((id) => [id, check.id.startsWith("status:")] as const),
+      ),
     );
     const diagnostics = new Map<Record<string, unknown>, boolean>();
     for (const run of checks.checkRuns) {
       if (run.head_sha !== sha || run.status !== "completed" || requiredRunFailure(run) === false)
         continue;
-      const workflow = actionsRunId(repo, checkRunUrl(run));
-      if (
-        byId.has(`check-run:${Number(run.id)}`) ||
-        (workflow && byId.has(`workflow-run:${workflow}`))
-      )
-        diagnostics.set(run, false);
-      else if (workflow && linked.has(Number(run.id))) diagnostics.set(run, true);
+      const id = Number(run.id);
+      if (byId.has(`check-run:${id}`)) diagnostics.set(run, false);
+      else if (linked.has(id)) diagnostics.set(run, linked.get(id)!);
     }
     const annotated = [...diagnostics.keys()].filter(
       (run) => Number.isSafeInteger(run.id) && Number(asRecord(run.output).annotations_count) > 0,
