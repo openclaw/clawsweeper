@@ -1,3 +1,9 @@
+import { reviewFindingsForReviewer } from "../dist/review-history.js";
+import {
+  markdownSection,
+  previousReviewRating,
+  previousReviewProofStatus,
+} from "../dist/clawsweeper-markdown.js";
 import { renderReviewCommentFromReport } from "../dist/clawsweeper-report-comment-presentation.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -190,7 +196,7 @@ test("a report without a typed next step fails closed; explicit none is ready", 
   assert.match(reviewAutomationMarkersFromReport(legacy), /clawsweeper-review-state:blocked/);
   assert.equal(publicSection(after, "Before merge"), "None.");
   assert.doesNotMatch(after, /Run a fresh ClawSweeper review|1 item remains/);
-  assert.equal(publicSection(after, "Review scores"), publicSection(before, "Review scores"));
+  assert.equal(markdownSection(after, "Review scores"), markdownSection(before, "Review scores"));
   assert.match(reviewAutomationMarkersFromReport(report), /clawsweeper-review-state:ready/);
   assert.doesNotMatch(before, /clawsweeper-verdict:pass/);
   assert.match(after, /clawsweeper-verdict:pass/);
@@ -1313,7 +1319,7 @@ Full review comments:
   );
 });
 
-test("ready zero-finding PR comments show verdict, product, readiness, findings and scores before details", () => {
+test("ready PR comments keep scores and product in details without losing prior review context", () => {
   const proof =
     "A terminal transcript from a real gateway shows the Telegram reply keeps its final attachment.";
   const report = typedRendererReport(
@@ -1491,14 +1497,7 @@ Full review comments:
   assert.match(visible, /^Codex review: passed\./);
   assert.deepEqual(
     [...visible.matchAll(/^## (.+)$/gm)].map((match) => match[1]),
-    [
-      "What this changes",
-      "Merge readiness",
-      "Before merge",
-      "Findings",
-      "Review scores",
-      "Product",
-    ],
+    ["What this changes", "Merge readiness", "Before merge"],
   );
   assert.equal(comment.match(/^<details>$/gm)?.length, 1);
   assert.match(
@@ -1506,16 +1505,20 @@ Full review comments:
     /^\n<details>\n<summary><strong>Agent review details<\/strong><\/summary>/,
   );
   assert.match(
-    visible,
+    comment,
     /## Product\n\n\*\*Kind:\*\* Bug fix · \*\*Worth it:\*\* Yes · \*\*Fix scope:\*\* Complete\n\*\*User problem:\*\* Telegram users lose the last attachment of a multi-file reply\.\n\*\*Reason:\*\* Restores the documented media-group behavior with a narrow change\./,
   );
   assert.match(
     visible,
     /## What this changes\n\nTelegram replies with several attachments now send every attachment\.\n\n\*\*Example:\*\* An agent replies in Telegram with three attachments\n- \*\*Before:\*\* Telegram shows only the first two attachments\.\n- \*\*After:\*\* Telegram shows all three attachments\.\n\n## Merge readiness/,
   );
-  assert.match(visible, /## Before merge\n\nNone\.\n\n## Findings\n\nNone\.\n/);
+  assert.equal(publicSection(comment, "Before merge"), "None.");
+  assert.doesNotMatch(comment, /## Findings/);
+  assert.equal(reviewFindingsForReviewer(comment).coverage.status, "empty");
+  assert.match(previousReviewRating(comment), /^Overall readiness: .+/);
+  assert.match(previousReviewProofStatus(comment), /^Proof confidence: .+/);
   assert.equal(comment.split(proof).length - 1, 1);
-  assert.match(visible, /\| \*\*Proof confidence\*\* \| [^|]+ \| Sufficient \(terminal\): /);
+  assert.match(comment, /\| \*\*Proof confidence\*\* \| [^|]+ \| Sufficient \(terminal\): /);
 
   // An evidence entry that repeats the proof but carries its supporting link stays.
   const linked = renderReviewCommentFromReport(
@@ -2290,7 +2293,7 @@ Reason: Normal maintainer review is sufficient.
 
   assert.match(
     comment,
-    /## Findings\n\n- \[medium\] Confirm issue write scope — `\.github\/workflows\/sweep\.yml:652`/,
+    /Resolve security concern: Confirm issue write scope \(medium\)\*\*.*`\.github\/workflows\/sweep\.yml:652`/,
   );
   assert.match(comment, /### Security/);
   assert.match(comment, /Needs attention:/);
@@ -2341,16 +2344,13 @@ test("keep-open reports and review comments show a finding's priority once", () 
 
   assert.ok(report.includes("- **[P1] Validate replace paths:** `src/config/apply.ts:42-44`"));
   assert.ok(comment.includes("- [ ] **Validate replace paths (P1)**"));
-  assert.ok(
-    comment.indexOf("- [ ] **Validate replace paths") < comment.indexOf("## Review scores"),
-  );
+  const visible = comment.split("<details>")[0]!;
+  assert.equal(visible.match(/Validate replace paths/g)?.length, 1);
+  assert.match(publicSection(visible, "Before merge"), /`src\/config\/apply\.ts:42-44`/);
+  assert.doesNotMatch(visible, /## Review scores|## Product/);
   assert.match(comment, /Codex review: needs changes before merge\./);
   assert.doesNotMatch(comment, /\*\*Workflow note:\*\*/);
   assert.match(comment, /### Workflow/);
-  assert.match(
-    comment,
-    /## Findings\n\n- \[P1\] Validate replace paths — `src\/config\/apply\.ts:42-44`/,
-  );
   assert.doesNotMatch(comment, /\*\*\[P[0-2]\]\*\*/);
   assert.match(comment, /Full review comments:/);
   assert.match(comment, /A misspelled replace path is currently ignored/);

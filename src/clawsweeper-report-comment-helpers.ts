@@ -37,6 +37,7 @@ import {
   reportRiskEntries,
   reviewFindingLocation,
   securityConcernDetailedLine,
+  securityConcernLocation,
   securityReviewLine,
   sentence,
   stripListMarker,
@@ -91,7 +92,7 @@ function publicBeforeMergeItems(options: {
   const add = (
     label: string,
     detail: string,
-    identity?: { distinctKey: string },
+    identity?: { distinctKey: string; location?: string },
     state: PublicBeforeMergeItem["state"] = "needs-changes",
     owner?: PublicBeforeMergeItem["owner"],
   ) => {
@@ -116,7 +117,13 @@ function publicBeforeMergeItems(options: {
       if (state === "blocked") duplicate.state = "blocked";
       return duplicate;
     }
-    const item = { label, detail: cleanDetail, state, ...(owner ? { owner } : {}) };
+    const item = {
+      label,
+      detail: cleanDetail,
+      state,
+      ...(identity?.location ? { location: identity.location } : {}),
+      ...(owner ? { owner } : {}),
+    };
     seen.set(key, item);
     items.push(item);
     return item;
@@ -144,20 +151,23 @@ function publicBeforeMergeItems(options: {
   // P3 findings are advice: they stay in the Findings section but never gate merge.
   for (const finding of options.findings.filter((candidate) => candidate.priority < 3)) {
     const title = unprefixedFindingTitle(finding.title);
+    const location = reviewFindingLocation(finding);
     add(
       `${title} (${priorityLabel(finding.priority)})`,
       typedBlockerDetail(finding.body, `Resolve ${title} before merge.`),
       {
-        distinctKey: `${finding.title} ${reviewFindingLocation(finding)}`,
+        distinctKey: `${finding.title} ${location}`,
+        location,
       },
     );
   }
   for (const concern of options.securityReview.concerns) {
     add(
-      `Resolve security concern: ${concern.title.trim()}`,
+      `Resolve security concern: ${concern.title.trim()} (${concern.severity})`,
       typedBlockerDetail(concern.body, `Resolve ${concern.title.trim()} before merge.`),
       {
         distinctKey: `security ${concern.title}`,
+        ...(concern.file ? { location: securityConcernLocation(concern) } : {}),
       },
       "blocked",
     );
@@ -883,6 +893,10 @@ export function publicChecklistText(value: string): string {
     .trim();
 }
 
+export function publicInlineCode(value: string): string {
+  return `\`${publicChecklistText(value).replaceAll("`", "'")}\``;
+}
+
 function publicChecklistLabel(value: string): string {
   return publicChecklistText(value)
     .replace(/\\/g, "\\\\")
@@ -894,7 +908,7 @@ export function publicBeforeMergeBlock(items: readonly PublicBeforeMergeItem[]):
   return items
     .map(
       (item) =>
-        `- [ ] **${publicChecklistLabel(item.label)}** - ${publicChecklistText(item.detail)}`,
+        `- [ ] **${publicChecklistLabel(item.label)}** - ${publicChecklistText(item.detail)}${item.location ? ` ${publicInlineCode(item.location)}` : ""}`,
     )
     .join("\n");
 }

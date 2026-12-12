@@ -1,3 +1,4 @@
+import { markdownSection } from "../dist/clawsweeper-markdown.js";
 import { renderReviewCommentFromReport } from "../dist/clawsweeper-report-comment-presentation.js";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -176,9 +177,9 @@ test("an open choice conditions proof text without changing other review work", 
       item.label.includes("Explain or restore the original intent of Canonical argument"),
     ),
   );
-  const scores = sectionValue(comment, "Review scores");
+  const scores = markdownSection(comment, "Review scores");
   assert.ok(scores.trim());
-  assert.equal(scores, sectionValue(control, "Review scores"));
+  assert.equal(scores, markdownSection(control, "Review scores"));
   assert.deepEqual(reportReviewDecision(pending), recorded);
   assert.match(reviewAutomationMarkersFromReport(pending), /hold=blocked/);
 });
@@ -1395,7 +1396,7 @@ Full review comments:
   const markers = reviewAutomationMarkersFromReport(report);
 
   assert.match(comment, /Codex review: needs changes before merge\./);
-  assert.match(comment, /## Findings/);
+  assert.match(comment, /## Before merge[\s\S]*The new branch can skip the limiter/);
   assert.doesNotMatch(comment, /clawsweeper-verdict:pass/);
   assert.match(markers, /clawsweeper-verdict:needs-changes/);
   assert.doesNotMatch(markers, /clawsweeper-action:fix-required/);
