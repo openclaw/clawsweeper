@@ -416,6 +416,7 @@ function shoreLife() {
           : "captain";
       st.time = starts[key === "step" ? 12 : 10] + 2;
       paused = false;
+      upd();
       frame();
       txt("where", "Shore life / cosmetic rehearsal");
       txt("headline", note);
