@@ -51,7 +51,7 @@ export function matchTestCutSources(
   const files = new Map<string, string[]>();
   const deadlineAt = Date.now() + 5_000;
   function lines(file: string): string[] {
-    if (!safeReviewPath(file)) return [];
+    if (!safeReviewPath(file) || !/\.[cm]?[jt]s$/.test(file)) return [];
     let content = files.get(file);
     if (!content) {
       const blob = readReviewGit(checkoutDir, ["cat-file", "blob", `${sha}:${file}`], {
@@ -61,6 +61,10 @@ export function matchTestCutSources(
       // Removing even a duplicate can break an explicit assertion count.
       content = /\bexpect\s*\.\s*(?:assertions|extend)\b/.test(source) ? [] : source.split(/\r?\n/);
       if (content.at(-1) === "") content.pop();
+      // A quoted fixture or block comment can contain a complete assertion sequence.
+      // Beyond the first such delimiter the line matcher cannot establish executable context.
+      const ambiguous = content.findIndex((line) => line.includes("`") || line.includes("/*"));
+      if (ambiguous >= 0) content.length = ambiguous;
       files.set(file, content);
     }
     return content;

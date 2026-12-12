@@ -115,6 +115,7 @@ test("match only source and witnesses that survive all proposed removals", (t) =
     "expect(count).toBe(1);",
     "expect(count).toBe(1);",
   ];
+  checks.push("const fixture = `", ...checks.slice(-3), "`;");
   writeFileSync(join(root, file), checks.join("\n"));
   git("-c", "commit.gpgSign=false", "commit", "-qam", "compare coverage");
   const proposal = (line: number, other: number, input: number) => {
@@ -125,7 +126,7 @@ test("match only source and witnesses that survive all proposed removals", (t) =
   };
   const stronger = proposal(8, 9, 7);
   const duplicate = proposal(12, 11, 10);
-  const cuts = [proposal(3, 1, 1), proposal(6, 5, 4), stronger, duplicate];
+  const cuts = [proposal(3, 1, 1), proposal(6, 5, 4), stronger, duplicate, proposal(16, 15, 14)];
   assert.deepEqual(verifyTestCutSources(cuts, root, git("rev-parse", "HEAD")), [
     stronger,
     duplicate,
