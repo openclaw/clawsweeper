@@ -338,7 +338,9 @@ export function createApplyReviewGuards(
           !entry &&
           check.failed === null &&
           (check.version === "unverified-merge" ||
-            recorded.some((row) => row.key === check.key && row.held === false))
+            recorded.some(
+              (row) => row.held === false && (row.key === check.key || row.id === check.id),
+            ))
         )
           missingProof = true;
         else if (!entry) added.push(check);

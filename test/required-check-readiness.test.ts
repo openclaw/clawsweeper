@@ -261,13 +261,21 @@ test("only a retirement citation for the exact failure and fetched policy clears
     assert.equal(staleReason(exempt, gate, sha), null);
     assert.equal(staleReason(exempt, gate, reviewed), drift);
     assert.equal(staleReason(exempt, mixed, sha), drift);
-    const published = {
+    const publishedReview = (markdown) => ({
       user: { login: "clawsweeper[bot]" },
       body: markedReviewCommentForTest(
         subject.number,
-        renderReviewCommentFromReport(exempt, "none"),
+        renderReviewCommentFromReport(markdown, "none"),
       ),
+    });
+    const published = publishedReview(exempt);
+    const jobExemption = policyReport(snapshot);
+    const fallback = {
+      ...checks([{ ...failed, key: failed.id, failed: null, version: "unresolved" }], false),
+      headSha: reviewed,
     };
+    assert.equal(staleReason(jobExemption, fallback, sha), drift);
+    assert.equal(staleReason(jobExemption, fallback, sha, publishedReview(jobExemption)), false);
     const missing = { ...status, failed: null, id: status.key, version: "unresolved" };
     for (const incomplete of [
       { ...gate, ...partial },
