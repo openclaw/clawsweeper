@@ -147,17 +147,18 @@ export function retiredRequiredChecks(
     const target = diff(sha, `:(literal)${entry.file}`);
     if (!target) return false;
     return target.split(/^@@ /m).some((hunk) => {
-      const range = /^-(\d+)(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(hunk);
+      const range = /^-(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(hunk);
       if (!range) return false;
       const rows = hunk.split("\n").slice(1);
-      const removed = rows.filter((row) => row.startsWith("-")).map((row) => row.slice(1).trim());
-      if (removed.some((line) => line && introduced.has(line))) return false;
-      const deleted = range[3] === "0";
-      const lines = deleted
-        ? removed
-        : rows.filter((row) => row.startsWith("+")).map((row) => row.slice(1).trim());
-      const quote = lines[Number(entry.line) - Number(range[deleted ? 1 : 2])];
-      return Boolean(quote && entry.detail.includes(quote));
+      const citedLine = (side: string, start: number) =>
+        rows
+          .filter((row) => row.startsWith(side))
+          [Number(entry.line) - start]?.slice(1)
+          .trim();
+      const removed = citedLine("-", Number(range[1]));
+      if (removed && entry.detail.includes(removed)) return !introduced.has(removed);
+      const added = citedLine("+", Number(range[2]));
+      return Boolean(added && entry.detail.includes(added));
     });
   });
   for (const failure of failures) {

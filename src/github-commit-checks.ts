@@ -217,13 +217,13 @@ export function readRequiredChecks(
         // GitHub checks a test merge with results in preference to the head.
         // https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks (checked 2026-12-11)
         const pull = asRecord(source.pullRequest);
+        if (pull.headRefOid !== headSha || pull.baseRefName !== branch)
+          return { complete: false, attempts: [] };
         const merge = asRecord(pull.potentialMergeCommit);
         const parents = asRecord(merge.parents);
         const results = asRecord(asRecord(merge.statusCheckRollup).contexts);
         if (Array.isArray(results.nodes) && results.nodes.length) {
           if (
-            pull.headRefOid !== headSha ||
-            pull.baseRefName !== branch ||
             typeof pull.baseRefOid !== "string" ||
             parents.totalCount !== 2 ||
             !Array.isArray(parents.nodes) ||
@@ -247,8 +247,13 @@ export function readRequiredChecks(
             });
           }
       }
+      if (commit.oid !== sha) break;
+      if (commit.statusCheckRollup === null && !cursor && !response.errors && !partialRollup) {
+        complete = true;
+        break;
+      }
       const pageData = asRecord(asRecord(commit.statusCheckRollup).contexts);
-      if (commit.oid !== sha || !Array.isArray(pageData.nodes)) break;
+      if (!Array.isArray(pageData.nodes)) break;
       native.push(...pageData.nodes.map(asRecord));
       partialRollup ||= Boolean(response.errors);
       const pageInfo = asRecord(pageData.pageInfo);
@@ -302,8 +307,9 @@ export function readRequiredChecks(
   const needsRuns =
     rules.length ||
     requiredRuns.some((run) => asRecord(asRecord(run.checkSuite).app).slug === "github-actions");
+  // Actions indexes PR runs by the branch head even when the rollup is on a test merge.
   const workflows = needsRuns
-    ? readList(`actions/runs?head_sha=${sha}&`, "workflow_runs")
+    ? readList(`actions/runs?head_sha=${headSha}&`, "workflow_runs")
     : { rows: [], complete: true };
   function observeRun(kind: string, key: string, name: string, run: Record<string, unknown>) {
     const failed = requiredRunFailure(run);
@@ -366,7 +372,7 @@ export function readRequiredChecks(
       Number.isSafeInteger(suite.databaseId) &&
       Number.isSafeInteger(app.databaseId);
     const verifiedWorkflow =
-      workflow?.head_sha === sha &&
+      workflow?.head_sha === headSha &&
       Number.isSafeInteger(workflow.id) &&
       Number.isSafeInteger(workflow.workflow_id) &&
       Number.isSafeInteger(workflow.run_attempt) &&
@@ -390,15 +396,18 @@ export function readRequiredChecks(
       },
     ];
   });
-  const rerunJobs = new Map<string, ReturnType<typeof readList>>();
+  const pages = new Map<string, ReturnType<typeof readList>>();
+  function jobsFor(path: string, field: "jobs" | "check_runs") {
+    if (!pages.has(path)) pages.set(path, readList(path, field));
+    return pages.get(path)!;
+  }
   for (const job of jobs) {
     if (jobs.some((next) => next.matched && next.key === job.key && next.runId > job.runId))
       continue;
     const workflow = job.workflow;
     if (workflow && Number(workflow.run_attempt) > 1) {
       const path = `actions/runs/${job.runId}/attempts/${String(workflow.run_attempt)}/jobs?`;
-      if (!rerunJobs.has(path)) rerunJobs.set(path, readList(path, "jobs"));
-      const page = rerunJobs.get(path)!;
+      const page = jobsFor(path, "jobs");
       const matching = page.rows.filter((run) => run.name === job.name);
       const [current] = matching;
       // This endpoint already selects the attempt. A conflicting row still
@@ -406,7 +415,7 @@ export function readRequiredChecks(
       if (
         page.complete &&
         matching.length === 1 &&
-        current?.head_sha === sha &&
+        current?.head_sha === headSha &&
         current.run_id === job.runId &&
         (current.run_attempt === undefined || current.run_attempt === workflow.run_attempt)
       ) {
@@ -425,18 +434,16 @@ export function readRequiredChecks(
         continue;
       }
     }
-    const latest = asRecord(
-      read(
-        `${root}/check-suites/${String(job.suiteId)}/check-runs?check_name=${encodeURIComponent(job.name)}&filter=latest&per_page=100`,
-      ),
+    const latest = jobsFor(
+      `check-suites/${String(job.suiteId)}/check-runs?filter=latest&`,
+      "check_runs",
     );
-    const run =
-      Array.isArray(latest.check_runs) && latest.total_count === 1 && latest.check_runs.length === 1
-        ? asRecord(latest.check_runs[0])
-        : {};
+    const matching = latest.rows.filter((run) => run.name === job.name);
+    const [run] = matching;
     if (
-      run.head_sha !== sha ||
-      run.name !== job.name ||
+      !latest.complete ||
+      matching.length !== 1 ||
+      run?.head_sha !== sha ||
       asRecord(run.app).id !== job.appId ||
       asRecord(run.check_suite).id !== job.suiteId
     ) {
@@ -543,7 +550,7 @@ export function readRequiredChecks(
     const candidates: { run: Record<string, unknown>; matched: boolean | null }[] = [];
     for (const run of workflows.rows) {
       if (
-        run.head_sha !== sha ||
+        run.head_sha !== headSha ||
         typeof run.path !== "string" ||
         !["pull_request", "pull_request_target", "merge_group"].includes(String(run.event))
       )
