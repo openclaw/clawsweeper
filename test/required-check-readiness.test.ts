@@ -9,6 +9,7 @@ import { retainRequiredChecks } from "../dist/required-check-readiness.js";
 import { createApplyReviewGuards } from "../dist/clawsweeper-apply-review-guards.js";
 import { markdownFor } from "../dist/clawsweeper-report-document.js";
 import { renderReviewCommentFromReport } from "../dist/clawsweeper-report-comment-presentation.js";
+import { withQuietReviewStartStatusLease } from "../dist/clawsweeper-review-comment-state.js";
 import { renderReviewStartStatusComment } from "../dist/clawsweeper.js";
 import { frontMatterStringArray, replaceFrontMatterValue } from "../dist/report-front-matter.js";
 import { pullRequestReviewReadinessFromReport } from "../dist/clawsweeper-report-comment-helpers.js";
@@ -396,7 +397,8 @@ for (const phase of ["early", "labels", "recovery", "published"]) {
       publish();
       if (published) {
         assert.ok(existsSync(record.comment), readText(w.reportPath));
-        const { body: retracted, id } = JSON.parse(readText(record.comment));
+        const written = JSON.parse(readText(record.comment));
+        const { body: retracted, id } = written;
         assert.equal(id, 9000 + subject.number);
         assert.match(retracted, /reason=required_checks_changed/);
         for (const path of [record.afterPatch, record.path]) {
@@ -407,7 +409,15 @@ for (const phase of ["early", "labels", "recovery", "published"]) {
           readText(trace),
           /--remove-label.*ready for maintainer look|DELETE.*ready%20for%20maintainer|ready%20for%20maintainer.*DELETE/,
         );
-        // Simulate losing the local write after GitHub accepted the patch.
+        // Lose local writeback while the retraction still carries an expired lease.
+        const body = withQuietReviewStartStatusLease(retracted, {
+          number: subject.number,
+          headSha: head,
+          leaseOwner: "fixture",
+          startedAt: "2025-01-01T00:00:00Z",
+          leaseExpiresAt: "2025-01-01T01:00:00Z",
+        });
+        writeFileSync(record.comment, JSON.stringify({ ...written, body }));
         writeFileSync(record.path, stored);
         writeFileSync(trace, "");
         publish();
@@ -422,6 +432,7 @@ for (const phase of ["early", "labels", "recovery", "published"]) {
         publish();
         assert.equal(readText(record.path), recovered);
         assert.deepEqual(JSON.parse(readText(w.reportPath)), []);
+        writeFileSync(record.comment, JSON.stringify(written));
         writeFileSync(record.path, stored);
         publish(true);
         assert.doesNotMatch(readText(trace), /"(?:PATCH|POST)"/);

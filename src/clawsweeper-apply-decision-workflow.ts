@@ -1,3 +1,4 @@
+import { clearInPlaceReviewStartStatus } from "./review-comment-markers.js";
 import { reviewVersionMarkerFromReport } from "./clawsweeper-review-comment-automation.js";
 import { addRequiredCheckRisks, reviewedRequiredChecks } from "./required-check-readiness.js";
 import { ghPaged } from "./clawsweeper-github-context.js";
@@ -1699,7 +1700,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         markdown = updateReviewCommentMetadata(markdown, comment, body);
       };
       if (version && !retractedChecks && canPatchReviewComment(existingReviewComment)) {
-        const body = rawCommentBody(existingReviewComment);
+        const body = clearInPlaceReviewStartStatus(rawCommentBody(existingReviewComment), number);
         const checks = body.match(/ reason=required_checks_changed checks=([a-zA-Z0-9+/=]+) -->/)?.[1];
         if (checks && body.trimEnd() === markedReviewCommentBody(number, stalePullRequestReviewComment({
           number, stale: checkRetraction(checks), previousReviewCommentBody: body,
