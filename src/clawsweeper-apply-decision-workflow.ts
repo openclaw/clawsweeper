@@ -26,7 +26,7 @@ import {
   oversizedPrCloseEnabled,
   parseOversizedPullRequestEvidence,
   oversizedPullRequestContext,
-  oversizedPullRequestDriftReason,
+  oversizedPullRequestLiveBlock,
 } from "./clawsweeper-oversized-pr-policy.js";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -1305,9 +1305,9 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         return retry || processedCount >= processedLimit;
       };
       if (labelRetry && state === "open" && item.kind === "pull_request") {
-        const drift = oversizedPullRequestDriftReason(oversizedEvidence, asRecord(currentItemContext().pullRequest));
-        if (drift) {
-          if (keepOversizedProposalOpen(drift, false)) break;
+        const block = oversizedPullRequestLiveBlock(oversizedEvidence, asRecord(currentItemContext().pullRequest));
+        if (block) {
+          if (keepOversizedProposalOpen(block.reason, block.retryLabelRemoval)) break;
           continue;
         }
       }
@@ -1748,6 +1748,8 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           syncCommentsOnly,
         });
       const recordClosePolicyBlock = (block: NonNullable<ReturnType<typeof applyClosePolicy>["block"]>): boolean => {
+        if (labelRetry && block.retryLabelRemoval !== undefined)
+          return keepOversizedProposalOpen(block.reason, block.retryLabelRemoval);
         return block.preserveOriginalAction
           ? recordApplySkipped("kept_open", block.reason, false, { closePolicyHoldVerified: block.closePolicyHoldVerified === true })
           : markApplySkipped("kept_open", block.reason, false, { closePolicyHoldVerified: block.closePolicyHoldVerified === true });

@@ -1,6 +1,6 @@
 import {
   oversizedPrCloseEnabled,
-  oversizedPullRequestLiveBlockReason,
+  oversizedPullRequestLiveBlock,
   parseOversizedPullRequestEvidence,
 } from "./clawsweeper-oversized-pr-policy.js";
 import type { CreateApplyDecisionWorkflowDependencies } from "./clawsweeper-apply-dependencies.js";
@@ -87,22 +87,25 @@ export function evaluateApplyCloseReasonPolicy(
       case "oversized_pull_request": {
         if (!oversizedPrCloseEnabled())
           return blocked("oversized PR close policy is disabled", true);
+        let block;
         try {
-          const reason = oversizedPullRequestLiveBlockReason(
+          block = oversizedPullRequestLiveBlock(
             parseOversizedPullRequestEvidence(
               frontMatterValue(options.markdown, "oversized_pull_request"),
             ),
             dependencies.ghJson(["api", `repos/${options.item.repo}/pulls/${options.number}`]),
           );
-          return reason ? blocked(reason, true) : allowed();
         } catch (error) {
           if (error instanceof GitHubRuntimeBudgetError || error instanceof GitHubRateLimitError)
             throw error;
-          return blocked(
-            `oversized PR live revalidation failed: ${error instanceof Error ? error.message : String(error)}`,
-            true,
-          );
+          block = {
+            reason: `oversized PR live revalidation failed: ${error instanceof Error ? error.message : String(error)}`,
+            retryLabelRemoval: true,
+          };
         }
+        return block
+          ? { authorPrBudgetGate: undefined, block: { ...block, preserveOriginalAction: true } }
+          : allowed();
       }
       case "author_pr_budget_exceeded": {
         const gate = options.currentAuthorPrBudgetApplyGate();
@@ -174,7 +177,9 @@ export function evaluateApplyClosePolicy(
   dependencies: ApplyClosePolicyDependencies,
   options: ApplyClosePolicyOptions,
 ): {
-  block: (ApplyCloseGuardBlock & { preserveOriginalAction: boolean }) | null;
+  block:
+    | (ApplyCloseGuardBlock & { preserveOriginalAction: boolean; retryLabelRemoval?: boolean })
+    | null;
   markdown: string;
 } {
   const {

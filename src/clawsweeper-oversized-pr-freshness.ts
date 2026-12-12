@@ -43,13 +43,11 @@ export function oversizedPrSourceSnapshot(
   const { head, complete } = oversizedPullRequestMetadata(pull);
   if (
     !complete ||
-    (pull.state !== "open" && pull.state !== "closed") ||
     !timestamp(pull.updated_at) ||
     !count(pull.comments) ||
     !count(pull.review_comments) ||
     typeof pull.title !== "string" ||
-    !(typeof pull.body === "string" || pull.body === null) ||
-    !Array.isArray(pull.labels)
+    !(typeof pull.body === "string" || pull.body === null)
   )
     return null;
   return {

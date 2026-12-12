@@ -238,6 +238,8 @@ export function oversizedPullRequestMetadata(pull: Record<string, unknown>) {
   const head = typeof sha === "string" && /^[0-9a-f]{40}$/i.test(sha) ? sha : null;
   const complete =
     head !== null &&
+    (pull.state === "open" || pull.state === "closed") &&
+    Array.isArray(pull.labels) &&
     count(pull.additions) &&
     count(pull.deletions) &&
     count(pull.changed_files) &&
@@ -246,15 +248,16 @@ export function oversizedPullRequestMetadata(pull: Record<string, unknown>) {
 }
 
 // A verified new head alone is sufficient to retire an obsolete edit.
-export function oversizedPullRequestDriftReason(
-  size: OversizedPullRequestEvidence,
+export function oversizedPullRequestLiveBlock(
+  size: OversizedPullRequestEvidence | null,
   pull: Record<string, unknown>,
-): string | null {
+) {
   const { head, complete } = oversizedPullRequestMetadata(pull);
-  if (!head) return null;
-  if (head.toLowerCase() !== size.head) return "PR head changed since oversized admission";
-  if (!complete || pull.state !== "open" || !Array.isArray(pull.labels)) return null;
-  return oversizedPullRequestLiveBlockReason(size, pull);
+  if (size && head && head.toLowerCase() !== size.head)
+    return { reason: "PR head changed since oversized admission", retryLabelRemoval: false };
+  if (!complete) return { reason: "live PR metadata is incomplete", retryLabelRemoval: true };
+  const reason = oversizedPullRequestLiveBlockReason(size, pull);
+  return reason ? { reason, retryLabelRemoval: false } : null;
 }
 
 export function oversizedPullRequestLiveBlockReason(
