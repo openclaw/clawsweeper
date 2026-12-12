@@ -372,7 +372,7 @@ test("structured next-step intent controls readiness independently of advice wor
   });
   assertReadiness(ready, "ready");
   assert.match(reviewAutomationMarkersFromReport(ready), /clawsweeper-verdict:pass/);
-  for (const text of ["Reproduce the bug on the real runtime before merge.", "None."]) {
+  for (const text of ["Reproduce the bug on the real runtime before merge.", "None.", "- None."]) {
     const required = reviewReport({
       ...optedIn,
       next_step: JSON.stringify({ kind: "required", text }),
