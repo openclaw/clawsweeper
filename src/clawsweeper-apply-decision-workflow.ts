@@ -490,13 +490,13 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       withGitHubRuntimeBudget(leaseCleanupBudget, () =>
         deleteOwnedDedicatedReviewStartLease(itemNumber, lease, { throwOnError: true }),
       );
-    const releaseActiveApplyMutationLease = (): void => {
+    const releaseActiveApplyMutationLease = () => {
       const active = activeApplyMutationLease;
       activeApplyMutationLease = null;
       delete runtimeBudget.leaseCleanupReserveMs;
       if (!active) return;
       try {
-        releaseOwnedApplyLease(active.itemNumber, active.lease);
+        if (releaseOwnedApplyLease(active.itemNumber, active.lease)) return active;
       } catch (error) {
         if (error instanceof GitHubRateLimitError) throw error;
         console.error(
@@ -2068,6 +2068,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           const pending = pendingOversizedLabelRemoval(frontMatterValue(markdown, "oversized_activity_receipt"));
           if (pending) {
             delete pending.ownedLabelRemoval;
+            delete pending.releasedApplyLease;
             markdown = replaceFrontMatterValue(markdown, "oversized_activity_receipt", JSON.stringify(pending));
           }
         }
@@ -3109,9 +3110,18 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         throw error;
       } finally {
         discardIssueLabelBatch();
-        releaseActiveApplyMutationLease();
+        const released = releaseActiveApplyMutationLease();
         setGuardReadGeneration(null);
         dependencies.activeApplyMutationRunner = previousApplyMutationRunner;
+        // Deleting a newly posted apply lease advances updated_at even when the edit never ran.
+        if (released?.itemNumber === number && released.lease.comment) {
+          const pending = pendingOversizedLabelRemoval(frontMatterValue(markdown, "oversized_activity_receipt"));
+          const updatedAt = commentUpdatedAt(released.lease.comment);
+          if (pending && updatedAt && existsSync(path)) {
+            pending.releasedApplyLease = { id: released.lease.commentId, updatedAt };
+            writeReportMarkdown(path, replaceFrontMatterValue(markdown, "oversized_activity_receipt", JSON.stringify(pending)));
+          }
+        }
         if (!applyItemFailed) {
           const state = applyLedger.items.get(actionLedgerItemKey(entry));
           if (!applyLedger.terminal && state?.started && !state.terminal) {

@@ -122,7 +122,6 @@ test("persisted receipts allow only the owned comment and readiness removal", ()
   assert.equal(f.guard.check(2, true), null);
   const label = initial.labels[0]!;
   f.guard.prepareOwnLabelRemoval(label, Date.parse(own.updated_at));
-  f.pull.labels = [];
   const removed = {
     id: 101,
     event: "unlabeled",
@@ -130,14 +129,28 @@ test("persisted receipts allow only the owned comment and readiness removal", ()
     actor: own.user,
     created_at: own.updated_at,
   };
-  const retry = createOversizedPrFreshnessGuard({
+  const options = {
     repo: "example/project",
     number: 1,
     source: oversizedPrSourceSnapshot(initial),
+    reviewLeaseId: 98,
     priorReceipt: f.guard.receipt(),
     ownedComment: own,
     ghJson: f.read as any,
-  });
+  };
+  f.pull.updated_at = "2026-09-01T01:15:02Z";
+  assert.match(createOversizedPrFreshnessGuard(options).check(1) ?? "", /updated_at changed/);
+  const releasedApplyLease = { id: 100, updatedAt: "2026-09-01T01:15:00Z" };
+  const priorReceipt = { ...options.priorReceipt, releasedApplyLease };
+  assert.equal(createOversizedPrFreshnessGuard({ ...options, priorReceipt }).check(1), null);
+  f.pull.updated_at = "2026-09-01T01:21:00Z";
+  assert.match(
+    createOversizedPrFreshnessGuard({ ...options, priorReceipt }).check(1) ?? "",
+    /updated_at changed/,
+  );
+  f.pull.updated_at = own.updated_at;
+  f.pull.labels = [];
+  const retry = createOversizedPrFreshnessGuard(options);
   assert.match(retry.check(1, true) ?? "", /no unique receipt/);
   assert.equal(retry.needsLabelRetry(), true);
   f.timeline.push({ ...removed, actor: { login: "maintainer" } });

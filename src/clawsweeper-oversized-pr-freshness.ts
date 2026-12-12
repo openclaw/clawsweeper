@@ -21,6 +21,7 @@ export interface OversizedPrActivityReceipt {
   activityFingerprint: string;
   ownedCommentId: number | null;
   ownedCommentFingerprint: string | null;
+  releasedApplyLease?: { id: number; updatedAt: string };
   ownedLabelRemoval?: { label: string; startedAt: number; event?: Record<string, unknown> };
 }
 
@@ -171,6 +172,11 @@ export function createOversizedPrFreshnessGuard(options: {
   let cached: { generation: number; reason: string | null; incomplete: boolean } | undefined;
   const prior = jsonRecord(options.priorReceipt);
   const retry = pendingOversizedLabelRemoval(prior) !== null;
+  const lease = asRecord(prior.releasedApplyLease);
+  const releasedApplyLease =
+    retry && count(lease.id) && timestamp(lease.updatedAt)
+      ? { id: lease.id, updatedAt: lease.updatedAt }
+      : undefined;
   const priorRemoval = asRecord(prior.ownedLabelRemoval);
   let ownedLabelRemoval: OversizedPrActivityReceipt["ownedLabelRemoval"] =
     typeof priorRemoval.label === "string" &&
@@ -310,14 +316,16 @@ export function createOversizedPrFreshnessGuard(options: {
       return "oversized PR metadata changed since admission";
     if (!ownCommentMatches(current)) return "the owned size-policy comment changed or disappeared";
     if (!baseline) {
+      const leaseId = releasedApplyLease?.id ?? options.reviewLeaseId;
+      const lastWrite = releasedApplyLease?.updatedAt ?? ownedComment?.updated_at;
       const released =
         retry &&
-        options.reviewLeaseId &&
+        leaseId &&
         ownedComment &&
-        !current.streams[0]!.some((entry) => entry.id === options.reviewLeaseId) &&
-        timestamp(ownedComment.updated_at) &&
-        Date.parse(current.pull.updatedAt) >= Date.parse(ownedComment.updated_at) &&
-        Date.parse(current.pull.updatedAt) - Date.parse(ownedComment.updated_at) <=
+        !current.streams[0]!.some((entry) => entry.id === leaseId) &&
+        timestamp(lastWrite) &&
+        Date.parse(current.pull.updatedAt) >= Date.parse(lastWrite) &&
+        Date.parse(current.pull.updatedAt) - Date.parse(lastWrite) <=
           OWNED_LEASE_RELEASE_RECEIPT_WINDOW_MS;
       const countDelta = current.pull.comments - source.comments;
       if (
@@ -441,6 +449,7 @@ export function createOversizedPrFreshnessGuard(options: {
             activityFingerprint: activityFingerprint(baseline, pending),
             ownedCommentId: typeof ownedComment?.id === "number" ? ownedComment.id : null,
             ownedCommentFingerprint: ownedCommentFingerprint(pending),
+            ...(pending && releasedApplyLease ? { releasedApplyLease } : {}),
             ...(ownedLabelRemoval ? { ownedLabelRemoval } : {}),
           }
         : null;
