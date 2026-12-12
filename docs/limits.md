@@ -353,11 +353,15 @@ it as absent before the limit check, and parking never refreshes an expired row.
 
 Deterministic no-op holds stop the other observed self-feeding shape without a
 counter. When a review run completes successfully on the guarded locked-conversation
-path, the oversized PR path, or the maintainer-request guard, sweep.yml sends
-`review_hold` (`locked_conversation`, `oversized_pull_request`, or
-`maintainer_request_required`) with the lease completion.
+path, the oversized PR path, the maintainer-request guard, or the scheduled
+read-only skip for a current ClawSweeper security finding, sweep.yml sends
+`review_hold` (`locked_conversation`, `oversized_pull_request`,
+`maintainer_request_required`, or `security_review_hold`) with the lease
+completion. Scheduled planning already drops label-held and assigned items, so
+those admission skips send no hold; the security finding lives in a comment the
+planner cannot see.
 Without command context, without input that arrived during the lease, and (for
-oversized PRs) with a pinned head, the queue keeps the row parked under that
+oversized PRs and PR security holds) with a pinned head, the queue keeps the row parked under that
 reason instead of deleting it. Scheduled offers then dedupe with that
 `dedupe_reason`, automatic recoveries dedupe with `dedupe_scope: review_hold`,
 and neither claims a run, so neither debits the scheduled budget nor counts
