@@ -257,7 +257,7 @@ for (const scenario of [
         if (scenario === "missing-metadata") {
           writeFileSync(report, markdown.replace(/^oversized_pull_request: .*\n/m, ""));
         }
-        let mock = promotionGhMock({
+        const live = {
           number: pull.number,
           title: pull.title,
           body: pull.body,
@@ -310,7 +310,8 @@ for (const scenario of [
             scenario === "notice-error" ? "synthetic notice update rejection" : "",
           closeCommandLogPath: calls,
           closeCommandError: scenario === "close-error" ? "synthetic close rejection" : "",
-        });
+        };
+        let mock = promotionGhMock(live);
         if (pending) {
           process.env.CLAWSWEEPER_GITHUB_RATE_LIMIT_OBSERVATION_PATH = observations;
           const failure = scenario.startsWith("throttled-")
@@ -330,8 +331,8 @@ ${mock}`;
         if (exactDecisions[scenario]) {
           process.env.EXACT_REVIEW_DECISION = JSON.stringify(exactDecisions[scenario]);
         }
-        withMockGh(workspace.root, mock, () => {
-          const apply = () =>
+        const apply = (gh = mock) =>
+          withMockGh(workspace.root, gh, () =>
             runApplyDecisionsForTest({
               ...workspace,
               targetRepo: "openclaw/openclaw",
@@ -357,10 +358,10 @@ ${mock}`;
                   ? ["--exact-event-publication"]
                   : []),
               ],
-            });
-          if (scenario === "close-error") assert.throws(apply);
-          else apply();
-        });
+            }),
+          );
+        if (scenario === "close-error") assert.throws(apply);
+        else apply();
         const result = existsSync(workspace.reportPath)
           ? JSON.parse(readFileSync(workspace.reportPath, "utf8"))
           : [];
@@ -376,18 +377,20 @@ ${mock}`;
           assert.equal(items[0].durableReviewSynced, true);
           const records = join(workspace.root, "records/openclaw-openclaw/items");
           mkdirSync(records, { recursive: true });
-          writeFileSync(join(records, `${pull.number}.md`), saved);
-          const selected = execFileSync(
-            process.execPath,
-            [
-              resolve("dist/repair/workflow-utils.js"),
-              "proposed-item-numbers",
-              "--target-repo",
-              "openclaw/openclaw",
-            ],
-            { cwd: workspace.root, encoding: "utf8" },
-          );
-          assert.equal(selected, pending ? String(pull.number) : "");
+          const selected = () => {
+            writeFileSync(join(records, `${pull.number}.md`), readFileSync(report));
+            return execFileSync(
+              process.execPath,
+              [
+                resolve("dist/repair/workflow-utils.js"),
+                "proposed-item-numbers",
+                "--target-repo",
+                "openclaw/openclaw",
+              ],
+              { cwd: workspace.root, encoding: "utf8" },
+            );
+          };
+          assert.equal(selected(), pending ? String(pull.number) : "");
           if (pending) {
             assert.equal(
               items[0].action,
@@ -400,6 +403,13 @@ ${mock}`;
               // The read was throttled. The undispatched edit must not record a second throttle.
               assert.equal(readFileSync(observations, "utf8").trim().split("\n").length, 1);
             } else assert.equal(items[0].commentMutationOccurred, true);
+            if (scenario === "failed-label-guard") {
+              for (const headSha of ["", "c".repeat(40)]) {
+                apply(promotionGhMock({ ...live, headSha }));
+                assert.equal(selected(), headSha ? "" : String(pull.number));
+                assert.equal(existsSync(labelState), false);
+              }
+            }
           } else {
             assert.equal(items[0].action, "review_comment_synced");
             assert.match(saved, /^labels_synced_at:/m);

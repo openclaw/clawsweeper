@@ -821,8 +821,10 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       let storedUpdatedAt = frontMatterValue(markdown, "item_updated_at");
       const storedAuthorAssociation = frontMatterValue(markdown, "author_association");
       let requiredMaintainerDecision: MaintainerDecision | null;
-      const oversizedMetadataDecision = closeReason === "oversized_pull_request" &&
-        parseOversizedPullRequestEvidence(frontMatterValue(markdown, "oversized_pull_request")) !== null;
+      const oversizedEvidence = closeReason === "oversized_pull_request"
+        ? parseOversizedPullRequestEvidence(frontMatterValue(markdown, "oversized_pull_request"))
+        : null;
+      const oversizedMetadataDecision = oversizedEvidence !== null;
       const priorOversizedReceipt = oversizedMetadataDecision ? frontMatterValue(markdown, "oversized_activity_receipt") : undefined;
       const labelRetry = oversizedMetadataDecision && pendingOversizedLabelRemoval(priorOversizedReceipt) !== null;
       let oversizedActivityGuard: ReturnType<typeof createOversizedPrFreshnessGuard> | undefined;
@@ -1283,6 +1285,29 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         item.kind === "pull_request"
           ? (pullHeadShaFromContext(currentItemContext()) ?? "")
           : liveIssueSourceRevision(number, { liveReadGeneration });
+      const keepOversizedProposalOpen = (reason: string, retry: boolean): boolean => {
+        // A later item would advance the cursor past this unfinished removal.
+        if (retry) removeCurrentCursorTraceItem(examinedItemNumbers, number);
+        else {
+          const pending = pendingOversizedLabelRemoval(frontMatterValue(markdown, "oversized_activity_receipt"));
+          if (pending) {
+            delete pending.ownedLabelRemoval;
+            delete pending.applyLease;
+            markdown = replaceFrontMatterValue(markdown, "oversized_activity_receipt", JSON.stringify(pending));
+          }
+        }
+        if (!oversizedPublicationResult) return markApplySkipped("kept_open", reason) || retry;
+        oversizedPublicationResult.action = "kept_open";
+        oversizedPublicationResult.reason += "; " + reason;
+        markdown = replaceFrontMatterValue(markdown, "action_taken", "kept_open");
+        markApplyChecked();
+        return retry || processedCount >= processedLimit;
+      };
+      if (labelRetry && state === "open" && item.kind === "pull_request" &&
+          /^[0-9a-f]{40}$/i.test(initialReviewHeadSha) && initialReviewHeadSha.toLowerCase() !== oversizedEvidence.head) {
+        if (keepOversizedProposalOpen("PR head changed since oversized admission", false)) break;
+        continue;
+      }
       if (state === "open" && exactEventPublication && !oversizedMetadataDecision) {
         const exactLeaseDisposition = exactEventReviewLeaseDisposition(
           markdownBeforeApplyDecisionMutations,
@@ -2063,24 +2088,6 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         reviewComment = renderCurrentReviewComment();
       }
       let markedReviewComment = markedReviewCommentForApply(reviewComment);
-      const keepOversizedProposalOpen = (reason: string, retry: boolean): boolean => {
-        // A later item would advance the cursor past this unfinished removal.
-        if (retry) removeCurrentCursorTraceItem(examinedItemNumbers, number);
-        else {
-          const pending = pendingOversizedLabelRemoval(frontMatterValue(markdown, "oversized_activity_receipt"));
-          if (pending) {
-            delete pending.ownedLabelRemoval;
-            delete pending.applyLease;
-            markdown = replaceFrontMatterValue(markdown, "oversized_activity_receipt", JSON.stringify(pending));
-          }
-        }
-        if (!oversizedPublicationResult) return markApplySkipped("kept_open", reason) || retry;
-        oversizedPublicationResult.action = "kept_open";
-        oversizedPublicationResult.reason += "; " + reason;
-        markdown = replaceFrontMatterValue(markdown, "action_taken", "kept_open");
-        markApplyChecked();
-        return retry || processedCount >= processedLimit;
-      };
       if (oversizedMetadataDecision && state === "open") {
         oversizedActivityGuard = createOversizedPrFreshnessGuard({
           repo, number, source: parseOversizedPrSourceSnapshot(frontMatterValue(markdown, "oversized_pr_source")),
