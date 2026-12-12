@@ -1,3 +1,6 @@
+import { clearInPlaceReviewStartStatus } from "./review-comment-markers.js";
+import { reviewVersionMarkerFromReport } from "./clawsweeper-review-comment-automation.js";
+import { addRequiredCheckRisks, reviewedRequiredChecks } from "./required-check-readiness.js";
 import { pullRequestReviewReadinessFromReport } from "./clawsweeper-report-comment-helpers.js";
 import { ghPaged } from "./clawsweeper-github-context.js";
 import {
@@ -1688,7 +1691,52 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         if (recordApplySkipped("review_comment_synced", "confirmed published review", false, syncedProof)) break;
         continue;
       }
-      if (state === "open" && earlyStaleReason) {
+      const version = sameReview ? reviewVersionMarkerFromReport(markdown) : "";
+      const routineSync = syncCommentsOnly && !exactEventPublication && !suppressAutomationMarkers;
+      let retractedChecks = version && routineSync
+        ? reviewGuards.prepareRequiredCheckRetraction(earlyStaleReason, existingReviewComment) : "";
+      const checkRetraction = (checks: string) => ({
+        reportHeadSha: initialReviewHeadSha, liveHeadSha: initialReviewHeadSha,
+        reason: "required checks changed since review", retraction: { version, checks },
+      });
+      const retainCheckHold = (comment: Record<string, unknown> | undefined, body: string, checks: string) => {
+        const known = reviewedRequiredChecks(markdown);
+        const added: unknown = JSON.parse(Buffer.from(checks, "base64").toString("utf8"));
+        if (!Array.isArray(added)) throw new Error("invalid retracted checks");
+        for (const {key, name} of added.map(asRecord)) {
+          if (typeof key === "string" && !known.some(entry => entry.key === key)) known.push({key, name});
+        }
+        markdown = replaceFrontMatterValue(markdown, "reviewed_required_checks", JSON.stringify(known));
+        markdown = addRequiredCheckRisks(markdown, ["Required check results changed since this review. Request a fresh review of the current results."]);
+        markdown = updateReviewCommentMetadata(markdown, comment, body);
+      };
+      if (version && !retractedChecks && canPatchReviewComment(existingReviewComment)) {
+        const body = clearInPlaceReviewStartStatus(rawCommentBody(existingReviewComment), number);
+        const checks = body.match(/ reason=required_checks_changed checks=([a-zA-Z0-9+/=]+) -->/)?.[1];
+        if (checks && body.trimEnd() === markedReviewCommentBody(number, stalePullRequestReviewComment({
+          number, stale: checkRetraction(checks), previousReviewCommentBody: body,
+        })).trimEnd()) {
+          const recorded = frontMatterValue(markdown, "review_comment_sha256") === reviewCommentBodyDigest(body);
+          if (!recorded) retainCheckHold(existingReviewComment, body, checks);
+          if (routineSync && !restrictedPublication && item.labels.includes(prStatusLabelForKind("ready_for_maintainer_look").name)) {
+            // Reuse normal lease and label handling, pinned to this exact withdrawal.
+            retractedChecks = checks;
+            reviewGuards.markReviewPublished();
+            canonicalBoundStaleReviewReason = (source, comment, lease, pull) =>
+              canPatchReviewComment(comment) && clearInPlaceReviewStartStatus(rawCommentBody(comment), number) === body
+                ? reviewGuards.canonicalBoundStaleReviewReason(source, comment, lease, pull)
+                : "durable review changed before ready label cleanup";
+          } else {
+            if (recorded && !emitEventApplyProof && !exactEventPublication &&
+                reportLabelsBeforeApply.length === item.labels.length &&
+                item.labels.every(label => reportLabelsBeforeApply.includes(label))) continue;
+            markdown = replaceFrontMatterValue(markdown, "labels", JSON.stringify(item.labels));
+            if (recordApplySkipped("review_comment_synced", "confirmed required-check retraction", false, syncedProof)) break;
+            continue;
+          }
+        }
+      }
+      if (state === "open" && earlyStaleReason && !retractedChecks) {
         if (recordRefreshedReviewStaleReason(earlyStaleReason, existingReviewComment)) break;
         continue;
       }
@@ -1822,8 +1870,9 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         setProcessedCount: (next) => { processedCount = next; },
         writeReportMarkdown: writeReportAfterDiscardingIssueLabelBatch,
       });
-      const stalePrReviewHead =
-        state === "open" && item.kind === "pull_request"
+      const stalePrReviewHead = retractedChecks
+        ? checkRetraction(retractedChecks)
+        : state === "open" && item.kind === "pull_request"
           ? stalePullRequestReviewHead(markdown, currentItemContext())
           : null;
       if (
@@ -2502,6 +2551,10 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
                 undefined,
                 { suppressAutomationMarkers, preserveReviewStartLease: currentPublicationLease() },
               );
+              if (retractedChecks) {
+                retainCheckHold(syncedComment, markedReviewComment, retractedChecks);
+                writeReportMarkdown(path, markdown);
+              }
               oversizedActivityGuard?.recordOwnComment(syncedComment);
               if (oversizedActivityGuard) {
                 markdown = updateReviewCommentMetadata(markdown, syncedComment, markedReviewComment);
