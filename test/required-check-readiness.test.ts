@@ -1,0 +1,359 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import test from "node:test";
+import { retainRequiredChecks } from "../dist/required-check-readiness.js";
+import { createApplyReviewGuards } from "../dist/clawsweeper-apply-review-guards.js";
+import { markdownFor } from "../dist/clawsweeper-report-document.js";
+import { renderReviewCommentFromReport } from "../dist/clawsweeper-report-comment-presentation.js";
+import { renderReviewStartStatusComment } from "../dist/clawsweeper.js";
+import { replaceFrontMatterValue } from "../dist/report-front-matter.js";
+import { readReviewRecord } from "../dist/review-record.js";
+import {
+  emptyReviewedPrActivityCursor,
+  item,
+  promotionGhMock,
+  pullRequestProofReport,
+  readText,
+  runApplyDecisionsForTest,
+  withApplyTestWorkspace,
+  withMockGh,
+} from "./helpers.ts";
+
+const subject = item({ kind: "pull_request" });
+const head = "a".repeat(40);
+const failed = {
+  id: "check-run:1",
+  key: "build",
+  name: "build",
+  url: null,
+  failed: true,
+  version: "1",
+};
+const pending = { ...failed, failed: false, version: "2" };
+const drift = "required checks changed since review";
+const ready = readReviewRecord(
+  pullRequestProofReport({
+    author: "contributor",
+    association: "CONTRIBUTOR",
+    status: "sufficient",
+    decision: { nextStep: { kind: "none", text: "" }, localCheckoutAccess: "verified" },
+  }),
+).decision;
+
+function checks(attempts = [failed], complete = true) {
+  return { headSha: head, requiredChecks: { attempts, complete } };
+}
+function report(pullChecks, decision = {}, source = {}) {
+  return markdownFor({
+    item: subject,
+    context: {
+      issue: {},
+      comments: [],
+      timeline: [],
+      pullRequest: { head: { sha: source.targetDir ? pullChecks.headSha : head } },
+      pullChecks,
+      pullReviewActivityCursor: emptyReviewedPrActivityCursor,
+    },
+    decision: { ...ready, ...decision },
+    git: { mainSha: head, latestRelease: null },
+    ...source,
+    action: { actionTaken: "kept_open", closeComment: "" },
+    reviewMode: "propose",
+    snapshotHash: "fixture",
+    contentDigest: "fixture",
+    reviewPolicy: "fixture",
+    runtime: { model: "fixture", reasoningEffort: "none" },
+    reviewLeaseOwner: "fixture",
+    reviewLeaseCommentId: 1,
+  });
+}
+const pass = (markdown) =>
+  renderReviewCommentFromReport(markdown, "none").includes("clawsweeper-verdict:pass");
+
+function staleReason(markdown, pullChecks) {
+  return createApplyReviewGuards(
+    { staleReviewCommentSyncReason: () => null, staleCanonicalPullRequestNumber: () => null },
+    { item: subject, getState: () => ({ markdown }), currentItemContext: () => ({ pullChecks }) },
+  ).canonicalBoundStaleReviewReason(markdown);
+}
+
+test("only current required failures and unreadable required results hold a passing review", () => {
+  const unknown = checks([{ ...failed, failed: null, version: "unresolved" }], false);
+  for (const [snapshot, expected] of [
+    [checks(), false],
+    [unknown, false],
+    [checks([pending]), true],
+    [{ ...checks(), headSha: "b".repeat(40) }, true],
+  ]) {
+    assert.equal(pass(report(snapshot)), expected);
+  }
+  const recovered = checks([pending], false);
+  for (const [before, after, expected] of [
+    [checks([pending]), checks([], false), drift],
+    [checks([pending]), checks([]), null],
+    [checks(), checks([], false), null],
+    [checks(), checks([]), drift],
+    [unknown, recovered, drift],
+    [unknown, checks([{ ...pending, key: "another workflow" }], false), null],
+  ]) {
+    assert.equal(staleReason(report(before), after), expected);
+  }
+});
+
+test("a partial same-head re-review keeps a known hold until the check is resolved", () => {
+  const prior = report(checks());
+  const missing = checks([], false);
+  const held = report(retainRequiredChecks(missing, head, prior));
+  assert.equal(pass(held), false);
+  assert.equal(staleReason(held, checks([pending], false)), drift);
+  assert.equal(pass(report(retainRequiredChecks(checks([]), head, prior))), true);
+  assert.equal(pass(report(retainRequiredChecks(missing, "b".repeat(40), prior))), true);
+});
+
+test("a canceled required check calls for a rerun", () => {
+  const cancelled = report(checks([{ ...failed, conclusion: "cancelled" }]));
+  assert.match(
+    renderReviewCommentFromReport(cancelled, "none"),
+    /Rerun the canceled required check build/,
+  );
+});
+
+test("CI drift does not displace an independently blocked review", () => {
+  const markdown = report(checks([pending]), {
+    risks: ["Repair the independently observed data loss."],
+  });
+  assert.equal(staleReason(markdown, checks()), null);
+});
+
+test("only a retirement citation for the exact failure and fetched policy clears the hold", () => {
+  withApplyTestWorkspace(join(tmpdir(), "check-policy-"), ({ root }) => {
+    const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+    const policy = "The test-line allocation requirement was retired.";
+    git("init", "-q");
+    git("config", "user.name", "Fixture");
+    git("config", "user.email", "fixture@example.invalid");
+    const commit = (line) => {
+      writeFileSync(join(root, "policy.md"), line ? line + "\n" : "");
+      git("add", "policy.md");
+      git("commit", "-qm", "policy");
+      return git("rev-parse", "HEAD");
+    };
+    const active = "A test-line allocation record is required.";
+    const reviewed = commit(active);
+    const sha = commit(policy);
+    const diagnostic = "Missing test-line allocation record";
+    const job = {
+      name: "build",
+      id: 1,
+      headSha: reviewed,
+      status: "completed",
+      conclusion: "failure",
+      checkSuiteId: 9,
+      failureDetails: { messages: [diagnostic] },
+    };
+    const snapshot = { ...checks(), headSha: reviewed, complete: true, checkRuns: [job] };
+    const evidence = {
+      repo: subject.repo,
+      label: `Retired ${failed.id}`,
+      detail: policy + " The check reported: " + diagnostic,
+      file: "policy.md",
+      line: 1,
+      command: null,
+      sha,
+    };
+    const policyReport = (checks, claim = evidence) =>
+      report(checks, { evidence: [claim] }, { git: { mainSha: sha }, targetDir: root });
+    const verdict = (checkRuns, claim) => pass(policyReport({ ...snapshot, checkRuns }, claim));
+    for (const [change, expected] of [
+      [{}, true],
+      [{ detail: "Invented quotation" }, false],
+      [{ label: "Retired check-run:2" }, false],
+      [{ sha: head }, false],
+    ]) {
+      assert.equal(verdict([job], { ...evidence, ...change }), expected);
+    }
+    const silent = { ...job, failureDetails: { messages: [] } };
+    assert.equal(verdict([silent, { ...job, id: 2 }], evidence), false);
+    const other = {
+      ...job,
+      id: 2,
+      name: "unit",
+      failureDetails: { messages: ["Parser regression"] },
+    };
+    assert.equal(
+      verdict([job, other], { ...evidence, detail: evidence.detail + "; Parser regression" }),
+      false,
+    );
+    const status = {
+      ...failed,
+      id: "status:external",
+      url: "https://ci.example.org/build",
+      description: diagnostic,
+    };
+    const claim = { ...evidence, label: `Retired ${status.id}` };
+    const policyReview = (description) =>
+      policyReport({ ...checks([{ ...status, description }]), headSha: reviewed }, claim);
+    assert.equal(pass(policyReview(diagnostic)), true);
+    assert.equal(pass(policyReview("Parser regression")), false);
+    const url = `https://github.com/${subject.repo}/actions/runs/900`;
+    const linked = (description) => ({
+      ...snapshot,
+      ...checks([{ ...status, url, description }]),
+      headSha: reviewed,
+      checkRuns: [{ ...job, url }],
+    });
+    const gate = linked(diagnostic);
+    const exempt = policyReport(gate, claim);
+    assert.equal(pass(exempt), true);
+    assert.equal(staleReason(exempt, gate), null);
+    assert.equal(
+      staleReason(exempt, { ...gate, checkRuns: [...gate.checkRuns, { ...other, url }] }),
+      drift,
+    );
+    assert.equal(pass(policyReport(linked("Service unavailable"), claim)), false);
+    git("checkout", "--quiet", "--detach", reviewed);
+    const deleted = commit("");
+    const deletion = { ...evidence, sha: deleted, detail: active + " was removed. " + diagnostic };
+    git("checkout", "--quiet", "--detach", reviewed);
+    const unrelated = commit(active + "\nUnrelated guidance.");
+    const review = { ...snapshot, headSha: unrelated, checkRuns: [{ ...job, headSha: unrelated }] };
+    assert.equal(
+      pass(
+        report(review, { evidence: [deletion] }, { git: { mainSha: deleted }, targetDir: root }),
+      ),
+      true,
+    );
+    git("checkout", "--quiet", "--detach", sha);
+    const restored = commit(active);
+    const restoredSnapshot = {
+      ...snapshot,
+      headSha: restored,
+      checkRuns: [{ ...job, headSha: restored }],
+    };
+    assert.equal(pass(policyReport(restoredSnapshot)), false);
+  });
+});
+
+// This function runs inside the fixture's gh subprocess. All writes go to the test workspace.
+function checkApi({ phase, number, summary, boundary, writes, head, labels }) {
+  const fs = require("node:fs");
+  const args = process.argv.slice(2);
+  const route = args[1] ?? "";
+  const method = args[args.indexOf("--method") + 1];
+  function reply(value) {
+    console.log(JSON.stringify(value));
+    process.exit(0);
+  }
+  if (route === "graphql" && args.some((arg) => arg.includes("statusCheckRollup"))) {
+    let failure = phase === "early" || fs.existsSync(boundary);
+    if (phase === "recovery" && fs.existsSync(".artifacts")) {
+      failure = fs.readdirSync(".artifacts").some((name) => {
+        if (!name.startsWith(`comment-${number}-`) || !name.endsWith(".json")) return false;
+        const body = fs.readFileSync(".artifacts/" + name, "utf8");
+        return body.includes(summary) && body.includes("clawsweeper-verdict:pass");
+      });
+    }
+    const nodes = [
+      { id: "build", context: "build", state: failure ? "FAILURE" : "PENDING", isRequired: true },
+    ];
+    reply({
+      data: {
+        repository: {
+          object: {
+            oid: head,
+            statusCheckRollup: { contexts: { nodes, pageInfo: { hasNextPage: false } } },
+          },
+        },
+      },
+    });
+  }
+  if (route.includes("/rules/branches/")) reply([]);
+  if (route.endsWith("/labels?per_page=100")) {
+    if (phase === "labels") fs.writeFileSync(boundary, "preparing publication");
+    const current = labels.map((name) => ({ name }));
+    reply(args.includes("--slurp") ? [current] : current);
+  }
+  const mutation =
+    args.includes("--method") || ["edit", "close", "create", "delete", "comment"].includes(args[1]);
+  if (mutation && !(method === "DELETE" && route.endsWith("/issues/comments/1"))) {
+    fs.appendFileSync(writes, JSON.stringify(args) + "\n");
+    throw new Error("Unexpected publication write");
+  }
+}
+
+for (const phase of ["early", "labels", "recovery"]) {
+  test(`required CI changes during ${phase} publication`, () => {
+    withApplyTestWorkspace(join(tmpdir(), "required-sync-"), (w) => {
+      const labels = phase === "recovery" ? ["clawsweeper-recovery-stuck"] : [];
+      const summary = `Required result for ${basename(w.root)}`;
+      const markdown = report(checks([pending]), { changeSummary: summary });
+      const stored = replaceFrontMatterValue(markdown, "labels", JSON.stringify(labels));
+      const comment = (id, body) => ({
+        id,
+        body,
+        user: { login: "clawsweeper[bot]", type: "Bot" },
+        created_at: subject.updatedAt,
+        updated_at: subject.updatedAt,
+      });
+      const comments = [];
+      if (phase !== "early") {
+        const lease = renderReviewStartStatusComment({
+          number: subject.number,
+          title: subject.title,
+          kind: "pull_request",
+          headSha: head,
+          leaseOwner: "fixture",
+          startedAt: new Date(Date.now() - 10000).toISOString(),
+          leaseExpiresAt: new Date(Date.now() + 300000).toISOString(),
+        });
+        comments.push(comment(1, lease));
+      }
+      writeFileSync(join(w.itemsDir, subject.number + ".md"), stored);
+      const inputs = {
+        phase,
+        summary,
+        head,
+        labels,
+        number: subject.number,
+        boundary: join(w.root, "boundary"),
+        writes: join(w.root, "writes"),
+      };
+      const gh =
+        `(${checkApi.toString()})(${JSON.stringify(inputs)});\n` +
+        promotionGhMock({
+          number: subject.number,
+          title: subject.title,
+          headSha: head,
+          itemUpdatedAt: subject.updatedAt,
+          labels,
+          comment: "",
+          comments,
+        });
+      withMockGh(w.root, gh, () =>
+        runApplyDecisionsForTest({
+          ...w,
+          targetRepo: subject.repo,
+          extraArgs: [
+            "--skip-dashboard",
+            "--sync-comments-only",
+            "--item-number",
+            String(subject.number),
+            "--comment-sync-min-age-days",
+            "0",
+            "--event-apply-proof",
+            "--exact-event-publication",
+            ...(phase === "early" ? ["--dry-run"] : []),
+          ],
+        }),
+      );
+      const [result] = JSON.parse(readText(w.reportPath));
+      assert.equal(existsSync(inputs.writes), false);
+      assert.equal(result.action, "skipped_changed_since_review", JSON.stringify(result));
+      assert.equal(result.reason, drift);
+      assert.equal(result.sourceDriftVerified, true);
+    });
+  });
+}

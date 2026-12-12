@@ -1,3 +1,7 @@
+import { requiredChecksForHead } from "./github-commit-checks.js";
+import { pullRequestReviewReadinessFromReport } from "./clawsweeper-report-comment-helpers.js";
+import { addRequiredCheckRisks, retiredRequiredChecks } from "./required-check-readiness.js";
+import { neutralizeOwnedSectionSpoofing } from "./clawsweeper-report-helpers.js";
 import type { RequiredDocsSources } from "./issue-docs-close-evidence.js";
 import { sha256 } from "./content-hash.js";
 import { parseOversizedPullRequestEvidence } from "./clawsweeper-oversized-pr-policy.js";
@@ -485,6 +489,7 @@ export function markdownFor(options: {
   git: GitInfo;
   action: Action;
   requiredDocsSources?: RequiredDocsSources;
+  targetDir?: string;
   reviewMode: "propose" | "apply";
   localRange?: boolean;
   snapshotHash: string;
@@ -921,5 +926,50 @@ ${renderReviewContextBudget(options.context)}
 - context collection ms: ${reviewTelemetryNumber(options.runtime.contextElapsedMs)}
 - Codex review ms: ${reviewTelemetryNumber(options.runtime.codexElapsedMs)}
   `;
-  return markdown;
+  const required = requiredChecksForHead(
+    options.context.pullChecks,
+    pullHeadShaFromContext(options.context) ?? "",
+  );
+  const blockers = required.attempts.filter((check) => check.failed !== false);
+  if (
+    !required.attempts.length ||
+    options.item.kind !== "pull_request" ||
+    options.decision.decision !== "keep_open" ||
+    pullRequestReviewReadinessFromReport(markdown).state !== "ready"
+  )
+    return markdown;
+  const retired = retiredRequiredChecks(
+    blockers.filter((check) => check.failed),
+    options.decision.evidence,
+    options.item.repo,
+    options.git.mainSha,
+    options.context.pullChecks,
+    options.targetDir,
+  );
+  // A partial live read cannot retire a previously observed requirement.
+  const reviewed = required.attempts.map(({ key, name, id, version, failed }) =>
+    failed === false
+      ? { key, name }
+      : { key, name, id, version, held: !retired.has(id), diagnostics: retired.get(id) },
+  );
+  const checkRisks: string[] = [];
+  for (const check of blockers) {
+    if (retired.has(check.id)) continue;
+    const name = check.url ? markdownLink(check.name, check.url) : check.name;
+    let message = `Resolve the failed required check ${name} on the reviewed head before merge.`;
+    if (check.failed === null)
+      message = `Wait for GitHub to confirm the latest result of the required check ${name}.`;
+    else if (check.conclusion === "cancelled")
+      message = `Rerun the canceled required check ${name}.`;
+    else if (check.conclusion === "action_required")
+      message = `Open the required check ${name} and complete the requested action.`;
+    else if (check.conclusion && !["failure", "timed_out"].includes(check.conclusion))
+      message = `Rerun the required check ${name}. It ended without a passing result.`;
+    checkRisks.push(neutralizeOwnedSectionSpoofing(message));
+  }
+  return replaceFrontMatterValue(
+    addRequiredCheckRisks(markdown, checkRisks),
+    "reviewed_required_checks",
+    JSON.stringify(reviewed),
+  );
 }

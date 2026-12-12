@@ -330,7 +330,7 @@ merge, and why not yet" in this order:
    It lists the concrete question, the recommended option (or every option when
    none is recommended), and why, as bullet points.
 8. `## Before merge` uses native Markdown task checkboxes for real remaining
-   actions or risks. Routine CI, ordinary maintainer review, and no-op guidance
+   actions or risks. Pending CI, ordinary maintainer review, and no-op guidance
    collapse to `None.` These items are the one source of merge readiness: the
    PR status label is `status: 👀 ready for maintainer look` only when this
    section is `None.` and no maintainer decision is outstanding, and
@@ -490,8 +490,8 @@ readiness state, and repair-loop pass eligibility. Explicit none suppresses only
 the derived next-step item, while required actions survive
 negation, contrast, routine-sounding prose, or lack of action keywords. Legacy
 required actions are not reclassified by English wording; fresh producer output
-must record maintainer ownership. Maintainer-only actions may remain even when `workCandidate` is none. Code does not remove
-or rewrite model findings, next steps, risks, correctness, or ratings.
+must record maintainer ownership. Maintainer-only actions may remain even when `workCandidate` is none. Code does not remove or rewrite model findings, next steps, correctness, or ratings.
+The report writer adds confirmed required-check failures to the existing blocking risks.
 
 Historical decisions may omit the assessment, and reports are not migrated or
 rewritten. Missing typed next-step intent requires a fresh review; malformed or
@@ -500,7 +500,30 @@ field, body prose, and fenced examples cannot supply or override the typed
 record. This compatibility limit means old false-positive prose needs a fresh
 producer assessment, not a guess from its summary, rating, or automation markers.
 The producer keeps only unresolved concerns in `risks`: each entry becomes a
-blocking checklist item. Explicit maintainer acceptance resolves only the
+blocking checklist item. A completed failed required check on the reviewed head
+is a hold even when the model omits it. If GitHub identifies a required check
+but cannot confirm its latest result, the review names the check and holds the
+verdict until its result can be read. Pending-only checks may pass. Optional
+checks, other heads, and verified superseded attempts do not add a hold. A
+completed requirement needs success, skipped, or neutral. Other terminal results
+remain held, including cancellation. A queued workflow by itself cannot
+identify which jobs are being rerun. The host uses GitHub's
+[`isRequired` API](https://docs.github.com/en/graphql/reference/checks#checkrun)
+and [suite-scoped latest checks](https://docs.github.com/en/rest/checks/runs#list-check-runs-in-a-check-suite)
+(checked 2026-12-11), rather than guessing requiredness from a name or issuer.
+Workflow-only branch rules retain exact source repository/path/ref, PR/base/head,
+and latest aggregate-attempt matching. A run on another PR cannot supply a result.
+Bounded failed-check output and annotations remain available for offline retirement assessment.
+
+A retirement exemption uses an ordinary evidence entry labeled `Retired <failure id>`.
+The reviewer assesses whether the cited change removed the failing requirement.
+The writer verifies the repository, fetched main SHA, and exact line in the target diff.
+For a pure deletion, the citation uses the removed line number. Restoring that line in the PR keeps the hold. It binds the exemption
+to the actual diagnostic set and checks it again during publication. A sibling
+job alone cannot explain a silent required job. Unexplained failures stay held.
+The optional `reviewed_required_checks` receipt binds publication to those results.
+A partial re-review on the same commit carries unreadable requirements forward until GitHub resolves them. An independently blocked decision can publish its findings during a CI change.
+Explicit maintainer acceptance resolves only the
 specific tradeoff it covers at the reviewed change. The limitation and cited
 decision remain visible in evidence and any applicable merge-risk label rationale;
 they do not reopen the same decision or populate `mergeRiskOptions`. A nonempty

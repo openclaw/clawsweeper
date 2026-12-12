@@ -228,6 +228,7 @@ export interface CreateReviewCommandWorkflowDependencies {
     git: GitInfo;
     action: Action;
     requiredDocsSources?: RequiredDocsSources;
+    targetDir?: string;
     reviewMode: "propose" | "apply";
     localRange?: boolean;
     snapshotHash: string;
