@@ -41,11 +41,7 @@ import {
 } from "./clawsweeper-close-decision.js";
 import { createCommandOperations } from "./clawsweeper-command-operations.js";
 import * as contextHydration from "./clawsweeper-context-hydration.js";
-import {
-  completePullChecksContext,
-  pullChecksContext,
-  requiredPullChecksContext,
-} from "./clawsweeper-context-hydration.js";
+import { completePullChecksContext, pullChecksContext } from "./clawsweeper-context-hydration.js";
 import { createRelatedContext } from "./clawsweeper-related-context.js";
 import { createDashboardAudit } from "./clawsweeper-dashboard-audit.js";
 import {
@@ -833,8 +829,6 @@ const { applyDecisionsCommandInner: applyDecisionsWithoutReceipts } = createAppl
   closeReasonFilterText,
   closeReasonsArg,
   collectItemContext,
-  pullChecksContext,
-  requiredPullChecksContext,
   prepareApplyItemContext,
   ...repositoryPaths,
   ensureDir,

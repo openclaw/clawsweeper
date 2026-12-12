@@ -31,15 +31,19 @@ export function reviewedRequiredChecks(markdown: string) {
   }
 }
 
+export function observedCheckKeys(current: RequiredCheckState) {
+  return new Set([
+    ...current.attempts.flatMap((check) => [check.key, check.id]),
+    ...(current.resolvedContexts ?? []),
+  ]);
+}
+
 /** Missing rows on a partial re-review cannot prove that the branch dropped a requirement. */
 export function retainRequiredChecks(value: unknown, headSha: string, previous: string) {
   const current = requiredChecksForHead(value, headSha);
   if (current.complete || !headSha || frontMatterValue(previous, "pull_head_sha") !== headSha)
     return value;
-  const keys = new Set([
-    ...current.attempts.flatMap((check) => [check.key, check.id]),
-    ...(current.resolvedContexts ?? []),
-  ]);
+  const keys = observedCheckKeys(current);
   const attempts = [...current.attempts];
   for (const { key, name } of reviewedRequiredChecks(previous)) {
     if (typeof key !== "string" || keys.has(key)) continue;

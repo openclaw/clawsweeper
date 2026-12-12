@@ -1,3 +1,4 @@
+import type { markdownFor } from "./clawsweeper-report-document.js";
 import type { RequiredDocsSources } from "./issue-docs-close-evidence.js";
 import type { ActionEvent } from "./action-ledger.js";
 import type { ActionEventReasonCode, ActionEventStatus } from "./action-ledger.js";
@@ -221,24 +222,7 @@ export interface CreateReviewCommandWorkflowDependencies {
       timeoutMs: number,
     ) => ReadonlyMap<string, number>;
   }) => boolean;
-  markdownFor: (options: {
-    item: Item;
-    context: ItemContext;
-    decision: Decision;
-    git: GitInfo;
-    action: Action;
-    requiredDocsSources?: RequiredDocsSources;
-    targetDir?: string;
-    reviewMode: "propose" | "apply";
-    localRange?: boolean;
-    snapshotHash: string;
-    contentDigest: string;
-    reviewPolicy: string;
-    runtime: ReviewRuntime;
-    structuralRecord?: ReviewStructuralRecord | null;
-    reviewLeaseOwner?: string;
-    reviewLeaseCommentId?: number;
-  }) => string;
+  markdownFor: typeof markdownFor;
   postReviewStartStatusComment: (options: {
     item: Item;
     headSha?: string;

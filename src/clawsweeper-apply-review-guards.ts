@@ -1,4 +1,8 @@
-import { retirementDiagnostics, reviewedRequiredChecks } from "./required-check-readiness.js";
+import {
+  observedCheckKeys,
+  retirementDiagnostics,
+  reviewedRequiredChecks,
+} from "./required-check-readiness.js";
 import { pullRequestReviewReadinessFromReport } from "./clawsweeper-report-comment-helpers.js";
 import { asRecord } from "./value-coerce.js";
 import { requiredChecksForHead } from "./github-commit-checks.js";
@@ -283,11 +287,9 @@ export function createApplyReviewGuards(
       const reviewedHead = frontMatterValue(sourceMarkdown, "pull_head_sha") ?? "";
       const liveHead = asRecord(liveChecks).headSha;
       if (typeof liveHead === "string" && liveHead !== reviewedHead) return staleReason;
-      const { complete, attempts, resolvedContexts } = requiredChecksForHead(
-        liveChecks,
-        reviewedHead,
-      );
-      const held = attempts.filter((check) => check.failed !== false);
+      const current = requiredChecksForHead(liveChecks, reviewedHead);
+      const observed = observedCheckKeys(current);
+      const held = current.attempts.filter((check) => check.failed !== false);
       const same = (entry: Record<string, unknown>, check: (typeof held)[number]) =>
         entry.key === check.key &&
         entry.id === check.id &&
@@ -296,22 +298,11 @@ export function createApplyReviewGuards(
           (typeof entry.diagnostics === "string" &&
             entry.diagnostics === retirementDiagnostics(check, item.repo, liveChecks)?.digest));
       const changed =
-        (!complete &&
-          recorded.some(
-            (entry) =>
-              entry.held !== true &&
-              !attempts.some((check) => check.key === entry.key || check.id === entry.key) &&
-              !resolvedContexts?.includes(String(entry.key)),
-          )) ||
         held.some((check) => !recorded.some((entry) => same(entry, check))) ||
-        recorded.some(
-          (entry) =>
-            entry.held === true &&
-            !held.some((check) => same(entry, check)) &&
-            (complete ||
-              resolvedContexts?.includes(String(entry.key)) ||
-              attempts.some((check) => check.key === entry.key || check.id === entry.key)),
-        );
+        recorded.some((entry) => {
+          const known = current.complete || observed.has(String(entry.key));
+          return entry.held === true ? known && !held.some((check) => same(entry, check)) : !known;
+        });
       if (changed) return "required checks changed since review";
     }
     return staleReason;
