@@ -1,0 +1,1 @@
+- Remove the extra queued reply when ClawSweeper already has a status for the same re-review request.
