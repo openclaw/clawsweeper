@@ -338,10 +338,11 @@ merge, and why not yet" in this order:
    Unknown ownership never implies maintainer-only work. When a duplicate close is kept open because the
    close check did not confirm coverage, the item asks a maintainer to close or
    keep the PR, not the author.
-6. `## Findings` always renders for completed reviews. Its leading block lists
-   up to three review findings and three security concerns as
-   `- [P1] title — \`file:line\``, or `None.`; review history and the comment
-   router parse only this block. A `### Provenance`subsection lists`overrides_without_reason`and`unknown`provenance entries, and a`### Tests` subsection lists low-value tests (file and reason) and the
+   Required findings and security concerns include their priority or severity
+   and source location, when available, on the task itself.
+6. `## Findings` appears only for additional information. It lists up to three
+   advisory P3 findings. `### Provenance` lists `overrides_without_reason` and
+   `unknown` entries. `### Tests` lists low-value tests and the
    missing end-to-end scenario. Neither subsection uses P-severity labels, so
    neither starts repair routing. When either of two tests can be removed, the
    review keeps the earlier repository path (then the earlier line in the same
@@ -360,11 +361,13 @@ merge, and why not yet" in this order:
    ask. Evidence entries that only repeat the proof statement are dropped, and
    label justifications state only the label meaning. The rating scale and
    workflow notes in the details are one line each.
-8. `## Product` shows the typed `productReview` in one compact block: kind,
-   worth it, fix scope (omitted when not applicable), user problem, and reason.
-   Reports written before `productReview` existed omit the section.
-9. `## Regression provenance` appears only when a verified or suspected
+8. `## Regression provenance` appears only when a verified or suspected
    regression source exists.
+
+The collapsed `Agent review details` block starts with `### Product` when
+available: kind, worth, fix scope, user problem and reason.
+Prior-review readers use `Full review comments:` for the complete
+finding list, including an explicit `None.` on completed reviews with no findings.
 
 Maintainer decision packets are reserved for unresolved choices between at least
 two distinct viable options that evidence cannot settle and a maintainer has not
@@ -599,8 +602,7 @@ The [next-step intent proof recipe](proof/review-next-step-intent/README.md)
 compares identical synthetic reports against pinned baseline and candidate
 renderers and exercises producer-to-report persistence without live publication.
 
-Everything else lives under one collapsed `Agent review details` section, in
-this order: how this fits together (system context and Mermaid flowchart), live
+The remaining sections under `Agent review details` follow in this order: how this fits together (system context and Mermaid flowchart), live
 verification, technical review (best solution, reproduction and solution
 questions, full review comments, AGENTS.md status, remaining risk), merge-risk
 options, provenance entries that respect or explain the original intent, the

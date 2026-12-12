@@ -1,0 +1,1 @@
+- Show each required PR fix once with its location, keep the full score table visible, and move the product assessment into review details.
