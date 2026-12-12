@@ -334,7 +334,13 @@ export function createApplyReviewGuards(
       let missingProof = false;
       for (const check of held) {
         const entry = recorded.find((row) => same(row, check));
-        if (!entry) added.push(check);
+        if (
+          !entry &&
+          check.failed === null &&
+          recorded.some((row) => row.key === check.key && row.held === false)
+        )
+          missingProof = true;
+        else if (!entry) added.push(check);
         else if (entry.held === false) {
           if (typeof liveBase !== "string") missingProof = true;
           else if (liveBase !== frontMatterValue(sourceMarkdown, "main_sha")) added.push(check);

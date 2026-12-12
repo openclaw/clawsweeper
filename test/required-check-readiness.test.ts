@@ -266,9 +266,14 @@ test("only a retirement citation for the exact failure and fetched policy clears
         renderReviewCommentFromReport(exempt, "none"),
       ),
     };
-    const incomplete = { ...gate, ...partial };
-    assert.equal(staleReason(exempt, incomplete, sha), drift);
-    assert.equal(staleReason(exempt, incomplete, sha, published), false);
+    const missing = { ...status, failed: null, id: status.key, version: "unresolved" };
+    for (const incomplete of [
+      { ...gate, ...partial },
+      { ...checks([missing], false), headSha: reviewed },
+    ]) {
+      assert.equal(staleReason(exempt, incomplete, sha), drift);
+      assert.equal(staleReason(exempt, incomplete, sha, published), false);
+    }
     assert.equal(staleReason(exempt, mixed, sha, published), true);
     assert.equal(pass(policyReport(linked("Service unavailable"), claim)), false);
     assert.equal(pass(policyReport(linked(null), claim)), false);
