@@ -948,7 +948,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         actionTaken: ActionTaken,
         reason: string,
         liveGuardVerified = false,
-        publicationProof: Pick<ApplyResult, "commentMutationOccurred" | "guardedOpenStateVerified" | "oversizedClosePolicyDeferred" | "closePolicyHoldVerified" | "terminalPolicyNoopVerified"> = {},
+        publicationProof: Pick<ApplyResult, "commentMutationOccurred" | "guardedOpenStateVerified" | "oversizedClosePolicyDeferred" | "closePolicyHoldVerified" | "terminalPolicyNoopVerified" | "durableReviewSynced"> = {},
       ): boolean => {
         const { closePolicyHoldVerified, ...otherPublicationProof } = publicationProof;
         let policyHoldVerified = false;
@@ -1677,6 +1677,17 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         continue;
       }
       const earlyStaleReason = refreshedReviewStaleReason(existingReviewComment, earlyLeaseState.currentLease);
+      const sameReview = state === "open" && !isCloseProposal && item.kind === "pull_request" &&
+        decision === "keep_open" && initialReviewHeadSha === reportReviewRevision;
+      const syncedProof = emitEventApplyProof ? { durableReviewSynced: true, commentMutationOccurred: false } : {};
+      // A label failure after the comment write can leave the local receipt missing.
+      if (sameReview && exactEventPublication && earlyStaleReason === "required checks changed since review" &&
+          pullRequestReviewReadinessFromReport(markdown).state === "ready" &&
+          reviewGuards.matchesPublishedReadyReview(markdown, existingReviewComment)) {
+        markdown = updateReviewCommentMetadata(markdown, existingReviewComment, rawCommentBody(existingReviewComment));
+        if (recordApplySkipped("review_comment_synced", "confirmed published review", false, syncedProof)) break;
+        continue;
+      }
       if (state === "open" && earlyStaleReason) {
         if (recordRefreshedReviewStaleReason(earlyStaleReason, existingReviewComment)) break;
         continue;
