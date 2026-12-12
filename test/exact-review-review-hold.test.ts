@@ -546,6 +546,88 @@ test("an organic synchronize releases an oversized hold immediately", async () =
   });
 });
 
+for (const kind of ["issue", "pull_request"] as const) {
+  test(`a scheduled ${kind} skipped for a security finding holds until new input`, async () => {
+    const live = { head: headA };
+    const h = pullHarness(live);
+    await withExactReviewAdmissionHarness(h, async () => {
+      const number = kind === "issue" ? 127090 : 127091;
+      const key = `${repo}#${number}`;
+      const makeDecision = kind === "issue" ? decision : pullDecision;
+      await enqueue(h, "hot-1", makeDecision(number, "scheduled_hot_intake"));
+      const tuple = await claimOnce(h, number);
+      const completed = await post(h, "/complete", {
+        ...tuple,
+        outcome: "success",
+        lifecycle_terminal_disposition: "policy_noop",
+        review_hold: "security_review_hold",
+      });
+      assert.equal(completed.status, 200, JSON.stringify(completed.body));
+      assert.equal(completed.body.review_hold, "security_review_hold");
+      const held = (await queueState(h)).items[key]!;
+      assert.equal(held.state, "parked");
+      assert.equal(held.parkedReason, "security_review_hold");
+      if (kind === "pull_request") assert.equal(held.decision.sourceHeadSha, headA);
+
+      for (const lane of [
+        "scheduled_hot_intake",
+        "scheduled_normal_backfill",
+        "failed_review_shard_recovery",
+      ]) {
+        const repeat = await enqueue(h, `repeat-${lane}`, makeDecision(number, lane));
+        assert.equal(repeat.deduped, true);
+        assert.equal(repeat.dedupe_reason, "security_review_hold");
+        await h.queue.alarm();
+      }
+      assert.equal(h.dispatched.length, 1, "scheduled offers claim no further runs");
+      const projected = publicExactReviewQueueProjection(await stats(h), new Set([repo]));
+      assert.equal(projected.lanes.review.parked_reasons.security_review_hold, 1);
+      assert.equal(projected.lanes.review.parked_reasons.unknown, 0);
+
+      // New input releases the hold: a pushed head for a PR, an edit for an issue.
+      if (kind === "pull_request") live.head = headB;
+      const organic = await enqueue(
+        h,
+        "organic",
+        kind === "pull_request"
+          ? pullDecision(number, "synchronize", {
+              supersedesInProgress: true,
+              sourceHeadSha: headB,
+              sourceHeadVerified: true,
+              sourceAuthoritySeq: 2,
+              sourceUpdatedAt: "2026-12-12T00:00:00Z",
+            })
+          : decision(number, "edited", { supersedesInProgress: true }),
+      );
+      assert.equal(organic.queued, true);
+      const released = (await queueState(h)).items[key]!;
+      assert.equal(released.state, "pending");
+      assert.equal(released.parkedReason, undefined);
+    });
+  });
+}
+
+test("a security hold never holds command work", async () => {
+  const h = pullHarness({ head: headA });
+  await withExactReviewAdmissionHarness(h, async () => {
+    const number = 135522;
+    await enqueue(
+      h,
+      "command",
+      pullDecision(number, "re_review", {
+        commandStatusMarker: `<!-- clawsweeper-command-status:${number}:re_review:token -->`,
+      }),
+    );
+    const completed = await completeHeld(h, number, "security_review_hold");
+    assert.equal(completed.status, 200, JSON.stringify(completed.body));
+    assert.equal(completed.body.review_hold, undefined);
+    assert.notEqual(
+      (await queueState(h)).items[`${repo}#${number}`]?.parkedReason,
+      "security_review_hold",
+    );
+  });
+});
+
 test("holds retain live-bound PRs but not command work or input that arrived during the lease", async () => {
   const live = { locked: true, updatedAt: "2026-09-09T02:17:31Z" };
   const h = lockedIssueHarness(live);

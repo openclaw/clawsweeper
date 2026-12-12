@@ -1,0 +1,1 @@
+- Accept `security_review_hold` as a queue hold, so a scheduled review skipped for a current security finding can stay parked until new input instead of being claimed again every tick.
