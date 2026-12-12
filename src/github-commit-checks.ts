@@ -136,7 +136,11 @@ function workflowPullMatch(
   base: string,
   head: string,
 ): boolean | null {
-  if (!["pull_request", "pull_request_target", "merge_group"].includes(String(run.event)))
+  if (
+    !["pull_request", "pull_request_target", "pull_request_review", "merge_group"].includes(
+      String(run.event),
+    )
+  )
     return false;
   if (!Array.isArray(run.pull_requests) || !run.pull_requests.length) return null;
   let uncertain = false;
@@ -427,12 +431,15 @@ export function readRequiredChecks(
     const file = asRecord(node.file);
     if (node.databaseId !== run.id) return null;
     const suite = asRecord(node.checkSuite);
+    const revision = asRecord(suite.commit).oid;
     if (
       !Number.isSafeInteger(run.check_suite_id) ||
       suite.databaseId !== run.check_suite_id ||
-      asRecord(suite.commit).oid !== sha
+      typeof revision !== "string" ||
+      !/^[a-f0-9]{40}$/.test(revision)
     )
       return null;
+    if (revision !== sha) return { file, matched: false };
     if (!matched) {
       const pulls = asRecord(suite.matchingPullRequests);
       const pr = asRecord(Array.isArray(pulls.nodes) ? pulls.nodes[0] : null);
@@ -458,12 +465,11 @@ export function readRequiredChecks(
     }
     return workflowSources.get(run);
   }
-  function associated(run: Record<string, unknown>) {
-    return (
-      workflowPullMatch(run, pullNumber, branch, headSha) ??
-      workflowSource(run, null)?.matched ??
-      null
-    );
+  function namedJobMatch(run: Record<string, unknown>) {
+    // GitHub evaluates these events on the commit, without a PR link.
+    // https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks (checked 2026-12-12)
+    if (["push", "deployment", "deployment_status"].includes(String(run.event))) return true;
+    return workflowPullMatch(run, pullNumber, branch, headSha);
   }
   const bySuite = new Map(workflows.rows.map((run) => [run.check_suite_id, run]));
   const unknownSuites = new Set<string>();
@@ -488,7 +494,9 @@ export function readRequiredChecks(
       unavailable(id === null ? JSON.stringify(["check-run", name]) : `check-run:${id}`, name);
       return [];
     }
-    const matched = workflow ? associated(workflow) : null;
+    const matched = workflow
+      ? (namedJobMatch(workflow) ?? workflowSource(workflow, null)?.matched ?? null)
+      : null;
     const key = JSON.stringify(["check-run", name, app.databaseId, workflow?.workflow_id ?? null]);
     return [
       {
@@ -532,17 +540,23 @@ export function readRequiredChecks(
               run.workflow_id === workflow.workflow_id &&
               run.head_sha === headSha &&
               Number(run.id) > job.runId &&
-              associated(run) !== false,
+              namedJobMatch(run) !== false,
           )
           .sort((a, b) => Number(b.id) - Number(a.id))
       : [];
     if (workflow && Number(workflow.run_attempt) > 1) replacements.push(workflow);
     for (const attempt of replacements) {
+      // The native suite was checked against the selected revision above.
+      // An inventory-only run may point at a different test merge of the same head.
+      const match =
+        attempt === workflow
+          ? job.matched
+          : workflowSource(attempt, namedJobMatch(attempt))?.matched;
+      if (match === false) continue;
       if (
+        !match ||
         !Number.isSafeInteger(attempt.id) ||
-        !Number.isSafeInteger(attempt.run_attempt) ||
-        !associated(attempt) ||
-        (sha !== headSha && attempt !== workflow && !workflowSource(attempt, true))
+        !Number.isSafeInteger(attempt.run_attempt)
       ) {
         unavailable(job.key, job.name);
         continue jobLoop;

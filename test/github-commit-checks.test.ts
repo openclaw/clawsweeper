@@ -164,12 +164,14 @@ function required({
           repositoryName: sourceRepo,
           repositoryFileUrl: `https://github.com/${sourceRepo}/blob/${fileSha}/${path}`,
         };
+        const selected =
+          workflows.find((r) => query.includes(JSON.stringify(r.node_id))) ?? workflow;
         const checkSuite = {
-          databaseId: workflow.check_suite_id,
+          databaseId: selected.check_suite_id,
           commit: { oid: suiteSha ?? pullRequest.potentialMergeCommit?.oid ?? head },
           matchingPullRequests: { totalCount: suitePulls.length, nodes: suitePulls },
         };
-        return { data: { node: { databaseId: workflow.id, file, checkSuite } } };
+        return { data: { node: { databaseId: selected.id, file, checkSuite } } };
       }
       const ref = {
         branchProtectionRule: {
@@ -203,13 +205,24 @@ const states = (options) => required(options).attempts.map((a) => a.failed);
 const nativeStatus = { id: "status-node", context: "gate", state: "FAILURE", isRequired: true };
 
 test("native requiredness and suite latest state distinguish failures, retries and unknown evidence", () => {
-  const newer = { ...workflow, id: 12, check_suite_id: 20 };
+  const newer = { ...workflow, node_id: "newer", id: 12, check_suite_id: 20 };
   const manual = { ...newer, event: "workflow_dispatch" };
   const native = [nativeRun];
   const interrupted = { ...run, conclusion: "timed_out" };
   assert.equal(outcome({ native, latest: [interrupted], workflows: [workflow, manual] }), true);
   assert.equal(outcome({ native, workflows: [workflow, { ...newer, status: "queued" }] }), null);
   assert.equal(outcome({ native, workflows: [workflow, newer] }), true);
+  assert.equal(
+    outcome({ native, workflows: [{ ...workflow, event: "push", pull_requests: [] }] }),
+    true,
+  );
+  const replacement = {
+    native,
+    workflows: [workflow, newer],
+    attemptJobs: [{ ...run, id: 2, run_id: newer.id, conclusion: "success" }],
+  };
+  assert.equal(outcome(replacement), false);
+  assert.equal(outcome({ ...replacement, suiteSha: "c".repeat(40) }), true);
   assert.equal(outcome({ native, workflows: [workflow, { ...newer, pull_requests: [] }] }), null);
   assert.deepEqual(required({ native: [{ ...nativeRun, isRequired: false }] }).attempts, []);
   assert.equal(outcome({ native, latest: [{ ...run, head_sha: "other" }] }), null);
