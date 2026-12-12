@@ -273,7 +273,7 @@ export function createApplyReviewGuards(
     ) {
       const recorded = reviewedRequiredChecks(sourceMarkdown);
       if (
-        !recorded.length &&
+        !recorded.some((entry) => entry.held === true) &&
         pullRequestReviewReadinessFromReport(sourceMarkdown).state !== "ready"
       )
         return staleReason;

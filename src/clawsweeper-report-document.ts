@@ -930,14 +930,14 @@ ${renderReviewContextBudget(options.context)}
     options.context.pullChecks,
     pullHeadShaFromContext(options.context) ?? "",
   );
-  const blockers = required.attempts.filter((check) => check.failed !== false);
   if (
     !required.attempts.length ||
     options.item.kind !== "pull_request" ||
-    options.decision.decision !== "keep_open" ||
-    pullRequestReviewReadinessFromReport(markdown).state !== "ready"
+    options.decision.decision !== "keep_open"
   )
     return markdown;
+  const ready = pullRequestReviewReadinessFromReport(markdown).state === "ready";
+  const blockers = ready ? required.attempts.filter((check) => check.failed !== false) : [];
   const retired = retiredRequiredChecks(
     blockers.filter((check) => check.failed),
     options.decision.evidence,
@@ -948,7 +948,7 @@ ${renderReviewContextBudget(options.context)}
   );
   // A partial live read cannot retire a previously observed requirement.
   const reviewed = required.attempts.map(({ key, name, id, version, failed }) =>
-    failed === false
+    !ready || failed === false
       ? { key, name }
       : { key, name, id, version, held: !retired.has(id), diagnostics: retired.get(id) },
   );
