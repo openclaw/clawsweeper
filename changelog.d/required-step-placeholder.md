@@ -1,0 +1,1 @@
+- Keep required follow-ups on the review checklist when their text is a bulleted `None.` so the review cannot pass by mistake.

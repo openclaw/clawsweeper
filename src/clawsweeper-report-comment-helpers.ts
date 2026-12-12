@@ -270,11 +270,8 @@ function publicBeforeMergeItems(options: {
 }
 
 function typedBlockerDetail(detail: string, fallback: string): string {
-  return detail.trim() &&
-    !isReportNoneList(detail) &&
-    !/^(?:none|n\/a|not applicable)[.!]?$/i.test(detail.trim())
-    ? detail
-    : fallback;
+  const text = stripListMarker(detail);
+  return !text || /^(?:none|n\/a|not applicable)[.!]?$/i.test(text) ? fallback : detail;
 }
 
 export function pullRequestReviewReadinessFromReport(markdown: string): PullRequestReviewReadiness {

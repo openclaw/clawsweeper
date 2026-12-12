@@ -1,0 +1,1 @@
+- Stop claiming the same unchanged item every scheduled tick when a scheduled review skips it for a current security finding; the skip now parks the item as `security_review_hold` until new input arrives.

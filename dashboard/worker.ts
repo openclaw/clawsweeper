@@ -2113,6 +2113,7 @@ const PUBLIC_STATUS_COUNT_FIELDS = new Set([
   "locked_conversation",
   "oversized_pull_request",
   "maintainer_request_required",
+  "security_review_hold",
   "claim_timeout",
   "execution_timeout",
   "workflow_cancelled",
@@ -4961,6 +4962,7 @@ const PUBLIC_QUEUE_PARKED_REASONS = [
   "locked_conversation",
   "oversized_pull_request",
   "maintainer_request_required",
+  "security_review_hold",
   "unknown",
 ] as const;
 const PUBLIC_QUEUE_SHED_REASONS = ["backpressure", "scheduled_rate", "unattributed"] as const;
