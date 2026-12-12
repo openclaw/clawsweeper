@@ -1,3 +1,4 @@
+import { pullRequestReviewReadinessFromReport } from "./clawsweeper-report-comment-helpers.js";
 import { ghPaged } from "./clawsweeper-github-context.js";
 import {
   isScheduledReadOnlyDecision,
@@ -1916,7 +1917,12 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           continue;
         }
       }
-      if (!restrictedPublication && state === "open" && exactEventPublication && !dryRun) {
+      // A new ready label must never outlive a vetoed pass. An existing
+      // verified review may still need its labels reconciled independently.
+      const unpublishedPass = item.kind === "pull_request" && !stalePrReviewHead && decision === "keep_open" &&
+        pullRequestReviewReadinessFromReport(markdown).state === "ready" &&
+        !reviewGuards.matchesPublishedReadyReview(markdown, existingReviewComment);
+      if (!restrictedPublication && state === "open" && (exactEventPublication || unpublishedPass) && !dryRun) {
         beginIssueLabelMutationBatch(number);
         issueLabelBatchActive = true;
         preserveGuardReadCacheAfterMutation = true;
@@ -2457,10 +2463,9 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
                 break;
               continue;
             }
-            const delayIssueLabelBatchForRecoveryCleanup = Boolean(
-              exactEventPublication &&
-              complete &&
-              item.labels.includes(REVIEW_RECOVERY_STUCK_LABEL),
+            const labelsAfterComment = issueLabelBatchActive && (
+              (unpublishedPass && currentPrStatusKind === "ready_for_maintainer_look") ||
+              (complete && item.labels.includes(REVIEW_RECOVERY_STUCK_LABEL))
             );
             const flushIssueLabelBatchForDurableComment = (): void => {
               const labelMutationPublished = flushIssueLabelBatch(false);
@@ -2472,7 +2477,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
                 resetMutationGuardBoundary();
               }
             };
-            if (!delayIssueLabelBatchForRecoveryCleanup) {
+            if (!labelsAfterComment) {
               flushIssueLabelBatchForDurableComment();
             } else {
               resetMutationGuardBoundary();
@@ -2527,7 +2532,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
                   );
                 }
               }
-              if (delayIssueLabelBatchForRecoveryCleanup) {
+              if (labelsAfterComment) {
                 flushIssueLabelBatchForDurableComment();
               }
             } catch (error) {

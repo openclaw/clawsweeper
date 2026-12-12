@@ -1,3 +1,4 @@
+import { durableReviewCausalIdentity } from "./clawsweeper-review-comment-state.js";
 import {
   observedCheckKeys,
   retirementDiagnostics,
@@ -241,6 +242,19 @@ export function createApplyReviewGuards(
     }
     return { skipCurrentItem: false, stopApply: false };
   };
+  const matchesPublishedReadyReview = (
+    markdown: string,
+    comment: Record<string, unknown> | undefined,
+  ): boolean => {
+    const live = durableReviewCausalIdentity(comment, number);
+    return (
+      live?.state === "ready" &&
+      live.headSha === frontMatterValue(markdown, "pull_head_sha") &&
+      live.reviewedAt === frontMatterValue(markdown, "reviewed_at") &&
+      live.leaseOwner === frontMatterValue(markdown, "review_lease_owner") &&
+      live.leaseCommentId === Number(frontMatterValue(markdown, "review_lease_comment_id"))
+    );
+  };
   let reviewPublished = false;
   const canonicalBoundStaleReviewReason = (
     sourceMarkdown: string,
@@ -354,6 +368,7 @@ export function createApplyReviewGuards(
 
   return {
     applyCanonicalCommentSyncGuard,
+    matchesPublishedReadyReview,
     markReviewPublished() {
       reviewPublished = true;
     },

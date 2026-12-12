@@ -63,8 +63,10 @@ export function retainRequiredChecks(value: unknown, headSha: string, previous: 
 
 /** The same jobs and messages must still explain an exemption at publication. */
 export function retirementDiagnostics(failure: Attempt, repo: string, pullChecks: unknown) {
-  const checks = asRecord(pullChecks);
-  const revision = asRecord(checks.requiredChecks).mergeSha ?? checks.headSha;
+  const inventory = asRecord(pullChecks);
+  const mergeSha = asRecord(inventory.requiredChecks).mergeSha;
+  const checks = mergeSha ? asRecord(inventory.testMergeDiagnostics) : inventory;
+  const revision = mergeSha ?? inventory.headSha;
   const run = actionsRunId(repo, failure.url);
   const status = failure.id.startsWith("status:");
   const description = failure.description?.trim();
@@ -186,7 +188,6 @@ export function retiredRequiredChecks(
     });
   });
   for (const failure of failures) {
-    if (!cited.some((entry) => entry.label === `Retired ${failure.id}`)) continue;
     const proof = retirementDiagnostics(failure, repo, pullChecks);
     if (
       proof?.sources.every(({ id, messages }) =>
