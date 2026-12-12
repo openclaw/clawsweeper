@@ -203,7 +203,12 @@ test("only a retirement citation for the exact failure and fetched policy clears
       failureDetails: { messages: ["Parser regression"] },
     };
     assert.equal(verdict([job, other], evidence), true);
-    const status = { ...failed, id: "status:external", url: "https://ci.example.org/build" };
+    const status = {
+      ...failed,
+      name: "gate",
+      id: "status:external",
+      url: "https://ci.example.org/build",
+    };
     const claim = { ...evidence, label: `Retired ${status.id}` };
     const policyReview = (description) =>
       policyReport({ ...checks([{ ...status, description }]), headSha: reviewed }, claim);
@@ -292,16 +297,32 @@ test("only a retirement citation for the exact failure and fetched policy clears
     const removed = commit("", original);
     git("checkout", "--quiet", "--detach", from);
     const moved = commit(build, ".github/workflows/build.yml");
-    assert.equal(
-      assess(moved, {
-        ...deletion,
-        file: original,
-        sha: removed,
-        line: 6,
-        detail: step + " " + diagnostic,
-      }),
-      false,
-    );
+    const removedStep = {
+      ...deletion,
+      file: original,
+      sha: removed,
+      line: 6,
+      detail: step + " " + diagnostic,
+    };
+    assert.equal(assess(moved, removedStep), false);
+    const aggregate = (headSha) =>
+      pass(
+        report(
+          {
+            ...mixed,
+            headSha,
+            checkRuns: [job, { ...job, id: 2, name: "lint" }].map((row) => ({
+              ...row,
+              headSha,
+              url,
+            })),
+          },
+          { evidence: [claim, evidence, jobs[1]].map(({ label }) => ({ ...removedStep, label })) },
+          { git: { mainSha: removed }, targetDir: root },
+        ),
+      );
+    assert.equal(aggregate(from), true);
+    assert.equal(aggregate(moved), false);
   });
 });
 
