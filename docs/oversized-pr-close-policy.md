@@ -81,8 +81,9 @@ unrelated labels. The receipt excludes the exact owned review-comment ID and
 verifies that comment against its write response. Before removing readiness, it
 persists the label and write start time. Readback, or a retry after interrupted
 readback, must find one new `unlabeled` event by that same bot. Subsequent checks
-require that exact event and the label's continued absence;
-all other metadata and activity remain fingerprinted. The baseline is persisted before
+require that exact event and the label's continued absence. If a guard read or
+confirmation fails, apply keeps the proposal open for retry without advancing
+the cursor past it. All other activity remains fingerprinted. The baseline is persisted before
 publication, and the exact owned write identity is persisted before any
 post-publication read, including when subsequent validation fails. Forced checks before closing catch
 body edits and same-second human comments after publication, and persisted

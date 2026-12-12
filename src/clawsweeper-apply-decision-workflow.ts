@@ -2058,6 +2058,16 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         reviewComment = renderCurrentReviewComment();
       }
       let markedReviewComment = markedReviewCommentForApply(reviewComment);
+      const keepOversizedProposalOpen = (reason: string, retry: boolean): boolean => {
+        // A later item would advance the cursor past this unfinished removal.
+        if (retry) removeCurrentCursorTraceItem(examinedItemNumbers, number);
+        if (!oversizedPublicationResult) return markApplySkipped("kept_open", reason) || retry;
+        oversizedPublicationResult.action = "kept_open";
+        oversizedPublicationResult.reason += "; " + reason;
+        markdown = replaceFrontMatterValue(markdown, "action_taken", "kept_open");
+        markApplyChecked();
+        return retry || processedCount >= processedLimit;
+      };
       if (oversizedMetadataDecision && state === "open") {
         oversizedActivityGuard = createOversizedPrFreshnessGuard({
           repo, number, source: parseOversizedPrSourceSnapshot(frontMatterValue(markdown, "oversized_pr_source")),
@@ -2067,8 +2077,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         });
         const block = oversizedActivityGuard.check(liveReadGeneration.id, true);
         if (block) {
-          if (oversizedActivityGuard.hasPendingLabelRemoval()) removeCurrentCursorTraceItem(examinedItemNumbers, number);
-          if (markApplySkipped("kept_open", block)) break;
+          if (keepOversizedProposalOpen(block, oversizedActivityGuard.needsLabelRetry())) break;
           continue;
         }
         item.labels = oversizedActivityGuard.labels();
@@ -2526,21 +2535,9 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
                 { suppressAutomationMarkers, preserveReviewStartLease: currentPublicationLease() },
               );
               oversizedActivityGuard?.recordOwnComment(syncedComment);
-              if (oversizedActivityGuard) {
-                oversizedPublicationResult = {
-                  number,
-                  action: "review_comment_synced",
-                  reason: "updated durable Codex review comment",
-                  commentMutationOccurred: true,
-                  ...(emitEventApplyProof ? { durableReviewSynced: true } : {}),
-                };
-                results.push(oversizedPublicationResult);
-                processedCount += 1;
-                markdown = updateReviewCommentMetadata(markdown, syncedComment, markedReviewComment);
-                // Persist the original baseline and exact write identity before any further reads.
-                persistOversizedActivityReceipt();
+              if (!oversizedActivityGuard) {
+                rememberSelfMutationUpdatedAt({ ownedWriteUpdatedAt: commentUpdatedAt(syncedComment) });
               }
-              rememberSelfMutationUpdatedAt({ ownedWriteUpdatedAt: commentUpdatedAt(syncedComment) });
               deferredSelfMutationReceipt = false;
               syncReasons.push("updated durable Codex review comment");
               if (complete && item.labels.includes(REVIEW_RECOVERY_STUCK_LABEL)) {
@@ -2619,7 +2616,6 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           markdown = completeStaleCanonicalCommentSyncReport(markdown);
         }
         if (!isCloseProposal || syncCommentsOnly) flushIssueLabelBatch();
-        if (!dryRun && !issueLabelBatchActive) writeReportMarkdown(path, markdown);
         const publicationResult: ApplyResult = {
           number,
           action: closeBlockedForCommentSync?.actionTaken ?? "review_comment_synced",
@@ -2629,18 +2625,24 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           commentMutationOccurred: !dryRun && needsReviewCommentBodySync,
           ...(emitEventApplyProof ? { durableReviewSynced: true } : {}),
         };
-        if (oversizedPublicationResult) Object.assign(oversizedPublicationResult, publicationResult);
-        else {
-          if (oversizedActivityGuard) oversizedPublicationResult = publicationResult;
-          results.push(publicationResult);
-          processedCount += 1;
+        results.push(publicationResult);
+        processedCount += 1;
+        if (oversizedActivityGuard) {
+          oversizedPublicationResult = publicationResult;
+          if (needsReviewCommentBodySync) {
+            // Record the publication and its exact write before confirmation can yield.
+            persistOversizedActivityReceipt();
+            rememberSelfMutationUpdatedAt();
+          }
         }
+        if (!dryRun && !issueLabelBatchActive) writeReportMarkdown(path, markdown);
         maybeLogProgress(`synced review comment #${number}`);
       }
       if (oversizedActivityGuard && !dryRun) {
         const readyLabel = prStatusLabelForKind("ready_for_maintainer_look").name;
         if (item.labels.includes(readyLabel)) {
           let block: string | null;
+          let refused = false;
           try {
             flushIssueLabelBatch();
             preserveGuardReadCacheAfterMutation = false;
@@ -2648,43 +2650,32 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
             oversizedActivityGuard.prepareOwnLabelRemoval(readyLabel, Date.now());
             persistOversizedActivityReceipt();
             removeIssueLabel(number, readyLabel);
-            block = oversizedActivityGuard.check(liveReadGeneration.id, true) ??
-              (oversizedActivityGuard.receipt()?.ownedLabelRemoval?.event
-                ? null
-                : "oversized PR label removal was not observed");
-            if (block && oversizedActivityGuard.hasPendingLabelRemoval()) {
-              removeCurrentCursorTraceItem(examinedItemNumbers, number);
-            }
-            if (!block) {
-              item.labels = item.labels.filter((label) => label !== readyLabel);
-              markdown = replaceFrontMatterValue(markdown, "labels", JSON.stringify(item.labels));
-              rememberPublishedLabelSync();
-              persistOversizedActivityReceipt();
+            block = oversizedActivityGuard.check(liveReadGeneration.id, true);
+            if (!block && oversizedActivityGuard.needsLabelRetry()) {
+              block = "oversized PR label removal was not observed";
             }
           } catch (error) {
             if (error instanceof ApplyMutationReviewGuardError) block = error.message;
             else if (isGitHubRequiresAuthenticationError(error)) {
+              refused = true;
               block = "GitHub rejected oversized PR label removal with Requires authentication";
             } else if (
               isGitHubForbiddenError(error) ||
               (!(error instanceof GitHubRateLimitError) &&
                 /non-200 OK status code: 403 Forbidden body: .*Resource not accessible by (?:integration|personal access token)/i.test(mutationErrorMessage(error)))
             ) {
+              refused = true;
               block = "GitHub rejected oversized PR label removal with insufficient permissions";
             } else throw error;
           }
           if (block) {
-            persistOversizedActivityReceipt();
-            if (needsReviewCommentSync) {
-              const publication = results[results.length - 1]!;
-              publication.action = "kept_open";
-              publication.reason = [publication.reason, block].join("; ");
-              markdown = replaceFrontMatterValue(markdown, "action_taken", "kept_open");
-              markApplyChecked();
-              if (processedCount >= processedLimit) break;
-            } else if (markApplySkipped("kept_open", block)) break;
+            if (keepOversizedProposalOpen(block, !refused && oversizedActivityGuard.needsLabelRetry())) break;
             continue;
           }
+          item.labels = item.labels.filter((label) => label !== readyLabel);
+          markdown = replaceFrontMatterValue(markdown, "labels", JSON.stringify(item.labels));
+          rememberPublishedLabelSync();
+          persistOversizedActivityReceipt();
           if (!needsReviewCommentSync && closedCount >= limit) {
             removeCurrentCursorTraceItem(examinedItemNumbers, number);
             markApplySkipped("kept_open", "removed stale maintainer readiness; close limit reached");

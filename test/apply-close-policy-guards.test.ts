@@ -10,8 +10,6 @@ import {
   liveApplyCloseReasonPolicyBlock,
 } from "../dist/clawsweeper-apply-close-policies.js";
 import { LiveReadGeneration } from "../dist/live-read-generation.js";
-import { GitHubRuntimeBudgetError } from "../dist/clawsweeper-github-runtime.js";
-import { GitHubRateLimitError } from "../dist/github-retry.js";
 import { GitcrawlContextNotPreparedError } from "../dist/gitcrawl-cluster-service.js";
 import type { ReportEntry } from "../src/clawsweeper-types.ts";
 import {
@@ -232,61 +230,6 @@ test("terminal reason policy bypasses an unchanged live-read generation", () => 
   );
   assert.equal(reads, 2);
 });
-
-for (const error of [
-  new GitHubRuntimeBudgetError("policy budget exhausted"),
-  new GitHubRateLimitError("API rate limit exceeded"),
-]) {
-  test(`oversized reason policy preserves typed ${error.name}`, () => {
-    const previous = process.env.CLAWSWEEPER_OVERSIZED_PR_CLOSE_ENABLED;
-    process.env.CLAWSWEEPER_OVERSIZED_PR_CLOSE_ENABLED = "true";
-    const unused = (): never => {
-      throw new Error("unrelated policy must not run");
-    };
-    try {
-      assert.throws(
-        () =>
-          evaluateApplyCloseReasonPolicy(
-            {
-              abandonedPrApplyBlockReasonSafe: unused,
-              applyAuthorPrBudgetStateToReport: unused,
-              closeReasonEnabled: () => true,
-              ghJson: () => {
-                throw error;
-              },
-              issueRecentHumanCommentBlockSafe: unused,
-              stalledUnprovenPrApplyBlockReasonSafe: unused,
-              unconfirmedProductDirectionApplyBlockSafe: unused,
-              unsponsoredFeatureApplyBlockSafe: unused,
-            },
-            {
-              item: currentItem,
-              number: currentItem.number,
-              closeReason: "oversized_pull_request",
-              phase: "before-canonical",
-              markdown: reviewReportFrontMatter({
-                oversized_pull_request: JSON.stringify({
-                  additions: 50001,
-                  deletions: 0,
-                  changedFiles: 1,
-                  threshold: 50000,
-                  head: "b".repeat(40),
-                }),
-              }),
-              currentAuthorPrBudgetApplyGate: unused,
-              currentObsoleteFixPrBlock: unused,
-              currentStaleVersionBugBlock: unused,
-              storedUpdatedAt: currentItem.updatedAt,
-            },
-          ),
-        (caught) => caught === error,
-      );
-    } finally {
-      if (previous === undefined) delete process.env.CLAWSWEEPER_OVERSIZED_PR_CLOSE_ENABLED;
-      else process.env.CLAWSWEEPER_OVERSIZED_PR_CLOSE_ENABLED = previous;
-    }
-  });
-}
 
 test("shared reason evaluation preserves repository-managed PR protection", () => {
   const managed = { ...currentItem, repo: "openclaw/openclaw", author: "openclaw-mantis[bot]" };

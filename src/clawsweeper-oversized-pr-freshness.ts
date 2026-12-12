@@ -144,13 +144,12 @@ export function createOversizedPrFreshnessGuard(options: {
   type Capture = {
     pull: OversizedPrSourceSnapshot;
     labels: string[];
-    labelRemoved: boolean;
     streams: Record<string, unknown>[][];
   };
   let baseline: Capture | null = null;
   let ownedComment = options.ownedComment;
   let closed = false;
-  let cached: { generation: number; reason: string | null } | undefined;
+  let cached: { generation: number; reason: string | null; incomplete: boolean } | undefined;
   const prior = jsonRecord(options.priorReceipt);
   const priorRemoval = asRecord(prior.ownedLabelRemoval);
   let ownedLabelRemoval: OversizedPrActivityReceipt["ownedLabelRemoval"] =
@@ -165,26 +164,6 @@ export function createOversizedPrFreshnessGuard(options: {
             : {}),
         }
       : undefined;
-  const ownLabelEvent = (entry: Record<string, unknown>): boolean =>
-    Boolean(ownedLabelRemoval?.event && hash(entry) === hash(ownedLabelRemoval.event));
-  const labelRemoved = (pull: Record<string, unknown>): boolean =>
-    Boolean(
-      ownedLabelRemoval &&
-      Array.isArray(pull.labels) &&
-      !labelNames(pull.labels).includes(ownedLabelRemoval.label),
-    );
-  const snapshot = (pull: Record<string, unknown>): OversizedPrSourceSnapshot | null => {
-    if (!labelRemoved(pull)) {
-      if (ownedLabelRemoval?.event)
-        throw new Error("the owned label removal changed or disappeared");
-      return oversizedPrSourceSnapshot(pull);
-    }
-    // Compare with the original admission while accounting only for our recorded removal.
-    return oversizedPrSourceSnapshot({
-      ...pull,
-      labels: [...(pull.labels as unknown[]), ownedLabelRemoval!.label],
-    });
-  };
   const boundedList = (endpoint: string): Record<string, unknown>[] => {
     const items: Record<string, unknown>[] = [];
     const identities = new Set<string>();
@@ -205,7 +184,7 @@ export function createOversizedPrFreshnessGuard(options: {
   const capture = (): Capture => {
     const root = `repos/${options.repo}`;
     const rawPull = asRecord(options.ghJson(["api", `${root}/pulls/${options.number}`]));
-    const pull = snapshot(rawPull);
+    const pull = oversizedPrSourceSnapshot(rawPull);
     if (!pull) throw new Error("live PR metadata snapshot is incomplete");
     const comments = boundedList(`${root}/issues/${options.number}/comments`);
     const timeline = boundedList(`${root}/issues/${options.number}/timeline`);
@@ -229,20 +208,40 @@ export function createOversizedPrFreshnessGuard(options: {
     }
     if (comments.length !== pull.comments || inline.length !== pull.reviewComments)
       throw new Error("live PR activity counts changed during capture");
-    const confirmedPull = asRecord(options.ghJson(["api", `${root}/pulls/${options.number}`]));
-    const confirmed = snapshot(confirmedPull);
-    if (
-      !confirmed ||
-      stableJson(confirmed) !== stableJson(pull) ||
-      labelRemoved(rawPull) !== labelRemoved(confirmedPull)
-    )
+    const confirmed = oversizedPrSourceSnapshot(
+      asRecord(options.ghJson(["api", `${root}/pulls/${options.number}`])),
+    );
+    if (!confirmed || stableJson(confirmed) !== stableJson(pull))
       throw new Error("PR metadata changed during activity capture");
-    return {
-      pull,
-      labels: labelNames(rawPull.labels),
-      labelRemoved: labelRemoved(rawPull),
-      streams: [comments, timeline, inline, reviews],
-    };
+    const labels = labelNames(rawPull.labels);
+    const removal = ownedLabelRemoval;
+    if (removal && !labels.includes(removal.label)) {
+      // Reconstruct the admitted labels and exclude only our exact timeline event.
+      const author = stringOrEmpty(asRecord(ownedComment?.user).login);
+      const matches = timeline.filter((entry) =>
+        removal.event
+          ? hash(entry) === hash(removal.event)
+          : entry.event === "unlabeled" &&
+            asRecord(entry.label).name === removal.label &&
+            author !== "" &&
+            asRecord(entry.actor).login === author &&
+            timestamp(entry.created_at) &&
+            Date.parse(entry.created_at) >= Math.floor(removal.startedAt / 1000) * 1000 &&
+            !baseline?.streams[1]!.some(
+              (prior) => activityIdentity(prior, true) === activityIdentity(entry, true),
+            ),
+      );
+      if (matches.length !== 1) throw new Error("no unique receipt for the owned label removal");
+      removal.event = matches[0]!;
+      timeline.splice(timeline.indexOf(removal.event), 1);
+      pull.fingerprint = oversizedPrSourceSnapshot({
+        ...rawPull,
+        labels: [...labels, removal.label],
+      })!.fingerprint;
+    } else if (removal?.event) {
+      throw new Error("the owned label removal changed or disappeared");
+    }
+    return { pull, labels, streams: [comments, timeline, inline, reviews] };
   };
   const activityFingerprint = (current: Capture): string =>
     hash(
@@ -251,10 +250,9 @@ export function createOversizedPrFreshnessGuard(options: {
           .filter(
             (entry) =>
               !(
-                (index === 1 && ownLabelEvent(entry)) ||
-                (ownedComment &&
-                  entry.id === ownedComment.id &&
-                  (index === 0 || (index === 1 && entry.event === "commented")))
+                ownedComment &&
+                entry.id === ownedComment.id &&
+                (index === 0 || (index === 1 && entry.event === "commented"))
               ),
           )
           .map((entry) => (index === 0 ? commentIdentity(entry) : entry))
@@ -269,22 +267,6 @@ export function createOversizedPrFreshnessGuard(options: {
         hash(commentIdentity(entry)) === hash(commentIdentity(ownedComment!)),
     );
   const checkCapture = (current: Capture): string | null => {
-    if (current.labelRemoved && ownedLabelRemoval && !ownedLabelRemoval.event) {
-      const before = new Set(baseline?.streams[1]!.map((entry) => activityIdentity(entry, true)));
-      const author = stringOrEmpty(asRecord(ownedComment?.user).login);
-      const events = current.streams[1]!.filter(
-        (entry) =>
-          !before.has(activityIdentity(entry, true)) &&
-          entry.event === "unlabeled" &&
-          asRecord(entry.label).name === ownedLabelRemoval!.label &&
-          author !== "" &&
-          asRecord(entry.actor).login === author &&
-          timestamp(entry.created_at) &&
-          Date.parse(entry.created_at) >= Math.floor(ownedLabelRemoval!.startedAt / 1000) * 1000,
-      );
-      if (events.length !== 1) return "the owned label removal has no unique activity receipt";
-      ownedLabelRemoval.event = events[0]!;
-    }
     const source = options.source;
     if (
       !source ||
@@ -293,8 +275,6 @@ export function createOversizedPrFreshnessGuard(options: {
     )
       return "oversized PR metadata changed since admission";
     if (!ownCommentMatches(current)) return "the owned size-policy comment changed or disappeared";
-    if (current.labelRemoved && !current.streams[1]!.some(ownLabelEvent))
-      return "the owned label removal has no matching activity receipt";
     if (!baseline) {
       const countDelta = current.pull.comments - source.comments;
       if (
@@ -331,7 +311,6 @@ export function createOversizedPrFreshnessGuard(options: {
       if (
         current.streams.some((stream, index) =>
           stream.some((entry) => {
-            if (index === 1 && ownLabelEvent(entry)) return false;
             if (
               ownedComment &&
               entry.id === ownedComment.id &&
@@ -370,6 +349,7 @@ export function createOversizedPrFreshnessGuard(options: {
     if (closed) return null;
     if (!force && cached?.generation === generation) return cached.reason;
     let reason: string | null;
+    let incomplete = false;
     try {
       const current = capture();
       reason = checkCapture(current);
@@ -377,15 +357,19 @@ export function createOversizedPrFreshnessGuard(options: {
     } catch (error) {
       if (error instanceof GitHubRuntimeBudgetError || error instanceof GitHubRateLimitError)
         throw error;
+      incomplete = true;
       reason = `oversized PR activity revalidation failed: ${error instanceof Error ? error.message : String(error)}`;
     }
-    cached = { generation, reason };
+    cached = { generation, reason, incomplete };
     return reason;
   };
   return {
     check,
-    hasPendingLabelRemoval(): boolean {
-      return Boolean(ownedLabelRemoval && !ownedLabelRemoval.event);
+    needsLabelRetry(): boolean {
+      // A confirmed source change is a refusal, not an interrupted read.
+      return Boolean(
+        ownedLabelRemoval && !ownedLabelRemoval.event && (!cached?.reason || cached.incomplete),
+      );
     },
     labels(): string[] {
       if (!baseline) throw new Error("PR activity has not been validated");

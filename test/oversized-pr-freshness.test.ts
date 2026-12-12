@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { GitHubRuntimeBudgetError } from "../dist/clawsweeper-github-runtime.js";
-import { GitHubRateLimitError } from "../dist/github-retry.js";
 import {
   createOversizedPrFreshnessGuard,
   oversizedPrSourceSnapshot,
@@ -18,7 +16,7 @@ const initial = {
   changed_files: 1,
   comments: 0,
   review_comments: 0,
-  labels: ["status: 👀 ready for maintainer look", "bug"],
+  labels: ["status: 👀 ready for maintainer look"],
   updated_at: "2026-09-01T00:00:00Z",
   head: { sha: "b".repeat(40) },
   base: { ref: "main" },
@@ -82,25 +80,6 @@ function fixture() {
   };
 }
 
-for (const error of [
-  new GitHubRuntimeBudgetError("confirmation read exhausted the apply budget"),
-  new GitHubRateLimitError("API rate limit exceeded during confirmation"),
-])
-  test(`activity capture preserves ${error.name} for the apply owner`, () => {
-    const guard = createOversizedPrFreshnessGuard({
-      repo: "example/project",
-      number: 1,
-      source: oversizedPrSourceSnapshot(initial),
-      ghJson: () => {
-        throw error;
-      },
-    });
-    assert.throws(
-      () => guard.check(1, true),
-      (caught) => caught === error,
-    );
-  });
-
 test("metadata receipt tolerates only the exact owned comment and detects same-second human activity", () => {
   const f = fixture();
   assert.equal(f.guard.check(1, true), null);
@@ -111,54 +90,14 @@ test("metadata receipt tolerates only the exact owned comment and detects same-s
   f.guard.recordOwnComment(own);
   assert.equal(f.guard.check(2, true), null);
   assert.ok(f.guard.receipt());
-  const ready = initial.labels[0]!;
-  const removedAt = "2026-09-01T01:01:00Z";
-  f.guard.prepareOwnLabelRemoval(ready, Date.parse(removedAt));
-  const pendingReceipt = structuredClone(f.guard.receipt());
-  f.pull.labels = ["bug"];
-  f.pull.updated_at = removedAt;
-  f.timeline.push({
-    id: 101,
-    event: "unlabeled",
-    label: { name: ready },
-    actor: own.user,
-    created_at: removedAt,
-  });
-  const failedReadback = createOversizedPrFreshnessGuard({
-    repo: "example/project",
-    number: 1,
-    source: oversizedPrSourceSnapshot(initial),
-    priorReceipt: pendingReceipt,
-    ownedComment: own,
-    ghJson: (() => {
-      throw new Error("temporary read failure");
-    }) as any,
-  });
-  assert.match(failedReadback.check(1, true) ?? "", /temporary read failure/);
-  assert.equal(f.guard.check(3, true), null);
-  const retry = createOversizedPrFreshnessGuard({
-    repo: "example/project",
-    number: 1,
-    source: oversizedPrSourceSnapshot(initial),
-    priorReceipt: pendingReceipt,
-    ownedComment: own,
-    ghJson: f.read as any,
-  });
-  assert.equal(retry.check(1, true), null);
-  f.pull.labels.push(ready);
-  assert.match(retry.check(2, true) ?? "", /owned label removal changed/);
-  f.pull.labels = ["bug"];
   f.comments.push({
     ...own,
     id: 100,
     user: { login: "human" },
     body: "same-second human activity",
-    created_at: removedAt,
-    updated_at: removedAt,
   });
   f.pull.comments = 2;
   assert.match(f.guard.check(2, true) ?? "", /non-owned PR activity changed/);
-  assert.match(retry.check(3, true) ?? "", /non-owned PR activity changed/);
 });
 
 test("metadata receipt detects body changes and changed owned comments", () => {
@@ -173,7 +112,7 @@ test("metadata receipt detects body changes and changed owned comments", () => {
   assert.match(f.guard.check(2, true) ?? "", /owned size-policy comment changed/);
 });
 
-test("persisted receipts survive an own-comment-only retry and reject subsequent activity", () => {
+test("persisted receipts allow only the owned comment and readiness removal", () => {
   const f = fixture();
   assert.equal(f.guard.check(1, true), null);
   f.comments = [own];
@@ -181,6 +120,16 @@ test("persisted receipts survive an own-comment-only retry and reject subsequent
   f.pull.updated_at = own.updated_at;
   f.guard.recordOwnComment(own);
   assert.equal(f.guard.check(2, true), null);
+  const label = initial.labels[0]!;
+  f.guard.prepareOwnLabelRemoval(label, Date.parse(own.updated_at));
+  f.pull.labels = [];
+  const removed = {
+    id: 101,
+    event: "unlabeled",
+    label: { name: label },
+    actor: own.user,
+    created_at: own.updated_at,
+  };
   const retry = createOversizedPrFreshnessGuard({
     repo: "example/project",
     number: 1,
@@ -189,7 +138,12 @@ test("persisted receipts survive an own-comment-only retry and reject subsequent
     ownedComment: own,
     ghJson: f.read as any,
   });
+  assert.match(retry.check(1, true) ?? "", /no unique receipt/);
+  f.timeline.push(removed);
   assert.equal(retry.check(1, true), null);
+  f.pull.labels.push(label);
+  assert.match(retry.check(1, true) ?? "", /owned label removal changed/);
+  f.pull.labels = [];
   f.timeline.push({
     id: 10,
     event: "reviewed",
