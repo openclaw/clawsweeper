@@ -1472,6 +1472,7 @@ export interface PullRequestReviewReadiness {
 }
 
 export type StalePullRequestReviewHead = {
+  retraction?: { version: string; checks: string };
   reportHeadSha: string;
   liveHeadSha: string;
   reason: string;

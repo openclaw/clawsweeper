@@ -547,7 +547,15 @@ different workflow does not by itself restore the step in the required file.
 A new ready label waits for confirmed publication of the passing verdict.
 The optional `reviewed_required_checks` receipt preserves observed requirements
 across PR reports, including close proposals. Only a potential pass gains CI risks.
-A partial re-review on the same commit carries unreadable requirements forward until GitHub resolves them. An independently blocked decision can publish its findings during a CI change.
+A partial re-review on the same commit carries unreadable requirements forward until GitHub resolves them.
+If a routine sync discovers a new hold on an already published pass, it retracts
+that review and clears the ready label. It can finish recording the retraction
+on retry using the confirmed comment, without posting another one.
+The blocked comment carries the review version and the names and keys of the
+checks that triggered retraction so a partial retry cannot forget a new hold.
+A retry that verifies this withdrawal records a completed sync. It cannot
+start another automatic review. Unpublished passes still retry on CI drift.
+An independently blocked decision can publish its findings during a CI change.
 Explicit maintainer acceptance resolves only the
 specific tradeoff it covers at the reviewed change. The limitation and cited
 decision remain visible in evidence and any applicable merge-risk label rationale;

@@ -7,10 +7,11 @@ import type {
 } from "./clawsweeper-types.js";
 import { frontMatterValue, replaceFrontMatterValue } from "./report-front-matter.js";
 import { reportReviewDecision } from "./report-review-decision.js";
-import { prStatusLabelKindFromReport } from "./clawsweeper-label-policy.js";
+import { prStatusLabelForKind, prStatusLabelKindFromReport } from "./clawsweeper-label-policy.js";
 
 type ApplyPullRequestLabelDependencies = Pick<
   CreateApplyDecisionWorkflowDependencies,
+  | "removeIssueLabel"
   | "syncFeatureShowcaseLabel"
   | "syncPrRatingLabel"
   | "syncPrStatusLabel"
@@ -66,6 +67,14 @@ export function syncApplyPullRequestLabels(
     changed ||= result.changed;
   };
 
+  if (staleReviewHead?.retraction) {
+    const ready = prStatusLabelForKind("ready_for_maintainer_look").name;
+    if (labels.includes(ready)) {
+      if (!dryRun) dependencies.removeIssueLabel(number, ready, onMutation);
+      applyLabels({ labels: labels.filter((label) => label !== ready), changed: true });
+    }
+    return { changed, currentPrStatusKind, labels, markdown };
+  }
   if (staleReviewHead) {
     applyLabels(syncStalePullRequestReviewLabels({ number, labels, dryRun, onMutation }));
     markdown = replaceFrontMatterValue(

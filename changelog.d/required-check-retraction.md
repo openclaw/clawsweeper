@@ -1,0 +1,1 @@
+- Withdraw a published pass and clear its ready label when a required check stops passing on the same commit.

@@ -4,16 +4,20 @@ import { existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import test from "node:test";
+import { eventApplyAction } from "../src/repair/event-apply-proof.ts";
 import { retainRequiredChecks } from "../dist/required-check-readiness.js";
 import { createApplyReviewGuards } from "../dist/clawsweeper-apply-review-guards.js";
 import { markdownFor } from "../dist/clawsweeper-report-document.js";
 import { renderReviewCommentFromReport } from "../dist/clawsweeper-report-comment-presentation.js";
+import { withQuietReviewStartStatusLease } from "../dist/clawsweeper-review-comment-state.js";
 import { renderReviewStartStatusComment } from "../dist/clawsweeper.js";
-import { replaceFrontMatterValue } from "../dist/report-front-matter.js";
+import { frontMatterStringArray, replaceFrontMatterValue } from "../dist/report-front-matter.js";
+import { pullRequestReviewReadinessFromReport } from "../dist/clawsweeper-report-comment-helpers.js";
 import { readReviewRecord } from "../dist/review-record.js";
 import {
   emptyReviewedPrActivityCursor,
   item,
+  markedReviewCommentForTest,
   promotionGhMock,
   pullRequestProofReport,
   readText,
@@ -76,18 +80,21 @@ function report(pullChecks, decision = {}, source = {}) {
 const pass = (markdown) =>
   renderReviewCommentFromReport(markdown, "none").includes("clawsweeper-verdict:pass");
 
-function staleReason(markdown, pullChecks, baseSha) {
+function staleReason(markdown, pullChecks, baseSha, published) {
   const guards = createApplyReviewGuards(
     { staleReviewCommentSyncReason: () => null, staleCanonicalPullRequestNumber: () => null },
     {
       item: subject,
+      number: subject.number,
+      markdownBeforeApplyDecisionMutations: markdown,
       getState: () => ({ markdown }),
       currentItemContext: () => ({ pullChecks }),
       currentPullChecks: () => pullChecks,
     },
   );
   const pull = baseSha ? { base: { sha: baseSha } } : undefined;
-  return guards.canonicalBoundStaleReviewReason(markdown, undefined, undefined, pull);
+  const reason = guards.canonicalBoundStaleReviewReason(markdown, published, undefined, pull);
+  return published ? Boolean(guards.prepareRequiredCheckRetraction(reason, published)) : reason;
 }
 
 test("only current required failures and unreadable required results hold a passing review", () => {
@@ -254,6 +261,26 @@ test("only a retirement citation for the exact failure and fetched policy clears
     assert.equal(staleReason(exempt, gate, sha), null);
     assert.equal(staleReason(exempt, gate, reviewed), drift);
     assert.equal(staleReason(exempt, mixed, sha), drift);
+    const published = {
+      user: { login: "clawsweeper[bot]" },
+      body: markedReviewCommentForTest(
+        subject.number,
+        renderReviewCommentFromReport(exempt, "none"),
+      ),
+    };
+    const missing = { ...status, failed: null, id: status.key, version: "unresolved" };
+    for (const incomplete of [
+      { ...gate, ...partial },
+      { ...checks([missing], false), headSha: reviewed },
+    ]) {
+      assert.equal(staleReason(exempt, incomplete, sha), drift);
+      assert.equal(staleReason(exempt, incomplete, sha, published), false);
+    }
+    const uncertain = checks([{ ...missing, key: "other", version: "unverified-merge" }], false);
+    const merge = { ...uncertain, headSha: reviewed };
+    assert.equal(staleReason(exempt, merge, sha), drift);
+    assert.equal(staleReason(exempt, merge, sha, published), false);
+    assert.equal(staleReason(exempt, mixed, sha, published), true);
     assert.equal(pass(policyReport(linked("Service unavailable"), claim)), false);
     assert.equal(pass(policyReport(linked(null), claim)), false);
     git("checkout", "--quiet", "--detach", reviewed);
@@ -287,19 +314,21 @@ test("only a retirement citation for the exact failure and fetched policy clears
 });
 
 // This function runs inside the fixture's gh subprocess. All writes go to the test workspace.
-function checkApi({ phase, number, summary, boundary, writes, head, labels }) {
+function checkApi({ phase, number, summary, boundary, writes, head, labels, report }) {
   const fs = require("node:fs");
   const args = process.argv.slice(2);
   const route = args[1] ?? "";
   const method = args[args.indexOf("--method") + 1];
   if (phase === "cleanup" && method === "POST" && route.endsWith("/comments"))
     fs.writeFileSync(boundary, "publishing");
+  if (phase === "published" && fs.existsSync(report.comment) && !fs.existsSync(report.afterPatch))
+    fs.copyFileSync(report.path, report.afterPatch);
   function reply(value) {
     console.log(JSON.stringify(value));
     process.exit(0);
   }
   if (route === "graphql" && args.some((arg) => arg.includes("statusCheckRollup"))) {
-    let failure = phase === "early" || fs.existsSync(boundary);
+    let failure = phase === "early" || phase === "published" || fs.existsSync(boundary);
     // upsertReviewComment stages its payload before the final mutation guard.
     if ((phase === "recovery" || phase === "labels") && !failure && fs.existsSync(".artifacts")) {
       failure = fs.readdirSync(".artifacts").some((name) => {
@@ -312,6 +341,7 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels }) {
     const nodes = [
       { id: "build", context: "build", state: failure ? "FAILURE" : "PENDING", isRequired: true },
     ];
+    if (phase === "published" && fs.existsSync(report.comment)) nodes.length = 0;
     const pullRequest = { headRefOid: head, baseRefName: "main" };
     const contexts = { nodes, pageInfo: { hasNextPage: false } };
     const object = { oid: head, statusCheckRollup: { contexts } };
@@ -326,6 +356,7 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels }) {
   const mutation =
     args.includes("--method") || ["edit", "close", "create", "delete", "comment"].includes(args[1]);
   if (
+    phase !== "published" &&
     phase !== "cleanup" &&
     mutation &&
     !(method === "DELETE" && route.endsWith("/issues/comments/1"))
@@ -335,11 +366,15 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels }) {
   }
 }
 
-for (const phase of ["early", "labels", "recovery", "cleanup"]) {
+for (const phase of ["early", "labels", "recovery", "cleanup", "published"]) {
   test(`required CI changes during ${phase} publication`, () => {
     withApplyTestWorkspace(join(tmpdir(), "required-sync-"), (w) => {
-      const labels =
-        phase === "recovery" || phase === "cleanup" ? ["clawsweeper-recovery-stuck"] : [];
+      const published = phase === "published";
+      const labels = published
+        ? ["status: 👀 ready for maintainer look"]
+        : phase === "recovery" || phase === "cleanup"
+          ? ["clawsweeper-recovery-stuck"]
+          : [];
       const summary = `Required result for ${basename(w.root)}`;
       const markdown = report(checks([pending]), { changeSummary: summary });
       const stored = replaceFrontMatterValue(markdown, "labels", JSON.stringify(labels));
@@ -363,18 +398,34 @@ for (const phase of ["early", "labels", "recovery", "cleanup"]) {
         });
         comments.push(comment(1, lease));
       }
-      writeFileSync(join(w.itemsDir, subject.number + ".md"), stored);
+      if (published) {
+        const prior = markedReviewCommentForTest(
+          subject.number,
+          renderReviewCommentFromReport(markdown, "none"),
+        );
+        comments.push(comment(9000 + subject.number, prior));
+        comments.push(
+          comment(2, prior.replace(/reviewed_at=[^ ]+/g, "reviewed_at=2025-01-01T00:00:00.000Z")),
+        );
+      }
+      const record = {
+        path: join(w.itemsDir, subject.number + ".md"),
+        comment: join(w.root, `comment-state-${subject.number}.json`),
+        afterPatch: join(w.root, "after-patch.md"),
+      };
+      writeFileSync(record.path, stored);
       const inputs = {
         phase,
         summary,
         head,
-        labels,
         number: subject.number,
         boundary: join(w.root, "boundary"),
         writes: join(w.root, "writes"),
+        report: record,
       };
-      const gh =
-        `(${checkApi.toString()})(${JSON.stringify(inputs)});\n` +
+      const trace = join(w.root, "requests");
+      const gh = (labels) =>
+        `(${checkApi.toString()})(${JSON.stringify({ ...inputs, labels })});\n` +
         promotionGhMock({
           number: subject.number,
           title: subject.title,
@@ -383,26 +434,78 @@ for (const phase of ["early", "labels", "recovery", "cleanup"]) {
           labels,
           comment: "",
           comments,
+          reviews: published ? [{ id: 7, state: "APPROVED", user: { login: "maintainer" } }] : [],
+          commandLogPath: trace,
         });
-      withMockGh(w.root, gh, () =>
-        runApplyDecisionsForTest({
-          ...w,
-          targetRepo: subject.repo,
-          extraArgs: [
-            "--skip-dashboard",
-            "--sync-comments-only",
-            "--item-number",
-            String(subject.number),
-            "--comment-sync-min-age-days",
-            "0",
-            "--event-apply-proof",
-            "--exact-event-publication",
-            ...(phase === "early" ? ["--dry-run"] : []),
-          ],
-        }),
-      );
+      const publish = (exact = !published) =>
+        withMockGh(w.root, gh(existsSync(record.comment) ? [] : labels), () =>
+          runApplyDecisionsForTest({
+            ...w,
+            targetRepo: subject.repo,
+            extraArgs: [
+              "--skip-dashboard",
+              "--sync-comments-only",
+              "--item-number",
+              String(subject.number),
+              "--comment-sync-min-age-days",
+              "0",
+              ...(exact ? ["--event-apply-proof", "--exact-event-publication"] : []),
+              ...(phase === "early" ? ["--dry-run"] : []),
+            ],
+          }),
+        );
+      publish();
+      if (published) {
+        assert.ok(existsSync(record.comment), readText(w.reportPath));
+        const written = JSON.parse(readText(record.comment));
+        const { body: retracted, id } = written;
+        assert.equal(id, 9000 + subject.number);
+        assert.match(retracted, /reason=required_checks_changed/);
+        for (const path of [record.afterPatch, record.path]) {
+          assert.equal(pullRequestReviewReadinessFromReport(readText(path)).state, "blocked");
+        }
+        assert.doesNotMatch(retracted, /clawsweeper-verdict:pass/);
+        assert.match(
+          readText(trace),
+          /--remove-label.*ready for maintainer look|DELETE.*ready%20for%20maintainer|ready%20for%20maintainer.*DELETE/,
+        );
+        // Lose local writeback while the retraction still carries an expired lease.
+        const body = withQuietReviewStartStatusLease(retracted, {
+          number: subject.number,
+          headSha: head,
+          leaseOwner: "fixture",
+          startedAt: "2025-01-01T00:00:00Z",
+          leaseExpiresAt: "2025-01-01T01:00:00Z",
+        });
+        writeFileSync(record.comment, JSON.stringify({ ...written, body }));
+        writeFileSync(record.path, stored);
+        writeFileSync(trace, "");
+        publish();
+        const recovered = readText(record.path);
+        assert.equal(pullRequestReviewReadinessFromReport(recovered).state, "blocked");
+        assert.deepEqual(frontMatterStringArray(recovered, "labels"), []);
+        // A partial read must remember both the original check and the new status.
+        for (const key of [pending.key, JSON.stringify(["status", "build"])]) {
+          const partial = checks([{ ...pending, key }], false);
+          assert.equal(pass(report(retainRequiredChecks(partial, head, recovered))), false);
+        }
+        publish();
+        assert.equal(readText(record.path), recovered);
+        assert.deepEqual(JSON.parse(readText(w.reportPath)), []);
+        writeFileSync(record.comment, JSON.stringify(written));
+        writeFileSync(record.path, stored);
+        publish(true);
+        assert.doesNotMatch(readText(trace), /"(?:PATCH|POST)"/);
+      }
       const [result] = JSON.parse(readText(w.reportPath));
       assert.equal(existsSync(inputs.writes), false);
+      if (published) {
+        assert.equal(result.action, "review_comment_synced");
+        assert.equal(result.durableReviewSynced, true);
+        assert.equal(eventApplyAction(result).commentMutationOccurred, false);
+        assert.equal(result.sourceDriftVerified, undefined);
+        return;
+      }
       if (phase === "recovery") assert.equal(readText(inputs.boundary), "staged pass");
       if (phase === "cleanup") {
         assert.equal(existsSync(inputs.boundary), true);

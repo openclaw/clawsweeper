@@ -256,6 +256,18 @@ export function createApplyReviewGuards(
     );
   };
   let reviewPublished = false;
+  let confirmedHolds = "";
+  let retractingRequiredCheckPass = false;
+  const prepareRequiredCheckRetraction = (
+    reason: string | null,
+    comment: Record<string, unknown> | undefined,
+  ): string => {
+    retractingRequiredCheckPass =
+      Boolean(confirmedHolds) &&
+      reason === "required checks changed since review" &&
+      matchesPublishedReadyReview(markdownBeforeApplyDecisionMutations, comment);
+    return retractingRequiredCheckPass ? confirmedHolds : "";
+  };
   const canonicalBoundStaleReviewReason = (
     sourceMarkdown: string,
     comment: Record<string, unknown> | undefined,
@@ -285,6 +297,8 @@ export function createApplyReviewGuards(
     // CI can veto the comment write, but cannot undo a verified receipt
     // while the lease guard checks subsequent label cleanup.
     if (reviewPublished) return staleReason;
+    if (retractingRequiredCheckPass && !matchesPublishedReadyReview(sourceMarkdown, comment))
+      return staleReason ?? "durable review changed before required-check retraction";
     const newerReview = Boolean(
       staleReason && newerDurableReviewTupleVerified(sourceMarkdown, comment, number),
     );
@@ -313,16 +327,42 @@ export function createApplyReviewGuards(
       const held = current.attempts.filter((check) => check.failed !== false);
       const liveBase = asRecord((freshPull ?? asRecord(currentItemContext().pullRequest)).base).sha;
       const same = (entry: Record<string, unknown>, check: (typeof held)[number]) =>
-        entry.key === check.key &&
-        entry.id === check.id &&
-        entry.version === check.version &&
-        (entry.held !== false ||
-          (typeof liveBase === "string" &&
-            liveBase === frontMatterValue(sourceMarkdown, "main_sha") &&
-            typeof entry.diagnostics === "string" &&
-            entry.diagnostics === retirementDiagnostics(check, item.repo, liveChecks)?.digest));
+        entry.key === check.key && entry.id === check.id && entry.version === check.version;
+      // A partial read vetoes publication. Only positive evidence of a new
+      // hold can withdraw a pass that was already published.
+      const added: typeof held = [];
+      let missingProof = false;
+      for (const check of held) {
+        const entry = recorded.find((row) => same(row, check));
+        if (
+          !entry &&
+          check.failed === null &&
+          (check.version === "unverified-merge" ||
+            recorded.some((row) => row.key === check.key && row.held === false))
+        )
+          missingProof = true;
+        else if (!entry) added.push(check);
+        else if (entry.held === false) {
+          if (typeof liveBase !== "string") missingProof = true;
+          else if (liveBase !== frontMatterValue(sourceMarkdown, "main_sha")) added.push(check);
+          else {
+            const proof = retirementDiagnostics(check, item.repo, liveChecks);
+            if (!proof) missingProof = true;
+            else if (entry.diagnostics !== proof.digest) added.push(check);
+          }
+        }
+      }
+      const holds = added.length
+        ? Buffer.from(JSON.stringify(added.map(({ key, name }) => ({ key, name })))).toString(
+            "base64",
+          )
+        : "";
+      if (retractingRequiredCheckPass)
+        return holds === confirmedHolds ? staleReason : "required checks changed since review";
+      confirmedHolds = holds;
       const changed =
-        held.some((check) => !recorded.some((entry) => same(entry, check))) ||
+        missingProof ||
+        added.length > 0 ||
         recorded.some((entry) => {
           const known = current.complete || observed.has(String(entry.key));
           return entry.held === true ? known && !held.some((check) => same(entry, check)) : !known;
@@ -373,6 +413,7 @@ export function createApplyReviewGuards(
       reviewPublished = true;
     },
     canonicalBoundStaleReviewReason,
+    prepareRequiredCheckRetraction,
     recordActiveReviewLeaseSkip,
     recordRefreshedReviewStaleReason,
     recordReviewGuardSkip,
