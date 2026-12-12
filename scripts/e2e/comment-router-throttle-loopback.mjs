@@ -8,6 +8,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { reReviewCommandVersionIdentity } from "../../dist/repair/direct-re-review-admission.js";
 
 const sourceRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 // Ledger roots must be canonical even when macOS exposes tmpdir through /var.
@@ -158,7 +159,7 @@ const server = http.createServer(async (request, response) => {
     return json(response, 200, {
       ok: true,
       accepted: true,
-      deduped: false,
+      deduped: true,
       command_version_id: intake.commandVersionId,
     });
   }
@@ -225,6 +226,25 @@ const server = http.createServer(async (request, response) => {
         labels: [],
         ...(issueNumber === "6" ? { pull_request: { url: `${issuePath}/pull` } } : {}),
       });
+    }
+    if (url.pathname === `${issuePath}/comments` && issueNumber === "4") {
+      const version = reReviewCommandVersionIdentity({
+        commentId: comment.id,
+        updatedAt: comment.updated_at,
+        bodySha256: createHash("sha256").update(comment.body).digest("hex"),
+      });
+      const ack = "<!-- clawsweeper-command-ack:400 -->";
+      const user = { login: "clawsweeper[bot]" };
+      return json(response, 200, [
+        comment,
+        { id: 401, user, body: `${ack}\n<!-- clawsweeper-command-status:4:re_review:older -->` },
+        {
+          id: 402,
+          user,
+          body: `${ack}\n<!-- clawsweeper-command-status:4:re_review:${version} -->`,
+        },
+        { id: 403, user, body: ack },
+      ]);
     }
     if (url.pathname === `${issuePath}/comments`) return json(response, 200, [comment]);
   }
@@ -449,7 +469,7 @@ try {
   assert.equal(forcedCommand.attempt_id, "forced-replay-42");
 
   // The review command only enters the canonical queue, with a durable claim already written.
-  const review = await runExecutedCommand(apiUrl, 4);
+  const review = await runExecutedCommand(apiUrl, 4, ["--status-comment-id", "403"]);
   assert.equal(review.status, 0, review.stderr || review.stdout);
   assert.equal(review.command?.status, "executed");
   assert.equal(queueIntakes.length, 1);
@@ -460,6 +480,10 @@ try {
   assert.ok(queueIntakes[0].commandVersionId);
   assert.match(queueIntakes[0].decision.additionalPrompt, /Focus on the timeout failure/);
   assert.ok(!review.writes.some((request) => request.endsWith("/dispatches")));
+  assert.deepEqual(
+    review.writes.filter((request) => /\/issues\/comments\/\d+$/.test(request)),
+    [`DELETE /repos/${targetRepo}/issues/comments/403`],
+  );
 
   // Retired commands only write their own durable reply, never dispatch or opt in.
   for (const number of [6, 7]) {
