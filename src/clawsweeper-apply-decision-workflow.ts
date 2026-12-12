@@ -1707,7 +1707,10 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         })).trimEnd()) {
           if (frontMatterValue(markdown, "review_comment_sha256") !== reviewCommentBodyDigest(body))
             retainCheckHold(existingReviewComment, body, checks);
-          if (recordApplySkipped("review_comment_synced", "confirmed required-check retraction")) break;
+          markdown = replaceFrontMatterValue(markdown, "labels", JSON.stringify(item.labels));
+          if (exactEventPublication
+            ? markApplySkipped("skipped_changed_since_review", checkRetraction(checks).reason)
+            : recordApplySkipped("review_comment_synced", "confirmed required-check retraction")) break;
           continue;
         }
       }

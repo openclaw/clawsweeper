@@ -9,7 +9,7 @@ import { createApplyReviewGuards } from "../dist/clawsweeper-apply-review-guards
 import { markdownFor } from "../dist/clawsweeper-report-document.js";
 import { renderReviewCommentFromReport } from "../dist/clawsweeper-report-comment-presentation.js";
 import { renderReviewStartStatusComment } from "../dist/clawsweeper.js";
-import { replaceFrontMatterValue } from "../dist/report-front-matter.js";
+import { frontMatterStringArray, replaceFrontMatterValue } from "../dist/report-front-matter.js";
 import { pullRequestReviewReadinessFromReport } from "../dist/clawsweeper-report-comment-helpers.js";
 import { readReviewRecord } from "../dist/review-record.js";
 import {
@@ -350,15 +350,14 @@ for (const phase of ["early", "labels", "recovery", "published"]) {
         phase,
         summary,
         head,
-        labels,
         number: subject.number,
         boundary: join(w.root, "boundary"),
         writes: join(w.root, "writes"),
         report: record,
       };
       const trace = join(w.root, "requests");
-      const gh =
-        `(${checkApi.toString()})(${JSON.stringify(inputs)});\n` +
+      const gh = (labels) =>
+        `(${checkApi.toString()})(${JSON.stringify({ ...inputs, labels })});\n` +
         promotionGhMock({
           number: subject.number,
           title: subject.title,
@@ -370,8 +369,8 @@ for (const phase of ["early", "labels", "recovery", "published"]) {
           reviews: published ? [{ id: 7, state: "APPROVED", user: { login: "maintainer" } }] : [],
           commandLogPath: trace,
         });
-      const publish = () =>
-        withMockGh(w.root, gh, () =>
+      const publish = (exact = !published) =>
+        withMockGh(w.root, gh(existsSync(record.comment) ? [] : labels), () =>
           runApplyDecisionsForTest({
             ...w,
             targetRepo: subject.repo,
@@ -382,7 +381,7 @@ for (const phase of ["early", "labels", "recovery", "published"]) {
               String(subject.number),
               "--comment-sync-min-age-days",
               "0",
-              ...(published ? [] : ["--event-apply-proof", "--exact-event-publication"]),
+              ...(exact ? ["--event-apply-proof", "--exact-event-publication"] : []),
               ...(phase === "early" ? ["--dry-run"] : []),
             ],
           }),
@@ -407,19 +406,21 @@ for (const phase of ["early", "labels", "recovery", "published"]) {
         publish();
         const recovered = readText(record.path);
         assert.equal(pullRequestReviewReadinessFromReport(recovered).state, "blocked");
+        assert.deepEqual(frontMatterStringArray(recovered, "labels"), []);
         // A partial read must remember both the original check and the new status.
         for (const key of [pending.key, JSON.stringify(["status", "build"])]) {
           const partial = checks([{ ...pending, key }], false);
           assert.equal(pass(report(retainRequiredChecks(partial, head, recovered))), false);
         }
+        writeFileSync(record.path, stored);
+        publish(true);
         assert.doesNotMatch(readText(trace), /"PATCH"/);
-      } else {
-        const [result] = JSON.parse(readText(w.reportPath));
-        assert.equal(existsSync(inputs.writes), false);
-        assert.equal(result.action, "skipped_changed_since_review", JSON.stringify(result));
-        assert.equal(result.reason, drift);
-        assert.equal(result.sourceDriftVerified, true);
       }
+      const [result] = JSON.parse(readText(w.reportPath));
+      assert.equal(existsSync(inputs.writes), false);
+      assert.equal(result.action, "skipped_changed_since_review", JSON.stringify(result));
+      assert.equal(result.reason, drift);
+      assert.equal(result.sourceDriftVerified, true);
     });
   });
 }
