@@ -368,7 +368,11 @@ export function createItemContext(relatedContext: ItemContextRelations) {
         if (pullReviewActivityCursor) context.pullReviewActivityCursor = pullReviewActivityCursor;
         const headSha = nonBlankStringOrUndefined(asRecord(pullRecord.head).sha);
         context.pullChecks = headSha
-          ? pullChecksContext(item.number, headSha)
+          ? pullChecksContext(
+              item.number,
+              headSha,
+              nonBlankStringOrUndefined(asRecord(pullRecord.base).ref),
+            )
           : {
               complete: false,
               checkRuns: [],

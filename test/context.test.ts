@@ -1,3 +1,4 @@
+import { reviewPromptContext } from "../dist/clawsweeper-prompt-context.js";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
@@ -6,6 +7,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  completePullChecksContext,
   compactMappedSlice,
   compactMappedWindow,
   extractLatestClawSweeperReview,
@@ -897,3 +899,56 @@ console.log(JSON.stringify(args.includes("--slurp") ? [value] : value));
     );
   },
 );
+
+githubTest("hydration carries native required failures through the production context", (t) => {
+  const head = "a".repeat(40);
+  const run = "https://github.com/openclaw/openclaw/actions/runs/42";
+  installGhFixture(
+    t,
+    `
+const route=args.find(arg=>arg.startsWith("repos/")||arg==="graphql")||"";
+const commit={oid:"${head}"},app={id:7,slug:"ci"};
+const job={id:45,name:"required-job",head_sha:commit.oid,app,check_suite:{id:11},status:"completed",conclusion:"failure"};
+const nodes=[
+  {id:"gate",context:"required-gate",description:"Gate failed",targetUrl:"${run}/attempts/2",state:"FAILURE",isRequired:true},
+  {name:job.name,isRequired:true,checkSuite:{databaseId:11,app:{databaseId:7,slug:app.slug},commit}}
+];
+const object={...commit,statusCheckRollup:{contexts:{nodes,pageInfo:{hasNextPage:false}}}};
+const pullRequest={headRefOid:commit.oid,baseRefName:"main"};
+const value=route==="graphql"?{errors:[{message:"An unrelated field is unavailable"}],data:{repository:{pullRequest,object}}}
+:route.includes("/rules/")?[]
+:route.endsWith("/actions/runs/42")?{id:42,head_sha:commit.oid,run_attempt:2,status:"completed"}
+:route.includes("/attempts/2/jobs?")?{total_count:1,jobs:[{...job,id:44,run_id:42}]}
+:route.includes("/check-suites/11/")?{total_count:1,check_runs:[job]}
+:route.endsWith("/check-runs/45")?{...job,output:{summary:"Verified job failed",annotations_count:0}}
+:route.includes("/annotations")?[{annotation_level:"failure",message:"Test-line allocation record is missing.",path:"test/imap.test.ts",start_line:1}]
+:route.endsWith("/check-runs/44")?{id:44,name:"baseline-ratchets",html_url:"https://github.com/openclaw/openclaw/runs/44",details_url:"${run}/job/44",head_sha:"${head}",check_suite:{id:10},status:"completed",conclusion:"failure",output:{title:"Baseline ratchets",summary:"Required allocation is absent.",annotations_count:1}}
+:route.includes("/check-runs")?{total_count:0,check_runs:[]}
+:{total_count:0,statuses:[]};
+console.log(JSON.stringify(value));if(route==="graphql")process.exitCode=1;`,
+  );
+  const checks = hydration.pullChecksContext(123, head, "main");
+  const { pullChecks } = reviewPromptContext(
+    {
+      issue: {},
+      comments: [],
+      timeline: [],
+      pullRequest: { head: { sha: head } },
+      pullChecks: checks,
+    },
+    { agentCanReadGitHub: false },
+  );
+  assert.equal(pullChecks.requiredChecksComplete, false);
+  assert.equal(completePullChecksContext(checks), false);
+  assert.deepEqual(pullChecks.currentRequiredFailures.map((entry) => entry.id).sort(), [
+    "check-run:45",
+    "status:gate",
+  ]);
+  const byId = new Map(pullChecks.checkRunsNotPassed.map((run) => [run.id, run]));
+  assert.deepEqual(byId.get(45).failureDetails.messages, ["Verified job failed"]);
+  assert.equal(byId.get(44).linkedFromStatus, true);
+  assert.match(
+    byId.get(44).failureDetails.messages.join("\n"),
+    /Test-line allocation record is missing/,
+  );
+});
