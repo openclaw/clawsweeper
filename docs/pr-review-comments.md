@@ -605,8 +605,10 @@ legacy scalar `{"kind":"none","text":""}`, never inside a list. Empty lists,
 nested lists, unexpected keys, and invalid entries fail closed. Readers do not
 convert scalar records into lists, and the canonical record and compatibility
 `next_step` field preserve their input shape. Compound checklists keep every
-obligation, with independent actions before author holds and existing action
-deduplication and ownership unchanged.
+obligation, with independent actions before author holds. Similar list entries
+stay separate. An exact match shares a finding or rating action’s row only
+while that row still requests contributor changes. A proof waiver clears
+only the proof request, even when a required list action uses the same words.
 
 Stored records can carry `nextStep.kind: author_hold`. Readers preserve it as an
 author-owned blocked item after independent repair fallbacks, even when proof

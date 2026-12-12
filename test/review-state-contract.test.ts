@@ -452,13 +452,15 @@ test("stored next-step lists preserve every obligation through report rendering 
     );
     if (nextStep) assert.deepEqual(JSON.parse(frontMatterValue(report, "next_step")!), nextStep);
   }
+  const placeholder = reportFor([{ ...maintainer, text: "- - None." }]);
+  assert.equal(pullRequestReviewReadinessFromReport(placeholder).items[0]?.owner, "maintainer");
   const steps = [
     hold,
     required,
     maintainer,
     ...[
-      "retained records",
-      "canonical fields",
+      "retained record 123",
+      "retained record 1234",
       "compatibility fields",
       "rendered actions",
       "routing",
@@ -505,6 +507,28 @@ test("stored next-step lists preserve every obligation through report rendering 
   assert.throws(() => reviewDecisionParser.parseDecision(raw(hold), subject), {
     message: "decision.nextStep.kind must be none, required, or maintainer",
   });
+});
+
+test("stored next-step lists share exact finding actions but remain independent of proof", () => {
+  const text = "Show a real runtime trace.";
+  const nextStep = [{ kind: "required", text }];
+  const repeated = reviewReport({}, "", finding(text), { nextStep });
+  assert.equal(pullRequestReviewReadinessFromReport(repeated).items.length, 1);
+  const promoted = reviewReport({}, "", finding(text), { nextStep, risks: [text] });
+  const { items } = pullRequestReviewReadinessFromReport(promoted);
+  assert.ok(items.some((row) => row.state === "needs-changes" && row.detail === text));
+  const report = reviewReport({ author_association: "NONE" }, "", cleanFindings, {
+    nextStep,
+    realBehaviorProof: {
+      status: "missing",
+      evidenceKind: "none",
+      needsContributorAction: true,
+      summary: text,
+      dataModelCompatibility: "not_applicable",
+    },
+  });
+  assert.match(reviewAutomationMarkersFromReport(report), /hold=blocked /);
+  assertReadiness(report.replace("labels: []", 'labels: ["proof: override"]'), "needs-changes");
 });
 
 test("explicit author holds stay author-owned and human-only across proof waivers", () => {
@@ -976,6 +1000,7 @@ test("every rank-up step of a D or F patch rating is required work, whatever its
     "Wait for CI and ordinary maintainer review.",
   ];
   const report = reviewReport({ pr_rating_patch: "D", pr_rating_overall: "D" }, "", cleanFindings, {
+    nextStep: [{ kind: "required", text: "Wait for CI." }],
     prRating: {
       overallTier: "D",
       proofTier: "NA",

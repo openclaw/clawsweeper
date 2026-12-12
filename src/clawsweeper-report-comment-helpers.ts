@@ -181,21 +181,24 @@ function publicBeforeMergeItems(options: {
     add("Resolve merge risk", risk, undefined, "blocked");
   }
   // The model owns next-step intent. A report without a typed next step fails closed.
-  for (const step of nextStepAssessments(options.nextStepAssessment)) {
-    if (step.kind === "none" || step.kind === "author_hold") continue;
-    const maintainerOwned = step.kind === "maintainer";
+  if (
+    options.nextStepAssessment &&
+    !Array.isArray(options.nextStepAssessment) &&
+    options.nextStepAssessment.kind !== "none" &&
+    options.nextStepAssessment.kind !== "author_hold"
+  ) {
+    const maintainerOwned = options.nextStepAssessment.kind === "maintainer";
     add(
       maintainerOwned ? "Await maintainer action" : "Complete next step",
       typedBlockerDetail(
-        step.text,
+        options.nextStepAssessment.text,
         "Complete the required follow-up from this review before merge.",
       ),
       undefined,
       maintainerOwned ? "blocked" : "needs-changes",
       maintainerOwned ? "maintainer" : undefined,
     );
-  }
-  if (!options.reviewFailed && options.nextStepAssessment === undefined) {
+  } else if (!options.reviewFailed && options.nextStepAssessment === undefined) {
     add(
       "Run a fresh ClawSweeper review",
       "This review report has no valid next-step record. Run a fresh exact-head review before merge.",
@@ -265,6 +268,33 @@ function publicBeforeMergeItems(options: {
       runtimeProof.detail,
       options.maintainerDecisionPending,
     );
+  }
+
+  // Keep list entries out of free-text matching. Only exact contributor work
+  // already represented by a finding or required rating step can cover them.
+  if (Array.isArray(options.nextStepAssessment)) {
+    const covered = new Set(
+      items.filter((item) => item.state === "needs-changes").map((item) => item.detail),
+    );
+    for (const step of options.nextStepAssessment) {
+      if (step.kind === "none" || step.kind === "author_hold") continue;
+      const detail = sentence(
+        typedBlockerDetail(
+          stripListMarker(step.text),
+          "Complete the required follow-up from this review before merge.",
+        ),
+      );
+      if (step.kind === "maintainer") {
+        items.push({
+          state: "blocked",
+          label: "Await maintainer action",
+          detail,
+          owner: "maintainer",
+        });
+      } else if (!covered.has(detail)) {
+        items.push({ state: "needs-changes", label: "Complete next step", detail });
+      }
+    }
   }
   return { items, upgradeProof };
 }
