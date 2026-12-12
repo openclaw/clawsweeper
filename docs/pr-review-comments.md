@@ -545,6 +545,7 @@ It also needs its own diagnostic. One verified job can stand on
 its complete output despite gaps elsewhere. A named job can restore the
 requirement in another workflow, including when the job is one of several
 behind a required status. Renaming a job to the required name can restore its existing steps.
+The verifier compares parsed commands so changing YAML quotes cannot hide a restored step.
 The same command in a different job does not restore the named check. A workflow rule stays scoped to its file.
 A new ready label waits for confirmed publication of the passing verdict.
 The optional `reviewed_required_checks` receipt preserves observed requirements
