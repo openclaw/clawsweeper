@@ -40,6 +40,7 @@ function checksOutline(value: unknown, headSha: string): unknown {
   return {
     complete: checks.complete,
     testMergeSha: required.mergeSha,
+    testMergeDiagnostics: checks.testMergeDiagnostics,
     requiredChecksComplete: required.complete,
     currentRequiredFailures: required.attempts.filter((attempt) => attempt.failed),
     unresolvedRequiredChecks: required.attempts
