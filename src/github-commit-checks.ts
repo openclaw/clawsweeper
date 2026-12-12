@@ -526,16 +526,47 @@ export function readRequiredChecks(
     });
     // Neither a bare path nor a branch name identifies the revision that ran.
     let resolvedSha: unknown = rule.sha || undefined;
-    const verifyFile = (run: Record<string, unknown>): boolean | null => {
+    const candidates: { run: Record<string, unknown>; matched: boolean | null; pinned: boolean }[] =
+      [];
+    const verifyFile = (candidate: (typeof candidates)[number]): boolean | null => {
+      const { run } = candidate;
       if (typeof run.node_id !== "string") return null;
       const response = asRecord(
         readGraphql(`query { node(id: ${JSON.stringify(run.node_id)}) {
-        ... on WorkflowRun { databaseId file { path repositoryName repositoryFileUrl } }
+        ... on WorkflowRun { databaseId file { path repositoryName repositoryFileUrl }
+          ${
+            candidate.matched
+              ? ""
+              : `checkSuite { databaseId commit { oid }
+            matchingPullRequests(first: 1, baseRefName: ${JSON.stringify(branch)}) {
+              totalCount nodes { number headRefOid baseRefName repository { nameWithOwner } }
+            }
+          }`
+          }
+        }
       } }`),
       );
       const node = asRecord(asRecord(response.data).node);
       const file = asRecord(node.file);
-      if (node.databaseId !== run.id || typeof file.repositoryName !== "string") return null;
+      if (node.databaseId !== run.id) return null;
+      if (!candidate.matched) {
+        const suite = asRecord(node.checkSuite);
+        const pulls = asRecord(suite.matchingPullRequests);
+        const pr = asRecord(Array.isArray(pulls.nodes) ? pulls.nodes[0] : null);
+        if (
+          Number.isSafeInteger(run.check_suite_id) &&
+          suite.databaseId === run.check_suite_id &&
+          asRecord(suite.commit).oid === headSha &&
+          pulls.totalCount === 1 &&
+          pr.number === pullNumber &&
+          pr.headRefOid === headSha &&
+          pr.baseRefName === branch &&
+          asRecord(pr.repository).nameWithOwner === repository
+        )
+          candidate.matched = true;
+      }
+      if (candidate.pinned) return true;
+      if (typeof file.repositoryName !== "string") return null;
       if (file.repositoryName !== sourceName || file.path !== rule.path) return false;
       const origin = `https://github.com/${sourceName}/blob/`;
       const url = typeof file.repositoryFileUrl === "string" ? file.repositoryFileUrl : "";
@@ -547,20 +578,22 @@ export function readRequiredChecks(
       if (typeof resolvedSha !== "string" || !/^[0-9a-f]{40}$/.test(resolvedSha)) return null;
       if (revision === resolvedSha) return true;
       if (rule.sha || ref.startsWith("refs/tags/")) return false;
-      // An advance on the configured branch is harmless only when the
-      // run revision is its ancestor and the workflow blob is identical.
+      // A local reusable workflow runs at the caller revision. Prove the
+      // workflow tree is unchanged, including any transitive local calls.
       const compare = asRecord(read(`${owner}/compare/${revision}...${resolvedSha}`));
       if (compare.status !== "ahead" || asRecord(compare.merge_base_commit).sha !== revision)
         return null;
-      const blob = (commit: string) =>
-        asRecord(read(`${owner}/contents/${String(rule.path)}?ref=${commit}`)).sha;
-      const original = blob(revision);
-      return typeof original === "string" && original && original === blob(resolvedSha)
+      const tree = (commit: string) => {
+        const files = read(`${owner}/contents/.github?ref=${commit}`);
+        return Array.isArray(files)
+          ? files.map(asRecord).find((f) => f.type === "dir" && f.path === ".github/workflows")?.sha
+          : null;
+      };
+      const original = tree(revision);
+      return typeof original === "string" && original && original === tree(resolvedSha)
         ? true
         : null;
     };
-    const candidates: { run: Record<string, unknown>; matched: boolean | null; pinned: boolean }[] =
-      [];
     for (const run of workflows.rows) {
       if (
         run.head_sha !== headSha ||
@@ -589,9 +622,9 @@ export function readRequiredChecks(
     );
     // Only a disproved source lets an older run decide the requirement.
     const latest = candidates.find((candidate) => {
-      if (candidate.pinned) return true;
+      if (candidate.pinned && candidate.matched) return true;
       try {
-        const verified = verifyFile(candidate.run);
+        const verified = verifyFile(candidate);
         if (verified !== null) return verified;
       } catch {
         // Unreadable source remains unresolved.
