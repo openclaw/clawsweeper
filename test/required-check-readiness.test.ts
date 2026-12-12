@@ -403,12 +403,22 @@ for (const phase of ["early", "labels", "recovery", "published"]) {
           const partial = checks([{ ...pending, key }], false);
           assert.equal(pass(report(retainRequiredChecks(partial, head, recovered))), false);
         }
+        publish();
+        assert.equal(readText(record.path), recovered);
+        assert.deepEqual(JSON.parse(readText(w.reportPath)), []);
         writeFileSync(record.path, stored);
         publish(true);
         assert.doesNotMatch(readText(trace), /"PATCH"/);
       }
       const [result] = JSON.parse(readText(w.reportPath));
       assert.equal(existsSync(inputs.writes), false);
+      if (published) {
+        assert.equal(result.action, "review_comment_synced");
+        assert.equal(result.durableReviewSynced, true);
+        assert.equal(result.commentMutationOccurred, false);
+        assert.equal(result.sourceDriftVerified, undefined);
+        return;
+      }
       assert.equal(result.action, "skipped_changed_since_review", JSON.stringify(result));
       assert.equal(result.reason, drift);
       assert.equal(result.sourceDriftVerified, true);

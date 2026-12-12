@@ -949,7 +949,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         actionTaken: ActionTaken,
         reason: string,
         liveGuardVerified = false,
-        publicationProof: Pick<ApplyResult, "commentMutationOccurred" | "guardedOpenStateVerified" | "oversizedClosePolicyDeferred" | "closePolicyHoldVerified" | "terminalPolicyNoopVerified"> = {},
+        publicationProof: Pick<ApplyResult, "commentMutationOccurred" | "guardedOpenStateVerified" | "oversizedClosePolicyDeferred" | "closePolicyHoldVerified" | "terminalPolicyNoopVerified" | "durableReviewSynced"> = {},
       ): boolean => {
         const { closePolicyHoldVerified, ...otherPublicationProof } = publicationProof;
         let policyHoldVerified = false;
@@ -1704,12 +1704,15 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         if (checks && body.trimEnd() === markedReviewCommentBody(number, stalePullRequestReviewComment({
           number, stale: checkRetraction(checks), previousReviewCommentBody: body,
         })).trimEnd()) {
-          if (frontMatterValue(markdown, "review_comment_sha256") !== reviewCommentBodyDigest(body))
-            retainCheckHold(existingReviewComment, body, checks);
+          const recorded = frontMatterValue(markdown, "review_comment_sha256") === reviewCommentBodyDigest(body);
+          if (recorded && !emitEventApplyProof && !exactEventPublication &&
+              reportLabelsBeforeApply.length === item.labels.length &&
+              item.labels.every(label => reportLabelsBeforeApply.includes(label))) continue;
+          if (!recorded) retainCheckHold(existingReviewComment, body, checks);
           markdown = replaceFrontMatterValue(markdown, "labels", JSON.stringify(item.labels));
-          if (exactEventPublication
-            ? markApplySkipped("skipped_changed_since_review", checkRetraction(checks).reason)
-            : recordApplySkipped("review_comment_synced", "confirmed required-check retraction")) break;
+          // A matching withdrawn review already completed publication. Only a never-published pass can retry on CI drift.
+          const proof = emitEventApplyProof ? { durableReviewSynced: true, commentMutationOccurred: false } : {};
+          if (recordApplySkipped("review_comment_synced", "confirmed required-check retraction", false, proof)) break;
           continue;
         }
       }
