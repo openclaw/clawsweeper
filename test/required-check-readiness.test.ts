@@ -121,7 +121,9 @@ test("only current required failures and unreadable required results hold a pass
 });
 
 test("a partial same-head re-review keeps a known hold until the check is resolved", () => {
-  const prior = report(checks());
+  const quote = "reviewed_required_checks: quoted example";
+  const prior = report(checks(), { summary: "Review text.\n\n" + quote });
+  assert.ok(prior.includes("\n" + quote));
   const missing = checks([], false);
   const proposed = report(checks(), { decision: "close", closeReason: "implemented_on_main" });
   assert.equal(pass(report(retainRequiredChecks(missing, head, proposed))), false);

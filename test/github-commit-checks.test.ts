@@ -210,8 +210,10 @@ test("native requiredness and suite latest state distinguish failures, retries a
   assert.equal(outcome({ native, latest: [interrupted], workflows: [workflow, manual] }), true);
   assert.equal(outcome({ native, workflows: [workflow, { ...newer, status: "queued" }] }), null);
   assert.equal(outcome({ native, workflows: [workflow, newer] }), true);
+  assert.equal(outcome({ native, workflows: [workflow, { ...newer, pull_requests: [] }] }), null);
   assert.deepEqual(required({ native: [{ ...nativeRun, isRequired: false }] }).attempts, []);
   assert.equal(outcome({ native, latest: [{ ...run, head_sha: "other" }] }), null);
+  assert.equal(outcome({ native, workflowCount: 2 }), null);
   const partial = required({
     native: [nativeRun],
     workflowCount: 2,
