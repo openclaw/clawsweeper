@@ -1,4 +1,4 @@
-import { isMap, isScalar, LineCounter, parseDocument } from "yaml";
+import { isMap, isScalar, parseDocument } from "yaml";
 import { sha256 } from "./content-hash.js";
 import { stableJsonCodeUnit } from "./stable-json.js";
 import type { Evidence } from "./clawsweeper-types.js";
@@ -127,35 +127,26 @@ export function retirementDiagnostics(failure: Attempt, repo: string, pullChecks
   return sources.length ? { sources, digest: sha256(stableJsonCodeUnit(sources)) } : null;
 }
 
-// A second job in the same workflow can add an identical command. Use
-// the new-side hunk line numbers to attribute additions to the job that owns them.
-function namedJobAdditions(content: string, patch: string, name: string, lines: Set<string>) {
-  const lineCounter = new LineCounter();
-  const doc = parseDocument(content, { lineCounter, logLevel: "error" });
-  if (doc.errors.length) return false;
+// Compare what the named job runs at each revision. Renaming a job can
+// introduce the entire requirement without adding a single command line.
+function namedJobLines(content: string, name: string) {
+  const doc = parseDocument(content, { logLevel: "error" });
   const jobs = doc.get("jobs", true);
-  if (!isMap(jobs)) return false;
-  const changes = new Map<number, string>();
-  let line = 0;
-  for (const row of patch.split("\n")) {
-    if (row.startsWith("@@ ")) line = Number(/\+(\d+)/.exec(row)?.[1]);
-    else if (line && row.startsWith("+")) changes.set(line++, row.slice(1).trim());
-  }
+  if (doc.errors.length || !isMap(jobs)) return null;
+  const result = new Map<string, Map<string, number>>();
   for (const { key, value } of jobs.items) {
-    if (!isScalar(key) || !isMap(value) || !key.range || !value.range) return false;
+    if (!isScalar(key) || !isMap(value) || !key.range || !value.range) return null;
     const label = value.get("name") ?? key.value;
-    if (
-      typeof label === "string" &&
-      !label.includes("${{") &&
-      label !== name &&
-      !name.startsWith(label + " (")
-    )
-      continue;
-    const start = lineCounter.linePos(key.range[0]).line;
-    const end = lineCounter.linePos(value.range[1] - 1).line;
-    for (const [n, text] of changes) if (n >= start && n <= end) lines.add(text);
+    if (typeof label !== "string") return null;
+    if (!label.includes("${{") && label !== name && !name.startsWith(label + " (")) continue;
+    const lines = new Map<string, number>();
+    for (const row of content.slice(key.range[0], value.range[1]).split("\n")) {
+      const text = row.trim();
+      if (text) lines.set(text, (lines.get(text) ?? 0) + 1);
+    }
+    result.set(JSON.stringify([key.value, label]), lines);
   }
-  return true;
+  return result;
 }
 
 /** The reviewer judges policy meaning; the host verifies the change and the quoted evidence. */
@@ -200,7 +191,7 @@ export function retiredRequiredChecks(
     // A named check can move between workflows. A workflow rule pins its path.
     const workflow = entry.file.startsWith(".github/workflows/");
     const named = workflow && name;
-    const scope = workflow ? JSON.stringify([path, named]) : "";
+    const scope = named || (workflow ? path : "");
     if (!additions.has(scope)) {
       const lines = new Set<string>();
       if (named) {
@@ -209,7 +200,7 @@ export function retiredRequiredChecks(
           [
             "diff",
             "--no-renames",
-            "--name-only",
+            "--name-status",
             "-z",
             "--diff-filter=AM",
             base,
@@ -218,18 +209,25 @@ export function retiredRequiredChecks(
             ".github/workflows/",
           ],
           options,
-        );
+        )
+          ?.toString("utf8")
+          .split("\0");
         if (!files) return false;
-        for (const file of files.toString("utf8").split("\0")) {
-          if (!/\.ya?ml$/i.test(file)) continue;
-          const content = readReviewGit(dir, ["show", `${head}:${file}`], options);
-          const patch = diff(head, `:(literal)${file}`);
-          if (
-            !content ||
-            patch === undefined ||
-            !namedJobAdditions(content.toString("utf8"), patch, named, lines)
-          )
-            return false;
+        for (let i = 0; i + 1 < files.length; i += 2) {
+          const file = files[i + 1];
+          if (!file || !/\.ya?ml$/i.test(file)) continue;
+          const readJobs = (revision: string) => {
+            const content = readReviewGit(dir, ["show", `${revision}:${file}`], options);
+            return content && namedJobLines(content.toString("utf8"), named);
+          };
+          const previous =
+            files[i] === "A" ? new Map<string, Map<string, number>>() : readJobs(base);
+          const current = readJobs(head);
+          if (!previous || !current) return false;
+          for (const [id, rows] of current) {
+            const before = previous.get(id);
+            for (const [row, count] of rows) if (count > (before?.get(row) ?? 0)) lines.add(row);
+          }
         }
       } else {
         const patch = diff(
