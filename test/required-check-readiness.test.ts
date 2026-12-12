@@ -293,6 +293,8 @@ test("only a retirement citation for the exact failure and fetched policy clears
     const step = "- run: node check.mjs";
     const build =
       "on: pull_request\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      " + step;
+    const renamed = ".github/workflows/renamed.yml";
+    commit(build.replace("build:", "docs:"), renamed);
     const from = commit(build, original);
     const removed = commit("", original);
     git("checkout", "--quiet", "--detach", from);
@@ -329,6 +331,7 @@ test("only a retirement citation for the exact failure and fetched policy clears
       "\n" +
       build.slice(build.indexOf("  build:")).replace("build:", "docs:");
     assert.equal(aggregate(commit(docs, ".github/workflows/docs.yml")), true);
+    assert.equal(aggregate(commit(build, renamed)), false);
   });
 });
 
