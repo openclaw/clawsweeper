@@ -906,8 +906,18 @@ githubTest("hydration carries native required failures through the production co
     t,
     `
 const route=args.find(arg=>arg.startsWith("repos/")||arg==="graphql")||"";
-const value=route==="graphql"?{errors:[{message:"An unrelated field is unavailable"}],data:{repository:{pullRequest:{headRefOid:"${head}",baseRefName:"main"},object:{oid:"${head}",statusCheckRollup:{contexts:{nodes:[{id:"gate",context:"required-gate",targetUrl:"${run}",state:"FAILURE",isRequired:true}],pageInfo:{hasNextPage:false}}}}}}}
+const commit={oid:"${head}"},app={id:7,slug:"ci"};
+const job={id:45,name:"required-job",head_sha:commit.oid,app,check_suite:{id:11},status:"completed",conclusion:"failure"};
+const nodes=[
+  {id:"gate",context:"required-gate",targetUrl:"${run}",state:"FAILURE",isRequired:true},
+  {name:job.name,isRequired:true,checkSuite:{databaseId:11,app:{databaseId:7,slug:app.slug},commit}}
+];
+const object={...commit,statusCheckRollup:{contexts:{nodes,pageInfo:{hasNextPage:false}}}};
+const pullRequest={headRefOid:commit.oid,baseRefName:"main"};
+const value=route==="graphql"?{errors:[{message:"An unrelated field is unavailable"}],data:{repository:{pullRequest,object}}}
 :route.includes("/rules/")?[]
+:route.includes("/check-suites/11/")?{total_count:1,check_runs:[job]}
+:route.endsWith("/check-runs/45")?{...job,output:{summary:"Verified job failed",annotations_count:0}}
 :route.includes("/annotations")?[{annotation_level:"failure",message:"Test-line allocation record is missing.",path:"test/imap.test.ts",start_line:1}]
 :route.includes("/check-runs")?{total_count:1,check_runs:[{id:44,name:"baseline-ratchets",html_url:"https://github.com/openclaw/openclaw/runs/44",details_url:"${run}/job/44",head_sha:"${head}",check_suite:{id:10},status:"completed",conclusion:"failure",output:{title:"Baseline ratchets",summary:"Required allocation is absent.",annotations_count:1}}]}
 :{total_count:0,statuses:[]};
@@ -925,12 +935,15 @@ console.log(JSON.stringify(value));if(route==="graphql")process.exitCode=1;`,
     { agentCanReadGitHub: false },
   );
   assert.equal(pullChecks.requiredChecksComplete, false);
-  assert.deepEqual(
-    pullChecks.currentRequiredFailures.map((entry) => entry.id),
-    ["status:gate"],
-  );
+  assert.deepEqual(pullChecks.currentRequiredFailures.map((entry) => entry.id).sort(), [
+    "check-run:45",
+    "status:gate",
+  ]);
+  const byId = new Map(pullChecks.checkRunsNotPassed.map((run) => [run.id, run]));
+  assert.deepEqual(byId.get(45).failureDetails.messages, ["Verified job failed"]);
+  assert.equal(byId.get(44).linkedFromStatus, true);
   assert.match(
-    pullChecks.checkRunsNotPassed[0].failureDetails.messages.join("\n"),
+    byId.get(44).failureDetails.messages.join("\n"),
     /Test-line allocation record is missing/,
   );
 });
