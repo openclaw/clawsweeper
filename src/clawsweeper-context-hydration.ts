@@ -367,33 +367,31 @@ function requiredPullChecksContext(number: number, headSha: string, branch: stri
 
 function pullChecksContext(number: number, headSha: string, baseRef?: string): unknown {
   try {
+    const repo = targetRepo();
+    const required = baseRef ? requiredPullChecksContext(number, headSha, baseRef) : undefined;
+    const sha = required?.requiredChecks.mergeSha ?? headSha;
     const checks = readCommitChecks({
-      repository: targetRepo(),
-      sha: headSha,
+      repository: repo,
+      sha,
       readPages: (paths) =>
         ghJsonEach<unknown>(paths.map((path) => ["api", path])).map((read) =>
           read.ok ? read.value : null,
         ),
     });
-    const required = baseRef ? requiredPullChecksContext(number, headSha, baseRef) : undefined;
     const failures = required?.requiredChecks.attempts.filter((check) => check.failed) ?? [];
-    const repo = targetRepo();
     const aggregates = new Set(
       failures
         .filter((check) => !check.id.startsWith("check-run:"))
-        .map((check) => actionsRunId(repo, check.url)),
+        .map((check) => actionsRunId(repo, check.url))
+        .filter(Boolean),
     );
-    const unlinked = aggregates.delete(undefined);
-    const failed = checks.checkRuns.filter(
+    const diagnostics = checks.checkRuns.filter(
       (run) =>
-        run.head_sha === headSha && run.status === "completed" && requiredRunFailure(run) !== false,
-    );
-    // A status without a run link can still have one possible underlying job.
-    const diagnostics = failed.filter(
-      (run) =>
-        failures.some((check) => check.id === `check-run:${Number(run.id)}`) ||
-        aggregates.has(actionsRunId(repo, run.html_url)) ||
-        (failed.length === 1 && unlinked),
+        run.head_sha === sha &&
+        run.status === "completed" &&
+        requiredRunFailure(run) !== false &&
+        (failures.some((check) => check.id === `check-run:${Number(run.id)}`) ||
+          aggregates.has(actionsRunId(repo, run.html_url))),
     );
     const annotated = diagnostics.filter(
       (run) => Number.isSafeInteger(run.id) && Number(asRecord(run.output).annotations_count) > 0,
