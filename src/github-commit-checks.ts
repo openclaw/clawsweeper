@@ -92,6 +92,7 @@ export interface RequiredCheckAttempt {
   failed: boolean | null;
   conclusion?: string;
   description?: string;
+  issuerAppId?: number;
   version: string;
 }
 
@@ -134,6 +135,8 @@ function workflowPullMatch(
   base: string,
   head: string,
 ): boolean | null {
+  if (!["pull_request", "pull_request_target", "merge_group"].includes(String(run.event)))
+    return false;
   if (!Array.isArray(run.pull_requests) || !run.pull_requests.length) return null;
   let uncertain = false;
   for (const pull of run.pull_requests.map(asRecord)) {
@@ -298,18 +301,24 @@ export function readRequiredChecks(
     if (actor.__typename !== "Bot" || typeof actor.url !== "string") return false;
     const slug = /^https:\/\/github\.com\/apps\/([a-zA-Z0-9-]+)$/.exec(actor.url)?.[1];
     if (!slug) return false;
-    if (!issuerIds.has(slug)) {
+    if (!issuerIds.has(actor.url)) {
       const app = asRecord(read(`apps/${slug}`));
-      issuerIds.set(slug, app.html_url === actor.url && typeof app.id === "number" ? app.id : null);
+      issuerIds.set(
+        actor.url,
+        app.html_url === actor.url && typeof app.id === "number" ? app.id : null,
+      );
     }
-    return issuerIds.get(slug) === expected;
+    return issuerIds.get(actor.url) === expected;
   }
   const required = native.filter((node) => {
     if (node.isRequired !== true) return false;
     const name = node.context ?? node.name;
     const sources = contexts.filter((entry) => entry.context === name);
+    const pins = sources.map((entry) => Number(entry.integration_id ?? 0));
     return (
-      !sources.length || sources.some((entry) => matchesApp(node, Number(entry.integration_id)))
+      pins.some((id) => id > 0 && matchesApp(node, id)) ||
+      !pins.length ||
+      pins.some((id) => !(id > 0))
     );
   });
   const requiredRuns = required.filter((node) => typeof node.name === "string");
@@ -351,9 +360,15 @@ export function readRequiredChecks(
       unavailable(key, node.context);
       continue;
     }
+    const creator = asRecord(node.creator);
+    const issuerAppId =
+      creator.__typename === "Bot" && typeof creator.url === "string"
+        ? issuerIds.get(creator.url)
+        : undefined;
     attempts.push({
       key,
       name: node.context,
+      ...(issuerAppId ? { issuerAppId } : {}),
       ...(typeof node.description === "string" ? { description: node.description } : {}),
       id: `status:${node.id}`,
       url: typeof node.targetUrl === "string" ? node.targetUrl : null,
@@ -414,8 +429,8 @@ export function readRequiredChecks(
     // Fork runs can lack PR links. A newer PR run with the same job may
     // replace this result, but a manual dispatch cannot establish that.
     if (
+      workflow &&
       job.matched === null &&
-      (workflow?.event === "pull_request" || workflow?.event === "pull_request_target") &&
       jobs.some((other) => other.key === job.key && other.runId < job.runId)
     )
       ambiguous.add(job.key);
@@ -497,6 +512,7 @@ export function readRequiredChecks(
     const id = Number(rule.repository_id);
     const pin = typeof rule.sha === "string" && rule.sha ? rule.sha : rule.ref;
     const key = JSON.stringify(["workflow-run", id, rule.path, pin ?? null, pullNumber, branch]);
+    if (attempts.some((attempt) => attempt.key === key)) continue;
     if (!workflows.complete) {
       unavailable(key, rule.path);
       continue;
@@ -551,12 +567,13 @@ export function readRequiredChecks(
       if (node.databaseId !== run.id) return null;
       if (!candidate.matched) {
         const suite = asRecord(node.checkSuite);
+        const suiteSha = asRecord(suite.commit).oid;
         const pulls = asRecord(suite.matchingPullRequests);
         const pr = asRecord(Array.isArray(pulls.nodes) ? pulls.nodes[0] : null);
         if (
           Number.isSafeInteger(run.check_suite_id) &&
           suite.databaseId === run.check_suite_id &&
-          asRecord(suite.commit).oid === headSha &&
+          (suiteSha === headSha || suiteSha === sha) &&
           pulls.totalCount === 1 &&
           pr.number === pullNumber &&
           pr.headRefOid === headSha &&
@@ -595,12 +612,7 @@ export function readRequiredChecks(
         : null;
     };
     for (const run of workflows.rows) {
-      if (
-        run.head_sha !== headSha ||
-        typeof run.path !== "string" ||
-        !["pull_request", "pull_request_target", "merge_group"].includes(String(run.event))
-      )
-        continue;
+      if (run.head_sha !== headSha || typeof run.path !== "string") continue;
       const matched = workflowPullMatch(run, pullNumber, branch, headSha);
       if (matched === false) continue;
       const qualified = accepted.includes(run.path);
