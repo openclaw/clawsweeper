@@ -8,7 +8,7 @@ function R() {
 }
 const rg = (a, b) => a + (b - a) * R(),
   V = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
-import { ground, coast, rpos } from "./terrain.ts";
+import { pier, ground, coast, rpos } from "./terrain.ts";
 export async function makeWorld(scene, assets) {
   let tex = {};
   await Promise.all(
@@ -295,9 +295,9 @@ export async function makeWorld(scene, assets) {
     }
   }
   function deck(x, z, w, d, lev) {
-    for (let i = 0; i < Math.ceil(w / 0.24); i++) {
-      let bx = x - w / 2 + 0.12 + i * 0.24;
-      box(bx, lev, z, 0.227, 0.155, d + rg(-0.035, 0.035), [timber, edge, posts][i % 3]);
+    for (let i = 0; i < Math.ceil(w / pier.spacing); i++) {
+      let bx = x - w / 2 + pier.spacing / 2 + i * pier.spacing;
+      box(bx, lev, z, pier.boardWidth, pier.thickness, d, [timber, edge, posts][i % 3]);
       for (let y of [-1, 1]) oval(bx, lev + 0.079, z + y * (d * 0.43), 0.019, 0.011, 0.019, iron);
     }
     for (let xx of [x - w * 0.43, x, x + w * 0.43])
@@ -317,8 +317,8 @@ export async function makeWorld(scene, assets) {
           );
       }
   }
-  const dockY = 1.02;
-  deck(7.85, 0.0, 6.5, 2.7, dockY);
+  const dockY = pier.y;
+  deck(pier.x, pier.z, pier.width, pier.depth, dockY);
   for (let x of [5.0, 7.15, 9.3, 10.9]) {
     beam([x, dockY, -1.21], [x, dockY + 0.78, -1.21], 0.08, posts);
     if (x !== 10.9)

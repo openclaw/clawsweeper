@@ -29,8 +29,10 @@ test("missing references do not create jobs and only explicit departures clear t
 import { readFileSync } from "node:fs";
 import { supportHeight, groundY } from "./terrain.ts";
 test("workers use the dock plane at publication and sand below the pier", () => {
-  assert.equal(supportHeight(8.64, 0.48), 1.098);
-  assert.equal(supportHeight(7.27, 0.23), 1.098);
+  assert.equal(supportHeight(4.61, 0), 1.0975);
+  assert.equal(supportHeight(4.59, 0), groundY(4.59, 0));
+  assert.equal(supportHeight(8.64, 0.48), 1.0975);
+  assert.equal(supportHeight(7.27, 0.23), 1.0975);
   assert.equal(supportHeight(7.2, 2.5), groundY(7.2, 2.5));
 });
 for (const asset of ["worker-v3", "worker-v3-low"])

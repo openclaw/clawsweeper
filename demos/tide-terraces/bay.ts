@@ -156,6 +156,7 @@ function open(k, title, sub) {
   $("pane").replaceChildren();
   $("drawer").classList.remove("left");
   $("drawer").classList.add("open");
+  $("close").focus({ preventScroll: true });
   upd();
   return $("pane");
 }
@@ -257,6 +258,8 @@ function finder(q = "", go = false) {
         div,
         "Previously observed, now outside the recent cast. The fixture has an explicit terminal-departure event.",
       );
+    } else if (!scene) {
+      p(div, "Observed location · " + byPlace[a.area][1], "status");
     } else if (!appeared) {
       p(div, "Sampled, not drawn. The bounded cast does not include this worker.", "status");
     } else {
@@ -471,11 +474,13 @@ function signals() {
     cond.setAttribute("aria-label", "Harbor load");
     for (let k of ["normal", "quiet", "surge"]) cond.add(new Option(k, k));
     cond.value = loadAtCursor();
-    cond.disabled = stageAt(st.time) === 18;
+    cond.disabled = stageAt(st.time) === 18 || health() === "stale" || health() === "unavailable";
     cond.onchange = () => {
       st.load = cond.value;
+      st.selected = "";
       frame();
       signals();
+      $("pane").querySelector('[aria-label="Harbor load"]').focus();
     };
     let avail = el("select");
     avail.setAttribute("aria-label", "Observation quality");
@@ -488,9 +493,10 @@ function signals() {
       upd();
       frame();
       signals();
+      $("pane").querySelector('[aria-label="Observation quality"]').focus();
     };
     body.append(el("h3", "Test the observer"), cond, avail);
-    if (cond.disabled || avail.disabled)
+    if (stageAt(st.time) === 18 || avail.disabled)
       p(
         body,
         "This chapter sets the disabled control during playback. Pick another chapter to adjust it.",
