@@ -68,6 +68,8 @@ export function retirementDiagnostics(failure: Attempt, repo: string, pullChecks
   const run = actionsRunId(repo, failure.url);
   const status = failure.id.startsWith("status:");
   const description = failure.description?.trim();
+  // A status publisher's link alone cannot prove why the status failed.
+  if (status && !description) return null;
   const sources = description ? [{ id: failure.id, messages: [description] }] : [];
   if (!(status && !run)) {
     if (checks.checkRunsTruncated || checks.complete !== true || !Array.isArray(checks.checkRuns))
@@ -159,12 +161,13 @@ export function retiredRequiredChecks(
       const removed = lines("-");
       const old = removed[Number(entry.line) - Number(range[1])];
       if (old && entry.detail.includes(old)) return !introduced.has(old);
-      const index = Number(entry.line) - Number(range[2]);
-      const added = lines("+")[index];
-      // For a replacement, check the old line paired with the cited addition.
-      const replaced = removed[index];
+      // A hunk does not pair old and new lines. If any removal is restored,
+      // only an explicit citation to a different removed line can disambiguate it.
+      const added = lines("+")[Number(entry.line) - Number(range[2])];
       return Boolean(
-        added && entry.detail.includes(added) && !(replaced && introduced.has(replaced)),
+        added &&
+        entry.detail.includes(added) &&
+        !removed.some((line) => line && introduced.has(line)),
       );
     });
   });

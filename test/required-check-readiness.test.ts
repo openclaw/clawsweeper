@@ -76,11 +76,18 @@ function report(pullChecks, decision = {}, source = {}) {
 const pass = (markdown) =>
   renderReviewCommentFromReport(markdown, "none").includes("clawsweeper-verdict:pass");
 
-function staleReason(markdown, pullChecks) {
-  return createApplyReviewGuards(
+function staleReason(markdown, pullChecks, baseSha) {
+  const guards = createApplyReviewGuards(
     { staleReviewCommentSyncReason: () => null, staleCanonicalPullRequestNumber: () => null },
-    { item: subject, getState: () => ({ markdown }), currentItemContext: () => ({ pullChecks }) },
-  ).canonicalBoundStaleReviewReason(markdown);
+    {
+      item: subject,
+      getState: () => ({ markdown }),
+      currentItemContext: () => ({ pullChecks }),
+      currentPullChecks: () => pullChecks,
+    },
+  );
+  const pull = baseSha ? { base: { sha: baseSha } } : undefined;
+  return guards.canonicalBoundStaleReviewReason(markdown, undefined, undefined, pull);
 }
 
 test("only current required failures and unreadable required results hold a passing review", () => {
@@ -148,7 +155,7 @@ test("only a retirement citation for the exact failure and fetched policy clears
       return git("rev-parse", "HEAD");
     };
     const active = "A test-line allocation record is required.";
-    const reviewed = commit(active + "\nsteps:");
+    const reviewed = commit("steps:\n" + active);
     const sha = commit(policy);
     const diagnostic = "Missing test-line allocation record";
     const job = {
@@ -213,12 +220,19 @@ test("only a retirement citation for the exact failure and fetched policy clears
     );
     const exempt = policyReport(gate, claim);
     assert.equal(pass(exempt), true);
-    assert.equal(staleReason(exempt, gate), null);
-    assert.equal(staleReason(exempt, mixed), drift);
+    assert.equal(staleReason(exempt, gate, sha), null);
+    assert.equal(staleReason(exempt, gate, reviewed), drift);
+    assert.equal(staleReason(exempt, mixed, sha), drift);
     assert.equal(pass(policyReport(linked("Service unavailable"), claim)), false);
+    assert.equal(pass(policyReport(linked(null), claim)), false);
     git("checkout", "--quiet", "--detach", reviewed);
     const deleted = commit("");
-    const deletion = { ...evidence, sha: deleted, detail: active + " was removed. " + diagnostic };
+    const deletion = {
+      ...evidence,
+      line: 2,
+      sha: deleted,
+      detail: active + " was removed. " + diagnostic,
+    };
     git("checkout", "--quiet", "--detach", reviewed);
     const unrelated = commit("steps:", "other-workflow.yml");
     const assess = (headSha, claim) => {
@@ -227,11 +241,12 @@ test("only a retirement citation for the exact failure and fetched policy clears
     };
     assert.equal(assess(unrelated, deletion), true);
     assert.equal(assess(unrelated, { ...deletion, sha }), true);
+    git("checkout", "--quiet", "--detach", reviewed);
     const reintroduced = commit(active, "new-policy.md");
     assert.equal(assess(reintroduced, deletion), false);
     assert.equal(assess(reintroduced, evidence), false);
     git("checkout", "--quiet", "--detach", reviewed);
-    const exception = commit(active + "\n" + policy + "\nsteps:");
+    const exception = commit("steps:\n" + policy + "\n" + active);
     assert.equal(assess(reviewed, { ...evidence, line: 2, sha: exception }), true);
     git("checkout", "--quiet", "--detach", sha);
     assert.equal(assess(commit(active), evidence), false);
