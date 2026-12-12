@@ -2640,28 +2640,27 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         };
         results.push(publicationResult);
         processedCount += 1;
-        if (oversizedActivityGuard) {
-          oversizedPublicationResult = publicationResult;
-          if (needsReviewCommentBodySync) {
-            // Record the publication and its exact write before confirmation can yield.
-            persistOversizedActivityReceipt();
-            rememberSelfMutationUpdatedAt();
-          }
-        }
-        if (!dryRun && !issueLabelBatchActive) writeReportMarkdown(path, markdown);
+        if (oversizedActivityGuard) oversizedPublicationResult = publicationResult;
+        else if (!dryRun && !issueLabelBatchActive) writeReportMarkdown(path, markdown);
         maybeLogProgress(`synced review comment #${number}`);
       }
       if (oversizedActivityGuard && !dryRun) {
         const readyLabel = prStatusLabelForKind("ready_for_maintainer_look").name;
-        if (item.labels.includes(readyLabel)) {
+        const removeReadiness = item.labels.includes(readyLabel);
+        // Checkpoint the proposal and any pending edit together before the first live read.
+        if (removeReadiness) oversizedActivityGuard.prepareOwnLabelRemoval(readyLabel, Date.now());
+        if (removeReadiness || oversizedPublicationResult) persistOversizedActivityReceipt();
+        if (oversizedPublicationResult?.commentMutationOccurred) {
+          rememberSelfMutationUpdatedAt();
+          writeReportMarkdown(path, markdown);
+        }
+        if (removeReadiness) {
           let block: string | null;
           let refused = false;
           try {
             flushIssueLabelBatch();
             preserveGuardReadCacheAfterMutation = false;
             resetMutationGuardBoundary();
-            oversizedActivityGuard.prepareOwnLabelRemoval(readyLabel, Date.now());
-            persistOversizedActivityReceipt();
             removeIssueLabel(number, readyLabel);
             block = oversizedActivityGuard.check(liveReadGeneration.id, true);
             if (!block && oversizedActivityGuard.needsLabelRetry()) {

@@ -175,6 +175,7 @@ for (const scenario of [
   "failed-label-guard",
   "failed-label-readback",
   "throttled-label-guard",
+  "throttled-proposal-read",
   "close-error",
   "notice-error",
 ] as const) {
@@ -210,7 +211,8 @@ for (const scenario of [
       const commandLog = join(workspace.root, "commands.log");
       const cursor = join(workspace.root, "cursor.json");
       const labelState = join(workspace.root, `label-state-${pull.number}.json`);
-      const guardFailure = scenario.endsWith("label-guard");
+      const firstRead = scenario === "throttled-proposal-read";
+      const guardFailure = firstRead || scenario.endsWith("label-guard");
       const pending = guardFailure || scenario === "failed-label-readback";
       const publishOnly = pending || scenario === "proposal-only";
       const observations = join(workspace.root, "throttles.jsonl");
@@ -311,14 +313,13 @@ for (const scenario of [
         });
         if (pending) {
           process.env.CLAWSWEEPER_GITHUB_RATE_LIMIT_OBSERVATION_PATH = observations;
-          const failure =
-            scenario === "throttled-label-guard"
-              ? "gh: API rate limit exceeded; retry-after: 60 (HTTP 403)"
-              : "synthetic label readback failure";
+          const failure = scenario.startsWith("throttled-")
+            ? "gh: API rate limit exceeded; retry-after: 60 (HTTP 403)"
+            : "synthetic label readback failure";
           mock = `{
             const fs = require("node:fs");
-            if (process.argv.includes("repos/openclaw/openclaw/pulls/${pull.number}") &&
-                fs.readFileSync(${JSON.stringify(report)}, "utf8").includes('"ownedLabelRemoval":') &&
+            if (process.argv.includes("repos/openclaw/openclaw/${firstRead ? "issues" : "pulls"}/${pull.number}") &&
+                fs.existsSync(${JSON.stringify(join(workspace.root, `comment-state-${pull.number}.json`))}) &&
                 (${guardFailure} || fs.existsSync(${JSON.stringify(labelState)}))) {
               console.error(${JSON.stringify(failure)});
               process.exit(1);
@@ -352,7 +353,9 @@ ${mock}`;
                 String(pull.number),
                 "--min-age-minutes",
                 "0",
-                ...(scenario.startsWith("exact-close") ? ["--exact-event-publication"] : []),
+                ...(firstRead || scenario.startsWith("exact-close")
+                  ? ["--exact-event-publication"]
+                  : []),
               ],
             });
           if (scenario === "close-error") assert.throws(apply);
@@ -371,31 +374,29 @@ ${mock}`;
           const items = result.filter((entry: any) => entry.number === pull.number);
           assert.equal(items.length, 1);
           assert.equal(items[0].durableReviewSynced, true);
-          if (scenario === "failed-label-guard" || scenario === "proposal-only") {
-            const records = join(workspace.root, "records/openclaw-openclaw/items");
-            mkdirSync(records, { recursive: true });
-            writeFileSync(join(records, `${pull.number}.md`), saved);
-            const selected = execFileSync(
-              process.execPath,
-              [
-                resolve("dist/repair/workflow-utils.js"),
-                "proposed-item-numbers",
-                "--target-repo",
-                "openclaw/openclaw",
-              ],
-              { cwd: workspace.root, encoding: "utf8" },
-            );
-            assert.equal(selected, pending ? String(pull.number) : "");
-          }
+          const records = join(workspace.root, "records/openclaw-openclaw/items");
+          mkdirSync(records, { recursive: true });
+          writeFileSync(join(records, `${pull.number}.md`), saved);
+          const selected = execFileSync(
+            process.execPath,
+            [
+              resolve("dist/repair/workflow-utils.js"),
+              "proposed-item-numbers",
+              "--target-repo",
+              "openclaw/openclaw",
+            ],
+            { cwd: workspace.root, encoding: "utf8" },
+          );
+          assert.equal(selected, pending ? String(pull.number) : "");
           if (pending) {
             assert.equal(
               items[0].action,
-              scenario === "throttled-label-guard" ? "skipped_runtime_budget" : "kept_open",
+              scenario.startsWith("throttled-") ? "skipped_runtime_budget" : "kept_open",
             );
             assert.doesNotMatch(saved, /^labels_synced_at:/m);
             assert.deepEqual(JSON.parse(readFileSync(cursor, "utf8")).examined_item_numbers, []);
             assert.equal(existsSync(labelState), !guardFailure);
-            if (scenario === "throttled-label-guard") {
+            if (scenario.startsWith("throttled-")) {
               // The read was throttled. The undispatched edit must not record a second throttle.
               assert.equal(readFileSync(observations, "utf8").trim().split("\n").length, 1);
             } else assert.equal(items[0].commentMutationOccurred, true);
