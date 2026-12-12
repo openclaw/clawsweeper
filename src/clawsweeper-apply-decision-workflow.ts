@@ -1345,7 +1345,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         setActiveApplyMutationLease: (lease) => {
           activeApplyMutationLease = lease;
           // The next guard read can exhaust quota and leave this lease in place.
-          if (labelRetry && lease?.lease.comment) persistOversizedActivityReceipt();
+          if (oversizedActivityGuard && lease?.lease.comment) persistOversizedActivityReceipt();
           // Allow time for the ownership read and release without extending the run.
           runtimeBudget.leaseCleanupReserveMs = Math.min(
             10_000,

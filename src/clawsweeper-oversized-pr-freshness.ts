@@ -173,17 +173,10 @@ export function createOversizedPrFreshnessGuard(options: {
   let closed = false;
   let cached: { generation: number; reason: string | null; incomplete: boolean } | undefined;
   const prior = jsonRecord(options.priorReceipt);
-  const retry = pendingOversizedLabelRemoval(prior) !== null;
-  const lease = asRecord(prior.applyLease);
-  const priorLease =
-    retry && count(lease.id) && timestamp(lease.updatedAt) && digest(lease.fingerprint)
-      ? { id: lease.id, updatedAt: lease.updatedAt, fingerprint: lease.fingerprint }
-      : undefined;
   const priorRemoval = asRecord(prior.ownedLabelRemoval);
   let ownedLabelRemoval: OversizedPrActivityReceipt["ownedLabelRemoval"] =
-    typeof priorRemoval.label === "string" &&
-    typeof priorRemoval.startedAt === "number" &&
-    Number.isFinite(priorRemoval.startedAt)
+    priorRemoval.label === prStatusLabelForKind("ready_for_maintainer_look").name &&
+    count(priorRemoval.startedAt)
       ? {
           label: priorRemoval.label,
           startedAt: priorRemoval.startedAt,
@@ -191,6 +184,11 @@ export function createOversizedPrFreshnessGuard(options: {
             ? { event: asRecord(priorRemoval.event) }
             : {}),
         }
+      : undefined;
+  const lease = asRecord(prior.applyLease);
+  const priorLease =
+    ownedLabelRemoval && count(lease.id) && timestamp(lease.updatedAt) && digest(lease.fingerprint)
+      ? { id: lease.id, updatedAt: lease.updatedAt, fingerprint: lease.fingerprint }
       : undefined;
   const boundedList = (endpoint: string): Record<string, unknown>[] => {
     const items: Record<string, unknown>[] = [];
@@ -293,11 +291,11 @@ export function createOversizedPrFreshnessGuard(options: {
     }
     return { pull, labels, streams: [comments, timeline, inline, reviews] };
   };
-  // Label cleanup can span two leases. Close checks keep the complete baseline.
+  // The removal and its lease remain part of the receipt after confirmation.
   const leaseComment = (entry: Record<string, unknown>) =>
     count(entry.id) &&
     (entry.id === options.reviewLeaseId || entry.id === options.activeLease?.()?.commentId);
-  const activityFingerprint = (current: Capture, excludeLease = retry): string =>
+  const activityFingerprint = (current: Capture): string =>
     hash(
       current.streams.map((stream, index) =>
         stream
@@ -305,7 +303,7 @@ export function createOversizedPrFreshnessGuard(options: {
             (entry) =>
               !(
                 ((ownedComment && entry.id === ownedComment.id) ||
-                  (excludeLease && leaseComment(entry))) &&
+                  (ownedLabelRemoval && leaseComment(entry))) &&
                 (index === 0 || (index === 1 && entry.event === "commented"))
               ),
           )
@@ -313,10 +311,10 @@ export function createOversizedPrFreshnessGuard(options: {
           .sort((left, right) => compareCodeUnits(stableJson(left), stableJson(right))),
       ),
     );
-  const ownedCommentFingerprint = (pending: boolean) => {
+  const ownedCommentFingerprint = () => {
     if (!ownedComment) return null;
     // Releasing an in-place lease clears the status marker on the proposal itself.
-    if (pending && ownedComment.id === options.reviewLeaseId) {
+    if (ownedLabelRemoval && ownedComment.id === options.reviewLeaseId) {
       const body = clearInPlaceReviewStartStatus(stringOrEmpty(ownedComment.body), options.number);
       return hash(commentIdentity({ ...ownedComment, body, updated_at: null }));
     }
@@ -340,16 +338,17 @@ export function createOversizedPrFreshnessGuard(options: {
     if (!ownCommentMatches(current)) return "the owned size-policy comment changed or disappeared";
     if (!baseline) {
       const leaseId = priorLease?.id ?? options.reviewLeaseId;
-      const lastWrite = priorLease?.updatedAt ?? ownedComment?.updated_at;
+      const lastWrite = Math.max(
+        Date.parse(priorLease?.updatedAt ?? stringOrEmpty(ownedComment?.updated_at)),
+        Date.parse(stringOrEmpty(ownedLabelRemoval?.event?.created_at)) || 0,
+      );
       const released =
-        retry &&
+        ownedLabelRemoval &&
         leaseId &&
         ownedComment &&
         !current.streams[0]!.some((entry) => entry.id === leaseId) &&
-        timestamp(lastWrite) &&
-        Date.parse(current.pull.updatedAt) >= Date.parse(lastWrite) &&
-        Date.parse(current.pull.updatedAt) - Date.parse(lastWrite) <=
-          OWNED_LEASE_RELEASE_RECEIPT_WINDOW_MS;
+        Date.parse(current.pull.updatedAt) >= lastWrite &&
+        Date.parse(current.pull.updatedAt) - lastWrite <= OWNED_LEASE_RELEASE_RECEIPT_WINDOW_MS;
       const countDelta = current.pull.comments - source.comments;
       if (
         countDelta !== 0 &&
@@ -405,7 +404,7 @@ export function createOversizedPrFreshnessGuard(options: {
         (prior.sourceFingerprint !== source.fingerprint ||
           prior.activityFingerprint !== activityFingerprint(current) ||
           prior.ownedCommentId !== (ownedComment?.id ?? null) ||
-          prior.ownedCommentFingerprint !== ownedCommentFingerprint(retry))
+          prior.ownedCommentFingerprint !== ownedCommentFingerprint())
       )
         return "persisted PR activity receipt no longer matches";
       return null;
@@ -417,7 +416,7 @@ export function createOversizedPrFreshnessGuard(options: {
       current.pull.updatedAt !== ownedComment?.updated_at &&
       current.pull.updatedAt !== ownedLabelRemoval?.event?.created_at &&
       !(
-        retry &&
+        ownedLabelRemoval &&
         current.streams[0]!.some(
           (entry) => leaseComment(entry) && entry.updated_at === current.pull.updatedAt,
         )
@@ -465,7 +464,6 @@ export function createOversizedPrFreshnessGuard(options: {
       cached = undefined;
     },
     receipt(): OversizedPrActivityReceipt | null {
-      const pending = Boolean(ownedLabelRemoval && !ownedLabelRemoval.event);
       const active = options.activeLease?.();
       const applyLease =
         active?.comment && timestamp(active.comment.updated_at)
@@ -478,10 +476,10 @@ export function createOversizedPrFreshnessGuard(options: {
       return baseline && options.source
         ? {
             sourceFingerprint: options.source.fingerprint,
-            activityFingerprint: activityFingerprint(baseline, pending),
+            activityFingerprint: activityFingerprint(baseline),
             ownedCommentId: typeof ownedComment?.id === "number" ? ownedComment.id : null,
-            ownedCommentFingerprint: ownedCommentFingerprint(pending),
-            ...(pending && applyLease ? { applyLease } : {}),
+            ownedCommentFingerprint: ownedCommentFingerprint(),
+            ...(ownedLabelRemoval && applyLease ? { applyLease } : {}),
             ...(ownedLabelRemoval ? { ownedLabelRemoval } : {}),
           }
         : null;

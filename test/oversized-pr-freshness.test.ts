@@ -121,13 +121,12 @@ test("persisted receipts allow only the owned comment and readiness removal", ()
   f.guard.recordOwnComment(own);
   assert.equal(f.guard.check(2, true), null);
   const label = initial.labels[0]!;
-  f.guard.prepareOwnLabelRemoval(label, Date.parse(own.updated_at));
   const removed = {
     id: 101,
     event: "unlabeled",
     label: { name: label },
     actor: own.user,
-    created_at: own.updated_at,
+    created_at: "2026-09-01T01:15:01Z",
   };
   const options = {
     repo: "example/project",
@@ -150,7 +149,9 @@ test("persisted receipts allow only the owned comment and readiness removal", ()
     activeLease: () => ({ owner: "apply", commentId: comment.id, headSha, comment }),
   });
   assert.equal(worker.check(1), null);
+  worker.prepareOwnLabelRemoval(label, Date.parse(comment.updated_at));
   const priorReceipt = worker.receipt();
+  assert.equal(priorReceipt?.applyLease?.id, comment.id);
   f.comments.push(comment);
   f.pull.comments++;
   f.pull.updated_at = comment.updated_at;
@@ -169,9 +170,9 @@ test("persisted receipts allow only the owned comment and readiness removal", ()
     createOversizedPrFreshnessGuard({ ...options, priorReceipt }).check(1) ?? "",
     /updated_at changed/,
   );
-  f.pull.updated_at = own.updated_at;
+  f.pull.updated_at = removed.created_at;
   f.pull.labels = [];
-  const retry = createOversizedPrFreshnessGuard(options);
+  const retry = createOversizedPrFreshnessGuard({ ...options, priorReceipt });
   assert.match(retry.check(1, true) ?? "", /no unique receipt/);
   assert.equal(retry.needsLabelRetry(), true);
   f.timeline.push({ ...removed, actor: { login: "maintainer" } });
@@ -180,6 +181,13 @@ test("persisted receipts allow only the owned comment and readiness removal", ()
   f.timeline.pop();
   f.timeline.push(removed);
   assert.equal(retry.check(1, true), null);
+  f.pull.updated_at = "2026-09-01T01:15:03Z";
+  const confirmed = retry.receipt();
+  assert.equal(confirmed?.applyLease?.id, comment.id);
+  assert.equal(
+    createOversizedPrFreshnessGuard({ ...options, priorReceipt: confirmed }).check(1),
+    null,
+  );
   f.pull.labels.push(label);
   assert.match(retry.check(1, true) ?? "", /owned label removal changed/);
   f.pull.labels = [];

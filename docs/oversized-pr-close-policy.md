@@ -88,8 +88,9 @@ with a recorded proposal. That retry can finish the label edit but cannot close
 the PR. Before the next read, apply records its acquired lease’s ID, timestamp
 and comment fingerprint. If GitHub throttles that attempt, the next worker
 recognizes only the exact expired lease and leaves its removal to the existing
-lease cleanup. A deleted lease still requires the bounded release window.
-All other activity must match. A maintainer removing readiness ends the retry.
+lease cleanup. The receipt keeps the lease alongside the verified removal so a
+later authorized apply can account for its deletion within the existing release
+window. All other activity must match. A maintainer removing readiness ends the retry.
 Older receipts without a removal remain outside scheduled cleanup.
 The baseline is persisted before
 publication, and the exact owned write identity is persisted before any
