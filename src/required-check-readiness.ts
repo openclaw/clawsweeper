@@ -78,7 +78,9 @@ export function retirementDiagnostics(failure: Attempt, repo: string, pullChecks
       (!run && /^https?:\/\/github\.com\/[^/]+\/[^/]+\/actions\/runs\//i.test(failure.url ?? "")))
   )
     return null;
-  const sources = description ? [{ id: failure.id, messages: [description] }] : [];
+  const sources: { id: string; name?: string; messages: string[] }[] = description
+    ? [{ id: failure.id, messages: [description] }]
+    : [];
   if (!(status && !run)) {
     const individual = failure.id.startsWith("check-run:");
     // Only aggregates depend on the completeness of the surrounding inventory.
@@ -110,13 +112,15 @@ export function retirementDiagnostics(failure: Attempt, repo: string, pullChecks
       const messages = asRecord(job.failureDetails).messages;
       if (
         !Number.isSafeInteger(job.id) ||
+        typeof job.name !== "string" ||
+        !job.name.trim() ||
         !Array.isArray(messages) ||
         !messages.length ||
         messages.some((message) => typeof message !== "string" || !message.trim())
       )
         return null;
       const id = related.length === 1 ? failure.id : `check-run:${String(job.id)}`;
-      sources.push({ id, messages });
+      sources.push({ id, name: job.name, messages });
     }
     return { sources, digest: sha256(stableJsonCodeUnit(related)) };
   }
@@ -149,11 +153,10 @@ export function retiredRequiredChecks(
   const diff = (revision: string, ...paths: string[]) =>
     readReviewGit(dir, [...args, revision, "--", ...paths], options)?.toString("utf8");
   const additions = new Map<string, Set<string>>();
-  const cited = evidence.filter((entry) => {
+  const validCitation = (entry: Evidence, name: string | null) => {
     if (
       entry.repo !== repo ||
       entry.sha !== sha ||
-      !entry.label.startsWith("Retired ") ||
       !safeReviewPath(entry.file) ||
       typeof entry.file !== "string" ||
       !entry.line ||
@@ -165,12 +168,8 @@ export function retiredRequiredChecks(
     if (!target) return false;
     // A named check can move between workflows. A workflow rule pins its path.
     const workflow = entry.file.startsWith(".github/workflows/");
-    const named =
-      workflow &&
-      failures.find(
-        (check) => !check.id.startsWith("workflow-run:") && entry.label === `Retired ${check.id}`,
-      );
-    const scope = workflow ? JSON.stringify([path, named && named.name]) : "";
+    const named = workflow && name;
+    const scope = workflow ? JSON.stringify([path, named]) : "";
     if (!additions.has(scope)) {
       const paths = [path];
       if (named) {
@@ -200,12 +199,12 @@ export function retiredRequiredChecks(
             );
             if (
               Object.entries(jobs).some(([id, job]) => {
-                const name = asRecord(job).name ?? id;
+                const label = asRecord(job).name ?? id;
                 return (
-                  typeof name !== "string" ||
-                  name.includes("${{") ||
-                  named.name === name ||
-                  named.name.startsWith(name + " (")
+                  typeof label !== "string" ||
+                  label.includes("${{") ||
+                  named === label ||
+                  named.startsWith(label + " (")
                 );
               })
             )
@@ -256,15 +255,17 @@ export function retiredRequiredChecks(
         !removed.some((line) => line && introduced.has(line)),
       );
     });
-  });
+  };
   for (const failure of failures) {
     const proof = retirementDiagnostics(failure, repo, pullChecks);
     if (
-      proof?.sources.every(({ id, messages }) =>
-        messages.every((message) =>
-          cited.some((entry) => entry.label === `Retired ${id}` && entry.detail.includes(message)),
-        ),
-      )
+      proof?.sources.every(({ id, name, messages }) => {
+        const context = failure.id.startsWith("workflow-run:") ? null : (name ?? failure.name);
+        const cited = evidence.filter(
+          (entry) => entry.label === `Retired ${id}` && validCitation(entry, context),
+        );
+        return messages.every((message) => cited.some((entry) => entry.detail.includes(message)));
+      })
     )
       retired.set(failure.id, proof.digest);
   }
