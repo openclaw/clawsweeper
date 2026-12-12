@@ -20,6 +20,16 @@ that the repair lane can parse without relying on prose. ClawSweeper owns review
 marker emission, branch mutation, duplicate guards, audit logging, and PR repair
 inside this repo.
 
+## Model output and stored decisions
+
+The review runner derives a strict schema for the item kind. Issues request
+triage, impact and maturity, not patch findings, merge risks or PR ratings.
+PRs request merge risks; the independent classifier owns priority and impact.
+Both still require evidence and a security assessment. The first response and
+any correction use the same schema. `MODEL_DECISION_DEFAULTS` supplies the
+omitted fields before validation, so reports still contain a full version-one
+decision. Stored records never receive these model defaults.
+
 ## Durable Comment Shape
 
 Each synced comment includes the durable identity marker:

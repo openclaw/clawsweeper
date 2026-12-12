@@ -15,12 +15,14 @@ import type {
   CloseReason,
   Confidence,
   DataModelCompatibility,
+  Decision,
   DecisionKind,
   FeatureShowcaseStatus,
   FixedPullRequestSource,
   ImpactLabelName,
   ImplementationComplexity,
   ItemCategory,
+  ItemKind,
   MaturityLabelName,
   MergeRiskOptionCategory,
   OverallCorrectness,
@@ -776,6 +778,56 @@ export const ROOT_CAUSE_RELATIONSHIPS = new Set<RootCauseRelationship>([
   "security_route",
   "needs_human",
 ]);
+// These fields belong to the full report, not the model's task for this item.
+// The schema omits exactly the keys that the model parser supplies here.
+export const MODEL_DECISION_DEFAULTS = {
+  pull_request: {
+    triagePriority: "none",
+    impactLabels: [],
+    maturityLabels: [],
+    autoImplementationCandidate: "none",
+  },
+  issue: {
+    changeExample: { scenario: "", before: "", after: "" },
+    systemContext: "",
+    architectureDiagram: "",
+    mergeRiskLabels: [],
+    mergeRiskOptions: [],
+    reviewMetrics: [],
+    productReview: {
+      kind: "not_applicable",
+      userProblem: "",
+      fixScope: "not_applicable",
+      worthIt: "not_applicable",
+      reason: "No patch to assess.",
+    },
+    provenance: [],
+    testingReview: { proofPath: "not_applicable", lowValueTests: [], missingE2e: "" },
+    reviewFindings: [],
+    realBehaviorProof: {
+      status: "not_applicable",
+      summary: "Issue triage does not require PR proof.",
+      evidenceKind: "not_applicable",
+      needsContributorAction: false,
+      dataModelCompatibility: "not_applicable",
+    },
+    prRating: {
+      proofTier: "NA",
+      patchTier: "NA",
+      overallTier: "NA",
+      summary: "Issues have no PR rating.",
+      nextSteps: [],
+    },
+    featureShowcase: { status: "none", reason: "Not a pull request." },
+    overallCorrectness: "not a patch",
+    nextStep: { kind: "none", text: "" },
+  },
+} satisfies Record<ItemKind, Partial<Decision>>;
+
+export function modelReviewLabelApplies(kind: ItemKind, label: ReviewLabelName): boolean {
+  return MERGE_RISK_LABELS.some(({ name }) => name === label) === (kind === "pull_request");
+}
+
 export const DECISION_SCHEMA_KEYS = new Set([
   "decision",
   "closeReason",

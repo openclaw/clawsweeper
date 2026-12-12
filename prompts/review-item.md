@@ -50,7 +50,7 @@ Record `rootCauseCluster` read-only, separate from `workClusterRefs`: unique ful
 
 ## Fields
 
-- Write each point once. `summary`: verdict and why; `changeSummary`: request/diff; `changeExample`: one before/after; `systemContext` and `architectureDiagram`: surrounding system; `workReason`: routing (issue next action); `nextStep`: required PR action; `bestSolution`: end state; `reproductionAssessment` and `solutionAssessment` answer their respective questions; `risks`: unresolved uncertainty only. One short sentence each for `changeSummary`, `workReason`, `bestSolution` and `securityReview.summary`; bullets only in lists.
+- Write each point once. `summary`: verdict and why; `changeSummary`: request/diff; `workReason`: routing (issue next action); `bestSolution`: end state; `reproductionAssessment` and `solutionAssessment` answer their respective questions; `risks`: unresolved uncertainty only. One short sentence each for `changeSummary`, `workReason`, `bestSolution` and `securityReview.summary`; bullets only in lists.
 - {{classification_rubric}}
 - Justify each selected label once. Judge `requiresNewFeature`, `requiresNewConfigOption` and `requiresProductDecision` independently; any true excludes strict-bug advice and good-first-issue eligibility.
 
