@@ -807,7 +807,7 @@ document.addEventListener("visibilitychange", () => {
 });
 window.ready = (async () => {
   try {
-    scene = await createStage($("world"), window.A, true);
+    scene = await createStage($("world"), window.A);
     vis = presenter($("world"), $("hud"), D);
     resize();
     byReady();
@@ -815,6 +815,8 @@ window.ready = (async () => {
       if (!capturing) resize();
     }).observe($("world"));
   } catch (e) {
+    scene?.dispose();
+    scene = null;
     console.error(e);
     txt(
       "loading",

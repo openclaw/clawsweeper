@@ -1,4 +1,5 @@
 import * as T from "three";
+import { createDisposalScope } from "./rig/lifecycle.ts";
 import { makeWorld } from "./world.ts";
 import { groundY, supportHeight as deck } from "./terrain.ts";
 import { seascape } from "./sea.ts";
@@ -115,13 +116,24 @@ function position(a, area) {
   }
   return [x, deck(x, z), z];
 }
-export async function createStage(canvas, assets, capture) {
+export async function createStage(canvas, assets) {
+  const scope = createDisposalScope();
+  try {
+    return await initialize(canvas, assets, scope);
+  } catch (error) {
+    scope.dispose();
+    throw error;
+  }
+}
+async function initialize(canvas, assets, scope) {
+  const poseCache = new Map();
   let rend = new T.WebGLRenderer({
     canvas,
     antialias: true,
     preserveDrawingBuffer: true,
     alpha: false,
   });
+  scope.defer(() => rend.dispose());
   rend.setPixelRatio(1);
   rend.shadowMap.enabled = true;
   rend.shadowMap.type = T.PCFSoftShadowMap;
@@ -131,6 +143,20 @@ export async function createStage(canvas, assets, capture) {
   rend.toneMapping = T.ACESFilmicToneMapping;
   rend.toneMappingExposure = 1.09;
   const scene = new T.Scene();
+  scope.defer(() => {
+    const resources = new Set<{ dispose(): void }>();
+    scene.traverse((o) => {
+      if (o.geometry) resources.add(o.geometry);
+      if (o.shadow) resources.add(o.shadow);
+      if (o.material)
+        for (const material of [o.material].flat()) {
+          resources.add(material);
+          if (material.map) resources.add(material.map);
+        }
+    });
+    for (const resource of resources) resource.dispose();
+    scene.clear();
+  });
   scene.fog = new T.FogExp2("#314857", 0.011);
   const cam = new T.PerspectiveCamera(42, 16 / 9, 0.1, 260),
     sea = seascape(scene);
@@ -155,8 +181,10 @@ export async function createStage(canvas, assets, capture) {
   scene.add(rim);
   let env = await makeWorld(scene, assets),
     sig = new AbortController().signal,
-    hero = await loadAuthoredHero(sig, groundY),
-    crowd = await loadAuthoredCrowd(sig);
+    hero = await loadAuthoredHero(sig, groundY);
+  scope.defer(() => hero.dispose());
+  const crowd = await loadAuthoredCrowd(sig);
+  scope.defer(() => crowd.dispose());
   crowd.setMobile(false);
   scene.add(hero.group, hero.chair, crowd.group);
   hero.group.scale.setScalar(0.82);
@@ -436,7 +464,10 @@ export async function createStage(canvas, assets, capture) {
       o.scale.set(sz * 1.95, sz * 1.31, 1);
     }
     function initPose(x, y, z, a, n, scale = 0.63) {
-      return {
+      // Locomotion tracks object identity, not the current draw index.
+      const pose = poseCache.get(a.id) ?? {};
+      poseCache.set(a.id, pose);
+      return Object.assign(pose, {
         x,
         y,
         z,
@@ -448,7 +479,7 @@ export async function createStage(canvas, assets, capture) {
         motion: "idle",
         personality: {},
         key: a.id,
-      };
+      });
     }
     let surge = !record && snap.counts.intake > 12;
     rails.visible = surge;
@@ -868,7 +899,7 @@ export async function createStage(canvas, assets, capture) {
       selected: effectiveSel,
       rendered: [...rendered],
       picks: [...picks],
-      visible: poses.length - decorative,
+      visible: rendered.size,
       decorative,
       act,
       helper: !!helper,
@@ -894,6 +925,7 @@ export async function createStage(canvas, assets, capture) {
     frame,
     resize,
     project,
+    dispose: () => scope.dispose(),
     get evidence() {
       return evidence;
     },

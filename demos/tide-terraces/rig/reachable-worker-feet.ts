@@ -350,7 +350,7 @@ export function solveReachableWorkerFeet(
     if (s.grounded) {
       const supported = terrainHome(index, foot, 0, 0, 0, foot.rest);
       if (!supported && (advance || initialize)) s.supportHomeFailures++;
-      // This is the ONLY grounded seeding write. Existing stance is untouched.
+      // Initial stance. The discontinuity below handles physical contact loss.
       if (initialize) {
         foot.world.copy(foot.rest);
         foot.from.copy(foot.world);
@@ -381,7 +381,34 @@ export function solveReachableWorkerFeet(
       }
     }
   }
-  if (!initialize && advance && s.grounded && moving && !s.feet.some((foot) => foot.swing)) {
+  // A lost physical contact cannot be the start of a valid recovery arc.
+  // Reset like the ordinary solver, without reporting a landing or footprint.
+  const lostContact =
+    !initialize &&
+    advance &&
+    s.grounded &&
+    s.feet.some((foot, index) => margin(index, foot.world, 0, true) < -1e-7);
+  if (lostContact) {
+    s.overspeed = true;
+    for (const foot of s.feet) {
+      foot.world.copy(foot.rest);
+      ground(foot, foot.world);
+      foot.from.copy(foot.world);
+      foot.to.copy(foot.world);
+      foot.swing = false;
+      foot.touchdown = false;
+      foot.travelled = false;
+      foot.progress = 0;
+    }
+  }
+  if (
+    !initialize &&
+    !lostContact &&
+    advance &&
+    s.grounded &&
+    moving &&
+    !s.feet.some((foot) => foot.swing)
+  ) {
     const reserve = Math.min(...reach.map((leg) => leg.reserve)) * scale;
     const outer = Math.max(...rest.map((point) => Math.hypot(point.x, point.z))) * scale;
     const contactSpeed = Math.hypot(s.vx, s.vz) + Math.abs(yawRate) * outer;
