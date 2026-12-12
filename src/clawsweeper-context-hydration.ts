@@ -392,38 +392,43 @@ function pullChecksContext(number: number, headSha: string, baseRef?: string): u
     const head = inventory(headSha);
     const checks = sha !== headSha && failures.length ? inventory(sha) : head;
     // The commit list may omit a required job selected by its suite or rerun.
-    const byId = new Map(failures.map((check) => [check.id, check]));
-    const missing = [...byId.keys()].filter(
-      (id) =>
-        id.startsWith("check-run:") &&
-        !checks.checkRuns.some((run) => id === `check-run:${Number(run.id)}`),
+    const jobs = new Map<number, { name?: string; linked: boolean }>();
+    for (const check of failures) {
+      for (const id of check.failedJobIds ?? [])
+        jobs.set(id, { linked: check.id.startsWith("status:") });
+    }
+    for (const check of failures) {
+      if (check.id.startsWith("check-run:"))
+        jobs.set(Number(check.id.slice("check-run:".length)), { name: check.name, linked: false });
+    }
+    const missing = [...jobs.keys()].filter(
+      (id) => Number.isSafeInteger(id) && !checks.checkRuns.some((run) => run.id === id),
     );
     const details = ghJsonEach<unknown>(
-      missing.map((id) => ["api", `repos/${repo}/check-runs/${id.slice("check-run:".length)}`]),
+      missing.map((id) => ["api", `repos/${repo}/check-runs/${id}`]),
     );
     missing.forEach((id, index) => {
       const result = details[index];
       const run = asRecord(result?.ok ? result.value : null);
+      const expected = jobs.get(id)?.name;
       if (
-        `check-run:${Number(run.id)}` === id &&
-        run.name === byId.get(id)?.name &&
+        run.id === id &&
+        (!expected || run.name === expected) &&
         run.head_sha === sha &&
         requiredRunFailure(run) === true
       )
         checks.checkRuns.push(run);
     });
-    const linked = new Map(
-      failures.flatMap((check) =>
-        (check.failedJobIds ?? []).map((id) => [id, check.id.startsWith("status:")] as const),
-      ),
-    );
     const diagnostics = new Map<Record<string, unknown>, boolean>();
     for (const run of checks.checkRuns) {
-      if (run.head_sha !== sha || run.status !== "completed" || requiredRunFailure(run) === false)
-        continue;
-      const id = Number(run.id);
-      if (byId.has(`check-run:${id}`)) diagnostics.set(run, false);
-      else if (linked.has(id)) diagnostics.set(run, linked.get(id)!);
+      const job = jobs.get(Number(run.id));
+      if (
+        job &&
+        run.head_sha === sha &&
+        run.status === "completed" &&
+        requiredRunFailure(run) !== false
+      )
+        diagnostics.set(run, job.linked);
     }
     const annotated = [...diagnostics.keys()].filter(
       (run) => Number.isSafeInteger(run.id) && Number(asRecord(run.output).annotations_count) > 0,
@@ -478,6 +483,7 @@ function completePullChecksContext(value: unknown): boolean {
   const checks = asRecord(value);
   return (
     checks.complete === true &&
+    (checks.requiredChecks === undefined || asRecord(checks.requiredChecks).complete === true) &&
     checks.checkRunsTruncated !== true &&
     checks.statusesTruncated !== true &&
     Array.isArray(checks.checkRuns) &&
