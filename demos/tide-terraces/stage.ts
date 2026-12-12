@@ -373,7 +373,7 @@ async function initialize(canvas, assets, scope) {
     let j = stageAt(t),
       beat = beats[j],
       dt = t - starts[j],
-      kind = beat[6],
+      kind = weather === "fresh" ? beat[6] : "weather",
       snap = snapshot(t, load);
 
     let k =
@@ -454,8 +454,8 @@ async function initialize(canvas, assets, scope) {
       grpCounts = {},
       pop = 0;
     let cap = st.mobile ? 20 : 31;
-    let effectiveSel = selected || (!record && j === 1 ? "reef#184" : "");
-    let hull = weather === "unavailable";
+    const hull = weather === "unavailable" || weather === "stale";
+    const effectiveSel = hull ? "" : selected || (!record && j === 1 ? "reef#184" : "");
     function shade(x, y, z, sz) {
       if (pop >= shadows.length) return;
       let o = shadows[pop++];

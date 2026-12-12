@@ -84,7 +84,16 @@ function upd() {
       ? "Recorded fleet · " + w.at.slice(11, 19) + " UTC"
       : "Rehearsal " + String(j + 1).padStart(2, "0") + " / " + beats.length + " · " + b[1],
   );
-  txt("headline", real ? "What the public observer actually knows" : b[2]);
+  txt(
+    "headline",
+    real
+      ? "What the public observer actually knows"
+      : health() === "stale"
+        ? "Last reading expired"
+        : health() === "unavailable"
+          ? "Observation unavailable"
+          : b[2],
+  );
   txt(
     "description",
     real

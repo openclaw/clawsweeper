@@ -183,9 +183,18 @@ export function presenter(gl, hud, D) {
           c.fill();
         }
       }
+      const expired = e.weather === "stale" || e.weather === "unavailable";
       const liveInset =
-        cinema && window.cinemaPanels && (kind === "find" || kind === "board" || rec);
-      if (!rec && st.focus === "follow" && !st.panel) {
+        !expired && cinema && window.cinemaPanels && (kind === "find" || kind === "board" || rec);
+      if (expired && !st.panel && !rec) {
+        panel(
+          "SIGNAL TOWER",
+          e.weather === "stale" ? "Expired observation" : "Observation unavailable",
+          ["No current worker locations.", "No outcome inferred from a missing crab."],
+          846,
+          79,
+        );
+      } else if (!rec && st.focus === "follow" && !st.panel) {
         if (kind === "find" && !liveInset)
           panel(
             "LIGHTHOUSE   /   FINDER",
