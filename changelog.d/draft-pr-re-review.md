@@ -1,0 +1,1 @@
+- Keep a requested PR re-review open when the PR returns to draft, so marking it ready again can produce a verdict under the same request.
