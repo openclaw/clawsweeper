@@ -1,0 +1,1 @@
+- Keep PR reviews from passing over a failed required check or an unreadable result for a known required check, without blocking pending CI or reviving retired requirements.

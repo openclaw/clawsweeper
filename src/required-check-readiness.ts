@@ -1,0 +1,239 @@
+import { sha256 } from "./content-hash.js";
+import { stableJsonCodeUnit } from "./stable-json.js";
+import type { Evidence } from "./clawsweeper-types.js";
+import {
+  actionsRunId,
+  requiredChecksForHead,
+  requiredRunFailure,
+  type RequiredCheckState,
+} from "./github-commit-checks.js";
+import {
+  readReviewGit,
+  reviewMergeBase,
+  reviewObjectId,
+  safeReviewPath,
+} from "./pr-review-evidence.js";
+import { updateReviewRecordDecision } from "./review-record.js";
+import { frontMatterValue, replaceSectionValue } from "./report-front-matter.js";
+import { REVIEW_SECTIONS } from "./clawsweeper-policy.js";
+import { asRecord } from "./value-coerce.js";
+
+type Attempt = RequiredCheckState["attempts"][number];
+
+export function reviewedRequiredChecks(markdown: string) {
+  try {
+    const recorded: unknown = JSON.parse(
+      frontMatterValue(markdown, "reviewed_required_checks") ?? "[]",
+    );
+    return Array.isArray(recorded) ? recorded.map(asRecord) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function observedCheckKeys(current: RequiredCheckState) {
+  return new Set([
+    ...current.attempts.flatMap((check) => [check.key, check.id]),
+    ...(current.resolvedContexts ?? []),
+  ]);
+}
+
+/** Missing rows on a partial re-review cannot prove that the branch dropped a requirement. */
+export function retainRequiredChecks(value: unknown, headSha: string, previous: string) {
+  const current = requiredChecksForHead(value, headSha);
+  if (current.complete || !headSha || frontMatterValue(previous, "pull_head_sha") !== headSha)
+    return value;
+  const keys = observedCheckKeys(current);
+  const attempts = [...current.attempts];
+  for (const { key, name } of reviewedRequiredChecks(previous)) {
+    if (typeof key !== "string" || keys.has(key)) continue;
+    attempts.push({
+      key,
+      id: key,
+      name: typeof name === "string" ? name : "from the previous review",
+      url: null,
+      failed: null,
+      version: "unresolved",
+    });
+    keys.add(key);
+  }
+  if (attempts.length === current.attempts.length) return value;
+  return { ...asRecord(value), headSha, requiredChecks: { ...current, attempts } };
+}
+
+/** The same jobs and messages must still explain an exemption at publication. */
+export function retirementDiagnostics(failure: Attempt, repo: string, pullChecks: unknown) {
+  const inventory = asRecord(pullChecks);
+  const mergeSha = asRecord(inventory.requiredChecks).mergeSha;
+  const checks = mergeSha ? asRecord(inventory.testMergeDiagnostics) : inventory;
+  const revision = mergeSha ?? inventory.headSha;
+  const run = actionsRunId(repo, failure.url);
+  const status = failure.id.startsWith("status:");
+  const description = failure.description?.trim();
+  // A status description cannot account for jobs outside the reviewed repository.
+  if (
+    status &&
+    (!description ||
+      (!run && /^https?:\/\/github\.com\/[^/]+\/[^/]+\/actions\/runs\//i.test(failure.url ?? "")))
+  )
+    return null;
+  const sources = description ? [{ id: failure.id, messages: [description] }] : [];
+  if (!(status && !run)) {
+    const individual = failure.id.startsWith("check-run:");
+    // Only aggregates depend on the completeness of the surrounding inventory.
+    if (
+      !Array.isArray(checks.checkRuns) ||
+      (!individual && (checks.checkRunsTruncated || checks.complete !== true))
+    )
+      return null;
+    const related = checks.checkRuns
+      .map(asRecord)
+      .filter(
+        (job) =>
+          job.headSha === revision &&
+          job.status === "completed" &&
+          (individual
+            ? `check-run:${String(job.id)}` === failure.id &&
+              job.name === failure.name &&
+              requiredRunFailure(job) === true
+            : run && actionsRunId(repo, job.url) === run && requiredRunFailure(job) !== false),
+      );
+    if (!related.length) return null;
+    if (!individual) {
+      const expected = failure.failedJobIds;
+      const actual = new Set(related.map((job) => job.id));
+      if (!expected || actual.size !== expected.length || expected.some((id) => !actual.has(id)))
+        return null;
+    }
+    for (const job of related) {
+      const messages = asRecord(job.failureDetails).messages;
+      if (
+        !Number.isSafeInteger(job.id) ||
+        !Array.isArray(messages) ||
+        !messages.length ||
+        messages.some((message) => typeof message !== "string" || !message.trim())
+      )
+        return null;
+      const id = related.length === 1 ? failure.id : `check-run:${String(job.id)}`;
+      sources.push({ id, messages });
+    }
+    return { sources, digest: sha256(stableJsonCodeUnit(related)) };
+  }
+  return sources.length ? { sources, digest: sha256(stableJsonCodeUnit(sources)) } : null;
+}
+
+/** The reviewer judges policy meaning; the host verifies the change and the quoted evidence. */
+export function retiredRequiredChecks(
+  failures: Attempt[],
+  evidence: Evidence[],
+  repo: string,
+  sha: string,
+  pullChecks: unknown,
+  dir?: string,
+): Map<string, string> {
+  const retired = new Map<string, string>();
+  const head = reviewObjectId(asRecord(pullChecks).headSha);
+  if (
+    !failures.length ||
+    !dir ||
+    !head ||
+    !reviewObjectId(sha) ||
+    !evidence.some((e) => e.label.startsWith("Retired "))
+  )
+    return retired;
+  const options = { deadlineAt: Date.now() + 5_000 };
+  const base = reviewMergeBase(dir, sha, head, options).sha;
+  if (!base || base === sha) return retired;
+  const args = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "-U0", base];
+  const diff = (revision: string, ...paths: string[]) =>
+    readReviewGit(dir, [...args, revision, "--", ...paths], options)?.toString("utf8");
+  const additions = new Map<string, Set<string>>();
+  const cited = evidence.filter((entry) => {
+    if (
+      entry.repo !== repo ||
+      entry.sha !== sha ||
+      !entry.label.startsWith("Retired ") ||
+      !safeReviewPath(entry.file) ||
+      typeof entry.file !== "string" ||
+      !entry.line ||
+      entry.line < 1
+    )
+      return false;
+    const path = `:(literal)${entry.file}`;
+    const target = diff(sha, path);
+    if (!target) return false;
+    // Workflow rules identify the file. Running a step in a different
+    // workflow does not put it back in the required one. Policy can move.
+    const scope = entry.file.startsWith(".github/workflows/") ? path : "";
+    if (!additions.has(scope)) {
+      const patch = diff(
+        head,
+        ...(scope
+          ? [scope]
+          : [
+              ":(exclude,glob,icase)**/changelog.md",
+              ":(exclude,glob)**/changelog.d/**",
+              ":(exclude,glob)**/examples/**",
+              ":(exclude,glob)**/fixtures/**",
+            ]),
+      );
+      if (patch === undefined) return false;
+      additions.set(
+        scope,
+        new Set(
+          patch
+            .split("\n")
+            .filter((row) => row.startsWith("+") && !row.startsWith("+++ "))
+            .map((row) => row.slice(1).trim()),
+        ),
+      );
+    }
+    const introduced = additions.get(scope)!;
+    return target.split(/^@@ /m).some((hunk) => {
+      const range = /^-(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(hunk);
+      if (!range) return false;
+      const rows = hunk.split("\n").slice(1);
+      const lines = (side: string) =>
+        rows.filter((row) => row.startsWith(side)).map((row) => row.slice(1).trim());
+      const removed = lines("-");
+      const old = removed[Number(entry.line) - Number(range[1])];
+      if (old && entry.detail.includes(old)) return !introduced.has(old);
+      // A hunk does not pair old and new lines. If any removal is restored,
+      // only an explicit citation to a different removed line can disambiguate it.
+      const added = lines("+")[Number(entry.line) - Number(range[2])];
+      return Boolean(
+        added &&
+        entry.detail.includes(added) &&
+        !removed.some((line) => line && introduced.has(line)),
+      );
+    });
+  });
+  for (const failure of failures) {
+    const proof = retirementDiagnostics(failure, repo, pullChecks);
+    if (
+      proof?.sources.every(({ id, messages }) =>
+        messages.every((message) =>
+          cited.some((entry) => entry.label === `Retired ${id}` && entry.detail.includes(message)),
+        ),
+      )
+    )
+      retired.set(failure.id, proof.digest);
+  }
+  return retired;
+}
+
+export function addRequiredCheckRisks(markdown: string, added: string[]): string {
+  if (!added.length) return markdown;
+  let risks: string[] = [];
+  const updated = updateReviewRecordDecision(markdown, (decision) => {
+    risks = [...new Set([...decision.risks, ...added])];
+    return { risks };
+  });
+  return risks.length
+    ? replaceSectionValue(
+        updated,
+        REVIEW_SECTIONS.risks,
+        risks.map((risk) => `- ${risk}`).join("\n"),
+      )
+    : updated;
+}

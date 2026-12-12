@@ -662,7 +662,7 @@ export function durableReviewCausalIdentityFromBody(
   };
 }
 
-function durableReviewCausalIdentity(
+export function durableReviewCausalIdentity(
   comment: Record<string, unknown> | undefined,
   number: number,
 ): ReturnType<typeof durableReviewCausalIdentityFromBody> {

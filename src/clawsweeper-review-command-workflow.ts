@@ -1,3 +1,4 @@
+import { retainRequiredChecks } from "./required-check-readiness.js";
 import { localReviewCommand } from "./clawsweeper-local-composition.js";
 import { runPreparedReviewItem, writePreparedReviewReport } from "./clawsweeper-review-item.js";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
@@ -1078,6 +1079,9 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
           : context.sourceRevision ?? diagnosticSourceSha;
         if (item.kind === "pull_request") {
           const headSha = pullHeadShaFromContext(context);
+          if (headSha && existingPriorReview) {
+            context.pullChecks = retainRequiredChecks(context.pullChecks, headSha, existingPriorReview.markdown);
+          }
           if (!headSha || !preparePullRequestReviewTree(headSha)) {
             throw new ReviewSourcePreparationError(
               "review_checkout_unavailable",
