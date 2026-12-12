@@ -521,9 +521,11 @@ The reviewer assesses whether the cited change removed the failing requirement.
 The writer verifies the repository and exact line in the target diff. The fetched
 revision must match the pinned PR base for a retirement to apply.
 For a deletion, cite the old line number even when the same hunk adds text.
-Restoring that specific requirement in the PR keeps the hold.
-Publication rechecks the diagnostic set. A required job needs its own output.
+If the PR restores any removed line in a replacement hunk, cite the exact
+removed requirement to distinguish it from those restored lines.
+Publication rechecks the pinned base and diagnostic set. A required job needs its own output.
 A required workflow or linked status needs evidence for every failed job in its run.
+A linked status also needs its own diagnostic.
 The optional `reviewed_required_checks` receipt preserves observed requirements
 across PR reports, including close proposals. Only a potential pass gains CI risks.
 A partial re-review on the same commit carries unreadable requirements forward until GitHub resolves them.

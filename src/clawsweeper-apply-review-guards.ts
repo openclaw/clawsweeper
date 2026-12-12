@@ -321,12 +321,15 @@ export function createApplyReviewGuards(
       const current = requiredChecksForHead(liveChecks, reviewedHead);
       const observed = observedCheckKeys(current);
       const held = current.attempts.filter((check) => check.failed !== false);
+      const liveBase = asRecord((freshPull ?? asRecord(currentItemContext().pullRequest)).base).sha;
       const same = (entry: Record<string, unknown>, check: (typeof held)[number]) =>
         entry.key === check.key &&
         entry.id === check.id &&
         entry.version === check.version &&
         (entry.held !== false ||
-          (typeof entry.diagnostics === "string" &&
+          (typeof liveBase === "string" &&
+            liveBase === frontMatterValue(sourceMarkdown, "main_sha") &&
+            typeof entry.diagnostics === "string" &&
             entry.diagnostics === retirementDiagnostics(check, item.repo, liveChecks)?.digest));
       const added = held.filter((check) => !recorded.some((entry) => same(entry, check)));
       // Missing rows can veto a new pass but cannot withdraw an existing one.
