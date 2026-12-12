@@ -60,6 +60,7 @@ export function retainRequiredChecks(value: unknown, headSha: string, previous: 
 /** The same jobs and messages must still explain an exemption at publication. */
 export function retirementDiagnostics(failure: Attempt, repo: string, pullChecks: unknown) {
   const checks = asRecord(pullChecks);
+  const revision = asRecord(checks.requiredChecks).mergeSha ?? checks.headSha;
   const run = actionsRunId(repo, failure.url);
   const status = failure.id.startsWith("status:");
   const description = failure.description?.trim();
@@ -74,7 +75,7 @@ export function retirementDiagnostics(failure: Attempt, repo: string, pullChecks
       .map(asRecord)
       .filter(
         (job) =>
-          job.headSha === checks.headSha &&
+          job.headSha === revision &&
           job.status === "completed" &&
           requiredRunFailure(job) !== false &&
           (individual
@@ -121,6 +122,17 @@ export function retiredRequiredChecks(
   const options = { deadlineAt: Date.now() + 5_000 };
   const base = reviewMergeBase(dir, sha, head, options).sha;
   if (!base || base === sha) return retired;
+  const args = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "-U0", base];
+  const diff = (revision: string, ...paths: string[]) =>
+    readReviewGit(dir, [...args, revision, "--", ...paths], options)?.toString("utf8");
+  const patch = diff(head);
+  if (patch === undefined) return retired;
+  const introduced = new Set(
+    patch
+      .split("\n")
+      .filter((row) => row.startsWith("+") && !row.startsWith("+++ "))
+      .map((row) => row.slice(1).trim()),
+  );
   const cited = evidence.filter((entry) => {
     if (
       entry.repo !== repo ||
@@ -132,28 +144,14 @@ export function retiredRequiredChecks(
       entry.line < 1
     )
       return false;
-    const path = `:(literal)${entry.file}`;
-    const diff = (revision: string) =>
-      readReviewGit(
-        dir,
-        ["diff", "--no-ext-diff", "--no-textconv", "-U0", base, revision, "--", path],
-        options,
-      )?.toString("utf8");
-    const target = diff(sha),
-      patch = diff(head);
-    if (!target || patch === undefined) return false;
-    const introduced = new Set(
-      patch
-        .split("\n")
-        .filter((row) => row.startsWith("+"))
-        .map((row) => row.slice(1).trim()),
-    );
+    const target = diff(sha, `:(literal)${entry.file}`);
+    if (!target) return false;
     return target.split(/^@@ /m).some((hunk) => {
       const range = /^-(\d+)(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(hunk);
       if (!range) return false;
       const rows = hunk.split("\n").slice(1);
       const removed = rows.filter((row) => row.startsWith("-")).map((row) => row.slice(1).trim());
-      if (!removed.length || removed.some((line) => line && introduced.has(line))) return false;
+      if (removed.some((line) => line && introduced.has(line))) return false;
       const deleted = range[3] === "0";
       const lines = deleted
         ? removed

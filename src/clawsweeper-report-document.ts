@@ -956,7 +956,7 @@ ${renderReviewContextBudget(options.context)}
   for (const check of blockers) {
     if (retired.has(check.id)) continue;
     const name = check.url ? markdownLink(check.name, check.url) : check.name;
-    let message = `Resolve the failed required check ${name} on the reviewed head before merge.`;
+    let message = `Resolve the failed required check ${name} before merge.`;
     if (check.failed === null)
       message = `Wait for GitHub to confirm the latest result of the required check ${name}.`;
     else if (check.conclusion === "cancelled")
