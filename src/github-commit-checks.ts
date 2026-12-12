@@ -93,6 +93,7 @@ export interface RequiredCheckAttempt {
   conclusion?: string;
   description?: string;
   issuerAppId?: number;
+  failedJobIds?: number[];
   version: string;
 }
 
@@ -179,6 +180,7 @@ export function readRequiredChecks(
   const native: Record<string, unknown>[] = [];
   const contexts: Record<string, unknown>[] = [];
   let partialRollup = false;
+  let unverifiedMerge = false;
   let cursor: string | null = null;
   // GitHub owns status-check requiredness, including the configured source App.
   // https://docs.github.com/en/graphql/reference/checks#checkrun (checked 2026-12-11).
@@ -234,9 +236,10 @@ export function readRequiredChecks(
             asRecord(parents.nodes[1]).oid !== headSha ||
             typeof merge.oid !== "string" ||
             !/^[a-f0-9]{40}$/.test(merge.oid)
-          )
-            partialRollup = true;
-          else {
+          ) {
+            unverifiedMerge = true;
+            native.push(...results.nodes.map(asRecord));
+          } else {
             sha = merge.oid;
             commit = merge;
           }
@@ -321,6 +324,15 @@ export function readRequiredChecks(
       pins.some((id) => !(id > 0))
     );
   });
+  if (unverifiedMerge) {
+    // The head inventory remains useful, but neither revision can prove the requirement.
+    for (const node of [...required, ...rules, ...contexts]) {
+      const name = node.name ?? node.context ?? node.path;
+      if (typeof name === "string" && !attempts.some((a) => a.name === name))
+        unavailable(JSON.stringify(["unverified-merge", name]), name);
+    }
+    return { complete: false, attempts };
+  }
   const requiredRuns = required.filter((node) => typeof node.name === "string");
   const needsRuns =
     rules.length ||
@@ -377,6 +389,7 @@ export function readRequiredChecks(
     });
   }
   const bySuite = new Map(workflows.rows.map((run) => [run.check_suite_id, run]));
+  const unknownSuites = new Set<string>();
   const jobs = requiredRuns.flatMap((node) => {
     const name = String(node.name);
     const suite = asRecord(node.checkSuite);
@@ -393,6 +406,7 @@ export function readRequiredChecks(
       Number.isSafeInteger(workflow.run_attempt) &&
       Number(workflow.run_attempt) > 0;
     if (!verifiedSuite || (app.slug === "github-actions" && !verifiedWorkflow)) {
+      if (app.slug === "github-actions") unknownSuites.add(name);
       const id = count(node.databaseId);
       unavailable(id === null ? JSON.stringify(["check-run", name]) : `check-run:${id}`, name);
       return [];
@@ -426,6 +440,14 @@ export function readRequiredChecks(
     )
       continue;
     const workflow = job.workflow;
+    if (workflow && unknownSuites.has(job.name)) continue;
+    if (
+      job.matched === false &&
+      (workflow?.event === "pull_request" || workflow?.event === "pull_request_target")
+    ) {
+      unavailable(job.key, job.name);
+      continue;
+    }
     // Fork runs can lack PR links. A newer PR run with the same job may
     // replace this result, but a manual dispatch cannot establish that.
     if (
@@ -649,6 +671,40 @@ export function readRequiredChecks(
       continue;
     }
     observeRun("workflow-run", key, path, latest.run);
+  }
+  // A commit-wide latest list cannot prove which jobs failed in one run.
+  for (const check of attempts) {
+    if (!check.failed || check.id.startsWith("check-run:")) continue;
+    const id = Number(actionsRunId(repository, check.url));
+    if (!Number.isSafeInteger(id) || (check.id.startsWith("status:") && !check.description))
+      continue;
+    const run =
+      workflows.rows.find((row) => row.id === id) ?? asRecord(read(`${root}/actions/runs/${id}`));
+    if (
+      run.id !== id ||
+      run.head_sha !== headSha ||
+      !Number.isSafeInteger(run.run_attempt) ||
+      run.status !== "completed"
+    )
+      continue;
+    const jobs = jobsFor(`actions/runs/${id}/attempts/${Number(run.run_attempt)}/jobs?`, "jobs");
+    if (
+      !jobs.complete ||
+      jobs.rows.some(
+        (job) =>
+          job.run_id !== id ||
+          job.head_sha !== headSha ||
+          (job.run_attempt !== undefined && job.run_attempt !== run.run_attempt) ||
+          !Number.isSafeInteger(job.id) ||
+          job.status !== "completed" ||
+          requiredRunFailure(job) === null,
+      )
+    )
+      continue;
+    check.failedJobIds = jobs.rows
+      .filter(requiredRunFailure)
+      .map((job) => Number(job.id))
+      .sort((a, b) => a - b);
   }
   return {
     complete,
