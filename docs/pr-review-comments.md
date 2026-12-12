@@ -598,6 +598,16 @@ without a usable PR rating shows `NA` tiers and asks for a fresh review; code do
 not compute a replacement rating, and an attached verification receipt does not
 change the model's tiers.
 
+Stored records retain the legacy single-object `nextStep` shape and can also
+carry a nonempty list of typed obligations in that same field. List entries
+use `required`, `maintainer`, or `author_hold`; `none` is valid only as the
+legacy scalar `{"kind":"none","text":""}`, never inside a list. Empty lists,
+nested lists, unexpected keys, and invalid entries fail closed. Readers do not
+convert scalar records into lists, and the canonical record and compatibility
+`next_step` field preserve their input shape. Compound checklists keep every
+obligation, with independent actions before author holds and existing action
+deduplication and ownership unchanged.
+
 Stored records can carry `nextStep.kind: author_hold`. Readers preserve it as an
 author-owned blocked item after independent repair fallbacks, even when proof
 is waived. Keep-open reviews with a hold use the existing `human-review` verdict,
@@ -605,9 +615,10 @@ not an automated repair request. Separate maintainer decisions and security
 concerns remain blockers; close policies are unchanged.
 
 This is reader compatibility only. The generation prompt, output schema, and
-model-output parser still accept only `none`, `required`, and `maintainer`.
-Nothing in this change starts producing holds or infers them from prose.
-Older readers reject the new kind, so generation must wait until capable readers
+model-output parser still accept only a single object with `none`, `required`,
+or `maintainer`, including model repair feedback. Nothing in this change starts
+producing lists or holds or infers them from prose. Older readers reject lists
+(and pre-hold readers reject the new kind), so generation must wait until capable readers
 are adopted and old pinned jobs finish naturally. This adds no operator action,
 rollout barrier, or record-version change.
 
