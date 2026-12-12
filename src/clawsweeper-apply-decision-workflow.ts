@@ -1449,10 +1449,12 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         verifiedNewerReviewTuple,
         shouldCheckCanonicalCommentSync,
       } = reviewGuards;
-      const recordLeaseReadBlock = (lease: ReturnType<typeof refreshReviewStartLeaseState>, restoreOriginal = true) =>
-        labelRetry && lease.incomplete
-          ? keepOversizedProposalOpen(lease.blockReason)
-          : recordReviewLeaseSkip(lease.blockReason!, restoreOriginal);
+      const recordLeaseReadBlock = ({ blockReason, incomplete }: { blockReason: string | null; incomplete: boolean }, restoreOriginal = true) => {
+        if (!blockReason) return false;
+        return labelRetry && incomplete
+          ? keepOversizedProposalOpen(blockReason)
+          : recordReviewLeaseSkip(blockReason, restoreOriginal);
+      };
       canonicalBoundStaleReviewReason = reviewGuards.canonicalBoundStaleReviewReason;
       recordApplyMutationGuardReason = (reason) => recordReviewLeaseSkip(reason, false);
       const initialCanonicalCommentSyncGuard = applyCanonicalCommentSyncGuard();
@@ -1955,9 +1957,9 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           });
         lockedMetadataOnly = Boolean(lockedIssueReason && !lateLeaseState.lease);
         if (!lockedMetadataOnly) {
-          const mutationLeaseBlockReason = acquireApplyMutationLease(lateLeaseState);
-          if (mutationLeaseBlockReason) {
-            if (recordReviewLeaseSkip(mutationLeaseBlockReason)) break;
+          const leaseBlock = acquireApplyMutationLease(lateLeaseState);
+          if (leaseBlock) {
+            if (recordLeaseReadBlock(leaseBlock)) break;
             continue;
           }
         }
@@ -2871,7 +2873,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
             lease: AcquiredReviewStartLease;
           } | null;
           if (
-            leaseBlock?.includes("changed while holding the apply mutation lease") &&
+            leaseBlock?.blockReason.includes("changed while holding the apply mutation lease") &&
             acquiredLease
           ) {
             const postLeaseRevision = liveIssueSourceRevision(pairedNumber, {
@@ -2898,7 +2900,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
               );
             }
           }
-          if (leaseBlock) throw new ApplyMutationReviewGuardError(leaseBlock);
+          if (leaseBlock) throw new ApplyMutationReviewGuardError(leaseBlock.blockReason);
           currentApplyMutationGuard = pairedLeaseGuards.currentApplyMutationLeaseBlockReason;
           const result = operation();
           options.onOperationCompleted?.();
