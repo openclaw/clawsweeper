@@ -171,8 +171,14 @@ test("persisted receipts allow only the owned comment and readiness removal", ()
     /updated_at changed/,
   );
   f.pull.updated_at = removed.created_at;
-  f.pull.labels = [];
   const retry = createOversizedPrFreshnessGuard({ ...options, priorReceipt });
+  const complete = f.pull;
+  for (const field of ["additions", "deletions", "changed_files", "head", "state"]) {
+    f.pull = { ...complete, [field]: undefined };
+    assert.match(retry.check(1, true) ?? "", /incomplete/);
+    assert.equal(retry.needsLabelRetry(), true);
+  }
+  f.pull = { ...complete, labels: [] };
   assert.match(retry.check(1, true) ?? "", /no unique receipt/);
   assert.equal(retry.needsLabelRetry(), true);
   f.timeline.push({ ...removed, actor: { login: "maintainer" } });

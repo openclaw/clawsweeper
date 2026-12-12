@@ -6,6 +6,7 @@ import { OWNED_LEASE_RELEASE_RECEIPT_WINDOW_MS } from "./clawsweeper-apply-sourc
 import { sha256 } from "./content-hash.js";
 import { GitHubRuntimeBudgetError } from "./clawsweeper-github-runtime.js";
 import { labelNames } from "./clawsweeper-item-policy.js";
+import { oversizedPullRequestMetadata } from "./clawsweeper-oversized-pr-policy.js";
 import { GitHubRateLimitError } from "./github-retry.js";
 import { compareCodeUnits, stableJson } from "./stable-json.js";
 import { asRecord, stringOrEmpty } from "./value-coerce.js";
@@ -39,7 +40,10 @@ export function oversizedPrSourceSnapshot(
   pull: Record<string, unknown>,
   observedAt?: string,
 ): OversizedPrSourceSnapshot | null {
+  const { head, complete } = oversizedPullRequestMetadata(pull);
   if (
+    !complete ||
+    (pull.state !== "open" && pull.state !== "closed") ||
     !timestamp(pull.updated_at) ||
     !count(pull.comments) ||
     !count(pull.review_comments) ||
@@ -50,7 +54,7 @@ export function oversizedPrSourceSnapshot(
     return null;
   return {
     fingerprint: hash({
-      head: asRecord(pull.head).sha,
+      head,
       additions: pull.additions,
       deletions: pull.deletions,
       changedFiles: pull.changed_files,
