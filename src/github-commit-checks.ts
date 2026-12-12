@@ -171,7 +171,7 @@ export function readRequiredChecks(
   let sha = headSha;
   const [owner, name] = repository.split("/");
   const root = `repos/${repository}`;
-  let attempts: RequiredCheckAttempt[] = [];
+  const attempts: RequiredCheckAttempt[] = [];
   let complete = false;
   function unavailable(key: string, name: string) {
     complete = false;
@@ -227,6 +227,16 @@ export function readRequiredChecks(
         const merge = asRecord(pull.potentialMergeCommit);
         const parents = asRecord(merge.parents);
         const results = asRecord(asRecord(merge.statusCheckRollup).contexts);
+        // A field error can null the entire merge rollup. Only an observed
+        // absence of merge results permits falling back to the head.
+        if (!Array.isArray(results.nodes) && Array.isArray(response.errors)) {
+          unverifiedMerge = response.errors.some((error) => {
+            const path = asRecord(error).path;
+            return Array.isArray(path)
+              ? path.includes("potentialMergeCommit")
+              : pull.potentialMergeCommit !== undefined;
+          });
+        }
         if (Array.isArray(results.nodes) && results.nodes.length) {
           if (
             typeof pull.baseRefOid !== "string" ||
@@ -388,6 +398,58 @@ export function readRequiredChecks(
       version: JSON.stringify([node.id, node.createdAt, node.state, node.description]),
     });
   }
+  // A fork may omit pull_requests. Share one suite lookup across all jobs
+  // and workflow rules for the run.
+  function readSource(run: Record<string, unknown>, matched: boolean | null) {
+    if (typeof run.node_id !== "string") return null;
+    const response = asRecord(
+      readGraphql(`query { node(id: ${JSON.stringify(run.node_id)}) {
+        ... on WorkflowRun { databaseId file { path repositoryName repositoryFileUrl }
+          ${
+            matched
+              ? ""
+              : `checkSuite { databaseId commit { oid }
+            matchingPullRequests(first: 1, baseRefName: ${JSON.stringify(branch)}) {
+              totalCount nodes { number headRefOid baseRefName repository { nameWithOwner } }
+            }
+          }`
+          }
+        }
+      } }`),
+    );
+    const node = asRecord(asRecord(response.data).node);
+    const file = asRecord(node.file);
+    if (node.databaseId !== run.id) return null;
+    if (!matched) {
+      const suite = asRecord(node.checkSuite);
+      const suiteSha = asRecord(suite.commit).oid;
+      const pulls = asRecord(suite.matchingPullRequests);
+      const pr = asRecord(Array.isArray(pulls.nodes) ? pulls.nodes[0] : null);
+      if (
+        Number.isSafeInteger(run.check_suite_id) &&
+        suite.databaseId === run.check_suite_id &&
+        (suiteSha === headSha || suiteSha === sha) &&
+        pulls.totalCount === 1 &&
+        pr.number === pullNumber &&
+        pr.headRefOid === headSha &&
+        pr.baseRefName === branch &&
+        asRecord(pr.repository).nameWithOwner === repository
+      )
+        matched = true;
+    }
+    return { file, matched };
+  }
+  const workflowSources = new Map<Record<string, unknown>, ReturnType<typeof readSource>>();
+  function workflowSource(run: Record<string, unknown>, matched: boolean | null) {
+    if (!workflowSources.has(run)) {
+      try {
+        workflowSources.set(run, readSource(run, matched));
+      } catch {
+        workflowSources.set(run, null);
+      }
+    }
+    return workflowSources.get(run);
+  }
   const bySuite = new Map(workflows.rows.map((run) => [run.check_suite_id, run]));
   const unknownSuites = new Set<string>();
   const jobs = requiredRuns.flatMap((node) => {
@@ -411,7 +473,8 @@ export function readRequiredChecks(
       unavailable(id === null ? JSON.stringify(["check-run", name]) : `check-run:${id}`, name);
       return [];
     }
-    const matched = workflow ? workflowPullMatch(workflow, pullNumber, branch, headSha) : null;
+    let matched = workflow ? workflowPullMatch(workflow, pullNumber, branch, headSha) : null;
+    if (workflow && matched === null) matched = workflowSource(workflow, matched)?.matched ?? null;
     const key = JSON.stringify(["check-run", name, app.databaseId, workflow?.workflow_id ?? null]);
     return [
       {
@@ -430,32 +493,22 @@ export function readRequiredChecks(
     if (!pages.has(path)) pages.set(path, readList(path, field));
     return pages.get(path)!;
   }
-  const ambiguous = new Set<string>();
   for (const job of jobs) {
     if (
       jobs.some(
         (next) =>
-          next.matched && next.key === job.key && (job.matched === false || next.runId > job.runId),
+          next.matched !== false &&
+          next.key === job.key &&
+          (job.matched === false || next.runId > job.runId),
       )
     )
       continue;
     const workflow = job.workflow;
     if (workflow && unknownSuites.has(job.name)) continue;
-    if (
-      job.matched === false &&
-      (workflow?.event === "pull_request" || workflow?.event === "pull_request_target")
-    ) {
-      unavailable(job.key, job.name);
+    if (workflow && !job.matched) {
+      if (!attempts.some((attempt) => attempt.key === job.key)) unavailable(job.key, job.name);
       continue;
     }
-    // Fork runs can lack PR links. A newer PR run with the same job may
-    // replace this result, but a manual dispatch cannot establish that.
-    if (
-      workflow &&
-      job.matched === null &&
-      jobs.some((other) => other.key === job.key && other.runId < job.runId)
-    )
-      ambiguous.add(job.key);
     if (workflow && Number(workflow.run_attempt) > 1) {
       const path = `actions/runs/${job.runId}/attempts/${String(workflow.run_attempt)}/jobs?`;
       const page = jobsFor(path, "jobs");
@@ -502,12 +555,6 @@ export function readRequiredChecks(
       continue;
     }
     observeRun("check-run", job.key, job.name, run);
-  }
-  for (const key of ambiguous) {
-    const failure = attempts.find((attempt) => attempt.key === key && attempt.failed);
-    if (!failure) continue;
-    attempts = attempts.filter((attempt) => attempt.key !== key);
-    unavailable(key, failure.name);
   }
   const resolvedContexts = new Set<string>();
   for (const entry of contexts) {
@@ -568,42 +615,10 @@ export function readRequiredChecks(
       [];
     const verifyFile = (candidate: (typeof candidates)[number]): boolean | null => {
       const { run } = candidate;
-      if (typeof run.node_id !== "string") return null;
-      const response = asRecord(
-        readGraphql(`query { node(id: ${JSON.stringify(run.node_id)}) {
-        ... on WorkflowRun { databaseId file { path repositoryName repositoryFileUrl }
-          ${
-            candidate.matched
-              ? ""
-              : `checkSuite { databaseId commit { oid }
-            matchingPullRequests(first: 1, baseRefName: ${JSON.stringify(branch)}) {
-              totalCount nodes { number headRefOid baseRefName repository { nameWithOwner } }
-            }
-          }`
-          }
-        }
-      } }`),
-      );
-      const node = asRecord(asRecord(response.data).node);
-      const file = asRecord(node.file);
-      if (node.databaseId !== run.id) return null;
-      if (!candidate.matched) {
-        const suite = asRecord(node.checkSuite);
-        const suiteSha = asRecord(suite.commit).oid;
-        const pulls = asRecord(suite.matchingPullRequests);
-        const pr = asRecord(Array.isArray(pulls.nodes) ? pulls.nodes[0] : null);
-        if (
-          Number.isSafeInteger(run.check_suite_id) &&
-          suite.databaseId === run.check_suite_id &&
-          (suiteSha === headSha || suiteSha === sha) &&
-          pulls.totalCount === 1 &&
-          pr.number === pullNumber &&
-          pr.headRefOid === headSha &&
-          pr.baseRefName === branch &&
-          asRecord(pr.repository).nameWithOwner === repository
-        )
-          candidate.matched = true;
-      }
+      const result = workflowSource(run, candidate.matched);
+      if (!result) return null;
+      const { file } = result;
+      candidate.matched = result.matched;
       if (candidate.pinned) return true;
       if (typeof file.repositoryName !== "string") return null;
       if (file.repositoryName !== sourceName || file.path !== rule.path) return false;
@@ -687,6 +702,17 @@ export function readRequiredChecks(
       run.status !== "completed"
     )
       continue;
+    if (check.id.startsWith("status:")) {
+      // A run link follows reruns. Only the first attempt is unambiguous
+      // without an explicit attempt in the status target.
+      const path = check.url?.split(/[?#]/)[0];
+      const base = `https://github.com/${repository}/actions/runs/${id}`;
+      if (
+        path !== `${base}/attempts/${Number(run.run_attempt)}` &&
+        !(path === base && run.run_attempt === 1)
+      )
+        continue;
+    }
     const jobs = jobsFor(`actions/runs/${id}/attempts/${Number(run.run_attempt)}/jobs?`, "jobs");
     if (
       !jobs.complete ||

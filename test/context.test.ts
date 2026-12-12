@@ -909,13 +909,15 @@ const route=args.find(arg=>arg.startsWith("repos/")||arg==="graphql")||"";
 const commit={oid:"${head}"},app={id:7,slug:"ci"};
 const job={id:45,name:"required-job",head_sha:commit.oid,app,check_suite:{id:11},status:"completed",conclusion:"failure"};
 const nodes=[
-  {id:"gate",context:"required-gate",targetUrl:"${run}",state:"FAILURE",isRequired:true},
+  {id:"gate",context:"required-gate",description:"Gate failed",targetUrl:"${run}/attempts/2",state:"FAILURE",isRequired:true},
   {name:job.name,isRequired:true,checkSuite:{databaseId:11,app:{databaseId:7,slug:app.slug},commit}}
 ];
 const object={...commit,statusCheckRollup:{contexts:{nodes,pageInfo:{hasNextPage:false}}}};
 const pullRequest={headRefOid:commit.oid,baseRefName:"main"};
 const value=route==="graphql"?{errors:[{message:"An unrelated field is unavailable"}],data:{repository:{pullRequest,object}}}
 :route.includes("/rules/")?[]
+:route.endsWith("/actions/runs/42")?{id:42,head_sha:commit.oid,run_attempt:2,status:"completed"}
+:route.includes("/attempts/2/jobs?")?{total_count:1,jobs:[{...job,id:44,run_id:42}]}
 :route.includes("/check-suites/11/")?{total_count:1,check_runs:[job]}
 :route.endsWith("/check-runs/45")?{...job,output:{summary:"Verified job failed",annotations_count:0}}
 :route.includes("/annotations")?[{annotation_level:"failure",message:"Test-line allocation record is missing.",path:"test/imap.test.ts",start_line:1}]
