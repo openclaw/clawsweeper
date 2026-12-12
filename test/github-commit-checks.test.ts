@@ -211,6 +211,7 @@ test("native requiredness and suite latest state distinguish failures, retries a
   ];
   for (const [pull_requests, failed] of [
     [workflow.pull_requests, false],
+    [[], null],
     [[{ number: 456 }], true],
   ]) {
     const workflows = [workflow, { ...newer, pull_requests }];
