@@ -1,4 +1,4 @@
-import { parse } from "yaml";
+import { isMap, isScalar, LineCounter, parseDocument } from "yaml";
 import { sha256 } from "./content-hash.js";
 import { stableJsonCodeUnit } from "./stable-json.js";
 import type { Evidence } from "./clawsweeper-types.js";
@@ -127,6 +127,37 @@ export function retirementDiagnostics(failure: Attempt, repo: string, pullChecks
   return sources.length ? { sources, digest: sha256(stableJsonCodeUnit(sources)) } : null;
 }
 
+// A second job in the same workflow can add an identical command. Use
+// the new-side hunk line numbers to attribute additions to the job that owns them.
+function namedJobAdditions(content: string, patch: string, name: string, lines: Set<string>) {
+  const lineCounter = new LineCounter();
+  const doc = parseDocument(content, { lineCounter, logLevel: "error" });
+  if (doc.errors.length) return false;
+  const jobs = doc.get("jobs", true);
+  if (!isMap(jobs)) return false;
+  const changes = new Map<number, string>();
+  let line = 0;
+  for (const row of patch.split("\n")) {
+    if (row.startsWith("@@ ")) line = Number(/\+(\d+)/.exec(row)?.[1]);
+    else if (line && row.startsWith("+")) changes.set(line++, row.slice(1).trim());
+  }
+  for (const { key, value } of jobs.items) {
+    if (!isScalar(key) || !isMap(value) || !key.range || !value.range) return false;
+    const label = value.get("name") ?? key.value;
+    if (
+      typeof label === "string" &&
+      !label.includes("${{") &&
+      label !== name &&
+      !name.startsWith(label + " (")
+    )
+      continue;
+    const start = lineCounter.linePos(key.range[0]).line;
+    const end = lineCounter.linePos(value.range[1] - 1).line;
+    for (const [n, text] of changes) if (n >= start && n <= end) lines.add(text);
+  }
+  return true;
+}
+
 /** The reviewer judges policy meaning; the host verifies the change and the quoted evidence. */
 export function retiredRequiredChecks(
   failures: Attempt[],
@@ -171,7 +202,7 @@ export function retiredRequiredChecks(
     const named = workflow && name;
     const scope = workflow ? JSON.stringify([path, named]) : "";
     if (!additions.has(scope)) {
-      const paths = [path];
+      const lines = new Set<string>();
       if (named) {
         const files = readReviewGit(
           dir,
@@ -190,51 +221,33 @@ export function retiredRequiredChecks(
         );
         if (!files) return false;
         for (const file of files.toString("utf8").split("\0")) {
-          if (file === entry.file || !/\.ya?ml$/i.test(file)) continue;
+          if (!/\.ya?ml$/i.test(file)) continue;
           const content = readReviewGit(dir, ["show", `${head}:${file}`], options);
-          if (!content) return false;
-          try {
-            const jobs = asRecord(
-              asRecord(parse(content.toString("utf8"), { logLevel: "error" })).jobs,
-            );
-            if (
-              Object.entries(jobs).some(([id, job]) => {
-                const label = asRecord(job).name ?? id;
-                return (
-                  typeof label !== "string" ||
-                  label.includes("${{") ||
-                  named === label ||
-                  named.startsWith(label + " (")
-                );
-              })
-            )
-              paths.push(`:(literal)${file}`);
-          } catch {
+          const patch = diff(head, `:(literal)${file}`);
+          if (
+            !content ||
+            patch === undefined ||
+            !namedJobAdditions(content.toString("utf8"), patch, named, lines)
+          )
             return false;
-          }
         }
+      } else {
+        const patch = diff(
+          head,
+          ...(workflow
+            ? [path]
+            : [
+                ":(exclude,glob,icase)**/changelog.md",
+                ":(exclude,glob)**/changelog.d/**",
+                ":(exclude,glob)**/examples/**",
+                ":(exclude,glob)**/fixtures/**",
+              ]),
+        );
+        if (patch === undefined) return false;
+        for (const row of patch.split("\n"))
+          if (row.startsWith("+") && !row.startsWith("+++ ")) lines.add(row.slice(1).trim());
       }
-      const patch = diff(
-        head,
-        ...(workflow
-          ? paths
-          : [
-              ":(exclude,glob,icase)**/changelog.md",
-              ":(exclude,glob)**/changelog.d/**",
-              ":(exclude,glob)**/examples/**",
-              ":(exclude,glob)**/fixtures/**",
-            ]),
-      );
-      if (patch === undefined) return false;
-      additions.set(
-        scope,
-        new Set(
-          patch
-            .split("\n")
-            .filter((row) => row.startsWith("+") && !row.startsWith("+++ "))
-            .map((row) => row.slice(1).trim()),
-        ),
-      );
+      additions.set(scope, lines);
     }
     const introduced = additions.get(scope)!;
     return target.split(/^@@ /m).some((hunk) => {
