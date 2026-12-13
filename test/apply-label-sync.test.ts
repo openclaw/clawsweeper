@@ -2804,6 +2804,12 @@ if (args[0] === "api" && /\\/issues\\/74482$/.test(path)) {
   console.log(JSON.stringify({ items: [] }));
 } else if (args[0] === "issue" && args[1] === "view" && ${issue}) {
   console.log(JSON.stringify({ closedByPullRequestsReferences: [] }));
+} else if (path === "graphql" && args.some(arg=>arg.includes("statusCheckRollup"))) {
+  const oid=${JSON.stringify(headSha)};
+  const pullRequest={headRefOid:oid,baseRefName:"main",baseRefOid:"base-sha",potentialMergeCommit:null};
+  console.log(JSON.stringify({data:{repository:{pullRequest,object:{oid,statusCheckRollup:{contexts:{nodes:[],pageInfo:{hasNextPage:false}}}}}}}));
+} else if (path.includes("/rules/branches/")) {
+  console.log("[]");
 } else if (args[0] === "api" && path === "graphql" && ${confirmEmptyThreads}) {
   const empty = { totalCount: 0, pageInfo: { hasNextPage: false }, nodes: [] };
   console.log(JSON.stringify({ data: { repository: { pr_74482: { reviews: empty, reviewThreads: empty } } } }));

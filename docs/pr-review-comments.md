@@ -532,6 +532,11 @@ ended and the patch did not restore it. Such failures remain historical and
 require no author action. A name or command can disappear during a rename.
 The publisher cannot infer retirement or waive a required result.
 
+Before a passing comment or first ready label, confirm the current results,
+target branch, base and evaluated revision. A failure after the comment stops
+the label. Independent findings can still publish. These checks do not
+prevent cleanup of an old verdict and its labels after a push.
+
 Explicit maintainer acceptance resolves only the
 specific tradeoff it covers at the reviewed change. The limitation and cited
 decision remain visible in evidence and any applicable merge-risk label rationale;

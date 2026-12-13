@@ -123,14 +123,15 @@ export function createApplyLeaseGuards({
     };
   };
 
-  const fetchLiveReviewHeadSha = (): string => {
+  const fetchLiveReviewRevision = () => {
     if (item.kind !== "pull_request") {
-      return liveIssueSourceRevision(
+      const sha = liveIssueSourceRevision(
         number,
         liveReadGeneration
           ? { liveReadGeneration, bypassGenerationCache: true }
           : { bypassGenerationCache: true },
       );
+      return { sha, pull: undefined };
     }
     const args = ["api", `repos/${targetRepo()}/pulls/${number}`];
     const pull = asRecord(
@@ -155,12 +156,12 @@ export function createApplyLeaseGuards({
       throw new PullChangedDuringApply("PR body changed since context capture");
     }
     const sha = asRecord(pull.head).sha;
-    return typeof sha === "string" ? sha.trim().toLowerCase() : "";
+    return { sha: typeof sha === "string" ? sha.trim().toLowerCase() : "", pull };
   };
 
   const refreshReviewStartLeaseState = () => {
     try {
-      const headBefore = fetchLiveReviewHeadSha();
+      const headBefore = fetchLiveReviewRevision().sha;
       const refreshed = issueReviewCommentState(
         number,
         [],
@@ -168,7 +169,7 @@ export function createApplyLeaseGuards({
           ? { liveReadGeneration, bypassGenerationCache: true }
           : { bypassGenerationCache: true },
       );
-      const headAfter = fetchLiveReviewHeadSha();
+      const headAfter = fetchLiveReviewRevision().sha;
       if (!headBefore || headBefore !== headAfter || headAfter !== initialReviewHeadSha) {
         return {
           comment: refreshed.reviewComment,
@@ -227,11 +228,12 @@ export function createApplyLeaseGuards({
   const ownedApplyMutationLeaseBlockReason = (
     lease: AcquiredReviewStartLease,
     reviewActivityChecked = false,
+    checkReadiness?: (pull: Record<string, unknown>) => string | null,
   ): string | null => {
     try {
       const reviewActivityBlock = reviewActivityChecked ? null : currentReviewActivityBlock();
       if (reviewActivityBlock) return reviewActivityBlock;
-      const revisionBefore = fetchLiveReviewHeadSha();
+      const { sha: revisionBefore, pull } = fetchLiveReviewRevision();
       const refreshed = issueReviewCommentState(
         number,
         [],
@@ -240,12 +242,13 @@ export function createApplyLeaseGuards({
           : { bypassGenerationCache: true },
       );
       // Loading uncached review context can take long enough for the PR to merge.
-      const staleReason = canonicalBoundStaleReviewReason(
-        markdownBeforeApplyDecisionMutations,
-        refreshed.reviewComment,
-        lease,
-      );
-      const revisionAfter = fetchLiveReviewHeadSha();
+      const staleReason =
+        canonicalBoundStaleReviewReason(
+          markdownBeforeApplyDecisionMutations,
+          refreshed.reviewComment,
+          lease,
+        ) ?? (checkReadiness && pull ? checkReadiness(pull) : null);
+      const { sha: revisionAfter, pull: after } = fetchLiveReviewRevision();
       if (
         !revisionBefore ||
         revisionBefore !== revisionAfter ||
@@ -270,6 +273,16 @@ export function createApplyLeaseGuards({
         lease.headSha !== revisionAfter
       ) {
         return `apply mutation lease ${lease.commentId} is no longer the elected ${item.kind === "pull_request" ? "same-head" : "same-revision"} lease`;
+      }
+      if (checkReadiness && pull && !staleReason) {
+        const beforeBase = asRecord(pull.base);
+        const afterBase = asRecord(after?.base);
+        if (
+          beforeBase.ref !== afterBase.ref ||
+          beforeBase.sha !== afterBase.sha ||
+          pull.merge_commit_sha !== after?.merge_commit_sha
+        )
+          return "required checks changed since review";
       }
       return staleReason;
     } catch (error) {
@@ -332,7 +345,9 @@ export function createApplyLeaseGuards({
     return ownedApplyMutationLeaseBlockReason(posted.lease);
   };
 
-  const currentApplyMutationLeaseBlockReason = (): string | null => {
+  const currentApplyMutationLeaseBlockReason = (
+    checkReadiness?: (pull: Record<string, unknown>) => string | null,
+  ): string | null => {
     const reviewActivityBlock = currentReviewActivityBlock();
     if (reviewActivityBlock) return reviewActivityBlock;
     if (dryRun || !requiresApplyMutationLease) return null;
@@ -342,7 +357,7 @@ export function createApplyLeaseGuards({
     if (!active || active.itemNumber !== number) return "apply mutation lease is not held";
     // The live two-read activity barrier above already ran for this boundary;
     // repeating it back to back would only add two GraphQL round trips.
-    return ownedApplyMutationLeaseBlockReason(active.lease, true);
+    return ownedApplyMutationLeaseBlockReason(active.lease, true, checkReadiness);
   };
 
   const postDeferredApplyMutationLease = (): string | null => {

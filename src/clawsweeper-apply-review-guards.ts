@@ -1,3 +1,6 @@
+import { pullRequestReviewReadinessFromReport } from "./clawsweeper-report-comment-helpers.js";
+import { asRecord } from "./value-coerce.js";
+import { requiredCheckSummary } from "./github-commit-checks.js";
 import type { CreateApplyDecisionWorkflowDependencies } from "./clawsweeper-apply-dependencies.js";
 import type {
   AcquiredReviewStartLease,
@@ -9,7 +12,7 @@ import type {
   PrCloseCoverageProofGateBlock,
 } from "./clawsweeper-types.js";
 import { PULL_CLOSED_DURING_APPLY } from "./clawsweeper-apply-lease-guards.js";
-import { replaceFrontMatterValue } from "./report-front-matter.js";
+import { frontMatterValue, replaceFrontMatterValue } from "./report-front-matter.js";
 import {
   PR_CLOSE_COVERAGE_PROOF_REASONS,
   requiresPrCloseCoverageProof,
@@ -36,6 +39,7 @@ export interface ApplyReviewGuardState {
 
 interface ApplyReviewGuardOptions {
   currentItemContext: () => ItemContext;
+  currentPullChecks: (pull: Record<string, unknown>) => unknown;
   decision: string | undefined;
   dryRun: boolean;
   emitEventApplyProof: boolean;
@@ -73,6 +77,7 @@ export function createApplyReviewGuards(
   } = dependencies;
   const {
     currentItemContext,
+    currentPullChecks,
     decision,
     dryRun,
     emitEventApplyProof,
@@ -257,6 +262,33 @@ export function createApplyReviewGuards(
       `live durable review comment is not bound to stored canonical PR #${pendingCanonicalNumber}; fresh review required before stale comment correction`
     );
   };
+  let checkedRevision: string | undefined;
+  const readinessWriteBlockReason = (
+    source: string,
+    freshPull?: Record<string, unknown>,
+  ): string | null => {
+    if (pullRequestReviewReadinessFromReport(source).state !== "ready") return null;
+    const reviewedHead = frontMatterValue(source, "pull_head_sha") ?? "";
+    const checks = freshPull ? currentPullChecks(freshPull) : currentItemContext().pullChecks;
+    const current = requiredCheckSummary(checks, reviewedHead);
+    const base = asRecord(freshPull?.base);
+    const revision = JSON.stringify([
+      current.baseRef,
+      current.baseSha,
+      current.mergeSha ?? reviewedHead,
+    ]);
+    if (
+      current.blockers.length ||
+      (checkedRevision !== undefined && checkedRevision !== revision) ||
+      (freshPull &&
+        (current.baseRef !== base.ref ||
+          current.baseSha !== base.sha ||
+          (current.mergeSha && current.mergeSha !== freshPull.merge_commit_sha)))
+    )
+      return "required checks changed since review";
+    checkedRevision = revision;
+    return null;
+  };
   const refreshedReviewStaleReason = (
     comment: Record<string, unknown> | undefined,
     liveLease?: AcquiredReviewStartLease | null,
@@ -271,29 +303,36 @@ export function createApplyReviewGuards(
   const recordRefreshedReviewStaleReason = (
     reason: string,
     comment: Record<string, unknown> | undefined,
+    restoreOriginal = true,
   ): boolean =>
-    getState().staleCanonicalCommentSyncPending
-      ? markApplySkipped(
-          "retry_stale_canonical_comment_sync",
-          `${reason}; stale canonical comment correction remains pending`,
-        )
-      : recordReviewGuardSkip(
-          "skipped_stale_review_comment_sync",
-          reason,
-          true,
-          undefined,
-          verifiedNewerReviewTuple(markdownBeforeApplyDecisionMutations, comment, reason),
-        );
+    exactEventPublication && isExactEventSourceRevisionChange(item.kind, reason)
+      ? markApplySkipped("skipped_changed_since_review", reason)
+      : getState().staleCanonicalCommentSyncPending
+        ? markApplySkipped(
+            "retry_stale_canonical_comment_sync",
+            `${reason}; stale canonical comment correction remains pending`,
+          )
+        : recordReviewGuardSkip(
+            "skipped_stale_review_comment_sync",
+            reason,
+            restoreOriginal,
+            undefined,
+            verifiedNewerReviewTuple(
+              restoreOriginal ? markdownBeforeApplyDecisionMutations : getState().markdown,
+              comment,
+              reason,
+            ),
+          );
 
   return {
     applyCanonicalCommentSyncGuard,
+    readinessWriteBlockReason,
     canonicalBoundStaleReviewReason,
     recordActiveReviewLeaseSkip,
     recordRefreshedReviewStaleReason,
     recordReviewGuardSkip,
     recordReviewLeaseSkip,
     refreshedReviewStaleReason,
-    verifiedNewerReviewTuple,
     shouldCheckCanonicalCommentSync,
   };
 }

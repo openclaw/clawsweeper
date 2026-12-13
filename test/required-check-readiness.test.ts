@@ -1,14 +1,30 @@
 import assert from "node:assert/strict";
+import { existsSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import test from "node:test";
+import { createApplyReviewGuards } from "../dist/clawsweeper-apply-review-guards.js";
 import { prStatusLabelKindFromReport } from "../dist/clawsweeper-label-policy.js";
 import { markdownFor } from "../dist/clawsweeper-report-document.js";
 import { renderReviewCommentFromReport } from "../dist/clawsweeper-report-comment-presentation.js";
+import { renderReviewStartStatusComment } from "../dist/clawsweeper.js";
+import { replaceFrontMatterValue } from "../dist/report-front-matter.js";
 import {
   beforeMergeItemNeedsAuthor,
   pullRequestReviewReadinessFromReport,
 } from "../dist/clawsweeper-report-comment-helpers.js";
 import { readReviewRecord } from "../dist/review-record.js";
-import { emptyReviewedPrActivityCursor, item, pullRequestProofReport } from "./helpers.ts";
+import {
+  emptyReviewedPrActivityCursor,
+  item,
+  promotionGhMock,
+  pullRequestProofReport,
+  readText,
+  reportWithSyncedReviewComment,
+  runApplyDecisionsForTest,
+  withApplyTestWorkspace,
+  withMockGh,
+} from "./helpers.ts";
 
 const subject = item({ kind: "pull_request" });
 const head = "a".repeat(40);
@@ -21,6 +37,7 @@ const failed = {
   version: "1",
 };
 const pending = { ...failed, failed: false, version: "2" };
+const drift = "required checks changed since review";
 const ready = readReviewRecord(
   pullRequestProofReport({
     author: "contributor",
@@ -59,6 +76,19 @@ function report(pullChecks, decision = {}) {
 const pass = (markdown) =>
   renderReviewCommentFromReport(markdown, "none").includes("clawsweeper-verdict:pass");
 
+function staleReason(markdown, pullChecks) {
+  const guards = createApplyReviewGuards(
+    { staleReviewCommentSyncReason: () => null, staleCanonicalPullRequestNumber: () => null },
+    {
+      item: subject,
+      getState: () => ({ markdown }),
+      currentItemContext: () => ({ pullChecks }),
+      currentPullChecks: () => pullChecks,
+    },
+  );
+  return guards.readinessWriteBlockReason(markdown);
+}
+
 test("a new pass needs a complete required read, even without a saved receipt", () => {
   for (const snapshot of [
     { headSha: head, requiredChecks: { complete: true } },
@@ -68,11 +98,14 @@ test("a new pass needs a complete required read, even without a saved receipt", 
     { ...checks(), headSha: "b".repeat(40) },
   ]) {
     assert.equal(pass(report(snapshot)), false);
+    assert.equal(staleReason(report(checks([])), snapshot), drift);
+    assert.equal(staleReason(report(checks([pending])), snapshot), drift);
   }
   assert.equal(pass(report(checks([]))), true);
   assert.doesNotMatch(report(checks([pending])), /^reviewed_required_checks:/m);
   const optionalGap = { ...checks([pending]), complete: false, checkRunsTruncated: true };
   assert.equal(pass(report(optionalGap)), true);
+  assert.equal(staleReason(report(checks([])), optionalGap), null);
 });
 
 test("large check receipts leave coverage fields in the scalar prefix", () => {
@@ -101,4 +134,241 @@ test("a failed check holds readiness without assigning a patch defect", () => {
     renderReviewCommentFromReport(markdown, "none"),
     /Resolve the failed required check/,
   );
+});
+
+test("CI drift does not displace an independently blocked review", () => {
+  const markdown = report(checks([pending]), {
+    risks: ["Repair the independently observed data loss."],
+  });
+  assert.equal(staleReason(markdown, checks()), null);
+  assert.equal(staleReason(markdown, checks([], false)), null);
+});
+
+// This function runs inside the fixture's gh subprocess. All writes go to the test workspace.
+function checkApi({ phase, number, summary, boundary, writes, head, labels }) {
+  const fs = require("node:fs");
+  const args = process.argv.slice(2);
+  const route = args[1] ?? "";
+  const method = args[args.indexOf("--method") + 1];
+  if (phase === "cleanup" && method === "POST" && route.endsWith("/comments"))
+    fs.writeFileSync(boundary, "publishing");
+  function reply(value) {
+    console.log(JSON.stringify(value));
+    process.exit(0);
+  }
+  if (route === "graphql" && args.some((arg) => arg.includes("statusCheckRollup"))) {
+    if (phase === "refresh") reply({ errors: [{ message: "required results unavailable" }] });
+    let failure = phase === "early" || fs.existsSync(boundary);
+    // upsertReviewComment stages its payload before the final mutation guard.
+    if (
+      (phase === "recovery" || phase === "labels" || phase === "partial" || phase === "rewrite") &&
+      !failure &&
+      fs.existsSync(".artifacts")
+    ) {
+      failure = fs.readdirSync(".artifacts").some((name) => {
+        if (!name.startsWith(`comment-${number}-`) || !name.endsWith(".json")) return false;
+        const body = fs.readFileSync(".artifacts/" + name, "utf8");
+        return body.includes(summary) && body.includes("clawsweeper-verdict:pass");
+      });
+      if (phase === "recovery" && failure) fs.writeFileSync(boundary, "staged pass");
+    }
+    if (phase === "partial" && failure) reply({ errors: [{ message: "rollup unavailable" }] });
+    const nodes =
+      phase === "stale"
+        ? []
+        : [
+            {
+              id: "build",
+              context: "build",
+              state: failure ? "FAILURE" : "PENDING",
+              isRequired: true,
+            },
+          ];
+    const pullRequest = {
+      headRefOid: head,
+      baseRefName: "main",
+      baseRefOid: "base-sha",
+      potentialMergeCommit: null,
+    };
+    const contexts = { nodes, pageInfo: { hasNextPage: false } };
+    const object = { oid: head, statusCheckRollup: { contexts } };
+    reply({ data: { repository: { pullRequest, object } } });
+  }
+  if (route.includes("/rules/branches/")) reply([]);
+  if (route.includes("/commits/")) reply({ total_count: 0, statuses: [], check_runs: [] });
+  if (route.endsWith("/labels?per_page=100")) {
+    if (phase === "labels") fs.writeFileSync(boundary, "preparing publication");
+    const current = labels.map((name) => ({ name }));
+    reply(args.includes("--slurp") ? [current] : current);
+  }
+  if (phase === "stale" || phase === "refresh" || phase === "rewrite") return;
+  const mutation =
+    args.includes("--method") || ["edit", "close", "create", "delete", "comment"].includes(args[1]);
+  if (
+    phase !== "cleanup" &&
+    mutation &&
+    !(method === "DELETE" && route.endsWith("/issues/comments/1"))
+  ) {
+    fs.appendFileSync(writes, JSON.stringify(args) + "\n");
+    throw new Error("Unexpected publication write");
+  }
+}
+
+for (const phase of ["early", "labels", "partial", "recovery", "cleanup", "refresh", "rewrite"]) {
+  test(`required CI changes during ${phase} publication`, () => {
+    withApplyTestWorkspace(join(tmpdir(), "required-sync-"), (w) => {
+      const refresh = phase === "refresh" || phase === "rewrite";
+      const labels = refresh
+        ? ["status: 👀 ready for maintainer look"]
+        : phase === "recovery" || phase === "cleanup"
+          ? ["clawsweeper-recovery-stuck"]
+          : [];
+      const summary = `Required result for ${basename(w.root)}`;
+      const markdown = report(checks([pending]), { changeSummary: summary });
+      const stored = replaceFrontMatterValue(markdown, "labels", JSON.stringify(labels));
+      const comment = (id, body) => ({
+        id,
+        body,
+        user: { login: "clawsweeper[bot]", type: "Bot" },
+        created_at: subject.updatedAt,
+        updated_at: subject.updatedAt,
+      });
+      const comments = [];
+      if (phase !== "early") {
+        const lease = renderReviewStartStatusComment({
+          number: subject.number,
+          title: subject.title,
+          kind: "pull_request",
+          headSha: head,
+          leaseOwner: "fixture",
+          startedAt: new Date(Date.now() - 10000).toISOString(),
+          leaseExpiresAt: new Date(Date.now() + 300000).toISOString(),
+        });
+        comments.push(comment(1, lease));
+      }
+      if (refresh) {
+        const synced = reportWithSyncedReviewComment(stored, subject.number);
+        comments.push(
+          comment(
+            9000 + subject.number,
+            phase === "rewrite"
+              ? "Different text\n" + synced.comment
+              : synced.comment.replace(/<!-- clawsweeper-verdict:pass [^>]*-->/, ""),
+          ),
+        );
+      }
+      writeFileSync(join(w.itemsDir, subject.number + ".md"), stored);
+      const inputs = {
+        phase,
+        summary,
+        head,
+        labels,
+        number: subject.number,
+        boundary: join(w.root, "boundary"),
+        writes: join(w.root, "writes"),
+      };
+      const gh =
+        `(${checkApi.toString()})(${JSON.stringify(inputs)});\n` +
+        promotionGhMock({
+          number: subject.number,
+          title: subject.title,
+          headSha: head,
+          itemUpdatedAt: subject.updatedAt,
+          labels,
+          comment: "",
+          comments,
+        });
+      withMockGh(w.root, gh, () =>
+        runApplyDecisionsForTest({
+          ...w,
+          targetRepo: subject.repo,
+          extraArgs: [
+            "--skip-dashboard",
+            "--sync-comments-only",
+            "--item-number",
+            String(subject.number),
+            "--comment-sync-min-age-days",
+            "0",
+            ...(refresh ? [] : ["--event-apply-proof", "--exact-event-publication"]),
+            ...(phase === "early" ? ["--dry-run"] : []),
+          ],
+        }),
+      );
+      const [result] = JSON.parse(readText(w.reportPath));
+      if (refresh) {
+        const path = join(w.root, "comment-state-" + subject.number + ".json");
+        assert.equal(
+          existsSync(path),
+          false,
+          JSON.stringify({
+            result,
+            passWritten:
+              existsSync(path) &&
+              JSON.parse(readText(path)).body.includes("clawsweeper-verdict:pass"),
+          }),
+        );
+        assert.equal(result.reason, drift);
+        return;
+      }
+      assert.equal(existsSync(inputs.writes), false);
+      if (phase === "recovery") assert.equal(readText(inputs.boundary), "staged pass");
+      if (phase === "cleanup") {
+        assert.equal(existsSync(inputs.boundary), true);
+        assert.equal(result.durableReviewSynced, true, JSON.stringify(result));
+        assert.match(result.reason, /withheld ready label/);
+        assert.match(result.reason, /cleared resolved review recovery label/);
+        return;
+      }
+      assert.equal(result.action, "skipped_changed_since_review", JSON.stringify(result));
+      assert.equal(result.reason, drift);
+      assert.equal(result.sourceDriftVerified, true);
+    });
+  });
+}
+
+test("ordinary sync clears a passing review and ready label after a push", () => {
+  withApplyTestWorkspace(join(tmpdir(), "stale-pass-"), (w) => {
+    const { number, title } = subject;
+    const live = "b".repeat(40);
+    const label = "status: 👀 ready for maintainer look";
+    const synced = reportWithSyncedReviewComment(report(checks([])), number);
+    assert.match(synced.comment, /clawsweeper-verdict:pass/);
+    writeFileSync(join(w.itemsDir, number + ".md"), synced.report);
+    const calls = join(w.root, "calls");
+    const inputs = {
+      phase: "stale",
+      head: live,
+      labels: [label],
+      boundary: join(w.root, "unused"),
+    };
+    const gh =
+      `(${checkApi.toString()})(${JSON.stringify(inputs)});\n` +
+      promotionGhMock({
+        number,
+        title,
+        labels: [label],
+        headSha: live,
+        comment: synced.comment,
+        commandLogPath: calls,
+      });
+    withMockGh(w.root, gh, () =>
+      runApplyDecisionsForTest({
+        ...w,
+        targetRepo: subject.repo,
+        extraArgs: [
+          "--skip-dashboard",
+          "--sync-comments-only",
+          "--item-number",
+          String(number),
+          "--comment-sync-min-age-days",
+          "0",
+        ],
+      }),
+    );
+    const path = join(w.root, "comment-state-" + number + ".json");
+    const body = existsSync(path) ? JSON.parse(readText(path)).body : synced.comment;
+    assert.ok(body.includes(`reviewed_sha=${head} current_sha=${live}`), readText(w.reportPath));
+    assert.doesNotMatch(body, /clawsweeper-verdict:pass/);
+    assert.match(readText(calls), /--remove-label.*ready for maintainer look/);
+  });
 });

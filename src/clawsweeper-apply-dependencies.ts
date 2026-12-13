@@ -114,6 +114,7 @@ export interface CreateApplyDecisionWorkflowDependencies {
   closeReasonFilterText: (filter: ReadonlySet<CloseReason> | null) => string;
   closeReasonsArg: (value: string | boolean | string[] | undefined) => Set<CloseReason> | null;
   closingPullRequestsForIssue: (number: number) => unknown[];
+  requiredPullChecksContext: (number: number, headSha: string, baseRef: string) => unknown;
   collectItemContext: (
     item: Item,
     options?: {
@@ -204,7 +205,7 @@ export interface CreateApplyDecisionWorkflowDependencies {
   }) => string | null;
   flushIssueLabelMutationBatch: (
     number: number,
-    beforeItemMutation?: () => void,
+    beforeItemMutation?: (additions: readonly string[]) => void,
     afterItemMutation?: (confirmed: boolean) => void,
   ) => {
     itemMutationPublished: boolean;

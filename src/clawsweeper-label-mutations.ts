@@ -238,7 +238,7 @@ export function createLabelMutationOperations({
 
   function flushIssueLabelMutationBatch(
     number: number,
-    beforeItemMutation?: () => void,
+    beforeItemMutation?: (additions: readonly string[]) => void,
     afterItemMutation?: (confirmed: boolean) => void,
   ): {
     itemMutationPublished: boolean;
@@ -317,7 +317,7 @@ export function createLabelMutationOperations({
           batch.optionalAdditions.has(normalizeLabelName(label)) && missingLabelError(error, label),
       );
     try {
-      beforeItemMutation?.();
+      beforeItemMutation?.(additions);
       ghObservedMutationCommand({
         identity: `issue_labels_sync:${number}:add=${additions.join("|")}:remove=${removals.join("|")}`,
         args,
@@ -343,7 +343,7 @@ export function createLabelMutationOperations({
       );
       let itemMutationPublished = false;
       if (removals.length > 0) {
-        beforeItemMutation?.();
+        beforeItemMutation?.([]);
         ghObservedMutationCommand({
           identity: `issue_labels_sync_fallback_remove:${number}:${removals.join("|")}`,
           args: ["issue", "edit", String(number), "--remove-label", removals.join(",")],
@@ -359,7 +359,7 @@ export function createLabelMutationOperations({
       for (const label of fallbackAdditions) {
         const optional = batch.optionalAdditions.has(normalizeLabelName(label));
         try {
-          beforeItemMutation?.();
+          beforeItemMutation?.([label]);
           ghObservedMutationCommand({
             identity: `issue_labels_sync_fallback_add:${number}:${label}`,
             args: ["issue", "edit", String(number), "--add-label", label],
