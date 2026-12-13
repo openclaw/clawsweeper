@@ -1,0 +1,1 @@
+- Hold passing reviews for a maintainer when required results are missing or failed. Pending CI can still proceed.

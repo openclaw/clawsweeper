@@ -96,6 +96,7 @@ function evidenceReport(
       comments: [],
       timeline: [],
       pullRequest: { head: { sha: "c".repeat(40) } },
+      pullChecks: { headSha: "c".repeat(40), requiredChecks: { complete: true, attempts: [] } },
     },
     git: { mainSha: "a".repeat(40), latestRelease: null, releaseStateComplete: true },
     action: { actionTaken: decisionKind === "close" ? "proposed_close" : "kept_open" },

@@ -54,3 +54,16 @@ export function reviewedRequiredChecks(markdown: string): Record<string, unknown
   }
   return rows;
 }
+
+// Keep the bounded coverage prefix intact, including during recovery on legacy reports.
+export function withReviewedRequiredChecks(markdown: string, rows: Record<string, unknown>[]) {
+  const end = markdown.indexOf("\n---", 3);
+  if (end < 0) throw new Error("Missing review header");
+  const header = markdown
+    .slice(0, end)
+    .split("\n")
+    .filter((line) => !line.startsWith(receiptKey + ":"));
+  const cr = markdown.startsWith("---\r\n") ? "\r" : "";
+  header.push(receiptKey + ": " + JSON.stringify(rows) + cr);
+  return header.join("\n") + markdown.slice(end);
+}

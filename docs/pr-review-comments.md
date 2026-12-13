@@ -520,6 +520,18 @@ record. This compatibility limit means old false-positive prose needs a fresh
 producer assessment, not a guess from its summary, rating, or automation markers.
 The producer keeps only unresolved concerns in `risks`. Each entry becomes a blocking checklist item.
 
+A passing review needs a complete read of the required results on the revision
+GitHub evaluates. A reported pending result can proceed. An expected status
+has no result yet. Missing results and failures keep
+the review blocked for a maintainer without assigning a defect to the author.
+The optional `reviewed_required_checks` field records these holds after the
+coverage metadata. Older exemption records cannot authorize a pass.
+
+A maintainer can use the target's policy history to confirm that a requirement
+ended and the patch did not restore it. Such failures remain historical and
+require no author action. A name or command can disappear during a rename.
+The publisher cannot infer retirement or waive a required result.
+
 Explicit maintainer acceptance resolves only the
 specific tradeoff it covers at the reviewed change. The limitation and cited
 decision remain visible in evidence and any applicable merge-risk label rationale;

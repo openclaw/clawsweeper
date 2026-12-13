@@ -1,3 +1,6 @@
+import { requiredCheckSummary } from "./github-commit-checks.js";
+import { pullRequestReviewReadinessFromReport } from "./clawsweeper-report-comment-helpers.js";
+import { withReviewedRequiredChecks } from "./required-check-readiness.js";
 import type { RequiredDocsSources } from "./issue-docs-close-evidence.js";
 import { sha256 } from "./content-hash.js";
 import { parseOversizedPullRequestEvidence } from "./clawsweeper-oversized-pr-policy.js";
@@ -921,5 +924,13 @@ ${renderReviewContextBudget(options.context)}
 - context collection ms: ${reviewTelemetryNumber(options.runtime.contextElapsedMs)}
 - Codex review ms: ${reviewTelemetryNumber(options.runtime.codexElapsedMs)}
   `;
-  return markdown;
+  if (options.item.kind !== "pull_request" || options.decision.decision !== "keep_open")
+    return markdown;
+  const { blockers } = requiredCheckSummary(
+    options.context.pullChecks,
+    pullHeadShaFromContext(options.context) ?? "",
+  );
+  return blockers.length && pullRequestReviewReadinessFromReport(markdown).state === "ready"
+    ? withReviewedRequiredChecks(markdown, blockers)
+    : markdown;
 }

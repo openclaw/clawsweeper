@@ -132,6 +132,7 @@ export function generatedCompatibilityReport(
       comments: [],
       timeline: [],
       pullRequest: { head: { sha: "a".repeat(40) } },
+      pullChecks: { headSha: "a".repeat(40), requiredChecks: { complete: true, attempts: [] } },
       sourceRevision: "b".repeat(64),
       pullFiles: [
         {
