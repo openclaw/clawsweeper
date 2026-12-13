@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readCommitChecks, readRequiredChecks } from "../dist/github-commit-checks.js";
+import {
+  readCommitChecks,
+  readRequiredChecks,
+  requiredCheckSummary,
+} from "../dist/github-commit-checks.js";
 import { createApplyGuardActivity } from "../dist/clawsweeper-apply-guard-activity.js";
 
 // openclaw/openclaw PR heads routinely carry 100-250 check runs (#194898 had 231).
@@ -204,4 +208,103 @@ test("an expected required status has no reported result", () => {
   const result = (state) => checks([[{ ...status, state }]]);
   assert.equal(result("PENDING").attempts[0].failed, false);
   assert.equal(result("EXPECTED").attempts[0].failed, null);
+});
+
+test("only a recorded retirement on the evaluated target clears the aggregate", () => {
+  const base = "b".repeat(40);
+  const run = {
+    id: 11,
+    run_attempt: 2,
+    check_suite_id: 10,
+    workflow_id: 3,
+    head_sha: head,
+    repository: { full_name: "openclaw/openclaw" },
+    event: "pull_request",
+    path: ".github/workflows/ci.yml",
+    status: "completed",
+    conclusion: "failure",
+  };
+  const gate = { ...job, name: "openclaw/ci-gate" };
+  const jobs = [gate.name, "checks-fast-baseline-ratchets"].map((name, i) => ({
+    name,
+    id: i + 1,
+    run_id: 11,
+    run_attempt: 2,
+    head_sha: head,
+    status: "completed",
+    conclusion: "failure",
+  }));
+  const checker = "scripts/check-test-lines-ratchet.mts";
+  const decision = "1d823ecb640480569c085fbe4706d194f4bd2001";
+  for (const mode of ["retired", "unknown", "restored", "other failure"]) {
+    const result = readRequiredChecks("openclaw/openclaw", head, {
+      branch: "main",
+      pullNumber: 123,
+      readGraphql: () => ({
+        data: {
+          repository: {
+            pullRequest: {
+              headRefOid: head,
+              baseRefOid: base,
+              baseRefName: "main",
+              potentialMergeCommit: null,
+            },
+            object: {
+              oid: head,
+              statusCheckRollup: { contexts: { nodes: [gate], pageInfo: { hasNextPage: false } } },
+            },
+          },
+        },
+      }),
+      read(path) {
+        if (path === "apps/github-actions")
+          return { id: 7, html_url: "https://github.com/apps/github-actions" };
+        if (path.includes("/rules/")) return [];
+        if (path.endsWith("/runs/11")) return run;
+        if (path.includes("/attempts/2/jobs")) return { total_count: 2, jobs };
+        if (path.includes("/check-runs/")) {
+          const id = path.includes("/check-runs/1") ? 1 : 2;
+          const errors =
+            id === 1
+              ? ["checks-baseline-ratchets finished with failure (selected=true)"]
+              : ["baseline-ratchets failed (exit 1)", "test-lines failed (exit 1)"];
+          if (id === 2 && mode === "other failure") errors.push("lint failed (exit 1)");
+          if (path.includes("/annotations"))
+            return errors.map((message) => ({ annotation_level: "failure", message }));
+          return {
+            ...jobs[id - 1],
+            check_suite: { id: 10 },
+            app: { id: 7 },
+            output: { annotations_count: errors.length },
+          };
+        }
+        if (path.includes("/commits?")) return mode === "unknown" ? [] : [{ sha: decision }];
+        if (path.includes("/contents/scripts/")) return { sha: "same" };
+        if (path.includes("/contents/package.json")) {
+          const scripts = {
+            "check:baseline-ratchets": "node scripts/ci-baseline-ratchets.mts",
+            ...(path.endsWith(head) ? { "check:test-lines-ratchet": "node " + checker } : {}),
+          };
+          return {
+            encoding: "base64",
+            content: Buffer.from(JSON.stringify({ scripts })).toString("base64"),
+          };
+        }
+        if (path.includes("/compare/"))
+          return {
+            base_commit: { sha: base },
+            total_commits: 1,
+            commits: [{ sha: head }],
+            files: [{ filename: mode === "restored" ? checker : "src/index.ts" }],
+          };
+        throw Error(path);
+      },
+    });
+    const snapshot = { headSha: head, requiredChecks: result };
+    assert.equal(
+      requiredCheckSummary(snapshot, head, base).blockers.length,
+      mode === "retired" ? 0 : 1,
+    );
+    assert.equal(requiredCheckSummary(snapshot, head, head).blockers.length, 1);
+  }
 });

@@ -1,3 +1,4 @@
+import { retiredGateResults } from "./required-check-retirement.js";
 import { asRecord } from "./value-coerce.js";
 
 // GitHub returns at most 100 check runs or statuses per page. openclaw/openclaw
@@ -91,6 +92,7 @@ export interface RequiredCheckAttempt {
   failed: boolean | null;
   conclusion?: string;
   version: string;
+  historical?: true;
 }
 
 export interface RequiredCheckState {
@@ -102,30 +104,32 @@ export interface RequiredCheckState {
 }
 
 // A complete, explicitly empty list differs from a missing list.
-export function requiredCheckSummary(value: unknown, headSha: string) {
+export function requiredCheckSummary(value: unknown, headSha: string, target?: string) {
   const checks = asRecord(value);
   const state = headSha && checks.headSha === headSha ? asRecord(checks.requiredChecks) : {};
   const attempts = Array.isArray(state.attempts) ? state.attempts.map(asRecord) : [];
+  const allowHistorical =
+    state.complete === true &&
+    !!target &&
+    state.baseSha === target &&
+    state.baseRef === "main" &&
+    !state.mergeSha;
   const blockers = attempts
-    .filter((row) => row.failed !== false)
-    .map(({ key, name, failed, conclusion }) => ({
-      key,
+    .filter(
+      (row) =>
+        row.failed !== false &&
+        !(allowHistorical && row.failed === true && row.historical === true),
+    )
+    .map(({ name, failed, conclusion }) => ({
       name,
-      held: true,
       failed,
-      conclusion,
+      ...(conclusion === "cancelled" ? { conclusion } : {}),
     }));
   if (
     (state.complete !== true || !Array.isArray(state.attempts)) &&
     !blockers.some((row) => row.failed === null)
   )
-    blockers.push({
-      key: "required-results",
-      name: "the required check list",
-      held: true,
-      failed: null,
-      conclusion: undefined,
-    });
+    blockers.push({ name: "the required check list", failed: null });
   return { blockers, baseRef: state.baseRef, baseSha: state.baseSha, mergeSha: state.mergeSha };
 }
 
@@ -195,7 +199,7 @@ export function readRequiredChecks(
                   isRequired(pullRequestNumber: ${pullNumber})
                   checkSuite { databaseId app { databaseId } commit { oid }
                     workflowRun { databaseId runAttempt workflow { databaseId } } } }
-                ... on StatusContext { id context state createdAt creator { __typename url }
+                ... on StatusContext { id context state description targetUrl createdAt creator { __typename url }
                   isRequired(pullRequestNumber: ${pullNumber}) }
               }
             }
@@ -419,6 +423,11 @@ export function readRequiredChecks(
     });
   }
   attempts.push(...results.values());
+  if (complete && branch === "main" && sha === headSha && attempts.some((a) => a.failed)) {
+    const historical = retiredGateResults(repository, pullNumber, headSha, baseSha, native, read);
+    for (const row of attempts)
+      if (row.failed && historical.includes(row.id)) row.historical = true;
+  }
   return {
     complete,
     attempts,

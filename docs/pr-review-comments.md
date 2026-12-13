@@ -508,7 +508,8 @@ or rewrite model findings, next steps, risks, correctness, or ratings.
 
 Readers must understand `reviewed_required_checks` before writers start producing it.
 A missing field preserves legacy behavior. A damaged or duplicate field blocks
-readiness. Readers recognize both a check hold and a withdrawn pass. Keep
+readiness. Each saved hold needs a name and failure state. Readers also recognize
+detailed holds and an existing withdrawal. Keep
 these readers in place while any such reports exist, including on rollback.
 The public review markers and typed decision stay at their existing versions.
 
@@ -530,7 +531,14 @@ coverage metadata. Older exemption records cannot authorize a pass.
 A maintainer can use the target's policy history to confirm that a requirement
 ended and the patch did not restore it. Such failures remain historical and
 require no author action. A name or command can disappear during a rename.
-The publisher cannot infer retirement or waive a required result.
+The collector can mark a failure historical only for a recorded policy
+decision on the fetched target. The OpenClaw baseline check requires the
+removal to be the last change to the checker, the reviewed runner to match
+that decision, the command to be absent on the target, and the reviewed
+patch to leave CI unchanged. The failed attempt must be fully explained by
+that retired requirement. A separate status must independently prove it
+reports only that CI failure. An approval or an unknown result still blocks.
+The failure stays in the review context. No exemption is saved for reuse.
 
 Explicit maintainer acceptance resolves only the
 specific tradeoff it covers at the reviewed change. The limitation and cited
