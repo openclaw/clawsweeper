@@ -208,7 +208,12 @@ test("package admission is dependency-free, bounded and skips only a successful 
   const admission = jobs["package-admission"]!;
   assert.deepEqual(admission.steps[0], {
     uses: "actions/checkout@v7",
-    with: { "fetch-depth": 2, "persist-credentials": false },
+    with: {
+      "fetch-depth": 2,
+      "persist-credentials": false,
+      "sparse-checkout": "/scripts/local-package-admission.mjs",
+      "sparse-checkout-cone-mode": false,
+    },
   });
   assert.deepEqual(admission.steps[1], {
     uses: "actions/setup-node@820762786026740c76f36085b0efc47a31fe5020",

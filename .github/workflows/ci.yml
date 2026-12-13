@@ -263,6 +263,8 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
+          sparse-checkout: /scripts/local-package-admission.mjs
+          sparse-checkout-cone-mode: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "24.22.1"
