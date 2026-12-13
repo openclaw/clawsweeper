@@ -270,7 +270,11 @@ export function createApplyReviewGuards(
     if (pullRequestReviewReadinessFromReport(source).state !== "ready") return null;
     const reviewedHead = frontMatterValue(source, "pull_head_sha") ?? "";
     const checks = freshPull ? currentPullChecks(freshPull) : currentItemContext().pullChecks;
-    const current = requiredCheckSummary(checks, reviewedHead);
+    const current = requiredCheckSummary(
+      checks,
+      reviewedHead,
+      frontMatterValue(source, "main_sha"),
+    );
     const base = asRecord(freshPull?.base);
     const revision = JSON.stringify([
       current.baseRef,

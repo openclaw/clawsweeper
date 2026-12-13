@@ -1,3 +1,5 @@
+import { reviewCommentBodyDigest } from "../dist/clawsweeper-source-revision.js";
+import { frontMatterValue } from "../dist/report-front-matter.js";
 import assert from "node:assert/strict";
 import { existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -150,6 +152,10 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels }) {
   const args = process.argv.slice(2);
   const route = args[1] ?? "";
   const method = args[args.indexOf("--method") + 1];
+  if (phase === "optional" && args.includes("create") && args.includes("proof: sufficient")) {
+    fs.writeFileSync(boundary, "skipped");
+    process.exit(1);
+  }
   if (phase === "cleanup" && method === "POST" && route.endsWith("/comments"))
     fs.writeFileSync(boundary, "publishing");
   function reply(value) {
@@ -158,17 +164,21 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels }) {
   }
   if (route === "graphql" && args.some((arg) => arg.includes("statusCheckRollup"))) {
     if (phase === "refresh") reply({ errors: [{ message: "required results unavailable" }] });
-    let failure = phase === "early" || fs.existsSync(boundary);
+    let failure = phase === "early" || (phase !== "optional" && fs.existsSync(boundary));
     // upsertReviewComment stages its payload before the final mutation guard.
     if (
-      (phase === "recovery" || phase === "labels" || phase === "partial" || phase === "rewrite") &&
+      (phase === "recovery" ||
+        phase === "labels" ||
+        phase === "partial" ||
+        phase === "rewrite" ||
+        phase === "manual") &&
       !failure &&
       fs.existsSync(".artifacts")
     ) {
       failure = fs.readdirSync(".artifacts").some((name) => {
         if (!name.startsWith(`comment-${number}-`) || !name.endsWith(".json")) return false;
         const body = fs.readFileSync(".artifacts/" + name, "utf8");
-        return body.includes(summary) && body.includes("clawsweeper-verdict:pass");
+        return body.includes(summary) && body.includes("Codex review: passed.");
       });
       if (phase === "recovery" && failure) fs.writeFileSync(boundary, "staged pass");
     }
@@ -201,7 +211,7 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels }) {
     const current = labels.map((name) => ({ name }));
     reply(args.includes("--slurp") ? [current] : current);
   }
-  if (phase === "stale" || phase === "refresh" || phase === "rewrite") return;
+  if (["stale", "refresh", "rewrite", "manual", "optional"].includes(phase)) return;
   const mutation =
     args.includes("--method") || ["edit", "close", "create", "delete", "comment"].includes(args[1]);
   if (
@@ -214,7 +224,17 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels }) {
   }
 }
 
-for (const phase of ["early", "labels", "partial", "recovery", "cleanup", "refresh", "rewrite"]) {
+for (const phase of [
+  "early",
+  "labels",
+  "partial",
+  "recovery",
+  "cleanup",
+  "refresh",
+  "rewrite",
+  "manual",
+  "optional",
+]) {
   test(`required CI changes during ${phase} publication`, () => {
     withApplyTestWorkspace(join(tmpdir(), "required-sync-"), (w) => {
       const refresh = phase === "refresh" || phase === "rewrite";
@@ -289,13 +309,28 @@ for (const phase of ["early", "labels", "partial", "recovery", "cleanup", "refre
             String(subject.number),
             "--comment-sync-min-age-days",
             "0",
+            ...(phase === "manual" ? ["--suppress-automation-markers"] : []),
             ...(refresh ? [] : ["--event-apply-proof", "--exact-event-publication"]),
             ...(phase === "early" ? ["--dry-run"] : []),
           ],
         }),
       );
       const [result] = JSON.parse(readText(w.reportPath));
-      if (refresh) {
+      if (phase === "optional") {
+        const body = JSON.parse(
+          readText(join(w.root, "comment-state-" + subject.number + ".json")),
+        ).body;
+        assert.equal(readText(inputs.boundary), "skipped");
+        assert.equal(
+          frontMatterValue(
+            readText(join(w.itemsDir, subject.number + ".md")),
+            "review_comment_sha256",
+          ),
+          reviewCommentBodyDigest(body),
+        );
+        return;
+      }
+      if (refresh || phase === "manual") {
         const path = join(w.root, "comment-state-" + subject.number + ".json");
         assert.equal(
           existsSync(path),
@@ -303,8 +338,7 @@ for (const phase of ["early", "labels", "partial", "recovery", "cleanup", "refre
           JSON.stringify({
             result,
             passWritten:
-              existsSync(path) &&
-              JSON.parse(readText(path)).body.includes("clawsweeper-verdict:pass"),
+              existsSync(path) && JSON.parse(readText(path)).body.includes("Codex review: passed."),
           }),
         );
         assert.equal(result.reason, drift);

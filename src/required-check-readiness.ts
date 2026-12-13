@@ -20,33 +20,29 @@ export function reviewedRequiredChecks(markdown: string): Record<string, unknown
   const seen = new Set<string>();
   for (const row of rows.map(asRecord)) {
     const { key, name, withdrawn, held, failed, id, version, conclusion, ...extra } = row;
-    if (
-      typeof key !== "string" ||
-      !key.trim() ||
-      seen.has(key) ||
-      typeof name !== "string" ||
-      !name.trim() ||
-      Object.keys(extra).length
-    )
-      return null;
-    seen.add(key);
-    if (withdrawn !== undefined || key.startsWith("withdrawn:")) {
+    if (typeof name !== "string" || !name.trim() || Object.keys(extra).length) return null;
+    if (key !== undefined) {
+      if (typeof key !== "string" || !key.trim() || seen.has(key)) return null;
+      seen.add(key);
+      if (key.startsWith("withdrawn:")) {
+        if (
+          withdrawn !== true ||
+          !/^withdrawn:[a-f0-9]{64}$/.test(key) ||
+          Object.keys(row).length !== 3
+        )
+          return null;
+        continue;
+      }
+      // Detailed holds may include the complete attempt pair.
       if (
-        withdrawn !== true ||
-        !/^withdrawn:[a-f0-9]{64}$/.test(key) ||
-        Object.keys(row).length !== 3
+        held !== true ||
+        ((id !== undefined || version !== undefined) &&
+          (typeof id !== "string" || !id.trim() || typeof version !== "string" || !version.trim()))
       )
         return null;
-      continue;
-    }
-    // Older holds include the attempt identity. Accept the pair only in full.
+    } else if (held !== undefined || id !== undefined || version !== undefined) return null;
     if (
-      (id !== undefined || version !== undefined) &&
-      (typeof id !== "string" || !id.trim() || typeof version !== "string" || !version.trim())
-    )
-      return null;
-    if (
-      held !== true ||
+      withdrawn !== undefined ||
       (failed !== true && failed !== null) ||
       (conclusion !== undefined && typeof conclusion !== "string")
     )
@@ -55,15 +51,11 @@ export function reviewedRequiredChecks(markdown: string): Record<string, unknown
   return rows;
 }
 
-// Keep the bounded coverage prefix intact, including during recovery on legacy reports.
+// Append only to a freshly rendered report, after the scalar coverage fields.
 export function withReviewedRequiredChecks(markdown: string, rows: Record<string, unknown>[]) {
   const end = markdown.indexOf("\n---", 3);
   if (end < 0) throw new Error("Missing review header");
-  const header = markdown
-    .slice(0, end)
-    .split("\n")
-    .filter((line) => !line.startsWith(receiptKey + ":"));
-  const cr = markdown.startsWith("---\r\n") ? "\r" : "";
-  header.push(receiptKey + ": " + JSON.stringify(rows) + cr);
-  return header.join("\n") + markdown.slice(end);
+  return (
+    markdown.slice(0, end) + "\n" + receiptKey + ": " + JSON.stringify(rows) + markdown.slice(end)
+  );
 }

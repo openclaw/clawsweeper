@@ -368,7 +368,7 @@ export function pullRequestReviewReadinessFromReport(markdown: string): PullRequ
           "Passing review withdrawn",
           "A required check failed after review. A fresh review is needed.",
         );
-      } else if (check.held === true) {
+      } else {
         const name = neutralizeOwnedSectionSpoofing(String(check.name).replace(/\s+/g, " "));
         const result =
           check.failed === null

@@ -2426,7 +2426,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         let syncedComment = existingReviewComment;
         const syncReasons: string[] = [];
         if (needsReviewCommentBodySync) {
-          if (!suppressAutomationMarkers && currentHeadReady()) {
+          if (currentHeadReady()) {
             const reason = reviewGuards.readinessWriteBlockReason(markdown);
             if (reason) {
               if (recordReviewLeaseSkip(reason)) break;
@@ -2492,10 +2492,10 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
               continue;
             }
             // The refreshed target may require either a PATCH or a POST. Guard the outgoing pass in both cases.
-            const writingPass = !suppressAutomationMarkers && currentHeadReady();
+            const writingPass = currentHeadReady();
             // Only the order depends on the live verdict. Reconcile labels first for an existing pass
             // so a merge or lost lease during that write still prevents a body refresh.
-            const passMarkers = writingPass ? reviewAutomationMarkersFromReport(markdown) : "";
+            const passMarkers = writingPass && !suppressAutomationMarkers ? reviewAutomationMarkersFromReport(markdown) : "";
             const existingPass = passMarkers.startsWith("<!-- clawsweeper-verdict:pass ") &&
               canPatchReviewComment(existingReviewComment) &&
               rawCommentBody(existingReviewComment).trimEnd().endsWith(
@@ -2532,6 +2532,8 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
                 { suppressAutomationMarkers, preserveReviewStartLease: currentPublicationLease() },
               );
               grantingReadiness = false;
+              // Label reconciliation can change the report, but the receipt belongs to the body just sent.
+              refreshRenderedReviewComment = () => {};
               oversizedActivityGuard?.recordOwnComment(syncedComment);
               if (oversizedActivityGuard) {
                 markdown = updateReviewCommentMetadata(markdown, syncedComment, markedReviewComment);
