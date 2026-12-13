@@ -8,6 +8,7 @@ import {
   lstatSync,
   mkdtempSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   realpathSync,
@@ -533,6 +534,11 @@ export function scanAgentInput(options: {
               if (!stat.isDirectory()) throw new AgentInputScanError("source_drift");
               continue;
             }
+            if (entry.mode === "160000") {
+              if (!stat.isDirectory() || readdirSync(file).length !== 0)
+                throw new AgentInputScanError("unsupported_content");
+              continue;
+            }
             const symlinkFile =
               entry.mode === "120000" &&
               stat.isFile() &&
@@ -628,6 +634,13 @@ export function scanAgentInput(options: {
           if (!match) throw new AgentInputScanError("incomplete_source");
           if (source.kind === "committed")
             currentFiles.push({ path, mode: match[2]!, oid: match[4]! });
+          // A committed, unpopulated submodule update has only the two pins
+          // in the raw diff and patch. Fence the directory on both sides of the scan.
+          if (source.kind === "committed" && match[1] === "160000" && match[2] === "160000") {
+            if (!OBJECT_ID.test(match[3]!) || !OBJECT_ID.test(match[4]!))
+              throw new AgentInputScanError("incomplete_source");
+            continue;
+          }
           const changedReferences: readonly [string, string, string, ScanSourceRole][] = [
             [match[1]!, match[3]!, from, fromRole],
             [match[2]!, match[4]!, to, toRole],

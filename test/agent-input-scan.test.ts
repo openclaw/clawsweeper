@@ -490,6 +490,31 @@ test("scan rejects a source changed while the scanner is running", (t) => {
   assert.equal(existsSync(f.calls), false);
 });
 
+test("scan changed submodule pointers without admitting populated submodules", (t) => {
+  const f = fixture(t);
+  const receipt = join(f.root, "pointers");
+  useFakeScanner(
+    t,
+    `fs.writeFileSync(${JSON.stringify(receipt)}, JSON.stringify(inputs.map(({bytes}) => bytes.toString())));`,
+  );
+  writeFileSync(join(f.cwd, "a.txt"), "base\n");
+  const first = f.commit();
+  f.git("update-index", "--add", "--cacheinfo", `160000,${first},module`);
+  f.git("commit", "-qm", "pin");
+  const baseSha = f.git("rev-parse", "HEAD");
+  f.git("update-index", "--cacheinfo", `160000,${baseSha},module`);
+  f.git("commit", "-qm", "update");
+  const headSha = f.git("rev-parse", "HEAD");
+  mkdirSync(join(f.cwd, "module"));
+  const run = () => f.run({ kind: "committed", baseSha, headSha });
+  assert.equal(run().status, 0);
+  const scanned = readFileSync(receipt, "utf8");
+  assert.ok(scanned.includes(`Subproject commit ${first}`));
+  assert.ok(scanned.includes(`Subproject commit ${baseSha}`));
+  writeFileSync(join(f.cwd, "module", "content"), "not a pointer");
+  assert.throws(run, /unsupported_content/);
+});
+
 test("symlink target bytes are regular scan files and changed gitlinks/LFS refuse", (t) => {
   const f = fixture(t);
   const receipt = join(f.root, "links");
