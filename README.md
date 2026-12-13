@@ -439,7 +439,7 @@ is absent or reports a different TruffleHog release, it bootstraps the exact che
 user-owned cache outside both checkouts. The local bootstrap accepts no URL or
 version override, verifies the download and cached executable, and runs a clean
 environment version check before scanning. Missing tools, verified credentials, scan errors, source
-drift, incomplete ancestry/objects, changed gitlinks, and LFS pointers refuse the
+drift, incomplete ancestry/objects, changed gitlinks (except pointer updates in committed checkouts with an empty submodule directory before and after scanning the raw diff and patch), and LFS pointers refuse the
 review. The scan stages at most 256 MiB in private external temporary files and
 uses the remaining review deadline; it never silently truncates or bypasses.
 Diagnostics omit scanner output and source values. Restore prerequisites or

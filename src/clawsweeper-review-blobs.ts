@@ -1138,7 +1138,7 @@ export function hydratePullRequestReviewBlobs({
       [match[1]!, match[3]!],
       [match[2]!, match[4]!],
     ]) {
-      // Gitlinks are not blobs; the scanner still refuses changed gitlinks.
+      // Gitlinks are not blobs; the scanner checks pointer updates separately.
       if (mode === "000000" || mode === "160000") continue;
       if (!["100644", "100755", "120000"].includes(mode!)) {
         throw new AgentInputScanError("unsupported_content");

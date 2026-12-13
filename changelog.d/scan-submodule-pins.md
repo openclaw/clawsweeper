@@ -1,0 +1,1 @@
+- Review submodule pin updates in empty committed checkouts by scanning the pointer diff and patch, while still refusing populated submodules.
