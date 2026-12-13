@@ -26,7 +26,8 @@ import {
 const source = process.cwd();
 const [mode, base, expected] = process.argv.slice(2);
 const scheduledAdvisory = mode === "run-scheduled-advisory";
-const assignedRepeat = mode === "run-assigned-repeat";
+const assignedFirst = mode === "run-assigned-batch";
+const assignedIssue = assignedFirst || mode === "run-assigned-repeat";
 const scheduledStale = mode === "run-scheduled-stale";
 // A successful alternate mode exits through the same process/server cleanup.
 const proofComplete = Symbol("proof complete");
@@ -78,7 +79,7 @@ if (mode === "verify-source") {
   console.log(JSON.stringify(identity));
   process.exit(0);
 }
-assert.ok(mode === "run" || scheduledAdvisory || scheduledStale || assignedRepeat);
+assert.ok(mode === "run" || scheduledAdvisory || scheduledStale || assignedIssue);
 assert.ok(Number(process.versions.node.split(".")[0]) >= 24);
 const wrangler = process.env.MANUAL_PUBLICATION_WRANGLER;
 const githubCli = process.env.MANUAL_PUBLICATION_GH;
@@ -222,7 +223,7 @@ let canonicalFailure = false;
 let canonicalReadFailure = false;
 let preparationItem = null;
 let authorityOutage = null;
-let initialDispatchOutage = !scheduledStale && !assignedRepeat;
+let initialDispatchOutage = !scheduledStale && !assignedIssue;
 let initialDispatchFailures = 0;
 const server = createServer(async (req, res) => {
   try {
@@ -424,12 +425,12 @@ const server = createServer(async (req, res) => {
       return;
     }
     if (
-      (assignedRepeat || scheduledAdvisory) &&
+      (assignedIssue || scheduledAdvisory) &&
       path === `/repos/${repo}/issues` &&
       req.method === "GET"
     ) {
       return send(
-        (url.searchParams.get("page") ?? "1") === "1" ? [items.get(assignedRepeat ? 74 : 76)] : [],
+        (url.searchParams.get("page") ?? "1") === "1" ? [items.get(assignedIssue ? 74 : 76)] : [],
       );
     }
     const item = path.match(new RegExp(`^/repos/${repo}/issues/(\\d+)$`));
@@ -824,9 +825,11 @@ exec '${process.execPath}' '${transport}' curl "\${args[@]}"
   const { itemSourceRevisionSha256 } = await import(
     pathToFileURL(join(source, "dist/clawsweeper-source-revision.js"))
   );
-  if (assignedRepeat) {
-    const { proveAssignedRepeat } = await import("./assigned-issue-repeat.mjs");
-    await proveAssignedRepeat({
+  if (assignedIssue) {
+    const { proveAssignedIssue } = await import("./assigned-issue-repeat.mjs");
+    await proveAssignedIssue({
+      assignedFirst,
+      admissionStep,
       source,
       root,
       repo,
@@ -1136,7 +1139,7 @@ exec '${process.execPath}' '${transport}' curl "\${args[@]}"
       );
       assert.match(admission.stdout, /^proceed=true$/m);
     }
-    if (assignedRepeat) {
+    if (assignedIssue) {
       const admitLive = () =>
         command(
           process.execPath,
@@ -1149,13 +1152,15 @@ exec '${process.execPath}' '${transport}' curl "\${args[@]}"
           },
           work,
         );
-      const comment = comments.get(number)[0];
-      const priorBody = comment.body;
-      comment.body += `\n<!-- clawsweeper-security:security-sensitive item=${number} -->`;
-      const held = await admitLive();
-      assert.match(held.stdout, /^review_hold=security_review_hold$/m);
-      assert.match(held.stdout, /^proceed=false$/m);
-      comment.body = priorBody;
+      if (!assignedFirst) {
+        const comment = comments.get(number)[0];
+        const priorBody = comment.body;
+        comment.body += `\n<!-- clawsweeper-security:security-sensitive item=${number} -->`;
+        const held = await admitLive();
+        assert.match(held.stdout, /^review_hold=security_review_hold$/m);
+        assert.match(held.stdout, /^proceed=false$/m);
+        comment.body = priorBody;
+      }
       assert.match((await admitLive()).stdout, /^proceed=true$/m);
     }
     const reserved = await command(
@@ -1364,7 +1369,8 @@ exec '${process.execPath}' '${transport}' curl "\${args[@]}"
         EXACT_REVIEW_LIVE_GUARDED_OPEN: "false",
       });
     await bundle("create");
-    if (assignedRepeat) assert.equal((await bundle("public-recovery")).stdout.trim(), "false");
+    if (assignedIssue && !assignedFirst)
+      assert.equal((await bundle("public-recovery")).stdout.trim(), "false");
     const zip = join(work, "bundle.zip");
     execFileSync("python3", [
       "-c",
