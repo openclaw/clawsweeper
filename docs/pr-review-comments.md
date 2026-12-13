@@ -508,7 +508,8 @@ or rewrite model findings, next steps, risks, correctness, or ratings.
 
 Readers must understand `reviewed_required_checks` before writers start producing it.
 A missing field preserves legacy behavior. A damaged or duplicate field blocks
-readiness. Readers recognize both a check hold and a withdrawn pass. Keep
+readiness. Each saved hold needs a name and failure state. Readers also recognize
+detailed holds and an existing withdrawal. Keep
 these readers in place while any such reports exist, including on rollback.
 The public review markers and typed decision stay at their existing versions.
 
