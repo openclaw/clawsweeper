@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readCommitChecks } from "../dist/github-commit-checks.js";
+import { readCommitChecks, readRequiredChecks } from "../dist/github-commit-checks.js";
 import { createApplyGuardActivity } from "../dist/clawsweeper-apply-guard-activity.js";
 
 // openclaw/openclaw PR heads routinely carry 100-250 check runs (#194898 had 231).
@@ -81,4 +81,127 @@ test("close guards see check activity beyond the first page of check runs", () =
   } as never);
   const live = activity.pullRequestLiveActivity(7);
   assert.equal(live.headStatusActivityAtMs, Date.parse(recent));
+});
+
+const head = "a".repeat(40);
+const job = {
+  databaseId: 1,
+  name: "gate",
+  isRequired: true,
+  status: "COMPLETED",
+  conclusion: "FAILURE",
+  checkSuite: {
+    databaseId: 10,
+    app: { databaseId: 7 },
+    commit: { oid: head },
+    workflowRun: { databaseId: 11, runAttempt: 2, workflow: { databaseId: 3 } },
+  },
+};
+const status = {
+  context: "gate",
+  id: "status",
+  isRequired: true,
+  state: "FAILURE",
+  creator: { __typename: "Bot", url: "https://github.com/apps/ci" },
+};
+function checks(
+  pages,
+  { merge = null, app = 7, issuer = 7, fail = false, classic = undefined } = {},
+) {
+  let i = 0;
+  return readRequiredChecks("target/repo", head, {
+    pullNumber: 123,
+    branch: "main",
+    read(path) {
+      if (path === "apps/ci") return issuer ? { id: issuer, html_url: status.creator.url } : null;
+      if (classic !== undefined) return [];
+      assert.match(path, /rules\/branches\/main/);
+      return [
+        {
+          type: "required_status_checks",
+          parameters: { required_status_checks: [{ context: "gate", integration_id: app }] },
+        },
+      ];
+    },
+    readGraphql(query) {
+      if (fail) throw Error("unavailable");
+      if (i) assert.ok(query.includes('after: "next"'));
+      const nodes = pages[i++];
+      const contexts = { nodes, pageInfo: { hasNextPage: i < pages.length, endCursor: "next" } };
+      return {
+        data: {
+          repository: {
+            ref: { branchProtectionRule: classic },
+            pullRequest: {
+              headRefOid: head,
+              baseRefName: "main",
+              baseRefOid: "b".repeat(40),
+              potentialMergeCommit: merge,
+            },
+            object: { oid: head, statusCheckRollup: { contexts } },
+          },
+        },
+      };
+    },
+  });
+}
+test("required results follow the paginated PR rollup even without fork associations", () => {
+  const result = checks([[{ ...job, isRequired: false }, status], [job]]);
+  assert.equal(result.complete, true);
+  assert.deepEqual(
+    result.attempts.filter((a) => a.failed).map((a) => a.id),
+    ["status:status", "check-run:1"],
+  );
+  const truncated = checks([[{ ...job, conclusion: "SUCCESS" }], undefined]);
+  assert.equal(truncated.complete, false);
+  const partial = checks([[job, status]], { issuer: null });
+  assert.equal(partial.complete, false);
+  assert.deepEqual(
+    partial.attempts.map((a) => a.failed),
+    [null, true],
+  );
+  assert.equal(checks([[job, status]], { issuer: 8 }).complete, true);
+  for (const r of [
+    checks([[job, status]], { app: 8 }),
+    checks([[job]], { fail: true }),
+    checks([[job, { ...job, databaseId: 2 }]]),
+    checks([[{ ...job, conclusion: null }]]),
+  ]) {
+    assert.equal(r.complete, false);
+    assert.deepEqual(
+      r.attempts.map((a) => a.failed),
+      [null],
+    );
+  }
+});
+test("only verified test merge results displace head failures", () => {
+  const merge = {
+    oid: "c".repeat(40),
+    parents: { totalCount: 2, nodes: [{ oid: "b".repeat(40) }, { oid: head }] },
+    statusCheckRollup: {
+      contexts: { nodes: [{ ...status, state: "PENDING" }], pageInfo: { hasNextPage: false } },
+    },
+  };
+  for (const [potential, expected] of [
+    [merge, false],
+    [{ ...merge, parents: null }, null],
+    [{ ...merge, statusCheckRollup: null }, true],
+  ]) {
+    assert.deepEqual(
+      checks([[job]], { merge: potential }).attempts.map((a) => a.failed),
+      [expected],
+    );
+  }
+});
+
+test("a null classic requirement list is incomplete", () => {
+  const result = (requiredStatusChecks) =>
+    checks([[]], { classic: { requiresStatusChecks: true, requiredStatusChecks } });
+  assert.equal(result([]).complete, true);
+  assert.equal(result(null).complete, false);
+});
+test("an expected required status has no reported result", () => {
+  const result = (state) => checks([[{ ...status, state }]]);
+  assert.equal(result("PENDING").attempts[0].failed, false);
+  assert.equal(result("EXPECTED").attempts[0].failed, null);
 });

@@ -322,7 +322,7 @@ merge, and why not yet" in this order:
    It lists the concrete question, the recommended option (or every option when
    none is recommended), and why, as bullet points.
 5. `## Before merge` uses native Markdown task checkboxes for real remaining
-   actions or risks. Routine CI, ordinary maintainer review, and no-op guidance
+   actions or risks. Pending CI, ordinary maintainer review, and no-op guidance
    collapse to `None.` These items are the one source of merge readiness: the
    PR status label is `status: 👀 ready for maintainer look` only when this
    section is `None.` and no maintainer decision is outstanding, and
@@ -506,14 +506,21 @@ required actions are not reclassified by English wording; fresh producer output
 must record maintainer ownership. Maintainer-only actions may remain even when `workCandidate` is none. Code does not remove
 or rewrite model findings, next steps, risks, correctness, or ratings.
 
+Readers must understand `reviewed_required_checks` before writers start producing it.
+A missing field preserves legacy behavior. A damaged or duplicate field blocks
+readiness. Readers recognize both a check hold and a withdrawn pass. Keep
+these readers in place while any such reports exist, including on rollback.
+The public review markers and typed decision stay at their existing versions.
+
 Historical decisions may omit the assessment, and reports are not migrated or
 rewritten. Missing typed next-step intent requires a fresh review; malformed or
 missing canonical records cannot grant readiness. The compatibility `next_step`
 field, body prose, and fenced examples cannot supply or override the typed
 record. This compatibility limit means old false-positive prose needs a fresh
 producer assessment, not a guess from its summary, rating, or automation markers.
-The producer keeps only unresolved concerns in `risks`: each entry becomes a
-blocking checklist item. Explicit maintainer acceptance resolves only the
+The producer keeps only unresolved concerns in `risks`. Each entry becomes a blocking checklist item.
+
+Explicit maintainer acceptance resolves only the
 specific tradeoff it covers at the reviewed change. The limitation and cited
 decision remain visible in evidence and any applicable merge-risk label rationale;
 they do not reopen the same decision or populate `mergeRiskOptions`. A nonempty

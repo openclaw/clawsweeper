@@ -2,7 +2,7 @@ import { reviewBodyWithoutPreflight } from "./review-preflight-body.js";
 import { AgentInputScanError } from "./agent-input-scan.js";
 import { GitHubOperationDeadlineError } from "./clawsweeper-github-runtime.js";
 import { ghJson, ghJsonEach, ghJsonOnce } from "./clawsweeper-github-execution.js";
-import { readCommitChecks } from "./github-commit-checks.js";
+import { readCommitChecks, readRequiredChecks } from "./github-commit-checks.js";
 import { targetProfile, targetRepo } from "./repository-profiles.js";
 import { fetchIssueReviewComments } from "./clawsweeper-review-comment-state.js";
 import { isSafeGitBranchName } from "./clawsweeper-review-core.js";
@@ -312,17 +312,41 @@ function compactCommitStatus(value: unknown): unknown {
   };
 }
 
-function pullChecksContext(number: number, headSha: string): unknown {
+function requiredPullChecksContext(number: number, headSha: string, branch: string) {
+  const requiredChecks = readRequiredChecks(targetRepo(), headSha, {
+    branch,
+    pullNumber: number,
+    read: (path) => {
+      const [result] = ghJsonEach<unknown>([["api", path]]);
+      return result?.ok ? result.value : null;
+    },
+    readGraphql: (query) => {
+      try {
+        return ghJson(["api", "graphql", "-f", `query=${query}`]);
+      } catch (error) {
+        // gh exits nonzero even when a field error leaves usable data on stdout.
+        const { stdout } = asRecord(error);
+        if (typeof stdout !== "string") throw error;
+        const partial = asRecord(JSON.parse(stdout));
+        if (!Array.isArray(partial.errors) || !partial.errors.length) throw error;
+        return partial;
+      }
+    },
+  });
+  requiredChecks.attempts.sort((a, b) => compareCodeUnits(stableJson(a), stableJson(b)));
+  return { headSha, requiredChecks };
+}
+
+function pullChecksContext(number: number, headSha: string, baseRef?: string): unknown {
   try {
     const checks = readCommitChecks({
       repository: targetRepo(),
       sha: headSha,
-      // Pages in one batch run together; the first failure in request order is reported.
+      // An unavailable inventory page must not discard the required results.
       readPages: (paths) =>
-        ghJsonEach<unknown>(paths.map((path) => ["api", path])).map((read) => {
-          if (!read.ok) throw read.error;
-          return read.value;
-        }),
+        ghJsonEach<unknown>(paths.map((path) => ["api", path])).map((read) =>
+          read.ok ? read.value : null,
+        ),
     });
     // Order by code unit, not locale collation: these feed pullChecksDigest, and
     // localeCompare returns 0 for distinct strings, which would leave GitHub's
@@ -334,6 +358,7 @@ function pullChecksContext(number: number, headSha: string): unknown {
       .map(compactCommitStatus)
       .sort((left, right) => compareCodeUnits(stableJson(left), stableJson(right)));
     return {
+      ...(baseRef ? requiredPullChecksContext(number, headSha, baseRef) : {}),
       complete: checks.complete,
       checkRuns,
       checkRunsTruncated: !checks.complete,
@@ -360,6 +385,7 @@ function completePullChecksContext(value: unknown): boolean {
   const checks = asRecord(value);
   return (
     checks.complete === true &&
+    (checks.requiredChecks === undefined || asRecord(checks.requiredChecks).complete === true) &&
     checks.checkRunsTruncated !== true &&
     checks.statusesTruncated !== true &&
     Array.isArray(checks.checkRuns) &&
@@ -898,6 +924,7 @@ export {
   pairCloseKey,
   previousClawSweeperReviewDigestFromReport,
   pullChecksContext,
+  requiredPullChecksContext,
   sameAuthorCounterpartApplyReason,
   hydratePullRequestReviewSource,
   updateBulkFilerDetectedFrontMatter,
