@@ -1,0 +1,1 @@
+- Temporarily enable maintainer-selected issue and PR review batches for record and comment publication only. Thanks @brokemac79.
