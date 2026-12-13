@@ -163,7 +163,10 @@ export function exactReviewAdmission(output: Output): void {
         )
       : [];
     const hold = scheduledAdvisoryLabelHold(labels);
-    const assigned = Array.isArray(issue.assignees) && issue.assignees.length > 0;
+    // A canonical issue repeat informs its assignee. Advisory-only reviews
+    // (including PRs) still stop at human ownership.
+    const assignmentHold =
+      !repeatEligible && Array.isArray(issue.assignees) && issue.assignees.length > 0;
     // These reads precede reservation, reactions, checkout and model work.
     // A failed read cannot turn an unresolved security finding into permission.
     if (pullRequest) restrictedPull = JSON.parse(read(`pulls/${number}`));
@@ -176,19 +179,19 @@ export function exactReviewAdmission(output: Output): void {
       read(`issues/${number}/comments?per_page=100`, "--paginate", "--slurp"),
     ).flat();
     const securityHold =
-      !hold && !assigned && hasScheduledSecurityHold(comments, Number(number), head);
-    if (hold || assigned || securityHold) {
+      !hold && !assignmentHold && hasScheduledSecurityHold(comments, Number(number), head);
+    if (hold || assignmentHold || securityHold) {
       output({
         ...terminal,
         scheduled_semantic_noop: "true",
-        // Scheduled planning already drops label-held and assigned items, but
+        // Scheduled planning already drops label- and ownership-held items, but
         // it cannot see the finding comment: without a hold the queue would
         // re-offer this unchanged item every tick. New input releases it.
         ...(securityHold ? { review_hold: "security_review_hold" } : {}),
         item_kind: pullRequest ? "pull_request" : "issue",
       });
       console.error(
-        `::notice::Skipping scheduled read-only review of ${repo}#${number}: ${hold ? "independent label hold" : assigned ? "assigned human ownership" : "current security review hold"}.`,
+        `::notice::Skipping scheduled read-only review of ${repo}#${number}: ${hold ? "independent label hold" : assignmentHold ? "assigned human ownership" : "current security review hold"}.`,
       );
       return;
     }

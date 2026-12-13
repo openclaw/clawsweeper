@@ -321,6 +321,10 @@ request for the first review; newer ones are admitted like everyone else's.
 An open older issue with a verified completed review in its canonical open
 record is eligible on the ordinary issue schedule. The queue checks the same
 repository and issue number before allowing record/comment-only publication.
+Assignment alone does not block this re-review or its comment: the assignee
+decides what to do with the verdict, including a fix verified on main. Security,
+manual-review, and other independent holds still apply. This does not change
+the separate assignment guard for scheduled advisory reviews.
 A superseded maintainer hold is retired, not dispatched: the next due offer
 still competes for normal capacity. Other holds and PR behavior do not change.
 Automatic intake,

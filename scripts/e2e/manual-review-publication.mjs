@@ -26,6 +26,7 @@ import {
 const source = process.cwd();
 const [mode, base, expected] = process.argv.slice(2);
 const scheduledAdvisory = mode === "run-scheduled-advisory";
+const assignedRepeat = mode === "run-assigned-repeat";
 const scheduledStale = mode === "run-scheduled-stale";
 // A successful alternate mode exits through the same process/server cleanup.
 const proofComplete = Symbol("proof complete");
@@ -77,7 +78,7 @@ if (mode === "verify-source") {
   console.log(JSON.stringify(identity));
   process.exit(0);
 }
-assert.ok(mode === "run" || scheduledAdvisory || scheduledStale);
+assert.ok(mode === "run" || scheduledAdvisory || scheduledStale || assignedRepeat);
 assert.ok(Number(process.versions.node.split(".")[0]) >= 24);
 const wrangler = process.env.MANUAL_PUBLICATION_WRANGLER;
 const githubCli = process.env.MANUAL_PUBLICATION_GH;
@@ -221,7 +222,7 @@ let canonicalFailure = false;
 let canonicalReadFailure = false;
 let preparationItem = null;
 let authorityOutage = null;
-let initialDispatchOutage = !scheduledStale;
+let initialDispatchOutage = !scheduledStale && !assignedRepeat;
 let initialDispatchFailures = 0;
 const server = createServer(async (req, res) => {
   try {
@@ -422,8 +423,14 @@ const server = createServer(async (req, res) => {
       res.end(zip);
       return;
     }
-    if (scheduledAdvisory && path === `/repos/${repo}/issues` && req.method === "GET") {
-      return send(url.searchParams.get("page") === "1" ? [items.get(76)] : []);
+    if (
+      (assignedRepeat || scheduledAdvisory) &&
+      path === `/repos/${repo}/issues` &&
+      req.method === "GET"
+    ) {
+      return send(
+        (url.searchParams.get("page") ?? "1") === "1" ? [items.get(assignedRepeat ? 74 : 76)] : [],
+      );
     }
     const item = path.match(new RegExp(`^/repos/${repo}/issues/(\\d+)$`));
     if (item && req.method === "GET") return send(items.get(Number(item[1])));
@@ -814,6 +821,30 @@ exec '${process.execPath}' '${transport}' curl "\${args[@]}"
   assert.equal(admissionStep.env.TARGET_BRANCH, "${{ steps.target.outputs.target_branch }}");
   const publicationArtifactDir = directStep.env.EXACT_REVIEW_PUBLICATION_ARTIFACT_DIR;
   assert.equal(publicationArtifactDir, ".artifacts/exact-review-bundle/review");
+  const { itemSourceRevisionSha256 } = await import(
+    pathToFileURL(join(source, "dist/clawsweeper-source-revision.js"))
+  );
+  if (assignedRepeat) {
+    const { proveAssignedRepeat } = await import("./assigned-issue-repeat.mjs");
+    await proveAssignedRepeat({
+      source,
+      root,
+      repo,
+      command,
+      post,
+      wait,
+      items,
+      comments,
+      dispatches,
+      trace,
+      observations,
+      reviewedRecord,
+      directStep,
+      baseUrl,
+      secret,
+    });
+    throw proofComplete;
+  }
   const selectedBranch = "release/proof";
   const selectedTimeoutMs = 2_400_000;
   const selectedPrompt = "-- Inspect only the selected behavior.\nKeep publication restricted.";
@@ -974,10 +1005,7 @@ exec '${process.execPath}' '${transport}' curl "\${args[@]}"
     );
     return matching.at(-1);
   }
-  const { itemSourceRevisionSha256 } = await import(
-    pathToFileURL(join(source, "dist/clawsweeper-source-revision.js"))
-  );
-  async function reviewedRecord(number, repeatRunId) {
+  async function reviewedRecord(number, repeatRunId, fixedReport) {
     const dispatch = dispatches.findLast((d) => d.item_number === number);
     assert.ok(dispatch);
     const runId = repeatRunId || String(1000 + number);
@@ -1108,6 +1136,28 @@ exec '${process.execPath}' '${transport}' curl "\${args[@]}"
       );
       assert.match(admission.stdout, /^proceed=true$/m);
     }
+    if (assignedRepeat) {
+      const admitLive = () =>
+        command(
+          process.execPath,
+          [join(source, "dist/repair/workflow-utils.js"), "exact-review-admission"],
+          {
+            ...env,
+            CLAIM_DECISION: JSON.stringify(claimDecision),
+            CLAIM_TARGET_BRANCH: "main",
+            CLAWSWEEPER_PUBLIC_GH_TOKEN: "synthetic-only-token",
+          },
+          work,
+        );
+      const comment = comments.get(number)[0];
+      const priorBody = comment.body;
+      comment.body += `\n<!-- clawsweeper-security:security-sensitive item=${number} -->`;
+      const held = await admitLive();
+      assert.match(held.stdout, /^review_hold=security_review_hold$/m);
+      assert.match(held.stdout, /^proceed=false$/m);
+      comment.body = priorBody;
+      assert.match((await admitLive()).stdout, /^proceed=true$/m);
+    }
     const reserved = await command(
       process.execPath,
       [
@@ -1192,27 +1242,39 @@ exec '${process.execPath}' '${transport}' curl "\${args[@]}"
       requires_new_config_option: "false",
       requires_product_decision: "false",
     };
-    const report = withReviewRecord(
-      `---\n${Object.entries(fields)
-        .map(([k, v]) => `${k}: ${v}`)
-        .join(
-          "\n",
-        )}\n---\n\n## Summary\n\nSynthetic reviewed existing-behavior bug.\n\n## Repair Work Prompt\n\nImplement the focused fix.\n`,
-      {
-        decision: "keep_open",
-        closeReason: "none",
-        summary: "Synthetic reviewed existing-behavior bug.",
-        localCheckoutAccess: "verified",
-        workCandidate: "queue_fix_pr",
-        workConfidence: "high",
-        workPriority: "medium",
-        workReason: "The reproduced existing-behavior bug needs a focused fix.",
-        workPrompt: "Implement the focused fix.",
-        workValidation: ["pnpm run check"],
-        workLikelyFiles: ["src/clawsweeper.ts"],
-        workClusterRefs: [`${repo}#99`],
-      },
-    );
+    const report = fixedReport
+      ? fixedReport({
+          number,
+          repository: repo,
+          type: "issue",
+          reviewed_at: reviewedAt,
+          item_updated_at: fields.item_updated_at,
+          item_source_revision: sourceRevision,
+          review_lease_owner: lease.owner,
+          review_lease_comment_id: lease.commentId,
+          publication_policy: claimDecision.publicationPolicy,
+        })
+      : withReviewRecord(
+          `---\n${Object.entries(fields)
+            .map(([k, v]) => `${k}: ${v}`)
+            .join(
+              "\n",
+            )}\n---\n\n## Summary\n\nSynthetic reviewed existing-behavior bug.\n\n## Repair Work Prompt\n\nImplement the focused fix.\n`,
+          {
+            decision: "keep_open",
+            closeReason: "none",
+            summary: "Synthetic reviewed existing-behavior bug.",
+            localCheckoutAccess: "verified",
+            workCandidate: "queue_fix_pr",
+            workConfidence: "high",
+            workPriority: "medium",
+            workReason: "The reproduced existing-behavior bug needs a focused fix.",
+            workPrompt: "Implement the focused fix.",
+            workValidation: ["pnpm run check"],
+            workLikelyFiles: ["src/clawsweeper.ts"],
+            workClusterRefs: [`${repo}#99`],
+          },
+        );
     reviewCounts.set(number, (reviewCounts.get(number) || 0) + 1);
     requestReviewCounts.set(runId, (requestReviewCounts.get(runId) || 0) + 1);
     const reportPath = join(work, `artifacts/event/${number}.md`);
@@ -1284,10 +1346,8 @@ exec '${process.execPath}' '${transport}' curl "\${args[@]}"
       observations.push({ scenario: "raw producer inventory remains rejected", commentWrites: 0 });
     }
     const bundleDir = join(work, ".artifacts/exact-review-bundle");
-    await command(
-      process.execPath,
-      [join(source, "dist/repair/exact-review-bundle-cli.js"), "create"],
-      {
+    const bundle = (action) =>
+      command(process.execPath, [join(source, "dist/repair/exact-review-bundle-cli.js"), action], {
         ...env,
         EXACT_REVIEW_BUNDLE_DIR: bundleDir,
         EXACT_REVIEW_REPORT_PATH: reportPath,
@@ -1302,8 +1362,9 @@ exec '${process.execPath}' '${transport}' curl "\${args[@]}"
         EXACT_REVIEW_LIVE_TERMINAL_NOOP: "false",
         EXACT_REVIEW_LIVE_TERMINAL_MISSING: "false",
         EXACT_REVIEW_LIVE_GUARDED_OPEN: "false",
-      },
-    );
+      });
+    await bundle("create");
+    if (assignedRepeat) assert.equal((await bundle("public-recovery")).stdout.trim(), "false");
     const zip = join(work, "bundle.zip");
     execFileSync("python3", [
       "-c",
