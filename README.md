@@ -299,9 +299,12 @@ Review is proposal-only. It never closes items.
   and `apply_after_review` inputs are retired. Use the separate `sweep.yml` `apply_existing`
   lane to apply eligible proposals.
 - Each admitted item gets its own review workflow for the selected target.
-- Codex reviews use `gpt-6.1-sol` with medium reasoning in the direct API auth
-  modes (`login` and `proxy`); `clawrouter` mode instead runs its private
-  inference alias. Issues and pull requests authored by an OWNER, MEMBER, or
+- The `CLAWSWEEPER_CODEX_AUTH_MODE` repository variable determines how hosted
+  Codex reviews select a model. In `login` and `proxy` modes, the
+  `CLAWSWEEPER_MODEL` GitHub Actions secret sets the model. Both modes use
+  medium reasoning. In `clawrouter` mode, Codex uses a
+  [private inference alias](docs/private-inference.md) instead.
+- Issues and pull requests authored by an OWNER, MEMBER, or
   COLLABORATOR, or by anyone whose live repository permission is `write`,
   `maintain`, or `admin`, use priority (fast) service; other items use standard
   service. Write access alone does not make an item maintainer-authored for
