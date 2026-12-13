@@ -226,7 +226,7 @@ function scenarios() {
           expected: skipped,
         }),
         make("legacy-reviewed-security-finding", "scheduled_normal_backfill", {
-          issue: legacy,
+          issue: { ...legacy, assignees: [{ login: "owner" }] },
           comments: [
             {
               user: { login: "clawsweeper[bot]" },

@@ -720,14 +720,13 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
             throw new Error("manual publication forbids this mutation");
           }
           if (exactEventPublication) assertManualPublicationAuthority(markdown, repo, number);
-          if (!options.identity.startsWith("review_lease_") && (staleApply || (process.env.EXACT_REVIEW_DECISION &&
-              isScheduledReadOnlyDecision(JSON.parse(process.env.EXACT_REVIEW_DECISION))))) {
+          const decision = process.env.EXACT_REVIEW_DECISION && JSON.parse(process.env.EXACT_REVIEW_DECISION);
+          if (!options.identity.startsWith("review_lease_") && (staleApply || isScheduledReadOnlyDecision(decision))) {
             const live = fetchApplyItem(number, { bypassGenerationCache: true });
-            if ((process.env.EXACT_REVIEW_DECISION &&
-                isScheduledIssueRepeat(JSON.parse(process.env.EXACT_REVIEW_DECISION), repo, number) &&
-                !legacyIssueMayRepeat(live.item, live.item.kind)) ||
+            const issueRepeat = isScheduledIssueRepeat(decision, repo, number);
+            if ((issueRepeat && !legacyIssueMayRepeat(live.item, live.item.kind)) ||
                 (staleApply && (!scheduledStalePrScope(repo, live.item.kind, live.item.labels) || applyBlockingProtectedLabels(live.item.labels, scopedReason, live.item).length > 0)) || live.state !== "open" || live.item.locked ||
-                (live.item.assignees?.length ?? 0) > 0 ||
+                (!issueRepeat && (live.item.assignees?.length ?? 0) > 0) ||
                 scheduledAdvisoryLabelHold(live.item.labels) ||
                 hasScheduledSecurityHold(ghPaged<unknown>(`repos/${repo}/issues/${number}/comments`),
                   number, frontMatterValue(markdown, "pull_head_sha"))) {

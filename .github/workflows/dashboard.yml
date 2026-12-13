@@ -16,6 +16,7 @@ on:
     branches: [main]
     paths:
       - "dashboard/**"
+      - "src/maintainer-review-policy.ts"
       - "scripts/dashboard-refresh-ci.mjs"
       - "scripts/dashboard-smoke.mjs"
       - "package.json"

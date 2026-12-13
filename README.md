@@ -188,9 +188,12 @@ source-backed evidence.
 Maintainer-authored issues and PRs, and items labeled `maintainer`, created from
 2026-10-15 03:50 UTC are reviewed like everyone else's: a PR gets one automatic
 review and later reviews need a request; an issue follows the ordinary issue
-cadence. Older maintainer items need an explicit first review. An open older issue
-with a completed canonical review can return on the ordinary schedule; that
-review may update the record and comment, not close or repair the issue.
+cadence. Older maintainer items need an explicit first review. A maintainer can
+select an otherwise eligible assigned issue in a review batch, even if it has
+no prior verdict. Once an older issue has a completed canonical review, a due
+sweep can refresh that verdict without a new request. Both routes publish the
+record and review comment; neither closes, relabels, unassigns, or repairs the
+issue. The assignee decides what to do with the verdict.
 Older maintainer PRs remain request-only.
 Only request `@clawsweeper review` when a review is needed and the
 work and validation are complete; agents must not request reviews automatically
