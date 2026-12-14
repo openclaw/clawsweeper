@@ -236,6 +236,26 @@ test("verified per-job attempts select newer reruns without hiding tied jobs", (
     version ??= result.attempts[0].version;
     assert.equal(result.attempts[0].version, version);
   }
+  for (const pages of [
+    [[older], [newer]],
+    [[newer], [older]],
+  ]) {
+    for (const result of [
+      checks([...pages, undefined], { jobs }),
+      checks(pages, { jobs, fieldError: true }),
+    ]) {
+      assert.equal(result.complete, false);
+      assert.deepEqual(
+        result.attempts.map(({ id, failed }) => ({ id, failed })),
+        [{ id: `check-run:${older.id}`, failed: true }],
+      );
+      const summary = requiredCheckSummary({ headSha: head, requiredChecks: result }, head);
+      assert.ok(
+        summary.blockers.some((blocker) => blocker.name === "gate" && blocker.failed === true),
+      );
+      assert.ok(summary.blockers.some((blocker) => blocker.failed === null));
+    }
+  }
   const sibling = { ...older, id: "CR_sibling", detailsUrl: `${url}/job/3` };
   const tiedJobs = {
     ...jobs,
