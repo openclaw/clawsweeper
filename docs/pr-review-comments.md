@@ -513,6 +513,11 @@ detailed holds and an existing withdrawal. Keep
 these readers in place while any such reports exist, including on rollback.
 The public review markers and typed decision stay at their existing versions.
 
+The collector does not yet resolve workflow-ruleset paths to workflow identities.
+Those requirements remain unresolved maintainer holds and disable cache reuse,
+even when a matching workflow may already have run. A similarly named job is
+not sufficient evidence to clear them.
+
 Historical decisions may omit the assessment, and reports are not migrated or
 rewritten. Missing typed next-step intent requires a fresh review; malformed or
 missing canonical records cannot grant readiness. The compatibility `next_step`

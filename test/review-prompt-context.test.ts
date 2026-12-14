@@ -666,6 +666,12 @@ test("review prompt counts passing checks and lists only the ones that did not p
     comments: [],
     timeline: [],
     pullChecks: {
+      headSha: "head-sha",
+      requiredChecks: {
+        complete: false,
+        mergeSha: "merge-sha",
+        attempts: [{ name: "merge-only-gate", failed: true }],
+      },
       complete: true,
       checkRuns: [
         { name: "PASSING_LINT", status: "completed", conclusion: "success", app: "github-actions" },
@@ -708,6 +714,8 @@ test("review prompt counts passing checks and lists only the ones that did not p
     ["PENDING_STATUS"],
   );
   assert.equal(rendered.pullChecks.complete, true);
+  assert.equal(rendered.pullChecks.headSha, "head-sha");
+  assert.deepEqual(rendered.pullChecks.requiredChecks, context.pullChecks.requiredChecks);
 });
 
 test("review prompt includes merge state and guards clean behind-branch drift", () => {

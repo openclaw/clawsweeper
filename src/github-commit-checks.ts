@@ -253,6 +253,12 @@ export function readRequiredChecks(
         unverifiedMerge = true;
         break;
       }
+      if (commit.statusCheckRollup === null) {
+        // An explicit empty first rollup is not a failed read. Configured
+        // requirements without a result still become unresolved below.
+        complete = cursor === null && !partialRollup && !response.errors;
+        break;
+      }
       const pageData = asRecord(asRecord(commit.statusCheckRollup).contexts);
       if (!Array.isArray(pageData.nodes)) break;
       if (pageData.nodes.some((node) => typeof asRecord(node).isRequired !== "boolean"))

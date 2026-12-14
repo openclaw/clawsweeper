@@ -110,7 +110,15 @@ const status = {
 };
 function checks(
   pages,
-  { merge = null, app = 7, issuer = 7, fail = false, classic = undefined } = {},
+  {
+    merge = null,
+    app = 7,
+    issuer = 7,
+    fail = false,
+    classic = undefined,
+    nullRollup = false,
+    fieldError = false,
+  } = {},
 ) {
   let i = 0;
   return readRequiredChecks("target/repo", head, {
@@ -133,6 +141,7 @@ function checks(
       const nodes = pages[i++];
       const contexts = { nodes, pageInfo: { hasNextPage: i < pages.length, endCursor: "next" } };
       return {
+        ...(fieldError ? { errors: [{ message: "rollup unavailable" }] } : {}),
         data: {
           repository: {
             ref: { branchProtectionRule: classic },
@@ -142,7 +151,7 @@ function checks(
               baseRefOid: "b".repeat(40),
               potentialMergeCommit: merge,
             },
-            object: { oid: head, statusCheckRollup: { contexts } },
+            object: { oid: head, statusCheckRollup: nullRollup ? null : { contexts } },
           },
         },
       };
@@ -226,5 +235,20 @@ test("failed required results remain held even when labeled historical", () => {
   assert.deepEqual(
     requiredCheckSummary({ headSha: head, requiredChecks: historical }, head).blockers,
     expected,
+  );
+});
+
+test("an explicit empty rollup is complete only without missing requirements or read errors", () => {
+  const empty = { nullRollup: true, classic: { requiresStatusChecks: false } };
+  assert.equal(checks([[]], empty).complete, true);
+  assert.deepEqual(checks([[]], empty).attempts, []);
+  assert.equal(checks([[]], { ...empty, fieldError: true }).complete, false);
+  assert.equal(checks([[]], { nullRollup: true }).complete, false);
+  assert.equal(
+    checks([[]], {
+      nullRollup: true,
+      classic: { requiresStatusChecks: true, requiredStatusChecks: null },
+    }).complete,
+    false,
   );
 });
