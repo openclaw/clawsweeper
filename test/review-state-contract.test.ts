@@ -1036,6 +1036,38 @@ test("host blockers name the real owner and reason", () => {
   );
 });
 
+test("legacy reports remain readable and invalid or withdrawn check receipts hold readiness", () => {
+  const ready = reviewReport();
+  assertReadiness(ready, "ready");
+  const key = "reviewed_required_checks";
+  for (const fence of ["```", "~~~~"]) {
+    const example = `${fence}yaml\n${key}: [{"name":"build","failed":true}]\n${fence}`;
+    assertReadiness(`${ready}\nIllustration only:\n${example}\n`, "ready");
+    assertReadiness(`${ready}\n${example}\n${key}: []\n`, "blocked");
+  }
+  const withdrawn = JSON.stringify([
+    { key: "withdrawn:" + "a".repeat(64), name: "previous", withdrawn: true },
+  ]);
+  for (const raw of [
+    "{",
+    "[]",
+    '[{"key":"build","name":"build","held":false}]',
+    withdrawn,
+    withdrawn + "\n" + key + ": []",
+  ]) {
+    const text = ready.replace(/^---\n/, () => `---\n${key}: ${raw}\n`);
+    assertReadiness(text, "blocked");
+  }
+});
+
+test("a two-field saved check cannot establish readiness", () => {
+  const report = reviewReport().replace(
+    /^---\n/,
+    '---\nreviewed_required_checks: [{"key":"build","name":"build"}]\n',
+  );
+  assertReadiness(report, "blocked");
+});
+
 test("a body-only required-check receipt cannot publish a passing review", () => {
   const ready = reviewReport();
   assertReadiness(ready, "ready");
