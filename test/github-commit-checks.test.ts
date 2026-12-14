@@ -122,6 +122,7 @@ function checks(
     classic = undefined,
     nullRollup = false,
     fieldError = false,
+    jobs = {},
   } = {},
 ) {
   let i = 0;
@@ -129,6 +130,7 @@ function checks(
     pullNumber: 123,
     branch: "main",
     read(path) {
+      if (path.startsWith("repos/target/repo/actions/jobs/")) return jobs[path] ?? null;
       if (path === "apps/ci") return issuer ? { id: issuer, html_url: status.creator.url } : null;
       if (classic !== undefined) return [];
       assert.match(path, /rules\/branches\/main/);
@@ -191,6 +193,72 @@ test("required results follow the paginated PR rollup even without fork associat
     );
   }
 });
+test("verified per-job attempts select a newer pending rerun in either page order", () => {
+  const url = "https://github.com/target/repo/actions/runs/44302860171";
+  const suite = {
+    ...job.checkSuite,
+    workflowRun: { ...job.checkSuite.workflowRun, url },
+  };
+  const older = { ...job, checkSuite: suite, detailsUrl: `${url}/job/1` };
+  const newer = {
+    ...older,
+    id: "CR_newer",
+    status: "IN_PROGRESS",
+    conclusion: null,
+    detailsUrl: `${url}/job/2`,
+  };
+  const jobs = Object.fromEntries(
+    [older, newer].map((row, index) => [
+      `repos/target/repo/actions/jobs/${index + 1}`,
+      {
+        node_id: row.id,
+        name: row.name,
+        head_sha: head,
+        html_url: row.detailsUrl,
+        run_url: "https://api.github.com/repos/target/repo/actions/runs/44302860171",
+        run_attempt: index + 1,
+        status: row.status.toLowerCase(),
+        conclusion: row.conclusion?.toLowerCase() ?? null,
+      },
+    ]),
+  );
+  let version;
+  for (const pages of [[[older], [newer]], [[newer], [older]], [[older, newer, older]]]) {
+    const result = checks(pages, { jobs });
+    assert.equal(result.complete, true);
+    assert.deepEqual(
+      result.attempts.map(({ id, failed }) => ({ id, failed })),
+      [{ id: "check-run:CR_newer", failed: false }],
+    );
+    version ??= result.attempts[0].version;
+    assert.equal(result.attempts[0].version, version);
+  }
+  for (const evidence of [
+    {},
+    {
+      ...jobs,
+      "repos/target/repo/actions/jobs/2": {
+        ...jobs["repos/target/repo/actions/jobs/2"],
+        run_attempt: 1,
+      },
+    },
+    {
+      ...jobs,
+      "repos/target/repo/actions/jobs/2": {
+        ...jobs["repos/target/repo/actions/jobs/2"],
+        head_sha: "c".repeat(40),
+      },
+    },
+  ]) {
+    const result = checks([[older, newer]], { jobs: evidence });
+    assert.equal(result.complete, false);
+    assert.deepEqual(
+      result.attempts.map(({ failed }) => failed),
+      [null],
+    );
+  }
+});
+
 test("opaque check identities retain failures and keep missing evidence unresolved", () => {
   const result = checks([[job]]);
   assert.equal(result.complete, true);
