@@ -207,6 +207,57 @@ test("only verified test merge results displace head failures", () => {
   }
 });
 
+test("an unreadable continuation preserves verified test-merge failures", () => {
+  const merge = "c".repeat(40);
+  for (const nextOid of [null, "d".repeat(40)]) {
+    let page = 0;
+    const result = readRequiredChecks("target/repo", head, {
+      branch: "main",
+      pullNumber: 123,
+      read: () => [],
+      readGraphql(query) {
+        if (page++) {
+          assert.ok(query.includes(merge));
+          return { data: { repository: { object: nextOid === null ? null : { oid: nextOid } } } };
+        }
+        return {
+          data: {
+            repository: {
+              pullRequest: {
+                headRefOid: head,
+                baseRefName: "main",
+                baseRefOid: "b".repeat(40),
+                potentialMergeCommit: {
+                  oid: merge,
+                  parents: { totalCount: 2, nodes: [{ oid: "b".repeat(40) }, { oid: head }] },
+                  statusCheckRollup: {
+                    contexts: {
+                      nodes: [status],
+                      pageInfo: { hasNextPage: true, endCursor: "next" },
+                    },
+                  },
+                },
+              },
+              object: { oid: head, statusCheckRollup: null },
+            },
+          },
+        };
+      },
+    });
+    assert.equal(result.complete, false);
+    assert.equal(
+      result.attempts.find((attempt) => attempt.name === "gate")?.failed,
+      nextOid === null ? true : null,
+    );
+    if (nextOid === null) {
+      assert.equal(result.mergeSha, merge);
+      const summary = requiredCheckSummary({ headSha: head, requiredChecks: result }, head);
+      assert.ok(summary.blockers.some((blocker) => blocker.failed === true));
+      assert.ok(summary.blockers.some((blocker) => blocker.failed === null));
+    }
+  }
+});
+
 test("a null classic requirement list is incomplete", () => {
   const result = (requiredStatusChecks) =>
     checks([[]], { classic: { requiresStatusChecks: true, requiredStatusChecks } });

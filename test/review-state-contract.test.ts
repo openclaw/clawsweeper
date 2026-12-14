@@ -1040,6 +1040,11 @@ test("legacy reports remain readable and invalid or withdrawn check receipts hol
   const ready = reviewReport();
   assertReadiness(ready, "ready");
   const key = "reviewed_required_checks";
+  for (const fence of ["```", "~~~~"]) {
+    const example = `${fence}yaml\n${key}: [{"name":"build","failed":true}]\n${fence}`;
+    assertReadiness(`${ready}\nIllustration only:\n${example}\n`, "ready");
+    assertReadiness(`${ready}\n${example}\n${key}: []\n`, "blocked");
+  }
   const withdrawn = JSON.stringify([
     { key: "withdrawn:" + "a".repeat(64), name: "previous", withdrawn: true },
   ]);

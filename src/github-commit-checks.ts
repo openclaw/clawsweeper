@@ -249,6 +249,7 @@ export function readRequiredChecks(
             }
         }
       }
+      if (typeof commit.oid !== "string" || !commit.oid) break;
       if (commit.oid !== sha) {
         unverifiedMerge = true;
         break;

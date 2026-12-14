@@ -1,3 +1,4 @@
+import { markdownFenceStateAfterLine } from "./clawsweeper-markdown.js";
 import { parseReportFrontMatter, readReportFrontMatterField } from "./report-front-matter.js";
 import { asRecord } from "./value-coerce.js";
 
@@ -5,9 +6,22 @@ const receiptKey = "reviewed_required_checks";
 
 // Only absence is a legacy report. A damaged receipt cannot establish readiness.
 export function reviewedRequiredChecks(markdown: string): Record<string, unknown>[] | null {
-  if (!parseReportFrontMatter(markdown)) return null;
+  const parsed = parseReportFrontMatter(markdown);
+  if (!parsed) return null;
   const field = readReportFrontMatterField(markdown, receiptKey);
-  if (field.status === "ambiguous") return null;
+  if (field.status === "ambiguous") {
+    if (parsed.fields.has(receiptKey) || parsed.competingKeys.has(receiptKey)) return null;
+    // A fenced example is not a displaced receipt in an otherwise legacy report.
+    const body = markdown.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, "");
+    let fence: string | null = null;
+    for (const line of body.split(/\r?\n/)) {
+      const delimiter = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+      if (delimiter && (fence || delimiter[1]?.startsWith("~") || !delimiter[2]?.includes("`"))) {
+        fence = markdownFenceStateAfterLine(fence, line);
+      } else if (!fence && line.startsWith(`${receiptKey}:`)) return null;
+    }
+    return [];
+  }
   if (field.status === "absent") return [];
   let rows: unknown;
   try {
