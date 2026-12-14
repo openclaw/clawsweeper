@@ -531,14 +531,12 @@ coverage metadata. Older exemption records cannot authorize a pass.
 A maintainer can use the target's policy history to confirm that a requirement
 ended and the patch did not restore it. Such failures remain historical and
 require no author action. A name or command can disappear during a rename.
-The collector can mark a failure historical only for a recorded policy
-decision on the fetched target. The OpenClaw baseline check requires the
-removal to be the last change to the checker, the reviewed runner to match
-that decision, the command to be absent on the target, and the reviewed
-patch to leave CI unchanged. The failed attempt must be fully explained by
-that retired requirement. A separate status must independently prove it
-reports only that CI failure. An approval or an unknown result still blocks.
-The failure stays in the review context. No exemption is saved for reuse.
+The collector does not interpret policy-retirement history or automatically
+exempt a historical failure. Failed required checks remain held for a maintainer,
+even when the policy history establishes that they require no author action.
+This conservative executable limit does not assign a patch defect or replace
+the general policy assessment. The failure stays in the review context; no
+exemption is saved for reuse.
 
 Explicit maintainer acceptance resolves only the
 specific tradeoff it covers at the reviewed change. The limitation and cited
