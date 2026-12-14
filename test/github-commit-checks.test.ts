@@ -122,6 +122,7 @@ function checks(
     classic = undefined,
     nullRollup = false,
     fieldError = false,
+    fieldErrorPath = undefined as string[] | undefined,
     jobs = {},
   } = {},
 ) {
@@ -150,7 +151,16 @@ function checks(
         pageInfo: { hasNextPage: i < pages.length, endCursor: `page-${i}` },
       };
       return {
-        ...(fieldError ? { errors: [{ message: "rollup unavailable" }] } : {}),
+        ...(fieldError
+          ? {
+              errors: [
+                {
+                  message: "rollup unavailable",
+                  ...(fieldErrorPath ? { path: fieldErrorPath } : {}),
+                },
+              ],
+            }
+          : {}),
         data: {
           repository: {
             ref: { branchProtectionRule: classic },
@@ -242,7 +252,11 @@ test("verified per-job attempts select newer reruns without hiding tied jobs", (
   ]) {
     for (const result of [
       checks([...pages, undefined], { jobs }),
-      checks(pages, { jobs, fieldError: true }),
+      checks(pages, {
+        jobs,
+        fieldError: true,
+        fieldErrorPath: ["repository", "object", "statusCheckRollup", "contexts"],
+      }),
     ]) {
       assert.equal(result.complete, false);
       assert.deepEqual(
