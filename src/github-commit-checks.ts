@@ -424,7 +424,15 @@ export function readRequiredChecks(
   }
   attempts.push(...results.values());
   if (complete && branch === "main" && sha === headSha && attempts.some((a) => a.failed)) {
-    const historical = retiredGateResults(repository, pullNumber, headSha, baseSha, native, read);
+    const historical = retiredGateResults(
+      repository,
+      pullNumber,
+      headSha,
+      baseSha,
+      native,
+      read,
+      COMMIT_CHECKS_MAX_PAGES,
+    );
     for (const row of attempts)
       if (row.failed && historical.includes(row.id)) row.historical = true;
   }
