@@ -908,7 +908,7 @@ const route=args.find(arg=>arg.startsWith("repos/")||arg==="graphql")||"";
 const job={id:45,name:"gate",head_sha:"${head}",status:"completed",conclusion:"failure"};
 const nodes=[
   {id:"gate",context:"gate",state:"FAILURE",isRequired:true},
-  {databaseId:job.id,name:job.name,isRequired:true,status:"COMPLETED",conclusion:"FAILURE",checkSuite:{databaseId:11,app:{databaseId:7},commit:{oid:job.head_sha}}}
+  {id:"CR_fixture45",name:job.name,isRequired:true,status:"COMPLETED",conclusion:"FAILURE",checkSuite:{id:"CS_fixture11",app:{databaseId:7},commit:{oid:job.head_sha}}}
 ];
 const object={oid:job.head_sha,statusCheckRollup:{contexts:{nodes,pageInfo:{hasNextPage:false}}}};
 const pullRequest={headRefOid:job.head_sha,baseRefName:"main",baseRefOid:"base-sha",potentialMergeCommit:null};
@@ -923,7 +923,7 @@ console.log(JSON.stringify(value));if(value.errors?.length)process.exitCode=1;`,
   assert.equal(checks.requiredChecks.complete, false);
   assert.equal(checks.checkRuns.length, 1);
   assert.deepEqual(checks.requiredChecks.attempts.map((row) => row.id).sort(), [
-    "check-run:45",
+    "check-run:CR_fixture45",
     "status:gate",
   ]);
 });

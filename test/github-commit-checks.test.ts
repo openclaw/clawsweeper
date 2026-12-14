@@ -89,16 +89,20 @@ test("close guards see check activity beyond the first page of check runs", () =
 
 const head = "a".repeat(40);
 const job = {
-  databaseId: 1,
+  id: "CR_kwDOQb6kR88AAAAi_FCHbg",
   name: "gate",
   isRequired: true,
   status: "COMPLETED",
   conclusion: "FAILURE",
   checkSuite: {
-    databaseId: 10,
+    id: "CS_kwDOQb6kR88AAAAb7BIg0w",
     app: { databaseId: 7 },
     commit: { oid: head },
-    workflowRun: { databaseId: 11, runAttempt: 2, workflow: { databaseId: 3 } },
+    workflowRun: {
+      id: "WFR_kwLOQb6kR88AAAAKUKf_iw",
+      runAttempt: 2,
+      workflow: { id: "W_kwDOQb6kR84Mgm2e" },
+    },
   },
 };
 const status = {
@@ -163,7 +167,7 @@ test("required results follow the paginated PR rollup even without fork associat
   assert.equal(result.complete, true);
   assert.deepEqual(
     result.attempts.filter((a) => a.failed).map((a) => a.id),
-    ["status:status", "check-run:1"],
+    ["status:status", `check-run:${job.id}`],
   );
   const truncated = checks([[{ ...job, conclusion: "SUCCESS" }], undefined]);
   assert.equal(truncated.complete, false);
@@ -177,7 +181,7 @@ test("required results follow the paginated PR rollup even without fork associat
   for (const r of [
     checks([[job, status]], { app: 8 }),
     checks([[job]], { fail: true }),
-    checks([[job, { ...job, databaseId: 2 }]]),
+    checks([[job, { ...job, id: "different-check-run" }]]),
     checks([[{ ...job, conclusion: null }]]),
   ]) {
     assert.equal(r.complete, false);
@@ -186,6 +190,26 @@ test("required results follow the paginated PR rollup even without fork associat
       [null],
     );
   }
+});
+test("opaque check identities retain failures and keep missing evidence unresolved", () => {
+  const result = checks([[job]]);
+  assert.equal(result.complete, true);
+  assert.equal(result.attempts[0].id, `check-run:${job.id}`);
+  assert.equal(result.attempts[0].failed, true);
+  assert.ok(result.attempts[0].key.includes(job.checkSuite.workflowRun.workflow.id));
+  assert.ok(result.attempts[0].version.includes(job.checkSuite.workflowRun.id));
+  for (const incomplete of [
+    { ...job, id: null },
+    { ...job, checkSuite: { ...job.checkSuite, id: null } },
+    { ...job, checkSuite: { ...job.checkSuite, app: null } },
+  ]) {
+    const state = checks([[incomplete]]);
+    assert.equal(state.complete, false);
+    assert.ok(state.attempts.some((attempt) => attempt.failed === null));
+  }
+  const nonActions = checks([[{ ...job, checkSuite: { ...job.checkSuite, workflowRun: null } }]]);
+  assert.equal(nonActions.complete, true);
+  assert.equal(nonActions.attempts[0].failed, true);
 });
 test("only verified test merge results displace head failures", () => {
   const merge = {
