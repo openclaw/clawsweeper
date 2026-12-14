@@ -1,0 +1,1 @@
+- Keep saved reviews blocked when required-check evidence is damaged or displaced outside the report header.
