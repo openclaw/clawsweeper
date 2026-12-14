@@ -1,4 +1,3 @@
-import { retiredGateResults } from "./required-check-retirement.js";
 import { asRecord } from "./value-coerce.js";
 
 // GitHub returns at most 100 check runs or statuses per page. openclaw/openclaw
@@ -92,7 +91,6 @@ export interface RequiredCheckAttempt {
   failed: boolean | null;
   conclusion?: string;
   version: string;
-  historical?: true;
 }
 
 export interface RequiredCheckState {
@@ -104,22 +102,12 @@ export interface RequiredCheckState {
 }
 
 // A complete, explicitly empty list differs from a missing list.
-export function requiredCheckSummary(value: unknown, headSha: string, target?: string) {
+export function requiredCheckSummary(value: unknown, headSha: string) {
   const checks = asRecord(value);
   const state = headSha && checks.headSha === headSha ? asRecord(checks.requiredChecks) : {};
   const attempts = Array.isArray(state.attempts) ? state.attempts.map(asRecord) : [];
-  const allowHistorical =
-    state.complete === true &&
-    !!target &&
-    state.baseSha === target &&
-    state.baseRef === "main" &&
-    !state.mergeSha;
   const blockers = attempts
-    .filter(
-      (row) =>
-        row.failed !== false &&
-        !(allowHistorical && row.failed === true && row.historical === true),
-    )
+    .filter((row) => row.failed !== false)
     .map(({ name, failed, conclusion }) => ({
       name,
       failed,
@@ -423,19 +411,6 @@ export function readRequiredChecks(
     });
   }
   attempts.push(...results.values());
-  if (complete && branch === "main" && sha === headSha && attempts.some((a) => a.failed)) {
-    const historical = retiredGateResults(
-      repository,
-      pullNumber,
-      headSha,
-      baseSha,
-      native,
-      read,
-      COMMIT_CHECKS_MAX_PAGES,
-    );
-    for (const row of attempts)
-      if (row.failed && historical.includes(row.id)) row.historical = true;
-  }
   return {
     complete,
     attempts,

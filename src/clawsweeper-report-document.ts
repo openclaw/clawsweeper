@@ -929,7 +929,6 @@ ${renderReviewContextBudget(options.context)}
   const { blockers } = requiredCheckSummary(
     options.context.pullChecks,
     pullHeadShaFromContext(options.context) ?? "",
-    options.git.mainSha,
   );
   return blockers.length && pullRequestReviewReadinessFromReport(markdown).state === "ready"
     ? withReviewedRequiredChecks(markdown, blockers)

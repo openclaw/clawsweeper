@@ -210,141 +210,18 @@ test("an expected required status has no reported result", () => {
   assert.equal(result("EXPECTED").attempts[0].failed, null);
 });
 
-test("only a recorded retirement on the evaluated target clears the aggregate", () => {
-  const base = "b".repeat(40);
-  const run = {
-    id: 11,
-    run_attempt: 2,
-    check_suite_id: 10,
-    workflow_id: 3,
-    head_sha: head,
-    repository: { full_name: "openclaw/openclaw" },
-    event: "pull_request",
-    path: ".github/workflows/ci.yml",
-    status: "completed",
-    conclusion: "failure",
+test("failed required results remain held even when labeled historical", () => {
+  const requiredChecks = checks([[job]]);
+  assert.equal(requiredChecks.complete, true);
+  assert.equal(requiredChecks.attempts[0].failed, true);
+  const expected = [{ name: "gate", failed: true }];
+  assert.deepEqual(requiredCheckSummary({ headSha: head, requiredChecks }, head).blockers, expected);
+  const historical = {
+    ...requiredChecks,
+    attempts: requiredChecks.attempts.map((attempt) => ({ ...attempt, historical: true })),
   };
-  const gate = { ...job, name: "openclaw/ci-gate" };
-  const jobs = [gate.name, "checks-fast-baseline-ratchets"].map((name, i) => ({
-    name,
-    id: i + 1,
-    steps: [
-      {
-        name: i === 0 ? "Verify selected CI lanes" : "Run baseline ratchets",
-        status: "completed",
-        conclusion: "failure",
-      },
-    ],
-    run_id: 11,
-    run_attempt: 2,
-    head_sha: head,
-    status: "completed",
-    conclusion: "failure",
-  }));
-  const checker = "scripts/check-test-lines-ratchet.mts";
-  const exit = "Process completed with exit code 1.";
-  const decision = "1d823ecb640480569c085fbe4706d194f4bd2001";
-  for (const mode of [
-    "retired",
-    "unknown",
-    "restored",
-    "other failure",
-    "failed cleanup",
-    "extra exit",
-    "missing page",
-  ]) {
-    const result = readRequiredChecks("openclaw/openclaw", head, {
-      branch: "main",
-      pullNumber: 123,
-      readGraphql: () => ({
-        data: {
-          repository: {
-            pullRequest: {
-              headRefOid: head,
-              baseRefOid: base,
-              baseRefName: "main",
-              potentialMergeCommit: null,
-            },
-            object: {
-              oid: head,
-              statusCheckRollup: { contexts: { nodes: [gate], pageInfo: { hasNextPage: false } } },
-            },
-          },
-        },
-      }),
-      read(path) {
-        if (path === "apps/github-actions")
-          return { id: 7, html_url: "https://github.com/apps/github-actions" };
-        if (path.includes("/rules/")) return [];
-        if (path.endsWith("/runs/11")) return run;
-        if (path.includes("/attempts/2/jobs")) {
-          const rows = structuredClone(jobs);
-          if (mode === "failed cleanup")
-            rows[1].steps.push({
-              name: "Post cleanup",
-              status: "completed",
-              conclusion: "failure",
-            });
-          if (mode === "retired" || mode === "missing page") {
-            if (path.endsWith("&page=2"))
-              return mode === "missing page" ? null : { total_count: 101, jobs: [rows[1]] };
-            const passing = Array.from({ length: 99 }, (_, i) => ({
-              ...rows[0],
-              name: "build",
-              id: i + 3,
-              conclusion: "success",
-              steps: [],
-            }));
-            return { total_count: 101, jobs: [rows[0], ...passing] };
-          }
-          return { total_count: 2, jobs: rows };
-        }
-        if (path.includes("/check-runs/")) {
-          const id = path.includes("/check-runs/1") ? 1 : 2;
-          const errors =
-            id === 1
-              ? ["checks-baseline-ratchets finished with failure (selected=true)"]
-              : ["baseline-ratchets failed (exit 1)", "test-lines failed (exit 1)"];
-          errors.push(exit);
-          if (id === 1 && mode === "extra exit") errors.push(exit);
-          if (id === 2 && mode === "other failure") errors.push("lint failed (exit 1)");
-          if (path.includes("/annotations"))
-            return errors.map((message) => ({ annotation_level: "failure", message }));
-          return {
-            ...jobs[id - 1],
-            check_suite: { id: 10 },
-            app: { id: 7 },
-            output: { annotations_count: errors.length },
-          };
-        }
-        if (path.includes("/commits?")) return mode === "unknown" ? [] : [{ sha: decision }];
-        if (path.includes("/contents/scripts/")) return { sha: "same" };
-        if (path.includes("/contents/package.json")) {
-          const scripts = {
-            "check:baseline-ratchets": "node scripts/ci-baseline-ratchets.mts",
-            ...(path.endsWith(head) ? { "check:test-lines-ratchet": "node " + checker } : {}),
-          };
-          return {
-            encoding: "base64",
-            content: Buffer.from(JSON.stringify({ scripts })).toString("base64"),
-          };
-        }
-        if (path.includes("/compare/"))
-          return {
-            base_commit: { sha: base },
-            total_commits: 1,
-            commits: [{ sha: head }],
-            files: [{ filename: mode === "restored" ? checker : "src/index.ts" }],
-          };
-        throw Error(path);
-      },
-    });
-    const snapshot = { headSha: head, requiredChecks: result };
-    assert.equal(
-      requiredCheckSummary(snapshot, head, base).blockers.length,
-      mode === "retired" ? 0 : 1,
-      mode,
-    );
-    assert.equal(requiredCheckSummary(snapshot, head, head).blockers.length, 1);
-  }
+  assert.deepEqual(
+    requiredCheckSummary({ headSha: head, requiredChecks: historical }, head).blockers,
+    expected,
+  );
 });
