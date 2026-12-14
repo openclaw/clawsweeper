@@ -143,9 +143,12 @@ function checks(
     },
     readGraphql(query) {
       if (fail) throw Error("unavailable");
-      if (i) assert.ok(query.includes('after: "next"'));
+      if (i) assert.ok(query.includes(`after: "page-${i}"`));
       const nodes = pages[i++];
-      const contexts = { nodes, pageInfo: { hasNextPage: i < pages.length, endCursor: "next" } };
+      const contexts = {
+        nodes,
+        pageInfo: { hasNextPage: i < pages.length, endCursor: `page-${i}` },
+      };
       return {
         ...(fieldError ? { errors: [{ message: "rollup unavailable" }] } : {}),
         data: {
