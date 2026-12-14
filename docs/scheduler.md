@@ -321,6 +321,13 @@ request for the first review; newer ones are admitted like everyone else's.
 An open older issue with a verified completed review in its canonical open
 record is eligible on the ordinary issue schedule. The queue checks the same
 repository and issue number before allowing record/comment-only publication.
+An explicit maintainer batch selection also qualifies as the first-review
+request; it needs no prior record. For both that batch and an otherwise eligible
+scheduled repeat, assignment alone does not block publication. The first review
+can create the durable comment; later reviews update it. Even a fix verified on
+main is a verdict for the assignee, not permission to change the issue. Security,
+manual-review, and other independent holds still apply. This does not change
+the separate assignment guard for scheduled advisory reviews.
 A superseded maintainer hold is retired, not dispatched: the next due offer
 still competes for normal capacity. Other holds and PR behavior do not change.
 Automatic intake,
