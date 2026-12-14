@@ -91,3 +91,8 @@ test("dashboard verification validates its revision before invoking the existing
   assert.equal(unsigned.status, 1);
   assert.equal(unsigned.stdout, "");
 });
+
+test("main pushes to the bundled maintainer review policy trigger Worker rollout", () => {
+  assert.deepEqual(workflow.on.push.branches, ["main"]);
+  assert.ok(workflow.on.push.paths.includes("src/maintainer-review-policy.ts"));
+});

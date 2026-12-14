@@ -96,7 +96,7 @@ function reviewLabels(item: Pick<ReviewItem, "labels">): Set<string> {
 
 // A missing creation date keeps the legacy hold even when a report exists.
 export function legacyIssueMayRepeat(
-  item: ReviewItem & { locked?: unknown; assignees?: unknown },
+  item: ReviewItem & { locked?: unknown },
   kind: unknown,
 ): boolean {
   const created = item.createdAt ?? item.created_at;
@@ -104,8 +104,7 @@ export function legacyIssueMayRepeat(
     kind !== "issue" ||
     typeof created !== "string" ||
     !(Date.parse(created) < MAINTAINER_AUTOMATIC_FIRST_REVIEW_FROM_MS) ||
-    item.locked ||
-    (Array.isArray(item.assignees) && item.assignees.length > 0)
+    item.locked
   )
     return false;
   const labels = reviewLabels(item);
