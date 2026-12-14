@@ -228,6 +228,13 @@ test("only a recorded retirement on the evaluated target clears the aggregate", 
   const jobs = [gate.name, "checks-fast-baseline-ratchets"].map((name, i) => ({
     name,
     id: i + 1,
+    steps: [
+      {
+        name: i === 0 ? "Verify selected CI lanes" : "Run baseline ratchets",
+        status: "completed",
+        conclusion: "failure",
+      },
+    ],
     run_id: 11,
     run_attempt: 2,
     head_sha: head,
@@ -235,8 +242,17 @@ test("only a recorded retirement on the evaluated target clears the aggregate", 
     conclusion: "failure",
   }));
   const checker = "scripts/check-test-lines-ratchet.mts";
+  const exit = "Process completed with exit code 1.";
   const decision = "1d823ecb640480569c085fbe4706d194f4bd2001";
-  for (const mode of ["retired", "unknown", "restored", "other failure"]) {
+  for (const mode of [
+    "retired",
+    "unknown",
+    "restored",
+    "other failure",
+    "failed cleanup",
+    "extra exit",
+    "missing page",
+  ]) {
     const result = readRequiredChecks("openclaw/openclaw", head, {
       branch: "main",
       pullNumber: 123,
@@ -261,13 +277,36 @@ test("only a recorded retirement on the evaluated target clears the aggregate", 
           return { id: 7, html_url: "https://github.com/apps/github-actions" };
         if (path.includes("/rules/")) return [];
         if (path.endsWith("/runs/11")) return run;
-        if (path.includes("/attempts/2/jobs")) return { total_count: 2, jobs };
+        if (path.includes("/attempts/2/jobs")) {
+          const rows = structuredClone(jobs);
+          if (mode === "failed cleanup")
+            rows[1].steps.push({
+              name: "Post cleanup",
+              status: "completed",
+              conclusion: "failure",
+            });
+          if (mode === "retired" || mode === "missing page") {
+            if (path.endsWith("&page=2"))
+              return mode === "missing page" ? null : { total_count: 101, jobs: [rows[1]] };
+            const passing = Array.from({ length: 99 }, (_, i) => ({
+              ...rows[0],
+              name: "build",
+              id: i + 3,
+              conclusion: "success",
+              steps: [],
+            }));
+            return { total_count: 101, jobs: [rows[0], ...passing] };
+          }
+          return { total_count: 2, jobs: rows };
+        }
         if (path.includes("/check-runs/")) {
           const id = path.includes("/check-runs/1") ? 1 : 2;
           const errors =
             id === 1
               ? ["checks-baseline-ratchets finished with failure (selected=true)"]
               : ["baseline-ratchets failed (exit 1)", "test-lines failed (exit 1)"];
+          errors.push(exit);
+          if (id === 1 && mode === "extra exit") errors.push(exit);
           if (id === 2 && mode === "other failure") errors.push("lint failed (exit 1)");
           if (path.includes("/annotations"))
             return errors.map((message) => ({ annotation_level: "failure", message }));
@@ -304,6 +343,7 @@ test("only a recorded retirement on the evaluated target clears the aggregate", 
     assert.equal(
       requiredCheckSummary(snapshot, head, base).blockers.length,
       mode === "retired" ? 0 : 1,
+      mode,
     );
     assert.equal(requiredCheckSummary(snapshot, head, head).blockers.length, 1);
   }

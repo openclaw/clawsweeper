@@ -21,6 +21,7 @@ export function retiredGateResults(
   base: string,
   nodes: Row[],
   read: (path: string) => unknown,
+  maxPages: number,
 ): string[] {
   if (repository !== "openclaw/openclaw" || ![head, base].every((s) => /^[a-f0-9]{40}$/.test(s)))
     return [];
@@ -52,11 +53,24 @@ export function retiredGateResults(
       !Number.isSafeInteger(r.run_attempt)
     )
       return [];
-    const response = get(
-      `actions/runs/${Number(r.id)}/attempts/${Number(r.run_attempt)}/jobs?per_page=100&page=1`,
-    );
-    if (!Array.isArray(response.jobs) || response.total_count !== response.jobs.length) return [];
-    const rows = response.jobs.map(asRecord);
+    // https://docs.github.com/en/rest/actions/workflow-jobs#list-jobs-for-a-workflow-run-attempt (checked 2026-12-14)
+    const path = `actions/runs/${Number(r.id)}/attempts/${Number(r.run_attempt)}/jobs?per_page=100`;
+    const rows: Row[] = [];
+    let total: number | undefined;
+    for (let page = 1; page <= maxPages; page++) {
+      const response = get(`${path}&page=${page}`);
+      if (
+        typeof response.total_count !== "number" ||
+        !Array.isArray(response.jobs) ||
+        !response.jobs.length
+      )
+        return [];
+      total ??= response.total_count;
+      if (response.total_count !== total) return [];
+      rows.push(...response.jobs.map(asRecord));
+      if (rows.length >= total) break;
+    }
+    if (rows.length !== total) return [];
     return new Set(rows.map((j) => j.id)).size === rows.length &&
       rows.every(
         (j) =>
@@ -72,12 +86,13 @@ export function retiredGateResults(
   const failures = jobs(run).filter(
     (j) => !["success", "neutral", "skipped"].includes(String(j.conclusion)),
   );
+  const aggregate = failures.find((j) => j.name === gateName && j.id === gate.databaseId);
   const leaf = failures.find((j) => j.name === "checks-fast-baseline-ratchets");
   if (
     failures.length !== 2 ||
     !leaf ||
     !failures.every((j) => j.conclusion === "failure") ||
-    !failures.some((j) => j.name === gateName && j.id === gate.databaseId)
+    !aggregate
   )
     return [];
   const actions = asRecord(read("apps/github-actions"));
@@ -87,12 +102,28 @@ export function retiredGateResults(
     actions.id !== asRecord(suite.app).databaseId
   )
     return [];
-  function diagnostics(job: Row) {
-    const path = "check-runs/" + Number(job.id ?? job.databaseId);
+  function diagnostics(job: Row, step: string) {
+    // Job-level failures also cover unsuccessful cleanup and post-job actions.
+    if (!Array.isArray(job.steps)) return [];
+    const failedSteps = job.steps
+      .map(asRecord)
+      .filter(
+        (s) =>
+          s.status !== "completed" ||
+          !["skipped", "success", "neutral"].includes(String(s.conclusion)),
+      );
+    if (
+      failedSteps.length !== 1 ||
+      failedSteps[0]?.name !== step ||
+      failedSteps[0].status !== "completed" ||
+      failedSteps[0].conclusion !== "failure"
+    )
+      return [];
+    const path = "check-runs/" + Number(job.id);
     const check = get(path),
       output = asRecord(check.output);
     if (
-      check.id !== (job.id ?? job.databaseId) ||
+      check.id !== job.id ||
       check.name !== job.name ||
       check.head_sha !== head ||
       asRecord(check.app).id !== actions.id ||
@@ -104,21 +135,21 @@ export function retiredGateResults(
       return [];
     const annotations = read(`repos/${repository}/${path}/annotations?per_page=100`);
     if (!Array.isArray(annotations) || annotations.length !== output.annotations_count) return [];
-    return annotations
+    const errors = annotations
       .map(asRecord)
-      .filter(
-        (a) =>
-          a.annotation_level === "failure" && a.message !== "Process completed with exit code 1.",
-      )
+      .filter((a) => a.annotation_level === "failure")
       .map((a) => a.message);
+    const exit = errors.indexOf("Process completed with exit code 1.");
+    if (exit !== -1) errors.splice(exit, 1);
+    return errors;
   }
-  const causes = diagnostics(gate);
+  const causes = diagnostics(aggregate, "Verify selected CI lanes");
   if (
     causes.length !== 1 ||
     causes[0] !== "checks-baseline-ratchets finished with failure (selected=true)"
   )
     return [];
-  const errors = diagnostics(leaf);
+  const errors = diagnostics(leaf, "Run baseline ratchets");
   const record = retiredRatchets.find((r) => errors.includes(r.task + " failed (exit 1)"));
   if (!record || errors.length !== 2 || !errors.includes("baseline-ratchets failed (exit 1)"))
     return [];
