@@ -1,1 +1,1 @@
-- Distinguish pending required checks from missing results during review, and leave failed checks held for maintainer assessment without automatic policy-retirement exemptions.
+- Distinguish pending required checks from missing results using lossless GitHub check identities, and leave failed checks held for maintainer assessment without automatic policy-retirement exemptions.
