@@ -1,0 +1,1 @@
+- Recheck required CI before publishing a passing review or adding its first ready label, including manual comments with hidden automation markers.

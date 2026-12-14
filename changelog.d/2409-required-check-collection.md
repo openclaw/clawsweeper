@@ -1,0 +1,1 @@
+- Distinguish pending required checks from missing results during review, and leave failed checks held for maintainer assessment without automatic policy-retirement exemptions.
