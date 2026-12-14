@@ -193,7 +193,7 @@ test("required results follow the paginated PR rollup even without fork associat
     );
   }
 });
-test("verified per-job attempts select a newer pending rerun in either page order", () => {
+test("verified per-job attempts select newer reruns without hiding tied jobs", () => {
   const url = "https://github.com/target/repo/actions/runs/44302860171";
   const suite = {
     ...job.checkSuite,
@@ -232,6 +232,33 @@ test("verified per-job attempts select a newer pending rerun in either page orde
     );
     version ??= result.attempts[0].version;
     assert.equal(result.attempts[0].version, version);
+  }
+  const sibling = { ...older, id: "CR_sibling", detailsUrl: `${url}/job/3` };
+  const tiedJobs = {
+    ...jobs,
+    "repos/target/repo/actions/jobs/3": {
+      ...jobs["repos/target/repo/actions/jobs/1"],
+      node_id: sibling.id,
+      html_url: sibling.detailsUrl,
+    },
+  };
+  for (const order of [
+    [older, sibling, newer],
+    [older, newer, sibling],
+    [sibling, older, newer],
+    [sibling, newer, older],
+    [newer, older, sibling],
+    [newer, sibling, older],
+  ]) {
+    const result = checks(
+      order.map((row) => [row]),
+      { jobs: tiedJobs },
+    );
+    assert.equal(result.complete, false);
+    assert.deepEqual(
+      result.attempts.map(({ failed }) => failed),
+      [null],
+    );
   }
   for (const evidence of [
     {},

@@ -402,6 +402,7 @@ export function readRequiredChecks(
   // A status and a job can share a name. Page order and ID size never settle conflicts.
   const results = new Map<string, RequiredCheckAttempt>();
   const sources = new Map<string, { node: Record<string, unknown>; version: string }>();
+  const attemptVersions = new Map<string, Map<number, string>>();
   for (const node of required) {
     const status = typeof node.context === "string";
     const name = node.context ?? node.name;
@@ -466,12 +467,23 @@ export function readRequiredChecks(
         priorSuite.id === suite.id;
       const priorAttempt = sameRun && prior ? jobAttempt(prior.node) : null;
       attempt = sameRun ? jobAttempt(node) : null;
-      if (!priorAttempt || !attempt || priorAttempt === attempt) {
+      const seenAttempts = attemptVersions.get(key) ?? new Map<number, string>();
+      if (
+        !priorAttempt ||
+        !attempt ||
+        priorAttempt === attempt ||
+        (seenAttempts.has(priorAttempt) && seenAttempts.get(priorAttempt) !== prior!.version) ||
+        (seenAttempts.has(attempt) && seenAttempts.get(attempt) !== version)
+      ) {
         results.set(key, { key, name, id: key, failed: null, version: "unresolved" });
         sources.delete(key);
         complete = false;
         continue;
       }
+      // Discarding an older result must not discard evidence of a tied sibling job.
+      seenAttempts.set(priorAttempt, prior!.version);
+      seenAttempts.set(attempt, version);
+      attemptVersions.set(key, seenAttempts);
       if (priorAttempt > attempt) {
         previous.version = JSON.stringify([prior!.version, priorAttempt]);
         continue;
