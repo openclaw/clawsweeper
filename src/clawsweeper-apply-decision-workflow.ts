@@ -2403,9 +2403,11 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         } catch (error) {
           // A label veto can confirm an unchanged comment only with its complete body.
           if (!(error instanceof ApplyMutationReviewGuardError) ||
-              error.message !== "required checks changed since review" || !exactEventPublication ||
-              !isReviewPublicationReceipt(existingReviewComment, markedReviewCommentBeforeLabelFlush)) throw error;
-          markdown = updateReviewCommentMetadata(markdown, existingReviewComment, markedReviewCommentBeforeLabelFlush);
+              error.message !== "required checks changed since review" || !exactEventPublication) throw error;
+          const latestLeaseState = refreshReviewStartLeaseState();
+          if (latestLeaseState.blockReason ||
+              !isReviewPublicationReceipt(latestLeaseState.comment, markedReviewCommentBeforeLabelFlush)) throw error;
+          markdown = updateReviewCommentMetadata(markdown, latestLeaseState.comment, markedReviewCommentBeforeLabelFlush);
           if (recordApplySkipped("review_comment_synced", "confirmed published review", false,
             { durableReviewSynced: true, commentMutationOccurred: false })) break;
           continue;

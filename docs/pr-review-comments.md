@@ -547,8 +547,10 @@ Before a passing comment or first ready label, confirm the current results,
 target branch, base and evaluated revision. A failure after the comment stops
 the label. A visible pass needs the same checks during manual publication,
 even when automation markers are hidden. If an optional label fails after a
-comment write, the receipt keeps the body sent to GitHub. Independent findings
-can still publish. These checks do not
+comment write, the receipt keeps the body sent to GitHub. Confirming an existing
+comment without a write requires a fresh read of that complete body after any
+label veto; an earlier comment snapshot is not a delivery receipt. Independent
+findings can still publish. These checks do not
 prevent cleanup of an old verdict and its labels after a push.
 
 Explicit maintainer acceptance resolves only the

@@ -147,7 +147,7 @@ test("CI drift does not displace an independently blocked review", () => {
 });
 
 // This function runs inside the fixture's gh subprocess. All writes go to the test workspace.
-function checkApi({ phase, number, summary, boundary, writes, head, labels }) {
+function checkApi({ phase, number, summary, boundary, writes, head, labels, comments }) {
   const fs = require("node:fs");
   const args = process.argv.slice(2);
   const route = args[1] ?? "";
@@ -207,9 +207,18 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels }) {
   if (route.includes("/rules/branches/")) reply([]);
   if (route.includes("/commits/")) reply({ total_count: 0, statuses: [], check_runs: [] });
   if (route.endsWith("/labels?per_page=100")) {
-    if (phase === "labels") fs.writeFileSync(boundary, "preparing publication");
+    if (["labels", "confirmed", "missing"].includes(phase))
+      fs.writeFileSync(boundary, "preparing publication");
     const current = labels.map((name) => ({ name }));
     reply(args.includes("--slurp") ? [current] : current);
+  }
+  if (
+    phase === "missing" &&
+    fs.existsSync(boundary) &&
+    new RegExp("/issues/" + number + "/comments(?:\\?|$)").test(route) &&
+    !args.includes("--method")
+  ) {
+    reply(args.includes("--slurp") ? [comments.slice(0, 1)] : comments.slice(0, 1));
   }
   if (["stale", "refresh", "rewrite", "manual", "optional"].includes(phase)) return;
   const mutation =
@@ -234,6 +243,8 @@ for (const phase of [
   "rewrite",
   "manual",
   "optional",
+  "confirmed",
+  "missing",
 ]) {
   test(`required CI changes during ${phase} publication`, () => {
     withApplyTestWorkspace(join(tmpdir(), "required-sync-"), (w) => {
@@ -245,7 +256,7 @@ for (const phase of [
           : [];
       const summary = `Required result for ${basename(w.root)}`;
       const markdown = report(checks([pending]), { changeSummary: summary });
-      const stored = replaceFrontMatterValue(markdown, "labels", JSON.stringify(labels));
+      let stored = replaceFrontMatterValue(markdown, "labels", JSON.stringify(labels));
       const comment = (id, body) => ({
         id,
         body,
@@ -266,14 +277,17 @@ for (const phase of [
         });
         comments.push(comment(1, lease));
       }
-      if (refresh) {
+      if (refresh || phase === "confirmed" || phase === "missing") {
         const synced = reportWithSyncedReviewComment(stored, subject.number);
+        if (!refresh) stored = synced.report;
         comments.push(
           comment(
             9000 + subject.number,
             phase === "rewrite"
               ? "Different text\n" + synced.comment
-              : synced.comment.replace(/<!-- clawsweeper-verdict:pass [^>]*-->/, ""),
+              : refresh
+                ? synced.comment.replace(/<!-- clawsweeper-verdict:pass [^>]*-->/, "")
+                : synced.comment,
           ),
         );
       }
@@ -284,6 +298,7 @@ for (const phase of [
         head,
         labels,
         number: subject.number,
+        comments,
         boundary: join(w.root, "boundary"),
         writes: join(w.root, "writes"),
       };
@@ -345,6 +360,12 @@ for (const phase of [
         return;
       }
       assert.equal(existsSync(inputs.writes), false);
+      if (phase === "confirmed") {
+        assert.equal(result.reason, "confirmed published review");
+        assert.equal(result.durableReviewSynced, true);
+        return;
+      }
+      if (phase === "missing") assert.notEqual(result.durableReviewSynced, true);
       if (phase === "recovery") assert.equal(readText(inputs.boundary), "staged pass");
       if (phase === "cleanup") {
         assert.equal(existsSync(inputs.boundary), true);
