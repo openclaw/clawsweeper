@@ -113,9 +113,20 @@ test("only reviewed legacy maintainer issues enter ordinary scheduled selection"
     { ...listItem(56319, false), author_association: "MEMBER" },
     { ...listItem(56320, false), labels: ["maintainer"], assignees: [{ login: "owner" }] },
     { ...listItem(56321, false), author_association: "MEMBER", created_at: "" },
+    { ...listItem(56322, false), assignees: [{ login: "owner" }] }, // ordinary assigned
+    listItem(56323, false), // ordinary unassigned
+    { ...listItem(56324, false), labels: ["maintainer"], assignees: [{ login: "owner" }] }, // first review
+    { ...listItem(56325, false, true), labels: ["maintainer"], assignees: [{ login: "owner" }] },
+    {
+      ...listItem(56326, false),
+      labels: ["maintainer", "impact:security"],
+      assignees: [{ login: "owner" }],
+    },
   ];
-  for (const number of [56312, 56314, 56315, 56317, 56318, 56319, 56320, 56321]) {
-    const kind = number === 56315 ? "pull_request" : "issue";
+  for (const number of [
+    56312, 56314, 56315, 56317, 56318, 56319, 56320, 56321, 56322, 56323, 56325, 56326,
+  ]) {
+    const kind = [56315, 56325].includes(number) ? "pull_request" : "issue";
     writeFileSync(
       join(itemsDir, number + ".md"),
       withReviewRecord(
@@ -148,7 +159,10 @@ test("only reviewed legacy maintainer issues enter ordinary scheduled selection"
       planner.planCandidates({ ...options, hotIntake }),
       planner.selectCandidates({ ...options, hotIntake }),
     ]) {
-      assert.deepEqual(result.candidates.map((i) => i.number).sort(), [56313, 56314, 56317]);
+      assert.deepEqual(
+        result.candidates.map((i) => i.number).sort(),
+        [56313, 56314, 56317, 56320, 56322, 56323],
+      );
     }
   }
   assert.equal(planner.planCandidates({ ...options, batchSize: 1 }).candidates.length, 1);

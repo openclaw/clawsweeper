@@ -714,7 +714,7 @@ test("a canonical completed issue review retires only the maintainer park; a fre
       state: "open",
       locked: false,
       labels: ["maintainer"],
-      assignees: [],
+      assignees: [{ login: "owner" }],
       created_at: "2026-10-01T00:00:00Z",
     }),
   );
