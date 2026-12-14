@@ -215,7 +215,10 @@ test("failed required results remain held even when labeled historical", () => {
   assert.equal(requiredChecks.complete, true);
   assert.equal(requiredChecks.attempts[0].failed, true);
   const expected = [{ name: "gate", failed: true }];
-  assert.deepEqual(requiredCheckSummary({ headSha: head, requiredChecks }, head).blockers, expected);
+  assert.deepEqual(
+    requiredCheckSummary({ headSha: head, requiredChecks }, head).blockers,
+    expected,
+  );
   const historical = {
     ...requiredChecks,
     attempts: requiredChecks.attempts.map((attempt) => ({ ...attempt, historical: true })),
