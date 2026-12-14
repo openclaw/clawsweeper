@@ -1035,3 +1035,13 @@ test("host blockers name the real owner and reason", () => {
     /\*\*Correct the reviewed patch\*\* - Focused repair\./,
   );
 });
+
+test("a body-only required-check receipt cannot publish a passing review", () => {
+  const ready = reviewReport();
+  assertReadiness(ready, "ready");
+  const damaged = ready.replace(
+    "\n---\n",
+    '\n---\nreviewed_required_checks: [{"name":"build","failed":true}]\nReceipt continued below.\n',
+  );
+  assertReadiness(damaged, "blocked");
+});

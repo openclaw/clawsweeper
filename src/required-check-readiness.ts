@@ -1,18 +1,17 @@
-import { parseReportFrontMatter } from "./report-front-matter.js";
+import { parseReportFrontMatter, readReportFrontMatterField } from "./report-front-matter.js";
 import { asRecord } from "./value-coerce.js";
 
 const receiptKey = "reviewed_required_checks";
 
 // Only absence is a legacy report. A damaged receipt cannot establish readiness.
 export function reviewedRequiredChecks(markdown: string): Record<string, unknown>[] | null {
-  const header = parseReportFrontMatter(markdown);
-  if (!header || header.competingKeys.has(receiptKey)) return null;
-  const fields = header.fields.get(receiptKey);
-  if (!fields) return [];
-  if (fields.length !== 1) return null;
+  if (!parseReportFrontMatter(markdown)) return null;
+  const field = readReportFrontMatterField(markdown, receiptKey);
+  if (field.status === "ambiguous") return null;
+  if (field.status === "absent") return [];
   let rows: unknown;
   try {
-    rows = JSON.parse(fields[0]!);
+    rows = JSON.parse(field.value);
   } catch {
     return null;
   }
