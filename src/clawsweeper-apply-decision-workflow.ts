@@ -652,7 +652,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         deferredSelfMutationReceipt = false;
         resetMutationGuardBoundary();
       };
-      const flushIssueLabelBatch = (rememberMutation = true): boolean => {
+      const flushIssueLabelBatch = (rememberMutation = true, withholdAdditionOnGuardFailure?: (error: unknown) => string | undefined): boolean => {
         if (!issueLabelBatchActive) return false;
         try {
           resetMutationGuardBoundary();
@@ -663,6 +663,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
               resetMutationGuardBoundary();
             },
             rememberLabelMutationResult,
+            withholdAdditionOnGuardFailure,
           );
           if (result.skippedAdditions.length > 0) {
             reconcileSkippedIssueLabelAdditions(result.skippedAdditions);
@@ -2507,8 +2508,13 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
               readyAfterComment ||
               (complete && item.labels.includes(REVIEW_RECOVERY_STUCK_LABEL))
             );
-            const flushIssueLabelBatchForDurableComment = (): void => {
-              const labelMutationPublished = flushIssueLabelBatch(false);
+            const flushIssueLabelBatchForDurableComment = (preserveIndependentLabels = false): void => {
+              const labelMutationPublished = flushIssueLabelBatch(false, preserveIndependentLabels ? (error) => {
+                if (!(error instanceof ApplyMutationReviewGuardError) ||
+                    !["required checks changed since review", "required checks could not be verified"].includes(error.message)) return undefined;
+                syncReasons.push(`withheld ready label: ${error.message}`);
+                return prStatusLabelForKind("ready_for_maintainer_look").name;
+              } : undefined);
               preserveGuardReadCacheAfterMutation = false;
               resetMutationGuardBoundary();
               if (labelMutationPublished && deferredSelfMutationReceipt) {
@@ -2544,18 +2550,10 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
               rememberSelfMutationUpdatedAt({ ownedWriteUpdatedAt: commentUpdatedAt(syncedComment) });
               deferredSelfMutationReceipt = false;
               syncReasons.push("updated durable Codex review comment");
-              // The ready label needs its own final check. A veto discards that
-              // batch, but the accepted comment and recovery cleanup still stand.
+              // A final CI veto withholds only readiness. The accepted comment and
+              // independent label updates still use the normal lease/source guards.
               if (readyAfterComment && issueLabelBatchActive) {
-                try {
-                  flushIssueLabelBatchForDurableComment();
-                } catch (error) {
-                  if (!(error instanceof ApplyMutationReviewGuardError) ||
-                      error.message !== "required checks changed since review") throw error;
-                  preserveGuardReadCacheAfterMutation = false;
-                  resetMutationGuardBoundary();
-                  syncReasons.push("withheld ready label after required checks changed");
-                }
+                flushIssueLabelBatchForDurableComment(true);
               }
               if (complete && item.labels.includes(REVIEW_RECOVERY_STUCK_LABEL)) {
                 try {

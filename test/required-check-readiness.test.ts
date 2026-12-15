@@ -40,6 +40,7 @@ const failed = {
 };
 const pending = { ...failed, failed: false, version: "2" };
 const drift = "required checks changed since review";
+const unavailable = "required checks could not be verified";
 const ready = readReviewRecord(
   pullRequestProofReport({
     author: "contributor",
@@ -92,16 +93,16 @@ function staleReason(markdown, pullChecks) {
 }
 
 test("a new pass needs a complete required read, even without a saved receipt", () => {
-  for (const snapshot of [
-    { headSha: head, requiredChecks: { complete: true } },
-    checks([], false),
-    checks([pending], false),
-    checks(),
-    { ...checks(), headSha: "b".repeat(40) },
+  for (const [snapshot, reason] of [
+    [{ headSha: head, requiredChecks: { complete: true } }, unavailable],
+    [checks([], false), unavailable],
+    [checks([pending], false), unavailable],
+    [checks(), drift],
+    [{ ...checks(), headSha: "b".repeat(40) }, unavailable],
   ]) {
     assert.equal(pass(report(snapshot)), false);
-    assert.equal(staleReason(report(checks([])), snapshot), drift);
-    assert.equal(staleReason(report(checks([pending])), snapshot), drift);
+    assert.equal(staleReason(report(checks([])), snapshot), reason);
+    assert.equal(staleReason(report(checks([pending])), snapshot), reason);
   }
   assert.equal(pass(report(checks([]))), true);
   assert.doesNotMatch(report(checks([pending])), /^reviewed_required_checks:/m);
@@ -156,7 +157,7 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels, comm
     fs.writeFileSync(boundary, "skipped");
     process.exit(1);
   }
-  if (phase === "cleanup" && method === "POST" && route.endsWith("/comments"))
+  if (phase.startsWith("cleanup") && method === "POST" && route.endsWith("/comments"))
     fs.writeFileSync(boundary, "publishing");
   function reply(value) {
     console.log(JSON.stringify(value));
@@ -182,7 +183,8 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels, comm
       });
       if (phase === "recovery" && failure) fs.writeFileSync(boundary, "staged pass");
     }
-    if (phase === "partial" && failure) reply({ errors: [{ message: "rollup unavailable" }] });
+    if ((phase === "partial" || phase === "cleanup-unavailable") && failure)
+      reply({ errors: [{ message: "rollup unavailable" }] });
     const nodes =
       phase === "stale"
         ? []
@@ -224,7 +226,7 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels, comm
   const mutation =
     args.includes("--method") || ["edit", "close", "create", "delete", "comment"].includes(args[1]);
   if (
-    phase !== "cleanup" &&
+    !phase.startsWith("cleanup") &&
     mutation &&
     !(method === "DELETE" && route.endsWith("/issues/comments/1"))
   ) {
@@ -239,6 +241,7 @@ for (const phase of [
   "partial",
   "recovery",
   "cleanup",
+  "cleanup-unavailable",
   "refresh",
   "rewrite",
   "manual",
@@ -251,8 +254,8 @@ for (const phase of [
       const refresh = phase === "refresh" || phase === "rewrite";
       const labels = refresh
         ? ["status: 👀 ready for maintainer look"]
-        : phase === "recovery" || phase === "cleanup"
-          ? ["clawsweeper-recovery-stuck"]
+        : phase === "recovery" || phase.startsWith("cleanup")
+          ? ["clawsweeper-recovery-stuck", "status: 📣 needs proof"]
           : [];
       const summary = `Required result for ${basename(w.root)}`;
       const markdown = report(checks([pending]), { changeSummary: summary });
@@ -312,6 +315,7 @@ for (const phase of [
           labels,
           comment: "",
           comments,
+          commandLogPath: join(w.root, "calls"),
         });
       withMockGh(w.root, gh, () =>
         runApplyDecisionsForTest({
@@ -356,7 +360,7 @@ for (const phase of [
               existsSync(path) && JSON.parse(readText(path)).body.includes("Codex review: passed."),
           }),
         );
-        assert.equal(result.reason, drift);
+        assert.equal(result.reason, phase === "refresh" ? unavailable : drift);
         return;
       }
       assert.equal(existsSync(inputs.writes), false);
@@ -367,11 +371,51 @@ for (const phase of [
       }
       if (phase === "missing") assert.notEqual(result.durableReviewSynced, true);
       if (phase === "recovery") assert.equal(readText(inputs.boundary), "staged pass");
-      if (phase === "cleanup") {
+      if (phase.startsWith("cleanup")) {
         assert.equal(existsSync(inputs.boundary), true);
         assert.equal(result.durableReviewSynced, true, JSON.stringify(result));
         assert.match(result.reason, /withheld ready label/);
         assert.match(result.reason, /cleared resolved review recovery label/);
+        const savedLabels = JSON.parse(
+          frontMatterValue(readText(join(w.itemsDir, subject.number + ".md")), "labels"),
+        );
+        assert.ok(savedLabels.includes("proof: sufficient"), JSON.stringify(savedLabels));
+        assert.ok(!savedLabels.includes("status: 📣 needs proof"), JSON.stringify(savedLabels));
+        assert.ok(
+          !savedLabels.includes("status: 👀 ready for maintainer look"),
+          JSON.stringify(savedLabels),
+        );
+        const edits = readText(join(w.root, "calls"))
+          .split("\n")
+          .filter(Boolean)
+          .map(JSON.parse)
+          .filter((args) => args.includes("edit"));
+        assert.ok(
+          edits.some(
+            (args) =>
+              args.includes("--remove-label") &&
+              args.some((arg) => arg.includes("status: 📣 needs proof")),
+          ),
+        );
+        assert.ok(
+          edits.some(
+            (args) =>
+              args.includes("--add-label") && args.some((arg) => arg.includes("proof: sufficient")),
+          ),
+        );
+        assert.ok(
+          !edits.some(
+            (args) =>
+              args.includes("--add-label") &&
+              args.some((arg) => arg.includes("status: 👀 ready for maintainer look")),
+          ),
+        );
+        return;
+      }
+      if (phase === "partial") {
+        assert.equal(result.reason, unavailable);
+        assert.notEqual(result.action, "skipped_changed_since_review");
+        assert.notEqual(result.sourceDriftVerified, true);
         return;
       }
       assert.equal(result.action, "skipped_changed_since_review", JSON.stringify(result));

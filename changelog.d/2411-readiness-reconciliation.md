@@ -1,0 +1,1 @@
+- Preserve independent proof/status label updates after a final readiness veto, and keep unavailable required-check reads retryable without claiming verified source drift.

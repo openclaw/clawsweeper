@@ -207,6 +207,7 @@ export interface CreateApplyDecisionWorkflowDependencies {
     number: number,
     beforeItemMutation?: (additions: readonly string[]) => void,
     afterItemMutation?: (confirmed: boolean) => void,
+    withholdAdditionOnGuardFailure?: (error: unknown) => string | undefined,
   ) => {
     itemMutationPublished: boolean;
     repositoryDefinitionMutated: boolean;

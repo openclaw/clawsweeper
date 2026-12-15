@@ -277,8 +277,12 @@ export function createApplyReviewGuards(
       current.baseSha,
       current.mergeSha ?? reviewedHead,
     ]);
+    if (current.blockers.length) {
+      return current.blockers.some((blocker) => blocker.failed === true)
+        ? "required checks changed since review"
+        : "required checks could not be verified";
+    }
     if (
-      current.blockers.length ||
       (checkedRevision !== undefined && checkedRevision !== revision) ||
       (freshPull &&
         (current.baseRef !== base.ref ||

@@ -240,6 +240,7 @@ export function createLabelMutationOperations({
     number: number,
     beforeItemMutation?: (additions: readonly string[]) => void,
     afterItemMutation?: (confirmed: boolean) => void,
+    withholdAdditionOnGuardFailure?: (error: unknown) => string | undefined,
   ): {
     itemMutationPublished: boolean;
     repositoryDefinitionMutated: boolean;
@@ -330,14 +331,19 @@ export function createLabelMutationOperations({
         skippedAdditions,
       };
     } catch (error) {
-      if (!isOptionalFailure(error)) throw error;
+      const withheld = withholdAdditionOnGuardFailure?.(error);
+      const readinessVeto = withheld !== undefined && additions.includes(withheld);
+      if (readinessVeto) {
+        additions = additions.filter((label) => label !== withheld);
+        skippedAdditions.push(withheld);
+      } else if (!isOptionalFailure(error)) throw error;
       // `gh issue edit` can apply removals before a missing optional addition
       // makes the command exit nonzero. Refresh the live self-mutation receipt
       // before any guarded fallback command, but do not claim a confirmed label
       // sync unless a fallback succeeds.
-      afterItemMutation?.(false);
+      if (!readinessVeto) afterItemMutation?.(false);
       console.warn(
-        `Combined optional label sync for item ${number} failed; retrying its final operations individually: ${
+        `Combined label sync for item ${number} failed; retrying its final operations individually: ${
           error instanceof Error ? error.message : String(error)
         }`,
       );
