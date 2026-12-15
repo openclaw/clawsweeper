@@ -57,12 +57,3 @@ export function reviewedRequiredChecks(markdown: string): Record<string, unknown
   }
   return rows;
 }
-
-// Append only to a freshly rendered report, after the scalar coverage fields.
-export function withReviewedRequiredChecks(markdown: string, rows: Record<string, unknown>[]) {
-  const end = markdown.indexOf("\n---", 3);
-  if (end < 0) throw new Error("Missing review header");
-  return (
-    markdown.slice(0, end) + "\n" + receiptKey + ": " + JSON.stringify(rows) + markdown.slice(end)
-  );
-}
