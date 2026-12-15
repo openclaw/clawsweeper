@@ -658,7 +658,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       let unchangedPassBody: string | undefined;
       let livePassConfirmed = false;
       let checkingPassLabels = false;
-      const flushIssueLabelBatch = (rememberMutation = true, commentSent = false): boolean => {
+      const flushIssueLabelBatch = (rememberMutation = true, pass?: "pending" | "sent"): boolean => {
         if (!issueLabelBatchActive) return false;
         try {
           resetMutationGuardBoundary();
@@ -666,14 +666,14 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
             number,
             (additions) => {
               const ready = prStatusLabelForKind("ready_for_maintainer_look").name;
-              checkingPassLabels = commentSent || Boolean(unchangedPassBody);
+              checkingPassLabels = Boolean(pass || unchangedPassBody);
               grantingReadiness = additions.includes(ready);
               resetMutationGuardBoundary();
-              if (!grantingReadiness || !checkingPassLabels) return;
+              if (!grantingReadiness || (pass !== "sent" && !unchangedPassBody)) return;
               // Check before constructing the command so only the ready addition can be omitted.
               const reason = postDeferredItemMutationLease?.() ?? currentApplyMutationBoundaryBlockReason();
               if (!reason) return;
-              if (!checkResultHold(reason) || (!commentSent && !livePassConfirmed)) throw new ApplyMutationReviewGuardError(reason);
+              if (!checkResultHold(reason) || (unchangedPassBody && !livePassConfirmed)) throw new ApplyMutationReviewGuardError(reason);
               readyLabelVeto = reason;
               grantingReadiness = false;
               resetMutationGuardBoundary();
@@ -2538,7 +2538,8 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
               (complete && item.labels.includes(REVIEW_RECOVERY_STUCK_LABEL))
             );
             const flushIssueLabelBatchForDurableComment = (): string | null => {
-              const labelMutationPublished = flushIssueLabelBatch(false, writingPass && labelsAfterComment);
+              const labelMutationPublished = flushIssueLabelBatch(false,
+                writingPass ? (labelsAfterComment ? "sent" : "pending") : undefined);
               preserveGuardReadCacheAfterMutation = false;
               resetMutationGuardBoundary();
               if (labelMutationPublished && deferredSelfMutationReceipt) {

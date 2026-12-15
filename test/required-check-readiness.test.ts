@@ -159,6 +159,7 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels, comm
   const fs = require("node:fs");
   const missingRevision = phase === "base-read" || phase === "head-read";
   const vanished = phase === "vanished" || phase === "ordinary";
+  const retarget = phase === "retarget" || phase === "rewrite-base";
   const afterComment = ["cleanup", "conflict", "already-ready", "recovery-only"].includes(phase);
   const args = process.argv.slice(2);
   const route = args[1] ?? "";
@@ -177,7 +178,7 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels, comm
     if (phase === "refresh") reply({ errors: [{ message: "required results unavailable" }] });
     let failure =
       phase === "early" ||
-      (!vanished && !["optional", "retarget"].includes(phase) && fs.existsSync(boundary));
+      (!vanished && !retarget && phase !== "optional" && fs.existsSync(boundary));
     // upsertReviewComment stages its payload before the final mutation guard.
     if (
       (phase === "recovery" ||
@@ -212,7 +213,7 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels, comm
     const pullRequest = {
       headRefOid: head,
       baseRefName: "main",
-      baseRefOid: phase === "retarget" && !fs.existsSync(boundary) ? "old-base" : "base-sha",
+      baseRefOid: retarget && !fs.existsSync(boundary) ? "old-base" : "base-sha",
       potentialMergeCommit: null,
     };
     const contexts = { nodes, pageInfo: { hasNextPage: false } };
@@ -225,7 +226,8 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels, comm
     if (
       missingRevision ||
       vanished ||
-      ["labels", "confirmed", "missing", "retarget"].includes(phase)
+      retarget ||
+      ["labels", "confirmed", "missing"].includes(phase)
     )
       fs.writeFileSync(boundary, "preparing publication");
     const current = labels.map((name) => ({ name }));
@@ -272,6 +274,7 @@ for (const phase of [
   "conflict",
   "refresh",
   "rewrite",
+  "rewrite-base",
   "manual",
   "optional",
   "confirmed",
@@ -287,7 +290,8 @@ for (const phase of [
 ]) {
   test(`required CI changes during ${phase} publication`, () => {
     withApplyTestWorkspace(join(tmpdir(), "required-sync-"), (w) => {
-      const refresh = phase === "refresh" || phase === "rewrite";
+      const rewrite = phase === "rewrite" || phase === "rewrite-base";
+      const refresh = phase === "refresh" || rewrite;
       const vanished = phase === "vanished" || phase === "ordinary";
       const conflict = ["conflict", "already-ready", "recovery-only"].includes(phase);
       const missingRevision = phase === "base-read" || phase === "head-read";
@@ -341,7 +345,7 @@ for (const phase of [
         comments.push(
           comment(
             9000 + subject.number,
-            phase === "rewrite"
+            rewrite
               ? "Different text\n" + synced.comment
               : refresh
                 ? synced.comment.replace(/<!-- clawsweeper-verdict:pass [^>]*-->/, "")
@@ -421,7 +425,12 @@ for (const phase of [
               existsSync(path) && JSON.parse(readText(path)).body.includes("Codex review: passed."),
           }),
         );
-        assert.equal(result.reason, phase === "refresh" ? unavailable : drift);
+        if (phase === "rewrite-base") {
+          assert.doesNotMatch(readText(join(w.root, "calls")), /--(?:add|remove)-label/);
+          assert.equal(result.reason, "PR base or evaluated revision changed since review");
+        } else {
+          assert.equal(result.reason, phase === "refresh" ? unavailable : drift);
+        }
         return;
       }
       assert.equal(existsSync(inputs.writes), false);
