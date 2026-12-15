@@ -530,6 +530,54 @@ test("a deferred publisher's source-drift requeue continues the open request", a
   });
 });
 
+test("a held command continuation spends the drift budget and ends terminal at the limit", async () => {
+  for (const priorGenerations of [2, 3]) {
+    const h = harness();
+    await withExactReviewAdmissionHarness(h, async () => {
+      const number = 97700 + priorGenerations;
+      const deferred = await deferredPublication(h, {
+        ...verifiedRequest(number, 6150293700 + priorGenerations),
+        statusCommentId: 7000 + number,
+      });
+      const publisher = await claimPublication(h, deferred.publicationKey);
+      const store = new ExactReviewReviewLoopStore(h.storage);
+      for (let generation = 0; generation < priorGenerations; generation += 1) {
+        store.recordSourceDriftGenerationSync(deferred.key, Date.now());
+      }
+      const requeued = await enqueue(
+        h,
+        deferred.requeueDeliveryId,
+        sourceDriftRequeue(deferred.claimed),
+      );
+      if (priorGenerations < 3) {
+        assert.equal(requeued.queued, true, JSON.stringify(requeued));
+        assert.equal(loopRow(h, number)?.consecutive, 3, "the held continuation counts");
+        return;
+      }
+      assert.deepEqual(
+        { deduped: requeued.deduped, reason: requeued.dedupe_reason },
+        { deduped: true, reason: "requeue_limit_reached" },
+      );
+      assert.equal(
+        (await queueState(h)).items[deferred.key],
+        undefined,
+        "an exhausted command is neither admitted nor parked",
+      );
+      // The publisher's requeue record then answers the command terminally.
+      const completed = await post(h, "/complete", requeueCompletion(publisher));
+      assert.deepEqual(completed, {
+        status: 200,
+        body: { ok: true, requeued: false, terminal_finalization: true },
+      });
+      const revision = publisher.lease_revision as number;
+      assert.equal(
+        lifecycleAt(h, number, deferred.publicationKey, revision)?.terminalDisposition?.kind,
+        "superseded",
+      );
+    });
+  }
+});
+
 test("a deferred continuation follows a publication refreshed under its retained key", async () => {
   const h = harness();
   await withExactReviewAdmissionHarness(h, async () => {

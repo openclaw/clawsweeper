@@ -2396,6 +2396,7 @@ export class ExactReviewQueue {
         let supersededRunId: string | null = null;
         let supersessionAudit: ExactReviewSupersessionAudit | null = null;
         let ingressAdmitted = false;
+        let countsHeldCommandSourceDrift = false;
         if (current && !releasesScannerHold && !releasesSourceDriftLoopBySchedule) {
           const ignoredRecovery = isLowPriorityExactReviewDecision(decision);
           if (ignoredRecovery && sourceDriftLoopParked) {
@@ -2745,10 +2746,34 @@ export class ExactReviewQueue {
               now,
             );
           const sourceDriftRequeueLimit = exactReviewSourceDriftRequeueLimit(this.env);
+          // A deferred publisher's continuation of its held command is the same
+          // self-feeding generation as a direct lifecycle requeue, so it shares
+          // the budget that generation spends.
+          countsHeldCommandSourceDrift =
+            continuesHeldRequest && exactReviewSourceDriftGeneration(decision);
           const sourceDriftLoop =
-            loopKey && sourceDriftRequeueLimit > 0 && exactReviewSourceDriftLoopCounted(decision)
+            loopKey &&
+            sourceDriftRequeueLimit > 0 &&
+            (exactReviewSourceDriftLoopCounted(decision) || countsHeldCommandSourceDrift)
               ? this.reviewLoopStore.sourceDriftLoopSync(loopKey, now)
               : null;
+          if (
+            loopKey &&
+            sourceDriftLoop &&
+            sourceDriftLoop.consecutive >= sourceDriftRequeueLimit &&
+            countsHeldCommandSourceDrift
+          ) {
+            // Never park a command: no successor admits the request, so the
+            // publisher's requeue record ends it with a terminal superseded
+            // status (deferredRequeueLeavesCommandSync).
+            this.writeStateSync(state);
+            return {
+              deduped: true as const,
+              sourceDriftLoop: "requeue_limit_reached" as const,
+              key,
+              state,
+            };
+          }
           if (
             loopKey &&
             sourceDriftLoop &&
@@ -2910,7 +2935,7 @@ export class ExactReviewQueue {
           );
         }
         if (ingressAdmitted && loopKey) {
-          if (exactReviewSourceDriftLoopCounted(decision)) {
+          if (exactReviewSourceDriftLoopCounted(decision) || countsHeldCommandSourceDrift) {
             this.reviewLoopStore.recordSourceDriftGenerationSync(loopKey, now);
           } else if (exactReviewSourceDriftLoopReleases(decision)) {
             this.reviewLoopStore.resetSourceDriftLoopSync(loopKey);
@@ -3882,7 +3907,9 @@ export class ExactReviewQueue {
         exactReviewQueueHasCommandContext(lifecycleItem) &&
         terminalDisposition &&
         terminalDisposition !== "requeue"
-          ? exactReviewTerminalFinalization(terminalDisposition, lifecycleIdentity)
+          ? exactReviewTerminalFinalization(terminalDisposition, lifecycleIdentity, {
+              sourceDriftExhausted: sourceDriftCommandVetoed,
+            })
           : null;
       const projectionTerminalFinalization =
         terminalFinalization && projectionBeforeTerminalCommit ? terminalFinalization : null;
@@ -3894,6 +3921,7 @@ export class ExactReviewQueue {
           state,
           projection: projectionBeforeTerminalCommit,
           terminalDisposition: projectionTerminalFinalization.disposition,
+          sourceDriftExhausted: sourceDriftCommandVetoed,
           now,
         });
       } else if (terminalFinalization) {
@@ -5322,6 +5350,7 @@ export class ExactReviewQueue {
               state,
               projection,
               terminalDisposition: "policy_noop",
+              sourceDriftExhausted: true,
               now,
             });
           }
@@ -11280,11 +11309,14 @@ export class ExactReviewQueue {
     state,
     projection,
     terminalDisposition,
+    sourceDriftExhausted = false,
     now,
   }: {
     state: ExactReviewQueueState;
     projection: ExactReviewLifecycleProjection;
     terminalDisposition?: Exclude<LifecycleTerminalDisposition, "requeue"> | null;
+    /** Names the source-drift breaker as the cause of a policy_noop veto. */
+    sourceDriftExhausted?: boolean;
     now: number;
   }) {
     const identity: ExactReviewLifecycleProjectionIdentity = {
@@ -11337,7 +11369,9 @@ export class ExactReviewQueue {
       updatedAt: now,
       nextAttemptAt: now,
       attempts: 0,
-      terminalFinalization: exactReviewTerminalFinalization(disposition, identity),
+      terminalFinalization: exactReviewTerminalFinalization(disposition, identity, {
+        sourceDriftExhausted,
+      }),
     };
     return true;
   }
@@ -16436,6 +16470,7 @@ function exactReviewTerminalFinalizationLeaseActive(
 function exactReviewTerminalFinalization(
   disposition: Exclude<LifecycleTerminalDisposition, "requeue">,
   projection?: ExactReviewLifecycleProjectionIdentity,
+  { sourceDriftExhausted = false }: { sourceDriftExhausted?: boolean } = {},
 ): ExactReviewTerminalFinalization {
   const withProjection = (finalization: Omit<ExactReviewTerminalFinalization, "projection">) => ({
     ...finalization,
@@ -16485,7 +16520,9 @@ function exactReviewTerminalFinalization(
       return withProjection({
         disposition,
         statusState: "Complete",
-        statusDetail: "The exact review reached a deterministic policy veto; no action was taken.",
+        statusDetail: sourceDriftExhausted
+          ? "The item kept changing while it was reviewed, so automatic re-reviews stopped after the source-drift limit; no action was taken. Request a new review once the changes settle."
+          : "The exact review reached a deterministic policy veto; no action was taken.",
       });
     case "guarded_open":
       return withProjection({

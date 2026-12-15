@@ -2420,6 +2420,14 @@ for (const path of ["complete", "reconcile"] as const) {
       );
       assert.notEqual(queued?.state, "leased");
       assert.equal(f.projection()?.terminalDisposition?.kind, "policy_noop");
+      const finalizer = Object.values((await f.readState()).items).find(
+        (entry) => entry.terminalFinalization?.disposition === "policy_noop",
+      );
+      assert.match(
+        String(finalizer?.terminalFinalization?.statusDetail),
+        /source-drift limit.*Request a new review/,
+        "the requester learns why reviews stopped and how to ask again",
+      );
       assert.equal(loops.sourceDriftLoopSync(f.leased.key, Date.now())?.consecutive, 3);
 
       // A fresh explicit command restarts the budget through ordinary admission.

@@ -82,12 +82,12 @@ export function exactReviewSourceDriftGeneration(decision: ExactReviewDecision):
 }
 
 /**
- * An automatic source-drift requeue admitted through /enqueue counts toward
- * the breaker there. One that still carries command context continues an
- * explicit command's lifecycle: /enqueue has no terminal path for it, so it is
- * neither counted nor parked there. The direct lifecycle requeue, which owns
- * the command's terminal acknowledgement, counts every generation and ends an
- * exhausted command loop with a terminal status instead of parking it.
+ * An automatic source-drift requeue without command context counts toward the
+ * breaker and parks at the limit. One that carries command context is never
+ * parked, which would leave the command's status open. It counts only where
+ * the queue can still answer the command at the limit: a direct lifecycle
+ * requeue (finalized as policy_noop) or a deferred publisher's held
+ * continuation (not admitted, so its requeue record ends as superseded).
  */
 export function exactReviewSourceDriftLoopCounted(decision: ExactReviewDecision): boolean {
   return (
