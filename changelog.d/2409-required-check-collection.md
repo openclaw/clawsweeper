@@ -1,0 +1,1 @@
+- Distinguish pending required checks from missing results using lossless GitHub identities and verified per-job rerun attempts, keeping ambiguous results and failed checks held without automatic policy-retirement exemptions.

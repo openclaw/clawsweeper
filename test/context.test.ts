@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  completePullChecksContext,
   compactMappedSlice,
   compactMappedWindow,
   extractLatestClawSweeperReview,
@@ -897,3 +898,32 @@ console.log(JSON.stringify(args.includes("--slurp") ? [value] : value));
     );
   },
 );
+
+githubTest("hydration carries native required failures through the production context", (t) => {
+  const head = "a".repeat(40);
+  installGhFixture(
+    t,
+    `
+const route=args.find(arg=>arg.startsWith("repos/")||arg==="graphql")||"";
+const job={id:45,name:"gate",head_sha:"${head}",status:"completed",conclusion:"failure"};
+const nodes=[
+  {id:"gate",context:"gate",state:"FAILURE",isRequired:true},
+  {id:"CR_fixture45",name:job.name,isRequired:true,status:"COMPLETED",conclusion:"FAILURE",checkSuite:{id:"CS_fixture11",app:{databaseId:7},commit:{oid:job.head_sha}}}
+];
+const object={oid:job.head_sha,statusCheckRollup:{contexts:{nodes,pageInfo:{hasNextPage:false}}}};
+const pullRequest={headRefOid:job.head_sha,baseRefName:"main",baseRefOid:"base-sha",potentialMergeCommit:null};
+const value=route==="graphql"?{errors:[{path:["repository","ref"],message:"Unrelated field unavailable"}],data:{repository:{pullRequest,object}}}
+:route.includes("/rules/")?[]
+:route.includes("/check-runs")?{total_count:1,check_runs:[job]}
+:{total_count:0,statuses:[]};
+console.log(JSON.stringify(value));if(value.errors?.length)process.exitCode=1;`,
+  );
+  const checks = hydration.pullChecksContext(123, head, "main");
+  assert.equal(completePullChecksContext(checks), false);
+  assert.equal(checks.requiredChecks.complete, false);
+  assert.equal(checks.checkRuns.length, 1);
+  assert.deepEqual(checks.requiredChecks.attempts.map((row) => row.id).sort(), [
+    "check-run:CR_fixture45",
+    "status:gate",
+  ]);
+});

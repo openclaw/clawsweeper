@@ -36,6 +36,9 @@ function checksOutline(value: unknown): unknown {
     outcome(run.status === "completed" ? run.conclusion : run.status);
   const statusOutcome = (status: Record<string, unknown>) => outcome(status.state);
   return {
+    ...(checks.requiredChecks === undefined
+      ? {}
+      : { headSha: checks.headSha, requiredChecks: checks.requiredChecks }),
     complete: checks.complete,
     checkRunsTruncated: checks.checkRunsTruncated,
     statusesTruncated: checks.statusesTruncated,
