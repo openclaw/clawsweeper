@@ -277,7 +277,8 @@ export function createApplyReviewGuards(
     // The base is observed before the rollup and remains binding even if that read fails.
     const baseRef = base.ref ?? current.baseRef;
     const baseSha = base.sha ?? current.baseSha;
-    const evaluatedSha = current.baseSha ? (current.mergeSha ?? reviewedHead) : undefined;
+    const evaluatedSha =
+      current.baseSha && current.mergeSha !== null ? (current.mergeSha ?? reviewedHead) : undefined;
     const mergeSha = freshPull ? pull.merge_commit_sha : pull.mergeCommitSha;
     const changed = (a: unknown, b: unknown) => Boolean(a && b && a !== b);
     if (

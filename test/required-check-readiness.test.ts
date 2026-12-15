@@ -155,12 +155,11 @@ test("CI drift does not displace an independently blocked review", () => {
 });
 
 // This function runs inside the fixture's gh subprocess. All writes go to the test workspace.
-function checkApi({ phase, number, summary, boundary, writes, head, labels, comments }) {
+function checkApi({ phase, number, summary, boundary, writes, head, labels, comments, posted }) {
   const fs = require("node:fs");
   const missingRevision = phase === "base-read" || phase === "head-read";
   const vanished = phase === "vanished" || phase === "ordinary";
   const retarget = ["retarget", "rewrite-base", "hydrated", "initial-gap"].includes(phase);
-  const afterComment = ["cleanup", "conflict", "already-ready", "recovery-only"].includes(phase);
   const args = process.argv.slice(2);
   const route = args[1] ?? "";
   const method = args[args.indexOf("--method") + 1];
@@ -168,7 +167,7 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels, comm
     fs.writeFileSync(boundary, "skipped");
     process.exit(1);
   }
-  if (afterComment && method === "POST" && route.endsWith("/comments"))
+  if (posted && method === "POST" && route.endsWith("/comments"))
     fs.writeFileSync(boundary, "publishing");
   function reply(value) {
     console.log(JSON.stringify(value));
@@ -212,11 +211,12 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels, comm
               isRequired: true,
             },
           ];
+    const unverified = phase === "merge-unavailable" && fs.existsSync(boundary);
     const pullRequest = {
       headRefOid: head,
       baseRefName: phase === "branch" ? "release" : "main",
-      baseRefOid: retarget && fs.existsSync(boundary) ? "new-base" : "base-sha",
-      potentialMergeCommit: null,
+      baseRefOid: unverified || (retarget && fs.existsSync(boundary)) ? "new-base" : "base-sha",
+      potentialMergeCommit: unverified ? {} : null,
     };
     const contexts = { nodes, pageInfo: { hasNextPage: false } };
     const object = { oid: head, statusCheckRollup: { contexts } };
@@ -270,7 +270,7 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels, comm
   const mutation =
     args.includes("--method") || ["edit", "close", "create", "delete", "comment"].includes(args[1]);
   const leaseCleanup = method === "DELETE" && route.endsWith("/issues/comments/1");
-  if (!afterComment && phase !== "hydrated" && mutation && !leaseCleanup) {
+  if (!posted && phase !== "hydrated" && mutation && !leaseCleanup) {
     fs.appendFileSync(writes, JSON.stringify(args) + "\n");
     throw new Error("Unexpected publication write");
   }
@@ -301,13 +301,15 @@ for (const phase of [
   "head-read",
   "already-ready",
   "recovery-only",
+  "merge-unavailable",
 ]) {
   test(`required CI changes during ${phase} publication`, () => {
     withApplyTestWorkspace(join(tmpdir(), "required-sync-"), (w) => {
       const rewrite = phase === "rewrite" || phase === "rewrite-base";
       const refresh = phase === "refresh" || rewrite;
       const vanished = phase === "vanished" || phase === "ordinary";
-      const conflict = ["conflict", "already-ready", "recovery-only"].includes(phase);
+      const restConflict = ["conflict", "already-ready", "recovery-only"].includes(phase);
+      const conflict = restConflict || phase === "merge-unavailable";
       const missingRevision = phase === "base-read" || phase === "head-read";
       const recovery = "clawsweeper-recovery-stuck";
       const labels =
@@ -370,6 +372,7 @@ for (const phase of [
       writeFileSync(join(w.itemsDir, subject.number + ".md"), stored);
       const inputs = {
         phase,
+        posted: phase === "cleanup" || conflict,
         summary,
         head,
         labels,
@@ -386,7 +389,7 @@ for (const phase of [
           headSha: head,
           itemUpdatedAt: subject.updatedAt,
           commandLogPath: join(w.root, "calls"),
-          pullAfterCommentWrite: conflict ? { base: { ref: "main", sha: "new-base" } } : {},
+          pullAfterCommentWrite: restConflict ? { base: { ref: "main", sha: "new-base" } } : {},
           labels,
           comment: "",
           comments,

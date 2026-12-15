@@ -509,8 +509,9 @@ or rewrite model findings, next steps, risks, correctness, or ratings.
 Readers must understand `reviewed_required_checks` before writers start producing it.
 A missing field preserves legacy behavior. A damaged or duplicate field blocks
 readiness. Each saved hold needs a name and failure state. Readers also recognize
-detailed holds and an existing withdrawal. Keep
-these readers in place while any such reports exist, including on rollback.
+detailed holds and an existing withdrawal. A withdrawn pass stays blocked
+and waits on a maintainer for a fresh review. Keep compatible readers in
+place while any such reports exist, including on rollback.
 The public review markers and typed decision stay at their existing versions.
 
 The collector does not yet resolve workflow-ruleset paths to workflow identities.
