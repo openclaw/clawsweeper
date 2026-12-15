@@ -544,8 +544,12 @@ the general policy assessment. The failure stays in the review context; no
 exemption is saved for reuse.
 
 Before a passing comment or first ready label, confirm the current results,
-target branch, base and evaluated revision. A failure after the comment stops
-the label. A visible pass needs the same checks during manual publication,
+target branch, base and evaluated revision. An unreadable result blocks a pass
+and calls for another read. Only an observed change warrants a fresh review.
+After delivery, a failed or unreadable check withholds the ready label while
+independent updates such as clearing an obsolete proof request can proceed.
+A revision conflict stops the entire label change.
+A visible pass needs the same checks during manual publication,
 even when automation markers are hidden. If an optional label fails after a
 comment write, the receipt keeps the body sent to GitHub. Confirming an existing
 comment without a write requires a fresh read of that complete body after any

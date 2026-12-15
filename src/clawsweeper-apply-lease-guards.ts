@@ -274,7 +274,7 @@ export function createApplyLeaseGuards({
       ) {
         return `apply mutation lease ${lease.commentId} is no longer the elected ${item.kind === "pull_request" ? "same-head" : "same-revision"} lease`;
       }
-      if (checkReadiness && pull && !staleReason) {
+      if (checkReadiness && pull) {
         const beforeBase = asRecord(pull.base);
         const afterBase = asRecord(after?.base);
         if (
@@ -282,7 +282,7 @@ export function createApplyLeaseGuards({
           beforeBase.sha !== afterBase.sha ||
           pull.merge_commit_sha !== after?.merge_commit_sha
         )
-          return "required checks changed since review";
+          return "PR base or evaluated revision changed since review";
       }
       return staleReason;
     } catch (error) {

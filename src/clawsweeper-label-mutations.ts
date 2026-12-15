@@ -238,7 +238,7 @@ export function createLabelMutationOperations({
 
   function flushIssueLabelMutationBatch(
     number: number,
-    beforeItemMutation?: (additions: readonly string[]) => void,
+    beforeItemMutation?: (additions: readonly string[]) => string | void,
     afterItemMutation?: (confirmed: boolean) => void,
   ): {
     itemMutationPublished: boolean;
@@ -299,6 +299,12 @@ export function createLabelMutationOperations({
       }
     }
 
+    const withheld =
+      additions.length || removals.length ? beforeItemMutation?.(additions) : undefined;
+    if (typeof withheld === "string") {
+      skippedAdditions.push(withheld);
+      additions = additions.filter((label) => label !== withheld);
+    }
     if (additions.length === 0 && removals.length === 0) {
       return {
         itemMutationPublished: false,
@@ -317,7 +323,6 @@ export function createLabelMutationOperations({
           batch.optionalAdditions.has(normalizeLabelName(label)) && missingLabelError(error, label),
       );
     try {
-      beforeItemMutation?.(additions);
       ghObservedMutationCommand({
         identity: `issue_labels_sync:${number}:add=${additions.join("|")}:remove=${removals.join("|")}`,
         args,
@@ -359,7 +364,10 @@ export function createLabelMutationOperations({
       for (const label of fallbackAdditions) {
         const optional = batch.optionalAdditions.has(normalizeLabelName(label));
         try {
-          beforeItemMutation?.([label]);
+          if (beforeItemMutation?.([label]) === label) {
+            skippedAdditions.push(label);
+            continue;
+          }
           ghObservedMutationCommand({
             identity: `issue_labels_sync_fallback_add:${number}:${label}`,
             args: ["issue", "edit", String(number), "--add-label", label],

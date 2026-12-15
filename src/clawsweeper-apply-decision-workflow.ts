@@ -652,15 +652,28 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         deferredSelfMutationReceipt = false;
         resetMutationGuardBoundary();
       };
-      const flushIssueLabelBatch = (rememberMutation = true): boolean => {
+      const checkResultHold = (reason: string | null) =>
+        reason === "required checks changed since review" || reason === "required checks unavailable";
+      let readyLabelVeto: string | null = null;
+      const flushIssueLabelBatch = (rememberMutation = true, delivered?: () => boolean): boolean => {
         if (!issueLabelBatchActive) return false;
         try {
           resetMutationGuardBoundary();
           const result = flushIssueLabelMutationBatch(
             number,
             (additions) => {
-              grantingReadiness = additions.includes(prStatusLabelForKind("ready_for_maintainer_look").name);
+              const ready = prStatusLabelForKind("ready_for_maintainer_look").name;
+              grantingReadiness = additions.includes(ready);
               resetMutationGuardBoundary();
+              if (!grantingReadiness || !delivered) return;
+              // Check before constructing the command so only the ready addition can be omitted.
+              const reason = postDeferredItemMutationLease?.() ?? currentApplyMutationBoundaryBlockReason();
+              if (!reason) return;
+              if (!checkResultHold(reason) || !delivered()) throw new ApplyMutationReviewGuardError(reason);
+              readyLabelVeto = reason;
+              grantingReadiness = false;
+              resetMutationGuardBoundary();
+              return ready;
             },
             rememberLabelMutationResult,
           );
@@ -1364,8 +1377,11 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         if (preserveGuardReadCacheAfterMutation && mutationGuardBoundaryCached) {
           return mutationGuardBoundaryReason;
         }
-        const reason = currentApplyMutationLeaseBlockReason(grantingReadiness
-          ? (pull) => reviewGuards.readinessWriteBlockReason(markdown, pull)
+        const reason = currentApplyMutationLeaseBlockReason(grantingReadiness || readyLabelVeto
+          ? (pull) => {
+              const block = reviewGuards.readinessWriteBlockReason(markdown, pull);
+              return !grantingReadiness && readyLabelVeto && checkResultHold(block) ? null : block;
+            }
           : undefined);
         if (preserveGuardReadCacheAfterMutation) {
           mutationGuardBoundaryCached = true;
@@ -2398,16 +2414,21 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         (!isCloseProposal || syncCommentsOnly)
       ) {
         const markedReviewCommentBeforeLabelFlush = markedReviewComment;
-        try {
-          flushIssueLabelBatch();
-        } catch (error) {
-          // A label veto can confirm an unchanged comment only with its complete body.
-          if (!(error instanceof ApplyMutationReviewGuardError) ||
-              error.message !== "required checks changed since review" || !exactEventPublication) throw error;
+        const liveReceipt = () => {
           const latestLeaseState = refreshReviewStartLeaseState();
-          if (latestLeaseState.blockReason ||
-              !isReviewPublicationReceipt(latestLeaseState.comment, markedReviewCommentBeforeLabelFlush)) throw error;
-          markdown = updateReviewCommentMetadata(markdown, latestLeaseState.comment, markedReviewCommentBeforeLabelFlush);
+          return !latestLeaseState.blockReason &&
+            isReviewPublicationReceipt(latestLeaseState.comment, markedReviewCommentBeforeLabelFlush)
+            ? latestLeaseState.comment : undefined;
+        };
+        let receipt: Record<string, unknown> | undefined;
+        const labelsPublished = flushIssueLabelBatch(true, exactEventPublication ? () => {
+          receipt = liveReceipt();
+          return Boolean(receipt);
+        } : undefined);
+        if (readyLabelVeto) {
+          const comment = labelsPublished ? liveReceipt() : receipt;
+          if (!comment) throw new ApplyMutationReviewGuardError(readyLabelVeto);
+          markdown = updateReviewCommentMetadata(markdown, comment, markedReviewCommentBeforeLabelFlush);
           if (recordApplySkipped("review_comment_synced", "confirmed published review", false,
             { durableReviewSynced: true, commentMutationOccurred: false })) break;
           continue;
@@ -2508,7 +2529,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
               (complete && item.labels.includes(REVIEW_RECOVERY_STUCK_LABEL))
             );
             const flushIssueLabelBatchForDurableComment = (): void => {
-              const labelMutationPublished = flushIssueLabelBatch(false);
+              const labelMutationPublished = flushIssueLabelBatch(false, readyAfterComment ? () => true : undefined);
               preserveGuardReadCacheAfterMutation = false;
               resetMutationGuardBoundary();
               if (labelMutationPublished && deferredSelfMutationReceipt) {
@@ -2544,18 +2565,10 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
               rememberSelfMutationUpdatedAt({ ownedWriteUpdatedAt: commentUpdatedAt(syncedComment) });
               deferredSelfMutationReceipt = false;
               syncReasons.push("updated durable Codex review comment");
-              // The ready label needs its own final check. A veto discards that
-              // batch, but the accepted comment and recovery cleanup still stand.
+              // The accepted comment stands even if the ready label is withheld.
               if (readyAfterComment && issueLabelBatchActive) {
-                try {
-                  flushIssueLabelBatchForDurableComment();
-                } catch (error) {
-                  if (!(error instanceof ApplyMutationReviewGuardError) ||
-                      error.message !== "required checks changed since review") throw error;
-                  preserveGuardReadCacheAfterMutation = false;
-                  resetMutationGuardBoundary();
-                  syncReasons.push("withheld ready label after required checks changed");
-                }
+                flushIssueLabelBatchForDurableComment();
+                if (readyLabelVeto) syncReasons.push(`withheld ready label: ${readyLabelVeto}`);
               }
               if (complete && item.labels.includes(REVIEW_RECOVERY_STUCK_LABEL)) {
                 try {

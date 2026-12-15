@@ -262,7 +262,7 @@ export function createApplyReviewGuards(
       `live durable review comment is not bound to stored canonical PR #${pendingCanonicalNumber}; fresh review required before stale comment correction`
     );
   };
-  let checkedRevision: string | undefined;
+  let checkedRevision: ReturnType<typeof requiredCheckSummary> | undefined;
   const readinessWriteBlockReason = (
     source: string,
     freshPull?: Record<string, unknown>,
@@ -272,21 +272,24 @@ export function createApplyReviewGuards(
     const checks = freshPull ? currentPullChecks(freshPull) : currentItemContext().pullChecks;
     const current = requiredCheckSummary(checks, reviewedHead);
     const base = asRecord(freshPull?.base);
-    const revision = JSON.stringify([
-      current.baseRef,
-      current.baseSha,
-      current.mergeSha ?? reviewedHead,
-    ]);
+    // A failed read can omit the entire revision. Only compare observed values.
+    const changed = (a: unknown, b: unknown) => Boolean(a && b && a !== b);
     if (
-      current.blockers.length ||
-      (checkedRevision !== undefined && checkedRevision !== revision) ||
+      changed(checkedRevision?.baseRef, current.baseRef) ||
+      changed(checkedRevision?.baseSha, current.baseSha) ||
+      (checkedRevision && current.baseSha && checkedRevision.mergeSha !== current.mergeSha) ||
       (freshPull &&
-        (current.baseRef !== base.ref ||
-          current.baseSha !== base.sha ||
-          (current.mergeSha && current.mergeSha !== freshPull.merge_commit_sha)))
+        (changed(current.baseRef ?? checkedRevision?.baseRef, base.ref) ||
+          changed(current.baseSha || checkedRevision?.baseSha, base.sha) ||
+          changed(current.mergeSha ?? checkedRevision?.mergeSha, freshPull.merge_commit_sha)))
     )
+      return "PR base or evaluated revision changed since review";
+    if (freshPull && (!base.ref || !base.sha || (current.mergeSha && !freshPull.merge_commit_sha)))
+      return "PR revision unavailable";
+    if (current.blockers.some((row) => row.failed === true))
       return "required checks changed since review";
-    checkedRevision = revision;
+    if (current.blockers.length) return "required checks unavailable";
+    checkedRevision = current;
     return null;
   };
   const refreshedReviewStaleReason = (
