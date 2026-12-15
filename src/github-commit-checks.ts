@@ -1,3 +1,5 @@
+import { GitHubRuntimeBudgetError } from "./clawsweeper-github-runtime.js";
+import { GitHubRateLimitError } from "./github-retry.js";
 import { asRecord } from "./value-coerce.js";
 
 // GitHub returns at most 100 check runs or statuses per page. openclaw/openclaw
@@ -266,7 +268,22 @@ export function readRequiredChecks(
       if (pageData.nodes.some((node) => typeof asRecord(node).isRequired !== "boolean"))
         partialRollup = true;
       native.push(...pageData.nodes.map(asRecord));
-      partialRollup ||= Boolean(response.errors);
+      // Only the first query reads both revisions. Later object pages belong to the winner.
+      const unusedHeadErrors =
+        cursor === null &&
+        sha !== headSha &&
+        Array.isArray(response.errors) &&
+        response.errors.length > 0 &&
+        response.errors.every((error) => {
+          const path = asRecord(error).path;
+          return (
+            Array.isArray(path) &&
+            path[0] === "repository" &&
+            path[1] === "object" &&
+            path[2] === "statusCheckRollup"
+          );
+        });
+      partialRollup ||= Boolean(response.errors) && !unusedHeadErrors;
       const pageInfo = asRecord(pageData.pageInfo);
       if (pageInfo.hasNextPage === false) {
         complete = !partialRollup;
@@ -274,7 +291,9 @@ export function readRequiredChecks(
       }
       if (typeof pageInfo.endCursor !== "string" || pageInfo.endCursor === cursor) break;
       cursor = pageInfo.endCursor;
-    } catch {
+    } catch (error) {
+      if (error instanceof GitHubRateLimitError || error instanceof GitHubRuntimeBudgetError)
+        throw error;
       break;
     }
   }
@@ -381,13 +400,7 @@ export function readRequiredChecks(
     const job = node.detailsUrl.slice(jobPrefix.length);
     if (!/^[1-9]\d*$/.test(job)) return null;
     const path = `${root}/actions/jobs/${job}`;
-    if (!jobs.has(path)) {
-      try {
-        jobs.set(path, asRecord(read(path)));
-      } catch {
-        jobs.set(path, {});
-      }
-    }
+    if (!jobs.has(path)) jobs.set(path, asRecord(read(path)));
     const value = jobs.get(path)!;
     const attempt = count(value.run_attempt);
     return attempt &&
