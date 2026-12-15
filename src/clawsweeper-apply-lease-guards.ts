@@ -207,8 +207,8 @@ export function createApplyLeaseGuards({
       );
       // Loading uncached review context can take long enough for the PR to merge.
       let staleReason = held
-        ? canonicalBoundStaleReviewReason(markdownBeforeApplyDecisionMutations, comment, held) ??
-          (checkReadiness && pull ? checkReadiness(pull, comment) : null)
+        ? (canonicalBoundStaleReviewReason(markdownBeforeApplyDecisionMutations, comment, held) ??
+          (checkReadiness && pull ? checkReadiness(pull, comment) : null))
         : null;
       const { sha: headSha, pull: after } = fetchLiveReviewRevision();
       const incomplete = !before || !headSha;
