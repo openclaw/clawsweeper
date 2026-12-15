@@ -1,3 +1,4 @@
+import { reviewedRequiredChecks } from "./required-check-readiness.js";
 import {
   oversizedPullRequestComment,
   parseOversizedPullRequestEvidence,
@@ -64,7 +65,11 @@ import {
 } from "./clawsweeper-report-context.js";
 import { parseIsoMs } from "./iso-time.js";
 import { frontMatterValue } from "./report-front-matter.js";
-import { agentsPolicyStatusLine, collapsedDetailsBlock } from "./clawsweeper-report-helpers.js";
+import {
+  agentsPolicyStatusLine,
+  collapsedDetailsBlock,
+  neutralizeOwnedSectionSpoofing,
+} from "./clawsweeper-report-helpers.js";
 import { markdownLink, repoUrlFor } from "./clawsweeper-links.js";
 import type { RepositoryProfile } from "./repository-profiles.js";
 import { formatReviewFreshnessTimestamp } from "./clawsweeper-status-presentation.js";
@@ -348,6 +353,37 @@ export function pullRequestReviewReadinessFromReport(markdown: string): PullRequ
     ) => {
       if (condition) items.push({ state: "blocked", label, detail, ...(owner ? { owner } : {}) });
     };
+    // Required results gate readiness. Only findings and explicit next steps assign work.
+    const checks = reviewedRequiredChecks(markdown);
+    block(
+      checks === null,
+      "Required checks unavailable",
+      "A maintainer needs to verify the current check results and request a fresh review.",
+      "maintainer",
+    );
+    for (const check of checks ?? []) {
+      if (check.withdrawn) {
+        block(
+          true,
+          "Passing review withdrawn",
+          "A required check failed after review. A fresh review is needed.",
+        );
+      } else {
+        const name = neutralizeOwnedSectionSpoofing(String(check.name).replace(/\s+/g, " "));
+        const result =
+          check.failed === null
+            ? "has no verified result"
+            : check.conclusion === "cancelled"
+              ? "was canceled"
+              : "did not pass";
+        block(
+          true,
+          "Required check",
+          `GitHub reports that ${name} ${result}. A maintainer needs to verify the current result and request a fresh review after the hold is resolved.`,
+          "maintainer",
+        );
+      }
+    }
     const number = frontMatterValue(markdown, "number") ?? "";
     block(
       !/^[1-9]\d*$/.test(number) ||
