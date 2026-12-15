@@ -311,15 +311,15 @@ function renderKeepOpenCommentFromReport(
   const evidenceDetails: string[] = [];
   const verdictLine = reviewFailed
     ? "ClawSweeper review: did not complete due to Codex infrastructure failure."
-    : reviewReadiness?.state === "blocked"
+    : reviewReadiness?.reviewState === "blocked"
       ? hasRealBehaviorProofBlocker
         ? "Codex review: needs real behavior proof before merge."
         : "Codex review: blocked before merge."
-      : reviewReadiness?.state === "needs-changes"
+      : reviewReadiness?.reviewState === "needs-changes"
         ? "Codex review: needs changes before merge."
-        : reviewReadiness?.state === "awaiting-maintainer"
+        : reviewReadiness?.reviewState === "awaiting-maintainer"
           ? "Codex review: ready, awaiting a maintainer decision."
-          : reviewReadiness?.state === "ready" && reviewDecision.decision === "keep_open"
+          : reviewReadiness?.reviewState === "ready" && reviewDecision.decision === "keep_open"
             ? "Codex review: passed."
             : isPullRequest
               ? "Codex review: needs maintainer review before merge."
@@ -327,6 +327,15 @@ function renderKeepOpenCommentFromReport(
   const reviewHistory = reviewHistoryForRender(markdown, options.previousReviewCommentBody);
   const revision = reviewHistory.totalCompletedCycles + 1;
   const lines = [verdictLine, ""];
+  if (reviewReadiness && !reviewFailed) {
+    const ci = {
+      failed: "A required check did not pass.",
+      pending: "Waiting for required checks to finish.",
+      unverified: "Required results could not be verified.",
+      clear: "No required check blockers recorded.",
+    };
+    lines.push(`**CI at review:** ${ci[reviewReadiness.ci]}`, "");
+  }
   const prSurface = renderOpenClawPrSurfaceFromReport(markdown);
   const rootCauseClusterBlock = publicRootCauseClusterBlock(rootCauseCluster);
   // The decision rationale is model text rendered above owned sections; escape

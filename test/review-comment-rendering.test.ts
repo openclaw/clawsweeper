@@ -1255,7 +1255,10 @@ Full review comments:
   );
 
   // The verdict leads; the review time closes the visible comment, after the details.
-  assert.match(comment, /^Codex review: passed\.\n\n## What this changes\n/);
+  assert.match(
+    comment,
+    /^Codex review: passed\.\n\n\*\*CI at review:\*\* No required check blockers recorded\.\n\n## What this changes\n/,
+  );
   assert.doesNotMatch(comment, /^# ClawSweeper review$/m);
   const reviewedAt = comment.indexOf("_Reviewed May 22, 2026, 12:43 AM ET / 04:43 UTC._");
   assert.ok(reviewedAt > comment.lastIndexOf("</details>"), comment);

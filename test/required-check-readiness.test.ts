@@ -20,7 +20,8 @@ const failed = {
   failed: true,
   version: "1",
 };
-const pending = { ...failed, failed: false, version: "2" };
+const passed = { ...failed, failed: false, version: "2" };
+const pending = { ...passed, pending: true };
 const ready = readReviewRecord(
   pullRequestProofReport({
     author: "contributor",
@@ -70,8 +71,14 @@ test("a new pass needs a complete required read, even without a saved receipt", 
     assert.equal(pass(report(snapshot)), false);
   }
   assert.equal(pass(report(checks([]))), true);
-  assert.doesNotMatch(report(checks([pending])), /^reviewed_required_checks:/m);
-  const optionalGap = { ...checks([pending]), complete: false, checkRunsTruncated: true };
+  const waiting = report(checks([pending]));
+  assert.equal(pass(waiting), false);
+  assert.match(
+    renderReviewCommentFromReport(waiting, "none"),
+    /Codex review: passed\.\n\n\*\*CI at review:\*\* Waiting for required checks/,
+  );
+  assert.equal(pullRequestReviewReadinessFromReport(waiting).state, "blocked");
+  const optionalGap = { ...checks([passed]), complete: false, checkRunsTruncated: true };
   assert.equal(pass(report(optionalGap)), true);
 });
 
@@ -97,6 +104,19 @@ test("a failed check holds readiness without assigning a patch defect", () => {
     "waiting_on_maintainer",
   );
   assert.deepEqual(readReviewRecord(markdown).decision.risks, []);
+  const comment = renderReviewCommentFromReport(markdown, "none");
+  assert.match(
+    comment,
+    /^Codex review: passed\.\n\n\*\*CI at review:\*\* A required check did not pass\./,
+  );
+  assert.match(comment, /Blocked before merge/);
+  assert.doesNotMatch(comment, /clawsweeper-verdict:pass/);
+  const defect = report(checks(), { overallCorrectness: "patch is incorrect" });
+  assert.match(
+    renderReviewCommentFromReport(defect, "none"),
+    /^Codex review: needs changes before merge\./,
+  );
+  assert.equal(pullRequestReviewReadinessFromReport(defect).state, "needs-changes");
   assert.doesNotMatch(
     renderReviewCommentFromReport(markdown, "none"),
     /Resolve the failed required check/,

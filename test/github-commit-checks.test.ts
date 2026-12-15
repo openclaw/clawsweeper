@@ -264,7 +264,10 @@ test("verified per-job attempts select newer reruns without hiding tied jobs", (
     assert.equal(result.attempts.find((row) => row.name === "gate")?.failed, false);
     assert.deepEqual(
       requiredCheckSummary({ headSha: head, requiredChecks: result }, head).blockers,
-      [{ name: "unrelated", failed: null }],
+      [
+        { name: "unrelated", failed: null },
+        { name: "gate", failed: null, conclusion: "pending" },
+      ],
     );
   }
   for (const pages of [
