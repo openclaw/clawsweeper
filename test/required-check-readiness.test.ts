@@ -153,6 +153,7 @@ test("CI drift does not displace an independently blocked review", () => {
 function checkApi({ phase, number, summary, boundary, writes, head, labels, comments }) {
   const fs = require("node:fs");
   const missingRevision = phase === "base-read" || phase === "head-read";
+  const vanished = phase === "vanished" || phase === "ordinary";
   const afterComment = ["cleanup", "conflict", "already-ready"].includes(phase);
   const args = process.argv.slice(2);
   const route = args[1] ?? "";
@@ -171,7 +172,7 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels, comm
     if (phase === "refresh") reply({ errors: [{ message: "required results unavailable" }] });
     let failure =
       phase === "early" ||
-      (!["optional", "retarget", "vanished"].includes(phase) && fs.existsSync(boundary));
+      (!vanished && !["optional", "retarget"].includes(phase) && fs.existsSync(boundary));
     // upsertReviewComment stages its payload before the final mutation guard.
     if (
       (phase === "recovery" ||
@@ -218,14 +219,15 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels, comm
   if (route.endsWith("/labels?per_page=100")) {
     if (
       missingRevision ||
-      ["labels", "confirmed", "missing", "retarget", "vanished"].includes(phase)
+      vanished ||
+      ["labels", "confirmed", "missing", "retarget"].includes(phase)
     )
       fs.writeFileSync(boundary, "preparing publication");
     const current = labels.map((name) => ({ name }));
     reply(args.includes("--slurp") ? [current] : current);
   }
   if (
-    (phase === "missing" || phase === "vanished") &&
+    (phase === "missing" || vanished) &&
     fs.existsSync(boundary) &&
     new RegExp("/issues/" + number + "/comments(?:\\?|$)").test(route) &&
     !args.includes("--method")
@@ -271,6 +273,8 @@ for (const phase of [
   "missing",
   "retarget",
   "vanished",
+  "ordinary",
+  "metadata",
   "base-read",
   "head-read",
   "already-ready",
@@ -278,6 +282,7 @@ for (const phase of [
   test(`required CI changes during ${phase} publication`, () => {
     withApplyTestWorkspace(join(tmpdir(), "required-sync-"), (w) => {
       const refresh = phase === "refresh" || phase === "rewrite";
+      const vanished = phase === "vanished" || phase === "ordinary";
       const conflict = phase === "conflict" || phase === "already-ready";
       const missingRevision = phase === "base-read" || phase === "head-read";
       const labels =
@@ -314,10 +319,16 @@ for (const phase of [
       if (
         refresh ||
         missingRevision ||
-        ["confirmed", "missing", "retarget", "vanished"].includes(phase)
+        vanished ||
+        ["confirmed", "missing", "retarget", "metadata"].includes(phase)
       ) {
         const synced = reportWithSyncedReviewComment(stored, subject.number);
-        if (!refresh && phase !== "vanished") stored = synced.report;
+        if (!refresh && !vanished && phase !== "metadata") stored = synced.report;
+        if (phase === "metadata") {
+          const prior = synced.comment.replace(/updated_at=\S+/, "updated_at=2026-01-01T00:00:00Z");
+          assert.notEqual(prior, synced.comment);
+          synced.comment = prior;
+        }
         comments.push(
           comment(
             9000 + subject.number,
@@ -365,7 +376,9 @@ for (const phase of [
             "--comment-sync-min-age-days",
             "0",
             ...(phase === "manual" ? ["--suppress-automation-markers"] : []),
-            ...(refresh ? [] : ["--event-apply-proof", "--exact-event-publication"]),
+            ...(refresh || phase === "ordinary"
+              ? []
+              : ["--event-apply-proof", "--exact-event-publication"]),
             ...(phase === "early" ? ["--dry-run"] : []),
           ],
         }),
@@ -416,10 +429,20 @@ for (const phase of [
       const edits = readText(join(w.root, "calls"))
         .split("\n")
         .filter((line) => line.includes("--add-label") || line.includes("--remove-label"));
-      if (conflict || missingRevision || phase === "retarget" || phase === "vanished") {
+      if (phase === "metadata") {
+        assert.equal(result.durableReviewSynced, true);
+        assert.match(edits.join("\n"), /--add-label.*ready for maintainer look/);
+        const saved = readText(join(w.itemsDir, subject.number + ".md"));
+        assert.equal(
+          frontMatterValue(saved, "review_comment_sha256"),
+          reviewCommentBodyDigest(comments[1].body),
+        );
+        return;
+      }
+      if (conflict || missingRevision || phase === "retarget" || vanished) {
         assert.deepEqual(edits, []);
         assert.notEqual(result.durableReviewSynced, true);
-        if (missingRevision || phase === "vanished") {
+        if (missingRevision || vanished) {
           assert.equal(result.action, "kept_open");
           assert.notEqual(result.sourceDriftVerified, true);
           if (phase === "base-read") assert.equal(result.reason, "PR revision unavailable");

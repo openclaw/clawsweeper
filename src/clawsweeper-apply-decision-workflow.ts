@@ -2424,8 +2424,13 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         !needsReviewCommentBodySync &&
         (!isCloseProposal || syncCommentsOnly)
       ) {
+        if (!dryRun && currentHeadReady()) {
+          // Same-review retries ignore update and lease metadata. Pin the complete body
+          // that actually matched, then require those exact bytes again at delivery.
+          unchangedPassBody = rawCommentBody(existingReviewComment);
+          markedReviewComment = unchangedPassBody;
+        }
         const markedReviewCommentBeforeLabelFlush = markedReviewComment;
-        if (exactEventPublication && !dryRun && currentHeadReady()) unchangedPassBody = markedReviewComment;
         flushIssueLabelBatch();
         if (unchangedPassBody && (readyLabelVeto || (needsReviewCommentSync && markedReviewComment === unchangedPassBody))) {
           const latest = refreshReviewStartLeaseState();
