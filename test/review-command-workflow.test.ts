@@ -27,7 +27,10 @@ import {
   updateReviewStructuralFrontMatter,
 } from "../dist/clawsweeper-report-document.js";
 import { previousClawSweeperReviewFromComment } from "../dist/clawsweeper-review-comments.js";
-import { hydratePullRequestReviewSource } from "../dist/clawsweeper-context-hydration.js";
+import {
+  completePullChecksContext,
+  hydratePullRequestReviewSource,
+} from "../dist/clawsweeper-context-hydration.js";
 import { withGitHubRun } from "../dist/clawsweeper-github-runtime.js";
 import {
   materializePullRequestReviewTree,
@@ -201,6 +204,7 @@ const scheduledScenarios = [
   "changed-pr-exact-settlement-failure",
   "changed-pr-exact-source-incompatible",
   "changed-pr-clean",
+  "changed-pr-incomplete-checks",
   "changed-pr-proof-invalid-cursor",
   "changed-pr-proof-maintainer-change",
   "changed-pr-write-access",
@@ -266,6 +270,7 @@ function testScheduledCacheScenario(
       ? scenario.slice("changed-pr-partial-json-".length)
       : null;
     const changedPr = scenario.startsWith("changed-pr-");
+    const incompleteChecks = scenario === "changed-pr-incomplete-checks";
     const isPullRequest = changedPr || cacheRecovery || Boolean(preflightCase);
     const fresh = scenario === "fresh-refusal" || changedPr;
     const publicationCacheMiss = publicationCase?.compatible === false;
@@ -445,6 +450,7 @@ else {
             pullReviewCommentsRevision: "reviews",
             pullChecks: {
               complete: true,
+              requiredChecks: { complete: !incompleteChecks, attempts: [] },
               checkRuns: [],
               statuses: [],
               checkRunsTruncated: false,
@@ -628,7 +634,7 @@ process.exitCode = 1;
         }
         return context;
       },
-      completePullChecksContext: (checks) => checks?.complete === true,
+      completePullChecksContext,
       commentId: (comment: Record<string, unknown> | undefined) =>
         typeof comment?.id === "number" ? comment.id : null,
       DEFAULT_PLAN_BATCH_SIZE: 3,
@@ -931,11 +937,16 @@ process.exitCode = 1;
       },
       verifyRegressionProvenance: (decision) => decision,
       reviewActionForDecision: () => ({ actionTaken: "none" }),
-      markdownFor: ({ item: reviewItem, decision }) =>
-        withReviewRecord(
+      markdownFor: ({ item: reviewItem, decision, structuralRecord }) => {
+        if (incompleteChecks) {
+          assert.ok(structuralFetches > 0);
+          assert.equal(structuralRecord, null);
+        }
+        return withReviewRecord(
           `---\nrepository: ${reviewItem.repo}\nnumber: ${reviewItem.number}\ntype: ${reviewItem.kind}\n${preflightCase ? `pull_head_sha: ${headSha}\n` : ""}review_status: ${reviewStatusForDecision(decision)}\ndecision: ${decision.decision}\n---\nFresh Codex review\n${decision.reviewFindings.map((finding) => finding.title).join("\n")}\n${oversized}`,
           decision,
-        ),
+        );
+      },
       selectCandidates: () => ({
         candidates:
           closedBeforeSelection || scenario === "empty-batch-selection"

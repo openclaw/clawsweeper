@@ -1140,7 +1140,9 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
           acquiredReviewLease = claim.lease;
           acquiredReviewLeases.push({ itemNumber: item.number, lease: claim.lease });
         }
-        if (contextItemUpdatedAt && preHydrationStructuralRecord) {
+        const hydratedChecksComplete =
+          item.kind !== "pull_request" || completePullChecksContext(context.pullChecks);
+        if (contextItemUpdatedAt && preHydrationStructuralRecord && hydratedChecksComplete) {
           structuralCacheRevalidations += 1;
           const structuralRevalidationStartedAt = Date.now();
           try {
@@ -1313,7 +1315,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
           maintainerRequest ||
           previousReviewIdentityChanged ||
           !git.releaseStateComplete ||
-          (item.kind === "pull_request" && !completePullChecksContext(context.pullChecks))
+          !hydratedChecksComplete
             ? null
             : cacheEligibleReview;
         // A carried report keeps the target SHA and digest of its last full review, so
