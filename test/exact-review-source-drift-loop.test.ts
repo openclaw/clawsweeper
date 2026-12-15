@@ -574,6 +574,15 @@ test("a held command continuation spends the drift budget and ends terminal at t
         lifecycleAt(h, number, deferred.publicationKey, revision)?.terminalDisposition?.kind,
         "superseded",
       );
+      const driver = (await queueState(h)).items[
+        `terminal-finalization:${deferred.publicationKey}:${revision}`
+      ];
+      assert.equal(driver?.terminalFinalization?.disposition, "superseded");
+      assert.match(
+        String(driver?.terminalFinalization?.statusDetail),
+        /source-drift limit.*Request a new review/,
+        "no newer review exists, so the requester is told why reviews stopped",
+      );
     });
   }
 });

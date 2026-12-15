@@ -2764,8 +2764,8 @@ export class ExactReviewQueue {
             countsHeldCommandSourceDrift
           ) {
             // Never park a command: no successor admits the request, so the
-            // publisher's requeue record ends it with a terminal superseded
-            // status (deferredRequeueLeavesCommandSync).
+            // publisher's requeue record ends it superseded, with a status that
+            // names the drift limit (sourceDriftBudgetExhaustedSync).
             this.writeStateSync(state);
             return {
               deduped: true as const,
@@ -3878,19 +3878,25 @@ export class ExactReviewQueue {
       const sourceDriftCommandVetoed =
         "sourceDriftCommandVetoed" in completionResult &&
         completionResult.sourceDriftCommandVetoed === true;
+      const deferredRequeueLeavesCommand =
+        lifecycleTerminal === "requeue" &&
+        publicationItem &&
+        !directLifecycleRequeue &&
+        (publicationCompletion?.kind === "published" ||
+          publicationCompletion?.kind === "superseded") &&
+        !completionResult.requeued &&
+        !completionResult.parked &&
+        this.deferredRequeueLeavesCommandSync(leasedPublicationDecision);
       const completionLifecycleTerminal = sourceDriftCommandVetoed
         ? ("policy_noop" as const)
         : ("commandSuperseded" in completionResult && completionResult.commandSuperseded) ||
-            (lifecycleTerminal === "requeue" &&
-              publicationItem &&
-              !directLifecycleRequeue &&
-              (publicationCompletion?.kind === "published" ||
-                publicationCompletion?.kind === "superseded") &&
-              !completionResult.requeued &&
-              !completionResult.parked &&
-              this.deferredRequeueLeavesCommandSync(leasedPublicationDecision))
-          ? "superseded"
+            deferredRequeueLeavesCommand
+          ? ("superseded" as const)
           : lifecycleTerminal;
+      const sourceDriftExhausted =
+        sourceDriftCommandVetoed ||
+        (deferredRequeueLeavesCommand &&
+          this.sourceDriftBudgetExhaustedSync(leasedPublicationDecision, now));
       const terminalDisposition = exactReviewLifecycleCompletionDisposition({
         projection: projectionBeforeTerminalCommit,
         outcome,
@@ -3908,7 +3914,7 @@ export class ExactReviewQueue {
         terminalDisposition &&
         terminalDisposition !== "requeue"
           ? exactReviewTerminalFinalization(terminalDisposition, lifecycleIdentity, {
-              sourceDriftExhausted: sourceDriftCommandVetoed,
+              sourceDriftExhausted,
             })
           : null;
       const projectionTerminalFinalization =
@@ -3921,7 +3927,7 @@ export class ExactReviewQueue {
           state,
           projection: projectionBeforeTerminalCommit,
           terminalDisposition: projectionTerminalFinalization.disposition,
-          sourceDriftExhausted: sourceDriftCommandVetoed,
+          sourceDriftExhausted,
           now,
         });
       } else if (terminalFinalization) {
@@ -10456,6 +10462,19 @@ export class ExactReviewQueue {
     );
   }
 
+  // When a deferred requeue leaves its command, an exhausted source-drift
+  // budget means the breaker refused the held continuation (an admitted command
+  // or organic event resets the counter). The command still ends superseded,
+  // but its status explains the drift limit instead of a newer review.
+  private sourceDriftBudgetExhaustedSync(decision: ExactReviewDecision, now: number): boolean {
+    const limit = exactReviewSourceDriftRequeueLimit(this.env);
+    return (
+      limit > 0 &&
+      (this.reviewLoopStore.sourceDriftLoopSync(exactReviewLoopItemKey(decision), now)
+        ?.consecutive ?? 0) >= limit
+    );
+  }
+
   private transitionCommandRevision(
     state: ExactReviewQueueState,
     item: ExactReviewQueueItem,
@@ -12025,14 +12044,18 @@ export class ExactReviewQueue {
       const operation = typeof operationId === "string" ? operationId : undefined;
       const result = this.storage.transactionSync(() => {
         const state = this.readStateSync();
+        const redirected =
+          kind === "requeue"
+            ? this.recordedRequeueLeavesCommandSync(state, identity, operation, now)
+            : null;
         return this.recordLifecycleTerminalDispositionSync(
           identity,
-          kind === "requeue" && this.recordedRequeueLeavesCommandSync(state, identity, operation)
-            ? "superseded"
-            : kind,
+          redirected ? "superseded" : kind,
           now,
           state,
           operation,
+          true,
+          redirected?.sourceDriftExhausted ?? false,
         );
       });
       await this.scheduleNext(this.readStateSync(), now);
@@ -12057,21 +12080,25 @@ export class ExactReviewQueue {
     state: ExactReviewQueueState,
     identity: ExactReviewLifecycleProjectionIdentity,
     operationId: string | undefined,
-  ) {
+    now: number,
+  ): { sourceDriftExhausted: boolean } | null {
     const recorded = operationId
       ? this.lifecycleProjectionStore
           .read(identity.canonicalTargetKey, identity.fenceKey, identity.revision)
           ?.terminalOperationIds.find((entry) => entry.operationId === operationId)
       : undefined;
-    if (recorded) return recorded.kind === "superseded";
+    // A replay keeps its first answer; its driver already exists.
+    if (recorded) return recorded.kind === "superseded" ? { sourceDriftExhausted: false } : null;
     const item = state.items[identity.fenceKey];
-    return Boolean(
-      item &&
+    const decision = item?.leaseDecision ?? item?.decision;
+    return item &&
+      decision &&
       item.revision === identity.revision &&
       !item.terminalFinalization &&
       exactReviewQueueIsPublication(item) &&
-      this.deferredRequeueLeavesCommandSync(item.leaseDecision ?? item.decision),
-    );
+      this.deferredRequeueLeavesCommandSync(decision)
+      ? { sourceDriftExhausted: this.sourceDriftBudgetExhaustedSync(decision, now) }
+      : null;
   }
 
   private recordLifecycleTerminalDispositionSync(
@@ -12081,6 +12108,7 @@ export class ExactReviewQueue {
     state = this.readStateSync(),
     operationId?: string,
     persist = true,
+    sourceDriftExhausted = false,
   ) {
     const result = this.lifecycleProjectionStore.recordTerminalDispositionSync({
       ...identity,
@@ -12098,6 +12126,7 @@ export class ExactReviewQueue {
             state,
             projection: result.projection,
             terminalDisposition: kind,
+            sourceDriftExhausted,
             now,
           });
     const receiptRemoved = this.removeTerminalizedLifecycleQueueItem(state, identity);
@@ -16467,6 +16496,9 @@ function exactReviewTerminalFinalizationLeaseActive(
   );
 }
 
+const EXACT_REVIEW_SOURCE_DRIFT_EXHAUSTED_STATUS_DETAIL =
+  "The item kept changing while it was reviewed, so automatic re-reviews stopped after the source-drift limit; no action was taken. Request a new review once the changes settle.";
+
 function exactReviewTerminalFinalization(
   disposition: Exclude<LifecycleTerminalDisposition, "requeue">,
   projection?: ExactReviewLifecycleProjectionIdentity,
@@ -16501,7 +16533,9 @@ function exactReviewTerminalFinalization(
       return withProjection({
         disposition,
         statusState: "Complete",
-        statusDetail: "A newer review tuple already exists; this stale result was superseded.",
+        statusDetail: sourceDriftExhausted
+          ? EXACT_REVIEW_SOURCE_DRIFT_EXHAUSTED_STATUS_DETAIL
+          : "A newer review tuple already exists; this stale result was superseded.",
       });
     case "target_closed":
       return withProjection({
@@ -16521,7 +16555,7 @@ function exactReviewTerminalFinalization(
         disposition,
         statusState: "Complete",
         statusDetail: sourceDriftExhausted
-          ? "The item kept changing while it was reviewed, so automatic re-reviews stopped after the source-drift limit; no action was taken. Request a new review once the changes settle."
+          ? EXACT_REVIEW_SOURCE_DRIFT_EXHAUSTED_STATUS_DETAIL
           : "The exact review reached a deterministic policy veto; no action was taken.",
       });
     case "guarded_open":

@@ -352,8 +352,9 @@ requeue creates no successor, and the command is finalized with the
 callback and workflow-run reconciliation, and the `Complete` status names the
 source-drift limit and asks for a new review once changes settle. A held
 continuation is deduped with reason `requeue_limit_reached` and is not
-admitted, so the publisher's `requeue` record ends the command as
-`superseded`. The next explicit command or organic event resets the counter.
+admitted. The publisher's `requeue` record ends the command as `superseded`,
+and because the budget is exhausted, its status gives the same source-drift
+explanation instead of naming a newer review. The next explicit command or organic event resets the counter.
 The parked item spends no review
 capacity, appears under `parked_reasons.source_drift_loop`, is operator-listable
 through the parked-review routes, and still receives the five-minute terminal
