@@ -262,31 +262,40 @@ export function createApplyReviewGuards(
       `live durable review comment is not bound to stored canonical PR #${pendingCanonicalNumber}; fresh review required before stale comment correction`
     );
   };
-  let checkedRevision: ReturnType<typeof requiredCheckSummary> | undefined;
+  let checkedRevision: { baseRef: unknown; baseSha: unknown; evaluatedSha: unknown } | undefined;
   const readinessWriteBlockReason = (
     source: string,
     freshPull?: Record<string, unknown>,
   ): string | null => {
     if (pullRequestReviewReadinessFromReport(source).state !== "ready") return null;
     const reviewedHead = frontMatterValue(source, "pull_head_sha") ?? "";
-    const checks = freshPull ? currentPullChecks(freshPull) : currentItemContext().pullChecks;
+    const context = freshPull ? undefined : currentItemContext();
+    const pull = freshPull ?? asRecord(context?.pullRequest);
+    const base = asRecord(pull.base);
+    const checks = freshPull ? currentPullChecks(freshPull) : context?.pullChecks;
     const current = requiredCheckSummary(checks, reviewedHead);
-    const base = asRecord(freshPull?.base);
-    // A failed read can omit the entire revision. Only compare observed values.
+    // The base is observed before the rollup and remains binding even if that read fails.
+    const baseRef = base.ref ?? current.baseRef;
+    const baseSha = base.sha ?? current.baseSha;
+    const evaluatedSha = current.baseSha ? (current.mergeSha ?? reviewedHead) : undefined;
+    const mergeSha = freshPull ? pull.merge_commit_sha : pull.mergeCommitSha;
     const changed = (a: unknown, b: unknown) => Boolean(a && b && a !== b);
     if (
-      changed(checkedRevision?.baseRef, current.baseRef) ||
-      changed(checkedRevision?.baseSha, current.baseSha) ||
-      (checkedRevision && current.baseSha && checkedRevision.mergeSha !== current.mergeSha) ||
-      (freshPull &&
-        (changed(current.baseRef ?? checkedRevision?.baseRef, base.ref) ||
-          changed(current.baseSha || checkedRevision?.baseSha, base.sha) ||
-          changed(current.mergeSha ?? checkedRevision?.mergeSha, freshPull.merge_commit_sha)))
+      changed(baseRef, current.baseRef) ||
+      changed(baseSha, current.baseSha) ||
+      changed(mergeSha, current.mergeSha) ||
+      changed(checkedRevision?.baseRef, baseRef) ||
+      changed(checkedRevision?.baseSha, baseSha) ||
+      changed(checkedRevision?.evaluatedSha, evaluatedSha)
     )
       return "PR base or evaluated revision changed since review";
-    if (freshPull && (!base.ref || !base.sha || (current.mergeSha && !freshPull.merge_commit_sha)))
+    if (freshPull && (!base.ref || !base.sha || (current.mergeSha && !mergeSha)))
       return "PR revision unavailable";
-    if (current.baseSha) checkedRevision = current;
+    checkedRevision = {
+      baseRef,
+      baseSha,
+      evaluatedSha: evaluatedSha ?? checkedRevision?.evaluatedSha,
+    };
     if (current.blockers.some((row) => row.failed === true))
       return "required checks changed since review";
     if (current.blockers.length) return "required checks unavailable";

@@ -2419,6 +2419,10 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       // Capture the hydrated revision before either a label-only sync or a comment write.
       const initialReadinessBlock = currentHeadReady() && (issueLabelBatchActive || needsReviewCommentBodySync)
         ? reviewGuards.readinessWriteBlockReason(markdown) : null;
+      if (initialReadinessBlock && !checkResultHold(initialReadinessBlock)) {
+        if (recordReviewLeaseSkip(initialReadinessBlock)) break;
+        continue;
+      }
       if (
         !closeBlockedForCommentSync &&
         !needsReviewCommentBodySync &&

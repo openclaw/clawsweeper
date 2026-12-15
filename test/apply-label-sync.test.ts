@@ -2807,7 +2807,7 @@ if (args[0] === "api" && /\\/issues\\/74482$/.test(path)) {
 } else if (path === "graphql" && args.some(arg=>arg.includes("statusCheckRollup"))) {
   const oid=${JSON.stringify(headSha)};
   const pullRequest={headRefOid:oid,baseRefName:"main",baseRefOid:"base-sha",potentialMergeCommit:null};
-  console.log(JSON.stringify({data:{repository:{pullRequest,object:{oid,statusCheckRollup:{contexts:{nodes:[],pageInfo:{hasNextPage:false}}}}}}}));
+  console.log(JSON.stringify({data:{repository:{pullRequest,ref:{branchProtectionRule:null},object:{oid,statusCheckRollup:{contexts:{nodes:[],pageInfo:{hasNextPage:false}}}}}}}));
 } else if (path.includes("/rules/branches/")) {
   console.log("[]");
 } else if (args[0] === "api" && path === "graphql" && ${confirmEmptyThreads}) {

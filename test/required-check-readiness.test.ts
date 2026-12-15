@@ -159,7 +159,7 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels, comm
   const fs = require("node:fs");
   const missingRevision = phase === "base-read" || phase === "head-read";
   const vanished = phase === "vanished" || phase === "ordinary";
-  const retarget = phase === "retarget" || phase === "rewrite-base";
+  const retarget = ["retarget", "rewrite-base", "hydrated", "initial-gap"].includes(phase);
   const afterComment = ["cleanup", "conflict", "already-ready", "recovery-only"].includes(phase);
   const args = process.argv.slice(2);
   const route = args[1] ?? "";
@@ -175,7 +175,9 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels, comm
     process.exit(0);
   }
   if (route === "graphql" && args.some((arg) => arg.includes("statusCheckRollup"))) {
-    if (phase === "refresh") reply({ errors: [{ message: "required results unavailable" }] });
+    if (phase === "hydrated") fs.writeFileSync(boundary, "base moved");
+    if (phase === "refresh" || (phase === "initial-gap" && !fs.existsSync(boundary)))
+      reply({ errors: [{ message: "required results unavailable" }] });
     let failure =
       phase === "early" ||
       (!vanished && !retarget && phase !== "optional" && fs.existsSync(boundary));
@@ -213,12 +215,21 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels, comm
     const pullRequest = {
       headRefOid: head,
       baseRefName: "main",
-      baseRefOid: retarget && !fs.existsSync(boundary) ? "old-base" : "base-sha",
+      baseRefOid: retarget && fs.existsSync(boundary) ? "new-base" : "base-sha",
       potentialMergeCommit: null,
     };
     const contexts = { nodes, pageInfo: { hasNextPage: false } };
     const object = { oid: head, statusCheckRollup: { contexts } };
-    reply({ data: { repository: { pullRequest, object } } });
+    const ref = { branchProtectionRule: null };
+    reply({ data: { repository: { pullRequest, object, ref } } });
+  }
+  if (retarget && fs.existsSync(boundary) && route.endsWith("/pulls/" + number)) {
+    reply({
+      state: "open",
+      body: "Stale PR body.",
+      head: { sha: head },
+      base: { ref: "main", sha: "new-base" },
+    });
   }
   if (route.includes("/rules/branches/")) reply([]);
   if (route.includes("/commits/")) reply({ total_count: 0, statuses: [], check_runs: [] });
@@ -259,7 +270,7 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels, comm
   const mutation =
     args.includes("--method") || ["edit", "close", "create", "delete", "comment"].includes(args[1]);
   const leaseCleanup = method === "DELETE" && route.endsWith("/issues/comments/1");
-  if (!afterComment && mutation && !leaseCleanup) {
+  if (!afterComment && phase !== "hydrated" && mutation && !leaseCleanup) {
     fs.appendFileSync(writes, JSON.stringify(args) + "\n");
     throw new Error("Unexpected publication write");
   }
@@ -280,6 +291,8 @@ for (const phase of [
   "confirmed",
   "missing",
   "retarget",
+  "hydrated",
+  "initial-gap",
   "vanished",
   "ordinary",
   "metadata",
@@ -333,7 +346,7 @@ for (const phase of [
         refresh ||
         missingRevision ||
         vanished ||
-        ["confirmed", "missing", "retarget", "metadata"].includes(phase)
+        ["confirmed", "missing", "retarget", "initial-gap", "metadata"].includes(phase)
       ) {
         const synced = reportWithSyncedReviewComment(stored, subject.number);
         if (!refresh && !vanished && phase !== "metadata") stored = synced.report;
@@ -460,8 +473,15 @@ for (const phase of [
         );
         return;
       }
-      if (conflict || missingRevision || phase === "retarget" || vanished) {
+      if (
+        conflict ||
+        missingRevision ||
+        vanished ||
+        ["retarget", "hydrated", "initial-gap"].includes(phase)
+      ) {
         assert.deepEqual(edits, []);
+        const written = join(w.root, "comment-state-" + subject.number + ".json");
+        assert.equal(existsSync(written), conflict);
         assert.notEqual(result.durableReviewSynced, true);
         if (missingRevision || vanished) {
           assert.equal(result.action, "kept_open");
