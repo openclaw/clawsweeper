@@ -90,13 +90,14 @@ export interface RequiredCheckAttempt {
   key: string;
   name: string;
   failed: boolean | null;
+  pending?: true;
   newerAttemptObserved?: true;
   conclusion?: string;
   version: string;
 }
 
 export interface RequiredCheckState {
-  mergeSha?: string;
+  mergeSha?: string | null;
   baseSha?: string;
   baseRef?: string;
   complete: boolean;
@@ -362,7 +363,7 @@ export function readRequiredChecks(
       if (typeof name === "string" && !attempts.some((a) => a.name === name))
         unavailable(JSON.stringify(["unverified-merge", name]), name, "unverified-merge");
     }
-    return { complete: false, attempts };
+    return { complete: false, attempts, baseRef: branch, baseSha, mergeSha: null };
   }
   for (const entry of contexts) {
     if (typeof entry.context !== "string") {
@@ -444,6 +445,7 @@ export function readRequiredChecks(
           ? false
           : null
       : requiredRunFailure({ status: String(node.status).toLowerCase(), conclusion });
+    const pending = failed === false && (status ? state === "PENDING" : !conclusion);
     const finishedAt = status ? node.createdAt : node.completedAt;
     const version = JSON.stringify([
       id,
@@ -519,6 +521,7 @@ export function readRequiredChecks(
       id: status ? `status:${String(id)}` : `check-run:${String(id)}`,
       failed,
       version: attempt ? JSON.stringify([version, attempt]) : version,
+      ...(pending ? { pending: true } : {}),
       ...(conclusion ? { conclusion } : {}),
     });
   }

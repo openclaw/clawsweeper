@@ -670,7 +670,11 @@ test("review prompt counts passing checks and lists only the ones that did not p
       requiredChecks: {
         complete: false,
         mergeSha: "merge-sha",
-        attempts: [{ name: "merge-only-gate", failed: true }],
+        attempts: [
+          { name: "merge-only-gate", failed: true },
+          { name: "pending-gate", failed: false, pending: true },
+          { name: "successful-gate", failed: false },
+        ],
       },
       complete: true,
       checkRuns: [
@@ -715,7 +719,12 @@ test("review prompt counts passing checks and lists only the ones that did not p
   );
   assert.equal(rendered.pullChecks.complete, true);
   assert.equal(rendered.pullChecks.headSha, "head-sha");
-  assert.deepEqual(rendered.pullChecks.requiredChecks, context.pullChecks.requiredChecks);
+  assert.deepEqual(rendered.pullChecks.requiredChecks, {
+    ...context.pullChecks.requiredChecks,
+    attemptCount: 3,
+    attempts: context.pullChecks.requiredChecks.attempts.slice(0, 2),
+  });
+  assert.equal(context.pullChecks.requiredChecks.attempts.length, 3);
 });
 
 test("review prompt includes merge state and guards clean behind-branch drift", () => {
