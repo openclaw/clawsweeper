@@ -1,6 +1,9 @@
 import { reviewBodyWithoutPreflight } from "./review-preflight-body.js";
 import { AgentInputScanError } from "./agent-input-scan.js";
-import { GitHubOperationDeadlineError } from "./clawsweeper-github-runtime.js";
+import {
+  GitHubOperationDeadlineError,
+  GitHubRuntimeBudgetError,
+} from "./clawsweeper-github-runtime.js";
 import { ghJson, ghJsonEach, ghJsonOnce } from "./clawsweeper-github-execution.js";
 import { readCommitChecks, readRequiredChecks } from "./github-commit-checks.js";
 import { targetProfile, targetRepo } from "./repository-profiles.js";
@@ -51,7 +54,7 @@ import type {
   ItemKind,
   PreviousClawSweeperReview,
 } from "./clawsweeper-types.js";
-import { isGitHubNotFoundError } from "./github-retry.js";
+import { GitHubRateLimitError, isGitHubNotFoundError } from "./github-retry.js";
 import { compareCodeUnits, stableJson } from "./stable-json.js";
 import { asRecord, login, nonBlankStringOrUndefined } from "./value-coerce.js";
 import { frontMatterValue, replaceFrontMatterValue } from "./report-front-matter.js";
@@ -312,14 +315,21 @@ function compactCommitStatus(value: unknown): unknown {
   };
 }
 
+function readCheckPages(paths: string[]) {
+  return ghJsonEach<unknown>(paths.map((path) => ["api", path])).map((read) => {
+    if (read.ok) return read.value;
+    const { error } = read;
+    if (error instanceof GitHubRateLimitError || error instanceof GitHubRuntimeBudgetError)
+      throw error;
+    return null;
+  });
+}
+
 function requiredPullChecksContext(number: number, headSha: string, branch: string) {
   const requiredChecks = readRequiredChecks(targetRepo(), headSha, {
     branch,
     pullNumber: number,
-    read: (path) => {
-      const [result] = ghJsonEach<unknown>([["api", path]]);
-      return result?.ok ? result.value : null;
-    },
+    read: (path) => readCheckPages([path])[0],
     readGraphql: (query) => {
       try {
         return ghJson(["api", "graphql", "-f", `query=${query}`]);
@@ -343,10 +353,7 @@ function pullChecksContext(number: number, headSha: string, baseRef?: string): u
       repository: targetRepo(),
       sha: headSha,
       // An unavailable inventory page must not discard the required results.
-      readPages: (paths) =>
-        ghJsonEach<unknown>(paths.map((path) => ["api", path])).map((read) =>
-          read.ok ? read.value : null,
-        ),
+      readPages: readCheckPages,
     });
     // Order by code unit, not locale collation: these feed pullChecksDigest, and
     // localeCompare returns 0 for distinct strings, which would leave GitHub's
@@ -366,6 +373,8 @@ function pullChecksContext(number: number, headSha: string, baseRef?: string): u
       statusesTruncated: !checks.complete,
     };
   } catch (error) {
+    if (error instanceof GitHubRateLimitError || error instanceof GitHubRuntimeBudgetError)
+      throw error;
     console.error(
       `[review] ${new Date().toISOString()} check-state=unavailable #${number}: ${
         error instanceof Error ? error.message : String(error)

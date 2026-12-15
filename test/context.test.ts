@@ -927,3 +927,18 @@ console.log(JSON.stringify(value));if(value.errors?.length)process.exitCode=1;`,
     "status:gate",
   ]);
 });
+
+githubTest("required check throttling stops hydration before another page is requested", (t) => {
+  const peer = installGhFixture(
+    t,
+    `
+if (args.includes("graphql")) {
+  console.error("API rate limit exceeded. Retry-After: 60");
+  process.exitCode = 1;
+} else console.log(JSON.stringify({total_count:0,check_runs:[],statuses:[]}));`,
+  );
+  assert.throws(() => hydration.pullChecksContext(123, "a".repeat(40), "main"), {
+    name: "GitHubRateLimitError",
+  });
+  assert.ok(peer.requests().at(-1)?.args.includes("graphql"));
+});

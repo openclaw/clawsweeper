@@ -361,6 +361,13 @@ test("only verified test merge results displace head failures", () => {
       contexts: { nodes: [{ ...status, state: "PENDING" }], pageInfo: { hasNextPage: false } },
     },
   };
+  const headError = checks([[job]], {
+    merge,
+    fieldError: true,
+    fieldErrorPath: ["repository", "object", "statusCheckRollup"],
+  });
+  assert.equal(headError.complete, true);
+  assert.equal(headError.attempts[0].failed, false);
   for (const [potential, expected] of [
     [merge, false],
     [{ ...merge, parents: null }, null],
