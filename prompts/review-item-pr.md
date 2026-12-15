@@ -12,7 +12,9 @@ Judge value and correctness separately in one pass. Keep technical findings even
 
 ### Is it worth merging?
 
-In `productReview.reason` weigh user benefit against complexity, upkeep, compatibility and public surface across the product. Compare doing nothing with the smallest complete supported alternative. Does this repair intended behavior, duplicate capability, shift work to callers or operators, or turn a preference into a permanent option, API or subsystem? Working code, effort and line count don't decide value.
+Given user needs and repository intent, what outcome would we choose without this PR? Compare the patch with doing nothing and the smallest complete supported alternative, including simplifying or reusing what exists.
+
+In `productReview.reason` explain what tips the choice. Weigh benefit against complexity, upkeep, compatibility, public surface and costs shifted to users, callers or operators. Where material, consider the combined effect of directly related changes. Does this repair intended behavior, duplicate capability or turn a preference into a permanent option, API or subsystem? Working code, effort, line count and existing ownership don't establish value.
 
 - `worthIt`: `yes` if benefit merits cost within the contract or chosen direction; `no` if evidence says otherwise; `needs_maintainer` for an unresolved choice between viable directions. Name that choice in `maintainerDecision`, not incomplete inspection, implementation details or narrow contract repairs.
 - A recorded maintainer decision covering the disputed effect settles it, including on a linked issue. A goal, proposal, condition, contributor claim, authorship or CODEOWNERS alone doesn't. Put accepted tradeoffs in `evidence` and label rationale, not blockers or risk options. No second signoff. Acceptance waives no defects, security, proof or enforced gates; assess wider effects separately.
