@@ -99,13 +99,18 @@ test("a new pass needs a complete required read, even without a saved receipt", 
     [checks([pending], false), unavailable],
     [checks(), drift],
     [checks([failed], false), drift],
-    [checks([{ ...failed, newerAttemptObserved: true }], false), unavailable],
     [{ ...checks(), headSha: "b".repeat(40) }, unavailable],
   ]) {
     assert.equal(pass(report(snapshot)), false);
     assert.equal(staleReason(report(checks([])), snapshot), reason);
     assert.equal(staleReason(report(checks([pending])), snapshot), reason);
   }
+  const retained = checks([{ ...failed, newerAttemptObserved: true }], false);
+  assert.equal(staleReason(report(checks([pending])), retained), unavailable);
+  assert.match(
+    renderReviewCommentFromReport(report(retained), "none"),
+    /build has no verified result/,
+  );
   assert.equal(pass(report(checks([]))), true);
   assert.doesNotMatch(report(checks([pending])), /^reviewed_required_checks:/m);
   const optionalGap = { ...checks([pending]), complete: false, checkRunsTruncated: true };
@@ -384,11 +389,11 @@ for (const phase of [
         }),
       );
       const [result] = JSON.parse(readText(w.reportPath));
-      if (phase === "optional") {
+      if (phase === "optional" || phase === "cleanup") {
         const body = JSON.parse(
           readText(join(w.root, "comment-state-" + subject.number + ".json")),
         ).body;
-        assert.equal(readText(inputs.boundary), "skipped");
+        assert.match(body, /Planned label changes:/);
         assert.equal(
           frontMatterValue(
             readText(join(w.itemsDir, subject.number + ".md")),
@@ -396,7 +401,10 @@ for (const phase of [
           ),
           reviewCommentBodyDigest(body),
         );
-        return;
+        if (phase === "optional") {
+          assert.equal(readText(inputs.boundary), "skipped");
+          return;
+        }
       }
       if (refresh || phase === "manual") {
         const path = join(w.root, "comment-state-" + subject.number + ".json");

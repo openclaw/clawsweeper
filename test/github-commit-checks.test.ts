@@ -274,11 +274,10 @@ test("verified per-job attempts select newer reruns without hiding tied jobs", (
         [{ id: `check-run:${older.id}`, failed: true }],
       );
       const summary = requiredCheckSummary({ headSha: head, requiredChecks: result }, head);
-      assert.equal(summary.verifiedFailure, false);
-      assert.ok(
-        summary.blockers.some((blocker) => blocker.name === "gate" && blocker.failed === true),
-      );
-      assert.ok(summary.blockers.some((blocker) => blocker.failed === null));
+      assert.deepEqual(summary.blockers, [
+        { name: "gate", failed: null },
+        { name: "the required check list", failed: null },
+      ]);
     }
   }
   const sibling = { ...older, id: "CR_sibling", detailsUrl: `${url}/job/3` };

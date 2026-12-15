@@ -530,6 +530,8 @@ A passing review needs a complete read of the required results on the revision
 GitHub evaluates. A reported pending result can proceed. An expected status
 has no result yet. Missing results and failures keep
 the review blocked for a maintainer without assigning a defect to the author.
+If a later attempt is visible but the full list cannot be read, the review
+keeps the earlier failure as evidence and marks the current result unverified.
 The optional `reviewed_required_checks` field records these holds after the
 coverage metadata. Older exemption records cannot authorize a pass.
 
@@ -548,6 +550,7 @@ target branch, base and evaluated revision. An unreadable result blocks a pass
 and calls for another read. Only an observed change warrants a fresh review.
 After delivery, a failed or unreadable check withholds the ready label while
 independent updates such as clearing an obsolete proof request can proceed.
+Passing comments describe unconfirmed label changes as planned.
 A revision conflict stops the entire label change.
 A visible pass needs the same checks during manual publication,
 even when automation markers are hidden. If an optional label fails after a

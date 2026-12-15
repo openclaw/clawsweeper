@@ -109,24 +109,17 @@ export function requiredCheckSummary(value: unknown, headSha: string) {
   const attempts = Array.isArray(state.attempts) ? state.attempts.map(asRecord) : [];
   const blockers = attempts
     .filter((row) => row.failed !== false)
-    .map(({ name, failed, conclusion }) => ({
+    .map(({ name, failed, conclusion, newerAttemptObserved }) => ({
       name,
-      failed,
-      ...(conclusion === "cancelled" ? { conclusion } : {}),
+      failed: newerAttemptObserved ? null : failed,
+      ...(conclusion === "cancelled" && !newerAttemptObserved ? { conclusion } : {}),
     }));
   if (
     (state.complete !== true || !Array.isArray(state.attempts)) &&
-    !blockers.some((row) => row.failed === null)
+    !attempts.some((row) => row.failed === null)
   )
     blockers.push({ name: "the required check list", failed: null });
-  const verifiedFailure = attempts.some((row) => row.failed === true && !row.newerAttemptObserved);
-  return {
-    blockers,
-    verifiedFailure,
-    baseRef: state.baseRef,
-    baseSha: state.baseSha,
-    mergeSha: state.mergeSha,
-  };
+  return { blockers, baseRef: state.baseRef, baseSha: state.baseSha, mergeSha: state.mergeSha };
 }
 
 type RequiredBranch = {

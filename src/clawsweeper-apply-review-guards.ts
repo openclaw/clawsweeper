@@ -287,7 +287,8 @@ export function createApplyReviewGuards(
     if (freshPull && (!base.ref || !base.sha || (current.mergeSha && !freshPull.merge_commit_sha)))
       return "PR revision unavailable";
     if (current.baseSha) checkedRevision = current;
-    if (current.verifiedFailure) return "required checks changed since review";
+    if (current.blockers.some((row) => row.failed === true))
+      return "required checks changed since review";
     if (current.blockers.length) return "required checks unavailable";
     return null;
   };

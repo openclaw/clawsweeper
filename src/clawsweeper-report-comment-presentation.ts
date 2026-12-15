@@ -352,7 +352,9 @@ function renderKeepOpenCommentFromReport(
   );
   if (labelTransitionJustifications.length) {
     labelDetails.push(
-      "Label changes:",
+      reviewReadiness?.state === "ready" && options.publishedLabels === undefined
+        ? "Planned label changes:"
+        : "Label changes:",
       "",
       labelTransitionJustificationsMarkdown(labelTransitionJustifications),
     );
