@@ -286,10 +286,10 @@ export function createApplyReviewGuards(
       return "PR base or evaluated revision changed since review";
     if (freshPull && (!base.ref || !base.sha || (current.mergeSha && !freshPull.merge_commit_sha)))
       return "PR revision unavailable";
+    if (current.baseSha) checkedRevision = current;
     if (current.blockers.some((row) => row.failed === true))
       return "required checks changed since review";
     if (current.blockers.length) return "required checks unavailable";
-    checkedRevision = current;
     return null;
   };
   const refreshedReviewStaleReason = (
@@ -308,24 +308,22 @@ export function createApplyReviewGuards(
     comment: Record<string, unknown> | undefined,
     restoreOriginal = true,
   ): boolean =>
-    exactEventPublication && isExactEventSourceRevisionChange(item.kind, reason)
-      ? markApplySkipped("skipped_changed_since_review", reason)
-      : getState().staleCanonicalCommentSyncPending
-        ? markApplySkipped(
-            "retry_stale_canonical_comment_sync",
-            `${reason}; stale canonical comment correction remains pending`,
-          )
-        : recordReviewGuardSkip(
-            "skipped_stale_review_comment_sync",
+    getState().staleCanonicalCommentSyncPending
+      ? markApplySkipped(
+          "retry_stale_canonical_comment_sync",
+          `${reason}; stale canonical comment correction remains pending`,
+        )
+      : recordReviewGuardSkip(
+          "skipped_stale_review_comment_sync",
+          reason,
+          restoreOriginal,
+          undefined,
+          verifiedNewerReviewTuple(
+            restoreOriginal ? markdownBeforeApplyDecisionMutations : getState().markdown,
+            comment,
             reason,
-            restoreOriginal,
-            undefined,
-            verifiedNewerReviewTuple(
-              restoreOriginal ? markdownBeforeApplyDecisionMutations : getState().markdown,
-              comment,
-              reason,
-            ),
-          );
+          ),
+        );
 
   return {
     applyCanonicalCommentSyncGuard,

@@ -655,7 +655,9 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       const checkResultHold = (reason: string | null) =>
         reason === "required checks changed since review" || reason === "required checks unavailable";
       let readyLabelVeto: string | null = null;
-      const flushIssueLabelBatch = (rememberMutation = true, delivered?: () => boolean): boolean => {
+      let unchangedPassBody: string | undefined;
+      let livePassConfirmed = false;
+      const flushIssueLabelBatch = (rememberMutation = true, commentSent = false): boolean => {
         if (!issueLabelBatchActive) return false;
         try {
           resetMutationGuardBoundary();
@@ -665,11 +667,11 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
               const ready = prStatusLabelForKind("ready_for_maintainer_look").name;
               grantingReadiness = additions.includes(ready);
               resetMutationGuardBoundary();
-              if (!grantingReadiness || !delivered) return;
+              if (!grantingReadiness || (!commentSent && !unchangedPassBody)) return;
               // Check before constructing the command so only the ready addition can be omitted.
               const reason = postDeferredItemMutationLease?.() ?? currentApplyMutationBoundaryBlockReason();
               if (!reason) return;
-              if (!checkResultHold(reason) || !delivered()) throw new ApplyMutationReviewGuardError(reason);
+              if (!checkResultHold(reason) || (!commentSent && !livePassConfirmed)) throw new ApplyMutationReviewGuardError(reason);
               readyLabelVeto = reason;
               grantingReadiness = false;
               resetMutationGuardBoundary();
@@ -1378,8 +1380,12 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           return mutationGuardBoundaryReason;
         }
         const reason = currentApplyMutationLeaseBlockReason(grantingReadiness || readyLabelVeto
-          ? (pull) => {
+          ? (pull, comment) => {
               const block = reviewGuards.readinessWriteBlockReason(markdown, pull);
+              if (unchangedPassBody) {
+                livePassConfirmed = isReviewPublicationReceipt(comment, unchangedPassBody);
+                if (!livePassConfirmed) return block ?? "live passing review could not be confirmed";
+              }
               return !grantingReadiness && readyLabelVeto && checkResultHold(block) ? null : block;
             }
           : undefined);
@@ -2408,31 +2414,30 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           ({ needsReviewCommentBodySync, needsReviewCommentSync } = reviewCommentSyncState("rewritten"));
         }
       }
+      // Capture the hydrated revision before either a label-only sync or a comment write.
+      const initialReadinessBlock = currentHeadReady() && (issueLabelBatchActive || needsReviewCommentBodySync)
+        ? reviewGuards.readinessWriteBlockReason(markdown) : null;
       if (
         !closeBlockedForCommentSync &&
         !needsReviewCommentBodySync &&
         (!isCloseProposal || syncCommentsOnly)
       ) {
         const markedReviewCommentBeforeLabelFlush = markedReviewComment;
-        const liveReceipt = () => {
-          const latestLeaseState = refreshReviewStartLeaseState();
-          return !latestLeaseState.blockReason &&
-            isReviewPublicationReceipt(latestLeaseState.comment, markedReviewCommentBeforeLabelFlush)
-            ? latestLeaseState.comment : undefined;
-        };
-        let receipt: Record<string, unknown> | undefined;
-        const labelsPublished = flushIssueLabelBatch(true, exactEventPublication ? () => {
-          receipt = liveReceipt();
-          return Boolean(receipt);
-        } : undefined);
-        if (readyLabelVeto) {
-          const comment = labelsPublished ? liveReceipt() : receipt;
-          if (!comment) throw new ApplyMutationReviewGuardError(readyLabelVeto);
-          markdown = updateReviewCommentMetadata(markdown, comment, markedReviewCommentBeforeLabelFlush);
-          if (recordApplySkipped("review_comment_synced", "confirmed published review", false,
-            { durableReviewSynced: true, commentMutationOccurred: false })) break;
-          continue;
+        if (exactEventPublication && !dryRun && currentHeadReady()) unchangedPassBody = markedReviewComment;
+        flushIssueLabelBatch();
+        if (unchangedPassBody && (readyLabelVeto || (needsReviewCommentSync && markedReviewComment === unchangedPassBody))) {
+          const latest = refreshReviewStartLeaseState();
+          if (latest.blockReason || !isReviewPublicationReceipt(latest.comment, unchangedPassBody))
+            throw new ApplyMutationReviewGuardError(latest.blockReason ?? readyLabelVeto ?? "live passing review could not be confirmed");
+          existingReviewComment = latest.comment;
+          if (readyLabelVeto) {
+            markdown = updateReviewCommentMetadata(markdown, latest.comment, unchangedPassBody);
+            if (recordApplySkipped("review_comment_synced", "confirmed published review", false,
+              { durableReviewSynced: true, commentMutationOccurred: false })) break;
+            continue;
+          }
         }
+        unchangedPassBody = undefined;
         if (markedReviewComment !== markedReviewCommentBeforeLabelFlush) {
           ({ needsReviewCommentBodySync, needsReviewCommentSync } = reviewCommentSyncState("current"));
         }
@@ -2448,12 +2453,9 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         let syncedComment = existingReviewComment;
         const syncReasons: string[] = [];
         if (needsReviewCommentBodySync) {
-          if (currentHeadReady()) {
-            const reason = reviewGuards.readinessWriteBlockReason(markdown);
-            if (reason) {
-              if (recordReviewLeaseSkip(reason)) break;
-              continue;
-            }
+          if (initialReadinessBlock) {
+            if (recordReviewLeaseSkip(initialReadinessBlock)) break;
+            continue;
           }
           if (dryRun) {
             syncReasons.push(
@@ -2529,7 +2531,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
               (complete && item.labels.includes(REVIEW_RECOVERY_STUCK_LABEL))
             );
             const flushIssueLabelBatchForDurableComment = (): void => {
-              const labelMutationPublished = flushIssueLabelBatch(false, readyAfterComment ? () => true : undefined);
+              const labelMutationPublished = flushIssueLabelBatch(false, readyAfterComment);
               preserveGuardReadCacheAfterMutation = false;
               resetMutationGuardBoundary();
               if (labelMutationPublished && deferredSelfMutationReceipt) {

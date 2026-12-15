@@ -228,7 +228,10 @@ export function createApplyLeaseGuards({
   const ownedApplyMutationLeaseBlockReason = (
     lease: AcquiredReviewStartLease,
     reviewActivityChecked = false,
-    checkReadiness?: (pull: Record<string, unknown>) => string | null,
+    checkReadiness?: (
+      pull: Record<string, unknown>,
+      comment: Record<string, unknown> | undefined,
+    ) => string | null,
   ): string | null => {
     try {
       const reviewActivityBlock = reviewActivityChecked ? null : currentReviewActivityBlock();
@@ -247,7 +250,7 @@ export function createApplyLeaseGuards({
           markdownBeforeApplyDecisionMutations,
           refreshed.reviewComment,
           lease,
-        ) ?? (checkReadiness && pull ? checkReadiness(pull) : null);
+        ) ?? (checkReadiness && pull ? checkReadiness(pull, refreshed.reviewComment) : null);
       const { sha: revisionAfter, pull: after } = fetchLiveReviewRevision();
       if (
         !revisionBefore ||
@@ -277,12 +280,14 @@ export function createApplyLeaseGuards({
       if (checkReadiness && pull) {
         const beforeBase = asRecord(pull.base);
         const afterBase = asRecord(after?.base);
-        if (
-          beforeBase.ref !== afterBase.ref ||
-          beforeBase.sha !== afterBase.sha ||
-          pull.merge_commit_sha !== after?.merge_commit_sha
-        )
+        if (!beforeBase.ref || !afterBase.ref || !beforeBase.sha || !afterBase.sha)
+          return "PR revision unavailable";
+        if (beforeBase.ref !== afterBase.ref || beforeBase.sha !== afterBase.sha)
           return "PR base or evaluated revision changed since review";
+        if (pull.merge_commit_sha !== after?.merge_commit_sha)
+          return pull.merge_commit_sha && after?.merge_commit_sha
+            ? "PR base or evaluated revision changed since review"
+            : "PR revision unavailable";
       }
       return staleReason;
     } catch (error) {
@@ -346,7 +351,10 @@ export function createApplyLeaseGuards({
   };
 
   const currentApplyMutationLeaseBlockReason = (
-    checkReadiness?: (pull: Record<string, unknown>) => string | null,
+    checkReadiness?: (
+      pull: Record<string, unknown>,
+      comment: Record<string, unknown> | undefined,
+    ) => string | null,
   ): string | null => {
     const reviewActivityBlock = currentReviewActivityBlock();
     if (reviewActivityBlock) return reviewActivityBlock;

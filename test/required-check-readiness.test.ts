@@ -166,7 +166,9 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels, comm
   }
   if (route === "graphql" && args.some((arg) => arg.includes("statusCheckRollup"))) {
     if (phase === "refresh") reply({ errors: [{ message: "required results unavailable" }] });
-    let failure = phase === "early" || (phase !== "optional" && fs.existsSync(boundary));
+    let failure =
+      phase === "early" ||
+      (!["optional", "retarget", "vanished"].includes(phase) && fs.existsSync(boundary));
     // upsertReviewComment stages its payload before the final mutation guard.
     if (
       (phase === "recovery" ||
@@ -199,7 +201,7 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels, comm
     const pullRequest = {
       headRefOid: head,
       baseRefName: "main",
-      baseRefOid: "base-sha",
+      baseRefOid: phase === "retarget" && !fs.existsSync(boundary) ? "old-base" : "base-sha",
       potentialMergeCommit: null,
     };
     const contexts = { nodes, pageInfo: { hasNextPage: false } };
@@ -209,18 +211,27 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels, comm
   if (route.includes("/rules/branches/")) reply([]);
   if (route.includes("/commits/")) reply({ total_count: 0, statuses: [], check_runs: [] });
   if (route.endsWith("/labels?per_page=100")) {
-    if (["labels", "confirmed", "missing"].includes(phase))
+    if (["labels", "confirmed", "missing", "retarget", "vanished", "base-read"].includes(phase))
       fs.writeFileSync(boundary, "preparing publication");
     const current = labels.map((name) => ({ name }));
     reply(args.includes("--slurp") ? [current] : current);
   }
   if (
-    phase === "missing" &&
+    (phase === "missing" || phase === "vanished") &&
     fs.existsSync(boundary) &&
     new RegExp("/issues/" + number + "/comments(?:\\?|$)").test(route) &&
     !args.includes("--method")
   ) {
     reply(args.includes("--slurp") ? [comments.slice(0, 1)] : comments.slice(0, 1));
+  }
+  if (
+    phase === "base-read" &&
+    route.endsWith("/pulls/" + number) &&
+    fs.existsSync(boundary) &&
+    fs.readFileSync(boundary, "utf8") === "preparing publication"
+  ) {
+    fs.writeFileSync(boundary, "base unavailable");
+    reply({ state: "open", body: "Stale PR body.", head: { sha: head }, base: { ref: "main" } });
   }
   if (["stale", "refresh", "rewrite", "manual", "optional"].includes(phase)) return;
   const mutation =
@@ -248,6 +259,9 @@ for (const phase of [
   "optional",
   "confirmed",
   "missing",
+  "retarget",
+  "vanished",
+  "base-read",
 ]) {
   test(`required CI changes during ${phase} publication`, () => {
     withApplyTestWorkspace(join(tmpdir(), "required-sync-"), (w) => {
@@ -283,9 +297,9 @@ for (const phase of [
         });
         comments.push(comment(1, lease));
       }
-      if (refresh || phase === "confirmed" || phase === "missing") {
+      if (refresh || ["confirmed", "missing", "retarget", "vanished", "base-read"].includes(phase)) {
         const synced = reportWithSyncedReviewComment(stored, subject.number);
-        if (!refresh) stored = synced.report;
+        if (!refresh && phase !== "vanished") stored = synced.report;
         comments.push(
           comment(
             9000 + subject.number,
@@ -382,17 +396,23 @@ for (const phase of [
       }
       if (phase === "missing") assert.notEqual(result.durableReviewSynced, true);
       if (phase === "recovery") assert.equal(readText(inputs.boundary), "staged pass");
-      if (phase === "cleanup" || phase === "conflict") {
-        assert.equal(existsSync(inputs.boundary), true);
-        const edits = readText(join(w.root, "calls"))
-          .split("\n")
-          .filter((line) => line.includes("--add-label") || line.includes("--remove-label"));
-        if (phase === "conflict") {
-          assert.deepEqual(edits, []);
+      const edits = readText(join(w.root, "calls"))
+        .split("\n")
+        .filter((line) => line.includes("--add-label") || line.includes("--remove-label"));
+      if (["conflict", "retarget", "base-read", "vanished"].includes(phase)) {
+        assert.deepEqual(edits, []);
+        assert.notEqual(result.durableReviewSynced, true);
+        if (phase === "base-read" || phase === "vanished") {
+          assert.equal(result.action, "kept_open");
+          assert.notEqual(result.sourceDriftVerified, true);
+        } else {
           assert.equal(result.sourceDriftVerified, true);
           assert.equal(result.reason, "PR base or evaluated revision changed since review");
-          return;
         }
+        return;
+      }
+      if (phase === "cleanup") {
+        assert.equal(existsSync(inputs.boundary), true);
         assert.match(edits.join("\n"), /--remove-label.*needs proof/);
         assert.match(edits.join("\n"), /--add-label.*proof: sufficient/);
         assert.doesNotMatch(edits.join("\n"), /ready for maintainer look/);
