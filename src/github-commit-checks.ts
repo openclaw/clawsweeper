@@ -1,5 +1,4 @@
-import { GitHubRuntimeBudgetError } from "./clawsweeper-github-runtime.js";
-import { GitHubRateLimitError } from "./github-retry.js";
+import { rethrowGitHubLimitError } from "./clawsweeper-github-runtime.js";
 import { asRecord } from "./value-coerce.js";
 
 // GitHub returns at most 100 check runs or statuses per page. openclaw/openclaw
@@ -202,9 +201,11 @@ export function readRequiredChecks(
         // GitHub checks a test merge with results in preference to the head.
         // https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks (checked 2026-12-11)
         const pull = asRecord(source.pullRequest);
-        if (pull.headRefOid !== headSha || pull.baseRefName !== branch)
+        const baseRef = pull.baseRefName;
+        if (pull.headRefOid !== headSha || typeof baseRef !== "string" || !baseRef.trim())
           return { complete: false, attempts: [] };
         baseSha = typeof pull.baseRefOid === "string" ? pull.baseRefOid : "";
+        if (baseRef !== branch) return { complete: false, attempts: [], baseRef, baseSha };
         const merge = asRecord(pull.potentialMergeCommit);
         const parents = asRecord(merge.parents);
         const results = asRecord(asRecord(merge.statusCheckRollup).contexts);
@@ -293,8 +294,7 @@ export function readRequiredChecks(
       if (typeof pageInfo.endCursor !== "string" || pageInfo.endCursor === cursor) break;
       cursor = pageInfo.endCursor;
     } catch (error) {
-      if (error instanceof GitHubRateLimitError || error instanceof GitHubRuntimeBudgetError)
-        throw error;
+      rethrowGitHubLimitError(error);
       break;
     }
   }
