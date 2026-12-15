@@ -344,7 +344,18 @@ syncs, move `updated_at` and feed hot intake. If that review ends in another
 source-drift requeue, the item re-parks immediately. Older scheduled offers
 dedupe with reason `source_drift_loop`. A source-drift
 requeue that still carries command context continues that command's status
-lifecycle, so it is neither counted nor parked. The parked item spends no review
+lifecycle, so it is never parked. It still counts toward the limit when it is
+the command's own self-feeding generation: a direct lifecycle requeue, or a
+deferred publisher's continuation of its held command. At the limit, a direct
+requeue creates no successor, and the command is finalized with the
+`policy_noop` lifecycle disposition. This applies on both the `/complete`
+callback and workflow-run reconciliation, and the `Complete` status names the
+source-drift limit and asks for a new review once changes settle. A held
+continuation is deduped with reason `requeue_limit_reached` and is not
+admitted. The publisher's `requeue` record ends the command as `superseded`,
+and because the budget is exhausted, its status gives the same source-drift
+explanation instead of naming a newer review. The next explicit command or organic event resets the counter.
+The parked item spends no review
 capacity, appears under `parked_reasons.source_drift_loop`, is operator-listable
 through the parked-review routes, and still receives the five-minute terminal
 check that removes closed or advanced targets. Set the limit to `0` to disable

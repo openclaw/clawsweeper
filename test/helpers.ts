@@ -757,6 +757,7 @@ export function promotionGhMock(options: {
   body?: string;
   draft?: boolean;
   trackCommentActivity?: boolean;
+  trackLabelActivity?: boolean;
   labels?: string[];
   itemCreatedAt?: string;
   itemUpdatedAt?: string;
@@ -771,6 +772,7 @@ export function promotionGhMock(options: {
   additions?: number;
   deletions?: number;
   pullAfterCommentWrite?: Record<string, unknown>;
+  pullAfterCommentRead?: Record<string, unknown>;
   commandLogPath?: string;
   sourceFiles?: Array<string | { filename: string; status: string }>;
   issueCommentCount?: number;
@@ -917,7 +919,11 @@ export function promotionGhMock(options: {
 	  return sourceComments.map((comment, index) => index === existingIndex ? { ...comment, ...written } : comment);
 	};
 		const title = ${JSON.stringify(title)};
-		const labels = ${JSON.stringify(options.labels ?? ["status: 📣 needs proof"])};
+		const labelStatePath = join(__dirname, "..", "label-state-" + number + ".json");
+		const labelState = ${Boolean(options.trackLabelActivity)} && existsSync(labelStatePath)
+      ? JSON.parse(readFileSync(labelStatePath, "utf8")) : null;
+		const labels = labelState?.labels ?? ${JSON.stringify(options.labels ?? ["status: 📣 needs proof"])};
+    if (labelState) timeline.push(...labelState.events);
 		const itemCreatedAt = ${JSON.stringify(itemCreatedAt)};
 		const itemUpdatedAt = ${JSON.stringify(itemUpdatedAt)};
 		const changedFiles = ${options.changedFiles ?? 2};
@@ -1063,7 +1069,7 @@ export function promotionGhMock(options: {
     html_url: "https://github.com/openclaw/openclaw/pull/" + number,
     body: ${JSON.stringify(options.body ?? "Stale PR body.")},
     created_at: itemCreatedAt,
-    updated_at: ${options.trackCommentActivity ? 'existsSync(commentStatePath) ? JSON.parse(readFileSync(commentStatePath, "utf8")).updated_at : liveUpdatedAt' : "liveUpdatedAt"},
+    updated_at: ${options.trackCommentActivity ? 'labelState?.events.at(-1)?.created_at ?? (existsSync(commentStatePath) ? JSON.parse(readFileSync(commentStatePath, "utf8")).updated_at : liveUpdatedAt)' : "liveUpdatedAt"},
     closed_at: closedAt,
     state: closedAt ? "closed" : "open",
     locked: false,
@@ -1083,7 +1089,7 @@ export function promotionGhMock(options: {
     state: closedAt ? "closed" : "open",
     closed_at: closedAt,
     created_at: itemCreatedAt,
-    updated_at: ${options.trackCommentActivity ? 'existsSync(commentStatePath) ? JSON.parse(readFileSync(commentStatePath, "utf8")).updated_at : liveUpdatedAt' : "liveUpdatedAt"},
+    updated_at: ${options.trackCommentActivity ? 'labelState?.events.at(-1)?.created_at ?? (existsSync(commentStatePath) ? JSON.parse(readFileSync(commentStatePath, "utf8")).updated_at : liveUpdatedAt)' : "liveUpdatedAt"},
     mergeable,
     mergeable_state: mergeableState,
     changed_files: changedFiles,
@@ -1101,7 +1107,8 @@ export function promotionGhMock(options: {
     head: { sha: ${JSON.stringify(options.headSha ?? "head-sha")}, ref: ${JSON.stringify(options.headRef ?? "branch")}, repo: { id: 123, full_name: ${JSON.stringify(options.headRepository ?? "fork/openclaw")} } },
     base: { sha: "base-sha", ref: "main", repo: { full_name: "openclaw/openclaw" } },
     user: { login: authorLogin },
-    ...(existsSync(commentStatePath) ? ${JSON.stringify(options.pullAfterCommentWrite ?? {})} : {})
+    ...(existsSync(commentStatePath) ? ${JSON.stringify(options.pullAfterCommentWrite ?? {})} : {}),
+    ...(existsSync(commentReadStatePath) ? ${JSON.stringify(options.pullAfterCommentRead ?? {})} : {})
   }));
 	} else if (args[0] === "api" && /\\/actions\\/runs\\?/.test(path)) {
 	  console.log(JSON.stringify({
@@ -1231,6 +1238,14 @@ export function promotionGhMock(options: {
   else console.log("");
 	} else if (args[0] === "issue" && args[1] === "edit") {
 	  if (itemUpdatedAtAfterLabelSyncLogPath) appendFileSync(itemUpdatedAtAfterLabelSyncLogPath, args.join(" ") + "\\n");
+    if (${Boolean(options.trackLabelActivity)}) {
+      const removed = args.flatMap((arg, index) => arg === "--remove-label" ? args[index + 1].split(",") : []);
+      const events = [...(labelState?.events ?? [])];
+      for (const label of removed.filter((label) => labels.includes(label))) {
+        events.push({ id: 800000 + events.length, event: "unlabeled", label: { name: label }, actor: { login: "clawsweeper[bot]" }, created_at: new Date().toISOString() });
+      }
+      writeFileSync(labelStatePath, JSON.stringify({ labels: labels.filter((label) => !removed.includes(label)), events }));
+    }
 	  console.log("");
 	} else if (args[0] === "label" || args[0] === "issue") {
 	  console.log("");

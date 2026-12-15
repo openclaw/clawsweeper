@@ -1,0 +1,1 @@
+- Keep oversized PR readiness labels unchanged when removing one would fill the bounded activity window before its receipt can be verified.

@@ -1,0 +1,1 @@
+- Keep verified required-check rerun selection independent of unrelated unresolved checks in the same result inventory.

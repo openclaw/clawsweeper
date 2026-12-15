@@ -233,6 +233,33 @@ export function oversizedPullRequestDecision(
   };
 }
 
+export function oversizedPullRequestMetadata(pull: Record<string, unknown>) {
+  const sha = (pull.head as { sha?: unknown } | undefined)?.sha;
+  const head = typeof sha === "string" && /^[0-9a-f]{40}$/i.test(sha) ? sha : null;
+  const complete =
+    head !== null &&
+    (pull.state === "open" || pull.state === "closed") &&
+    Array.isArray(pull.labels) &&
+    count(pull.additions) &&
+    count(pull.deletions) &&
+    count(pull.changed_files) &&
+    Number.isSafeInteger(pull.additions + pull.deletions);
+  return { head, complete };
+}
+
+// A verified new head alone is sufficient to retire an obsolete edit.
+export function oversizedPullRequestLiveBlock(
+  size: OversizedPullRequestEvidence | null,
+  pull: Record<string, unknown>,
+) {
+  const { head, complete } = oversizedPullRequestMetadata(pull);
+  if (size && head && head.toLowerCase() !== size.head)
+    return { reason: "PR head changed since oversized admission", retryLabelRemoval: false };
+  if (!complete) return { reason: "live PR metadata is incomplete", retryLabelRemoval: true };
+  const reason = oversizedPullRequestLiveBlockReason(size, pull);
+  return reason ? { reason, retryLabelRemoval: false } : null;
+}
+
 export function oversizedPullRequestLiveBlockReason(
   size: OversizedPullRequestEvidence | null,
   pull: Record<string, unknown>,

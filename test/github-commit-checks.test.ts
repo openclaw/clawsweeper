@@ -122,6 +122,8 @@ function checks(
     classic = undefined,
     nullRollup = false,
     fieldError = false,
+    fieldErrorPath = undefined as string[] | undefined,
+    jobs = {},
   } = {},
 ) {
   let i = 0;
@@ -129,6 +131,7 @@ function checks(
     pullNumber: 123,
     branch: "main",
     read(path) {
+      if (path.startsWith("repos/target/repo/actions/jobs/")) return jobs[path] ?? null;
       if (path === "apps/ci") return issuer ? { id: issuer, html_url: status.creator.url } : null;
       if (classic !== undefined) return [];
       assert.match(path, /rules\/branches\/main/);
@@ -141,11 +144,23 @@ function checks(
     },
     readGraphql(query) {
       if (fail) throw Error("unavailable");
-      if (i) assert.ok(query.includes('after: "next"'));
+      if (i) assert.ok(query.includes(`after: "page-${i}"`));
       const nodes = pages[i++];
-      const contexts = { nodes, pageInfo: { hasNextPage: i < pages.length, endCursor: "next" } };
+      const contexts = {
+        nodes,
+        pageInfo: { hasNextPage: i < pages.length, endCursor: `page-${i}` },
+      };
       return {
-        ...(fieldError ? { errors: [{ message: "rollup unavailable" }] } : {}),
+        ...(fieldError
+          ? {
+              errors: [
+                {
+                  message: "rollup unavailable",
+                  ...(fieldErrorPath ? { path: fieldErrorPath } : {}),
+                },
+              ],
+            }
+          : {}),
         data: {
           repository: {
             ref: { branchProtectionRule: classic },
@@ -191,6 +206,144 @@ test("required results follow the paginated PR rollup even without fork associat
     );
   }
 });
+test("verified per-job attempts select newer reruns without hiding tied jobs", () => {
+  const url = "https://github.com/target/repo/actions/runs/44302860171";
+  const suite = {
+    ...job.checkSuite,
+    workflowRun: { ...job.checkSuite.workflowRun, url },
+  };
+  const older = { ...job, checkSuite: suite, detailsUrl: `${url}/job/1` };
+  const newer = {
+    ...older,
+    id: "CR_newer",
+    status: "IN_PROGRESS",
+    conclusion: null,
+    detailsUrl: `${url}/job/2`,
+  };
+  const jobs = Object.fromEntries(
+    [older, newer].map((row, index) => [
+      `repos/target/repo/actions/jobs/${index + 1}`,
+      {
+        node_id: row.id,
+        name: row.name,
+        head_sha: head,
+        html_url: row.detailsUrl,
+        run_url: "https://api.github.com/repos/target/repo/actions/runs/44302860171",
+        run_attempt: index + 1,
+        status: row.status.toLowerCase(),
+        conclusion: row.conclusion?.toLowerCase() ?? null,
+      },
+    ]),
+  );
+  let version;
+  for (const pages of [[[older], [newer]], [[newer], [older]], [[older, newer, older]]]) {
+    const result = checks(pages, { jobs });
+    assert.equal(result.complete, true);
+    assert.deepEqual(
+      result.attempts.map(({ id, failed }) => ({ id, failed })),
+      [{ id: "check-run:CR_newer", failed: false }],
+    );
+    version ??= result.attempts[0].version;
+    assert.equal(result.attempts[0].version, version);
+  }
+  const unresolved = { ...status, context: "unrelated", state: "EXPECTED" };
+  for (const order of [
+    [unresolved, older, newer],
+    [unresolved, newer, older],
+    [older, unresolved, newer],
+    [newer, unresolved, older],
+    [older, newer, unresolved],
+    [newer, older, unresolved],
+  ]) {
+    const result = checks(
+      order.map((row) => [row]),
+      { jobs },
+    );
+    assert.equal(result.complete, false);
+    assert.equal(result.attempts.find((row) => row.name === "gate")?.id, "check-run:CR_newer");
+    assert.equal(result.attempts.find((row) => row.name === "gate")?.failed, false);
+    assert.deepEqual(
+      requiredCheckSummary({ headSha: head, requiredChecks: result }, head).blockers,
+      [{ name: "unrelated", failed: null }],
+    );
+  }
+  for (const pages of [
+    [[older], [newer]],
+    [[newer], [older]],
+  ]) {
+    for (const result of [
+      checks([...pages, undefined], { jobs }),
+      checks(pages, {
+        jobs,
+        fieldError: true,
+        fieldErrorPath: ["repository", "object", "statusCheckRollup", "contexts"],
+      }),
+    ]) {
+      assert.equal(result.complete, false);
+      assert.deepEqual(
+        result.attempts.map(({ id, failed }) => ({ id, failed })),
+        [{ id: `check-run:${older.id}`, failed: true }],
+      );
+      const summary = requiredCheckSummary({ headSha: head, requiredChecks: result }, head);
+      assert.ok(
+        summary.blockers.some((blocker) => blocker.name === "gate" && blocker.failed === true),
+      );
+      assert.ok(summary.blockers.some((blocker) => blocker.failed === null));
+    }
+  }
+  const sibling = { ...older, id: "CR_sibling", detailsUrl: `${url}/job/3` };
+  const tiedJobs = {
+    ...jobs,
+    "repos/target/repo/actions/jobs/3": {
+      ...jobs["repos/target/repo/actions/jobs/1"],
+      node_id: sibling.id,
+      html_url: sibling.detailsUrl,
+    },
+  };
+  for (const order of [
+    [older, sibling, newer],
+    [older, newer, sibling],
+    [sibling, older, newer],
+    [sibling, newer, older],
+    [newer, older, sibling],
+    [newer, sibling, older],
+  ]) {
+    const result = checks(
+      order.map((row) => [row]),
+      { jobs: tiedJobs },
+    );
+    assert.equal(result.complete, false);
+    assert.deepEqual(
+      result.attempts.map(({ failed }) => failed),
+      [null],
+    );
+  }
+  for (const evidence of [
+    {},
+    {
+      ...jobs,
+      "repos/target/repo/actions/jobs/2": {
+        ...jobs["repos/target/repo/actions/jobs/2"],
+        run_attempt: 1,
+      },
+    },
+    {
+      ...jobs,
+      "repos/target/repo/actions/jobs/2": {
+        ...jobs["repos/target/repo/actions/jobs/2"],
+        head_sha: "c".repeat(40),
+      },
+    },
+  ]) {
+    const result = checks([[older, newer]], { jobs: evidence });
+    assert.equal(result.complete, false);
+    assert.deepEqual(
+      result.attempts.map(({ failed }) => failed),
+      [null],
+    );
+  }
+});
+
 test("opaque check identities retain failures and keep missing evidence unresolved", () => {
   const result = checks([[job]]);
   assert.equal(result.complete, true);

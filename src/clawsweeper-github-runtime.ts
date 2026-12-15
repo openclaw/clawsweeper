@@ -35,10 +35,7 @@ import {
 } from "./github-etag-read-broker.js";
 import { recordGithubEgressBrokerEvent } from "./github-egress-observer.js";
 import { rawGitHubJsonRead } from "./github-raw-json-read.js";
-import {
-  activeGitHubRateLimitCircuit,
-  GitHubRateLimitCircuitError,
-} from "./github-rate-limit-circuit.js";
+import { activeGitHubRateLimitCircuit } from "./github-rate-limit-circuit.js";
 import {
   GitHubRateLimitError,
   githubCredentialScopeForToken,
@@ -455,7 +452,8 @@ export function githubRateLimitError(
   deadlineAt?: number,
 ): GitHubRateLimitError {
   gitHubRunState();
-  if (cause instanceof GitHubRateLimitCircuitError) return cause;
+  // A nested mutation guard has already recorded the scope of its failed read.
+  if (cause instanceof GitHubRateLimitError) return cause;
   const scope = githubRequestScope(args, overrides);
   const prepared = preparedGitHubEnv(args, overrides) ?? overrides;
   const token =

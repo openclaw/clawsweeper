@@ -95,6 +95,39 @@ test("front matter keys are matched literally, not as regular expressions", () =
   assert.deepEqual(frontMatterField(decoy, "a.c"), { status: "absent" });
 });
 
+test("front matter writes preserve neighboring fields, line endings, and body examples", () => {
+  for (const ending of ["\n", "\r\n"]) {
+    for (const initial of ["", " ", "\t", " []", null]) {
+      const body = ["## Summary", "", "```yaml", "labels: quoted", "```", ""].join(ending);
+      const report = [
+        "---",
+        ...(initial === null ? [] : [`labels:${initial}`]),
+        "repository: example/repo",
+        "---",
+        "",
+        body,
+      ].join(ending);
+      const next = replaceFrontMatterValue(report, "labels", '["bug"]');
+      assert.equal(
+        next,
+        ["---", 'labels: ["bug"]', "repository: example/repo", "---", "", body].join(ending),
+      );
+      assert.equal(frontMatterValue(next, "repository"), "example/repo");
+      assert.deepEqual(frontMatterStringArray(next, "labels"), ["bug"]);
+    }
+  }
+});
+
+test("front matter writes leave documents without a complete leading block unchanged", () => {
+  for (const report of [
+    "labels: quoted\n",
+    "---\nlabels: incomplete\n",
+    "## Summary\n\nlabels: quoted\n",
+  ]) {
+    assert.equal(replaceFrontMatterValue(report, "labels", '["bug"]'), report);
+  }
+});
+
 test("report prose that quotes a front matter key does not mask the real value", () => {
   // The body is model-authored review text. A quoted PR field, a fenced YAML
   // sample, or a findings row can legitimately start a line with `key:`, and that

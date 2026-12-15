@@ -183,10 +183,10 @@ export function readRequiredChecks(
             contexts(first: 100, after: ${JSON.stringify(cursor)}) {
               pageInfo { hasNextPage endCursor }
               nodes {
-                ... on CheckRun { id name status conclusion completedAt
+                ... on CheckRun { id name status conclusion completedAt detailsUrl
                   isRequired(pullRequestNumber: ${pullNumber})
                   checkSuite { id app { databaseId } commit { oid }
-                    workflowRun { id runAttempt workflow { id } } } }
+                    workflowRun { id url runAttempt workflow { id } } } }
                 ... on StatusContext { id context state description targetUrl createdAt creator { __typename url }
                   isRequired(pullRequestNumber: ${pullNumber}) }
               }
@@ -297,6 +297,7 @@ export function readRequiredChecks(
     }
   }
   complete &&= rulesComplete && Boolean(baseSha);
+  const inventoryComplete = complete;
   const issuerIds = new Map<string, number | null>();
   // Unknown issuer evidence must survive a successful same-name job.
   const unknownSources = new Set<string>();
@@ -359,9 +360,50 @@ export function readRequiredChecks(
     if (typeof path === "string") unavailable(JSON.stringify(["workflow", path]), path);
     else complete = false;
   }
-  // A status and a job can share a name. Never settle conflicting reruns
-  // by page order or by choosing the largest ID.
+  // WorkflowRun.runAttempt is shared, not the attempt that created a job.
+  // Verify per-job provenance only for conflicting Actions results.
+  // https://docs.github.com/en/rest/actions/workflow-jobs (checked 2026-12-14)
+  const jobs = new Map<string, Record<string, unknown>>();
+  function jobAttempt(node: Record<string, unknown>): number | null {
+    const workflow = asRecord(asRecord(node.checkSuite).workflowRun);
+    const prefix = `https://github.com/${repository}/actions/runs/`;
+    if (typeof workflow.url !== "string" || !workflow.url.startsWith(prefix)) return null;
+    const run = workflow.url.slice(prefix.length);
+    const jobPrefix = `${workflow.url}/job/`;
+    if (
+      !/^[1-9]\d*$/.test(run) ||
+      typeof node.detailsUrl !== "string" ||
+      !node.detailsUrl.startsWith(jobPrefix)
+    )
+      return null;
+    const job = node.detailsUrl.slice(jobPrefix.length);
+    if (!/^[1-9]\d*$/.test(job)) return null;
+    const path = `${root}/actions/jobs/${job}`;
+    if (!jobs.has(path)) {
+      try {
+        jobs.set(path, asRecord(read(path)));
+      } catch {
+        jobs.set(path, {});
+      }
+    }
+    const value = jobs.get(path)!;
+    const attempt = count(value.run_attempt);
+    return attempt &&
+      value.node_id === node.id &&
+      value.name === node.name &&
+      value.head_sha === sha &&
+      value.html_url === node.detailsUrl &&
+      value.run_url === `https://api.github.com/${root}/actions/runs/${run}` &&
+      value.status === String(node.status).toLowerCase() &&
+      value.conclusion ===
+        (typeof node.conclusion === "string" ? node.conclusion.toLowerCase() : null)
+      ? attempt
+      : null;
+  }
+  // A status and a job can share a name. Page order and ID size never settle conflicts.
   const results = new Map<string, RequiredCheckAttempt>();
+  const sources = new Map<string, { node: Record<string, unknown>; version: string }>();
+  const attemptVersions = new Map<string, Map<number, string>>();
   for (const node of required) {
     const status = typeof node.context === "string";
     const name = node.context ?? node.name;
@@ -399,7 +441,6 @@ export function readRequiredChecks(
     if (
       !id ||
       failed === null ||
-      (previous && previous.version !== version) ||
       (!status &&
         (asRecord(suite.commit).oid !== sha ||
           typeof suite.id !== "string" ||
@@ -407,15 +448,61 @@ export function readRequiredChecks(
           !count(app)))
     ) {
       results.set(key, { key, name, id: key, failed: null, version: "unresolved" });
+      sources.delete(key);
       complete = false;
       continue;
     }
+    let attempt: number | null = null;
+    if (previous && sources.get(key)?.version !== version) {
+      const prior = sources.get(key);
+      const priorSuite = asRecord(prior?.node.checkSuite);
+      const priorWorkflow = asRecord(priorSuite.workflowRun);
+      const sameRun =
+        !status &&
+        typeof workflow.id === "string" &&
+        Boolean(workflow.id) &&
+        typeof asRecord(workflow.workflow).id === "string" &&
+        Boolean(asRecord(workflow.workflow).id) &&
+        priorWorkflow.id === workflow.id &&
+        priorWorkflow.url === workflow.url &&
+        priorSuite.id === suite.id;
+      const priorAttempt = sameRun && prior ? jobAttempt(prior.node) : null;
+      attempt = sameRun ? jobAttempt(node) : null;
+      const seenAttempts = attemptVersions.get(key) ?? new Map<number, string>();
+      if (
+        !priorAttempt ||
+        !attempt ||
+        priorAttempt === attempt ||
+        (seenAttempts.has(priorAttempt) && seenAttempts.get(priorAttempt) !== prior!.version) ||
+        (seenAttempts.has(attempt) && seenAttempts.get(attempt) !== version)
+      ) {
+        results.set(key, { key, name, id: key, failed: null, version: "unresolved" });
+        sources.delete(key);
+        complete = false;
+        continue;
+      }
+      // Discarding an older result must not discard evidence of a tied sibling job.
+      seenAttempts.set(priorAttempt, prior!.version);
+      seenAttempts.set(attempt, version);
+      attemptVersions.set(key, seenAttempts);
+      // An incomplete inventory cannot rule out a competing job on an unread page.
+      // Keep the observed failure until the full rollup can qualify its replacement.
+      if (
+        !inventoryComplete && previous.failed !== failed ? previous.failed : priorAttempt > attempt
+      ) {
+        previous.version = JSON.stringify([prior!.version, priorAttempt]);
+        continue;
+      }
+    } else if (previous) {
+      continue;
+    }
+    sources.set(key, { node, version });
     results.set(key, {
       key,
       name,
       id: status ? `status:${String(id)}` : `check-run:${String(id)}`,
       failed,
-      version,
+      version: attempt ? JSON.stringify([version, attempt]) : version,
       ...(conclusion ? { conclusion } : {}),
     });
   }
