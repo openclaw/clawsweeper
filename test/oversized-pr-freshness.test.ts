@@ -250,6 +250,52 @@ test("activity probes fail closed at a bounded window and on invalid persisted e
   assert.match(invalid.check(1, true) ?? "", /persisted PR activity receipt/);
 });
 
+test("readiness removal reserves room for its timeline receipt before the write", () => {
+  for (const length of [298, 299]) {
+    const f = fixture();
+    f.timeline = Array.from({ length }, (_, id) => ({
+      id,
+      event: "labeled",
+      created_at: "2026-08-01T00:00:00Z",
+    }));
+    const guard = createOversizedPrFreshnessGuard({
+      repo: "example/project",
+      number: 1,
+      source: oversizedPrSourceSnapshot(initial),
+      ghJson: ((args: string[]) => {
+        const value = f.read(args);
+        if (!Array.isArray(value)) return value;
+        const page = Number(new URL(`https://api.github.com/${args[1]}`).searchParams.get("page"));
+        return value.slice((page - 1) * 100, page * 100);
+      }) as any,
+    });
+    assert.equal(guard.check(0, true), null);
+    f.comments = [own];
+    f.pull.comments = 1;
+    f.pull.updated_at = own.updated_at;
+    guard.recordOwnComment(own);
+    guard.prepareOwnLabelRemoval(initial.labels[0]!, Date.parse(own.updated_at));
+    if (length === 299) {
+      assert.match(guard.check(1, true) ?? "", /timeline.*window/);
+      assert.equal(guard.needsLabelRetry(), false);
+      assert.deepEqual(f.pull.labels, initial.labels);
+    } else {
+      assert.equal(guard.check(1, true), null);
+      f.pull.labels = [];
+      f.timeline.push({
+        id: 500,
+        event: "unlabeled",
+        label: { name: initial.labels[0] },
+        actor: own.user,
+        created_at: own.updated_at,
+      });
+      assert.equal(guard.check(2, true), null);
+      assert.equal(guard.needsLabelRetry(), false);
+      assert.equal(guard.receipt()?.ownedLabelRemoval?.event?.id, 500);
+    }
+  }
+});
+
 test("first baseline rejects same-second comment edits hidden by unchanged PR metadata", () => {
   const f = fixture();
   f.pull.comments = 1;

@@ -246,6 +246,11 @@ export function createOversizedPrFreshnessGuard(options: {
     const author = stringOrEmpty(asRecord(ownedComment?.user).login);
     const labels = labelNames(rawPull.labels);
     const removal = ownedLabelRemoval;
+    if (removal && !removal.event && labels.includes(removal.label) && timeline.length >= 299) {
+      throw new ActivityWindowFullError(
+        "label removal would fill the bounded 300-entry timeline window",
+      );
+    }
     if (removal && !labels.includes(removal.label)) {
       // Reconstruct the admitted labels and exclude only our exact timeline event.
       const matches = timeline.filter((entry) =>
