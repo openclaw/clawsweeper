@@ -1,6 +1,6 @@
 import { PrClassificationError } from "../dist/pr-classification-error.js";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -15,7 +15,7 @@ import { useFakeScanner } from "./agent-input-scan-helpers.ts";
 import type { IntakeSnapshot } from "../dist/intake-triage-workflow.js";
 
 function fixture(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), "pr-classification-"));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "pr-classification-")));
   const values = {
     CLAWSWEEPER_ACTION_LEDGER_FORCE: "1",
     CLAWSWEEPER_ACTION_LEDGER_DISABLED: "0",
