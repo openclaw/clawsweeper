@@ -187,6 +187,8 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels, comm
       if (phase === "recovery" && failure) fs.writeFileSync(boundary, "staged pass");
     }
     if (phase === "partial" && failure) reply({ errors: [{ message: "rollup unavailable" }] });
+    // Drop the base from the revision read immediately after the final check rollup.
+    if (phase === "base-read" && failure) fs.writeFileSync(boundary, "rollup read");
     const nodes =
       phase === "stale"
         ? []
@@ -228,7 +230,7 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels, comm
     phase === "base-read" &&
     route.endsWith("/pulls/" + number) &&
     fs.existsSync(boundary) &&
-    fs.readFileSync(boundary, "utf8") === "preparing publication"
+    fs.readFileSync(boundary, "utf8") === "rollup read"
   ) {
     fs.writeFileSync(boundary, "base unavailable");
     reply({ state: "open", body: "Stale PR body.", head: { sha: head }, base: { ref: "main" } });
@@ -297,7 +299,10 @@ for (const phase of [
         });
         comments.push(comment(1, lease));
       }
-      if (refresh || ["confirmed", "missing", "retarget", "vanished", "base-read"].includes(phase)) {
+      if (
+        refresh ||
+        ["confirmed", "missing", "retarget", "vanished", "base-read"].includes(phase)
+      ) {
         const synced = reportWithSyncedReviewComment(stored, subject.number);
         if (!refresh && phase !== "vanished") stored = synced.report;
         comments.push(
@@ -405,6 +410,7 @@ for (const phase of [
         if (phase === "base-read" || phase === "vanished") {
           assert.equal(result.action, "kept_open");
           assert.notEqual(result.sourceDriftVerified, true);
+          if (phase === "base-read") assert.equal(result.reason, "PR revision unavailable");
         } else {
           assert.equal(result.sourceDriftVerified, true);
           assert.equal(result.reason, "PR base or evaluated revision changed since review");
