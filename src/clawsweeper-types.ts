@@ -1461,7 +1461,11 @@ export interface PublicBeforeMergeItem {
 
 export interface PullRequestReviewReadiness {
   headSha: string | null;
+  /** Combined readiness, including required CI. */
   state: PullRequestReviewState;
+  /** The review before applying the separate CI gate. */
+  reviewState: PullRequestReviewState;
+  ci: "failed" | "pending" | "unverified" | "clear";
   items: PublicBeforeMergeItem[];
   /**
    * An outstanding maintainer decision packet. It is the owner's work, not the

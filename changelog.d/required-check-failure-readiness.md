@@ -1,1 +1,1 @@
-- Hold passing reviews for a maintainer when required results are missing or failed. Pending CI can still proceed.
+- Show required CI separately from the code verdict. Wait for both to pass before indicating merge readiness.

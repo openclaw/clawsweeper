@@ -1,4 +1,5 @@
 import { parseReportFrontMatter, readReportFrontMatterField } from "./report-front-matter.js";
+import { requiredCheckSummary } from "./github-commit-checks.js";
 import { asRecord } from "./value-coerce.js";
 
 const receiptKey = "reviewed_required_checks";
@@ -65,4 +66,22 @@ export function withReviewedRequiredChecks(markdown: string, rows: Record<string
   return (
     markdown.slice(0, end) + "\n" + receiptKey + ": " + JSON.stringify(rows) + markdown.slice(end)
   );
+}
+
+// Reuse the code review on a same-head sync. Losing a check name is not proof
+// that the check passed or was retired. Preserve older detailed holds and withdrawals.
+export function clearResolvedCheckHolds(markdown: string, checks: unknown, head: string) {
+  const saved = reviewedRequiredChecks(markdown);
+  if (!saved?.length || saved.some((row) => row.key !== undefined)) return markdown;
+  if (requiredCheckSummary(checks, head).blockers.length) return markdown;
+  const attempts = asRecord(asRecord(checks).requiredChecks).attempts;
+  if (!Array.isArray(attempts)) return markdown;
+  const passed = new Set(
+    attempts
+      .map(asRecord)
+      .filter((row) => row.failed === false && !row.pending)
+      .map((row) => row.name),
+  );
+  if (!saved.every((row) => passed.has(row.name))) return markdown;
+  return markdown.replace(/^reviewed_required_checks:[^\r\n]*\r?\n/m, "");
 }

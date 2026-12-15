@@ -121,6 +121,11 @@ export function requiredCheckSummary(value: unknown, headSha: string) {
     !attempts.some((row) => row.failed === null)
   )
     blockers.push({ name: "the required check list", failed: null });
+  // Use the existing unresolved receipt so earlier readers also wait for pending CI.
+  for (const row of attempts) {
+    if (row.failed === false && row.pending === true)
+      blockers.push({ name: row.name, failed: null, conclusion: "pending" });
+  }
   return { blockers, baseRef: state.baseRef, baseSha: state.baseSha, mergeSha: state.mergeSha };
 }
 

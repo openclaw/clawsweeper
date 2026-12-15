@@ -1,3 +1,4 @@
+import { clearResolvedCheckHolds } from "./required-check-readiness.js";
 import { pullRequestReviewReadinessFromReport } from "./clawsweeper-report-comment-helpers.js";
 import { ghPaged } from "./clawsweeper-github-context.js";
 import {
@@ -1996,6 +1997,11 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           if (skipLockedConversation(lockedIssueReason)) break;
           continue;
         }
+      }
+      if (!restrictedPublication && !stalePrReviewHead && state === "open" && item.kind === "pull_request" &&
+          decision === "keep_open" && frontMatterValue(markdown, "reviewed_required_checks") &&
+          freshPullRequestReviewHead(markdown, currentItemContext())) {
+        markdown = clearResolvedCheckHolds(markdown, currentItemContext().pullChecks, initialReviewHeadSha);
       }
       const currentHeadReady = () => state === "open" && item.kind === "pull_request" && !stalePrReviewHead &&
         decision === "keep_open" && pullRequestReviewReadinessFromReport(markdown).state === "ready";

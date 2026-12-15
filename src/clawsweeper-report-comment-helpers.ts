@@ -353,38 +353,6 @@ export function pullRequestReviewReadinessFromReport(markdown: string): PullRequ
     ) => {
       if (condition) items.push({ state: "blocked", label, detail, ...(owner ? { owner } : {}) });
     };
-    // Required results gate readiness. Only findings and explicit next steps assign work.
-    const checks = reviewedRequiredChecks(markdown);
-    block(
-      checks === null,
-      "Required checks unavailable",
-      "A maintainer needs to verify the current check results and request a fresh review.",
-      "maintainer",
-    );
-    for (const check of checks ?? []) {
-      if (check.withdrawn) {
-        block(
-          true,
-          "Passing review withdrawn",
-          "A required check failed after review. A fresh review is needed.",
-          "maintainer",
-        );
-      } else {
-        const name = neutralizeOwnedSectionSpoofing(String(check.name).replace(/\s+/g, " "));
-        const result =
-          check.failed === null
-            ? "has no verified result"
-            : check.conclusion === "cancelled"
-              ? "was canceled"
-              : "did not pass";
-        block(
-          true,
-          "Required check",
-          `GitHub reports that ${name} ${result}. A maintainer needs to verify the current result and request a fresh review after the hold is resolved.`,
-          "maintainer",
-        );
-      }
-    }
     const number = frontMatterValue(markdown, "number") ?? "";
     block(
       !/^[1-9]\d*$/.test(number) ||
@@ -498,7 +466,7 @@ export function pullRequestReviewReadinessFromReport(markdown: string): PullRequ
     if (Array.isArray(decision.nextStep)) items.push(...authorHolds);
     // A decision beside remaining work keeps the PR blocked, as before. Only a
     // decision with nothing else left is awaiting the maintainer.
-    const state: PullRequestReviewReadiness["state"] = items.some(
+    const reviewState: PullRequestReviewReadiness["state"] = items.some(
       (item) => item.state === "blocked",
     )
       ? "blocked"
@@ -509,9 +477,55 @@ export function pullRequestReviewReadinessFromReport(markdown: string): PullRequ
         : decisionPending
           ? "awaiting-maintainer"
           : "ready";
+    // A CI result can hold merge readiness, but cannot create or hide a code finding.
+    const checks = reviewedRequiredChecks(markdown);
+    const ci =
+      checks === null
+        ? "unverified"
+        : checks.some((row) => row.failed === true)
+          ? "failed"
+          : checks.some((row) => row.conclusion !== "pending")
+            ? "unverified"
+            : checks.length
+              ? "pending"
+              : "clear";
+    block(
+      checks === null,
+      "Required checks unavailable",
+      "Verify the current results on GitHub.",
+      "maintainer",
+    );
+    for (const check of checks ?? []) {
+      if (check.withdrawn) {
+        block(
+          true,
+          "Passing review withdrawn",
+          "A required check failed after review. A fresh review is needed.",
+          "maintainer",
+        );
+        continue;
+      }
+      const name = neutralizeOwnedSectionSpoofing(String(check.name).replace(/\s+/g, " "));
+      const result =
+        check.failed === null
+          ? check.conclusion === "pending"
+            ? "is still running or queued"
+            : "has no verified result"
+          : check.conclusion === "cancelled"
+            ? "was canceled"
+            : "did not pass";
+      block(
+        true,
+        "Required check",
+        `GitHub reports that ${name} ${result}. Check the latest result before merging.`,
+        "maintainer",
+      );
+    }
     return {
       headSha,
-      state,
+      reviewState,
+      ci,
+      state: ci !== "clear" && reviewState !== "needs-changes" ? "blocked" : reviewState,
       items,
       maintainerDecisionPending: decisionPending,
       normalizationFailed: false,
@@ -522,6 +536,8 @@ export function pullRequestReviewReadinessFromReport(markdown: string): PullRequ
       state: "blocked",
       maintainerDecisionPending: false,
       normalizationFailed: true,
+      reviewState: "blocked",
+      ci: "unverified",
       items: [
         {
           state: "blocked",

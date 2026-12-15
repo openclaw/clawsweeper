@@ -307,7 +307,7 @@ Codex review: needs real behavior proof before merge.
 PR comments use a verdict-first shape. The visible part answers "should this
 merge, and why not yet" in this order:
 
-1. The verdict line (`Codex review: ...`).
+1. The code verdict leads. A separate CI line reports the required results at review time.
 2. `## What this changes` comes from the typed `changeSummary` field and
    should define unfamiliar subsystem terms briefly and explain the effect in
    plain language. When the typed `changeExample` has a scenario, before,
@@ -322,7 +322,7 @@ merge, and why not yet" in this order:
    It lists the concrete question, the recommended option (or every option when
    none is recommended), and why, as bullet points.
 5. `## Before merge` uses native Markdown task checkboxes for real remaining
-   actions or risks. Pending CI, ordinary maintainer review, and no-op guidance
+   actions or risks. Ordinary maintainer review and no-op guidance
    collapse to `None.` These items are the one source of merge readiness: the
    PR status label is `status: 👀 ready for maintainer look` only when this
    section is `None.` and no maintainer decision is outstanding, and
@@ -527,10 +527,14 @@ record. This compatibility limit means old false-positive prose needs a fresh
 producer assessment, not a guess from its summary, rating, or automation markers.
 The producer keeps only unresolved concerns in `risks`. Each entry becomes a blocking checklist item.
 
-A passing review needs a complete read of the required results on the revision
-GitHub evaluates. A reported pending result can proceed. An expected status
-has no result yet. Missing results and failures keep
-the review blocked for a maintainer without assigning a defect to the author.
+The code verdict stands on its own. Only evidence of a defect introduced by
+the patch can turn a CI failure into a finding. A failure on the base or a
+flaky test can coexist with a passing code review. The CI line is a snapshot.
+Merge readiness, the ready label and the automation pass require both a clear
+review and complete, passing required results on the revision GitHub evaluates.
+Queued, running, missing and failed checks hold readiness without assigning
+the author a defect. Pending checks use the existing unresolved hold with
+a `pending` conclusion. Optional checks do not gate readiness.
 If a later attempt is visible but the full list cannot be read, the review
 keeps the earlier failure as evidence and marks the current result unverified.
 The optional `reviewed_required_checks` field records these holds after the
@@ -546,14 +550,19 @@ This conservative executable limit does not assign a patch defect or replace
 the general policy assessment. The failure stays in the review context; no
 exemption is saved for reuse.
 
-Before a passing comment or first ready label, confirm the current results,
-target branch, base and evaluated revision. An unreadable result blocks a pass
+On a later sync of the same head, a complete read can clear compact holds
+when all saved names now have passing results. A vanished name, withdrawal
+or incomplete read cannot clear them. The code assessment stays unchanged.
+A CI event alone does not schedule another review.
+
+Before a comment claiming merge readiness or the first ready label, confirm the results,
+target branch, base and evaluated revision. An unreadable result blocks readiness
 and calls for another read. Only an observed change warrants a fresh review.
 After delivery, a failed or unreadable check withholds the ready label while
 independent updates such as clearing an obsolete proof request can proceed.
 Passing comments describe unconfirmed label changes as planned.
 A revision conflict stops the entire label change.
-A visible pass needs the same checks during manual publication,
+A visible claim of merge readiness needs the same checks during manual publication,
 even when automation markers are hidden. If an optional label fails after a
 comment write, the receipt keeps the body sent to GitHub. When a passing review
 already matches, ordinary sync and exact publication both recheck the full live

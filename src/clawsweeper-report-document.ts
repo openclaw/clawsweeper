@@ -1,5 +1,4 @@
 import { requiredCheckSummary } from "./github-commit-checks.js";
-import { pullRequestReviewReadinessFromReport } from "./clawsweeper-report-comment-helpers.js";
 import { withReviewedRequiredChecks } from "./required-check-readiness.js";
 import type { RequiredDocsSources } from "./issue-docs-close-evidence.js";
 import { sha256 } from "./content-hash.js";
@@ -930,7 +929,5 @@ ${renderReviewContextBudget(options.context)}
     options.context.pullChecks,
     pullHeadShaFromContext(options.context) ?? "",
   );
-  return blockers.length && pullRequestReviewReadinessFromReport(markdown).state === "ready"
-    ? withReviewedRequiredChecks(markdown, blockers)
-    : markdown;
+  return blockers.length ? withReviewedRequiredChecks(markdown, blockers) : markdown;
 }

@@ -1,3 +1,4 @@
+import { clearResolvedCheckHolds } from "../dist/required-check-readiness.js";
 import { reviewCommentBodyDigest } from "../dist/clawsweeper-source-revision.js";
 import { frontMatterValue } from "../dist/report-front-matter.js";
 import assert from "node:assert/strict";
@@ -38,7 +39,8 @@ const failed = {
   failed: true,
   version: "1",
 };
-const pending = { ...failed, failed: false, version: "2" };
+const passed = { ...failed, failed: false, version: "2" };
+const pending = { ...passed, pending: true };
 const drift = "required checks changed since review";
 const unavailable = "required checks unavailable";
 const ready = readReviewRecord(
@@ -97,23 +99,30 @@ test("a new pass needs a complete required read, even without a saved receipt", 
     [{ headSha: head, requiredChecks: { complete: true } }, unavailable],
     [checks([], false), unavailable],
     [checks([pending], false), unavailable],
+    [checks([pending]), unavailable],
     [checks(), drift],
     [checks([failed], false), drift],
     [{ ...checks(), headSha: "b".repeat(40) }, unavailable],
   ]) {
     assert.equal(pass(report(snapshot)), false);
     assert.equal(staleReason(report(checks([])), snapshot), reason);
-    assert.equal(staleReason(report(checks([pending])), snapshot), reason);
+    assert.equal(staleReason(report(checks([passed])), snapshot), reason);
   }
   const retained = checks([{ ...failed, newerAttemptObserved: true }], false);
-  assert.equal(staleReason(report(checks([pending])), retained), unavailable);
+  assert.equal(staleReason(report(checks([passed])), retained), unavailable);
   assert.match(
     renderReviewCommentFromReport(report(retained), "none"),
     /build has no verified result/,
   );
   assert.equal(pass(report(checks([]))), true);
-  assert.doesNotMatch(report(checks([pending])), /^reviewed_required_checks:/m);
-  const optionalGap = { ...checks([pending]), complete: false, checkRunsTruncated: true };
+  const waiting = report(checks([pending]));
+  assert.equal(pass(waiting), false);
+  assert.match(
+    renderReviewCommentFromReport(waiting, "none"),
+    /Codex review: passed\.\n\n\*\*CI at review:\*\* Waiting for required checks/,
+  );
+  assert.equal(pullRequestReviewReadinessFromReport(waiting).state, "blocked");
+  const optionalGap = { ...checks([passed]), complete: false, checkRunsTruncated: true };
   assert.equal(pass(report(optionalGap)), true);
   assert.equal(staleReason(report(checks([])), optionalGap), null);
 });
@@ -140,6 +149,30 @@ test("a failed check holds readiness without assigning a patch defect", () => {
     "waiting_on_maintainer",
   );
   assert.deepEqual(readReviewRecord(markdown).decision.risks, []);
+  for (const snapshot of [
+    checks([]),
+    checks([pending]),
+    checks([passed], false),
+    checks([{ ...passed, name: "different" }]),
+  ])
+    assert.equal(clearResolvedCheckHolds(markdown, snapshot, head), markdown);
+  assert.equal(clearResolvedCheckHolds(markdown, checks([passed]), "b".repeat(40)), markdown);
+  const recovered = clearResolvedCheckHolds(markdown, checks([passed]), head);
+  assert.equal(pass(recovered), true);
+  assert.deepEqual(readReviewRecord(recovered).decision, readReviewRecord(markdown).decision);
+  const comment = renderReviewCommentFromReport(markdown, "none");
+  assert.match(
+    comment,
+    /^Codex review: passed\.\n\n\*\*CI at review:\*\* A required check did not pass\./,
+  );
+  assert.match(comment, /Blocked before merge/);
+  assert.doesNotMatch(comment, /clawsweeper-verdict:pass/);
+  const defect = report(checks(), { overallCorrectness: "patch is incorrect" });
+  assert.match(
+    renderReviewCommentFromReport(defect, "none"),
+    /^Codex review: needs changes before merge\./,
+  );
+  assert.equal(pullRequestReviewReadinessFromReport(defect).state, "needs-changes");
   assert.doesNotMatch(
     renderReviewCommentFromReport(markdown, "none"),
     /Resolve the failed required check/,
@@ -208,7 +241,7 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels, comm
             {
               id: "build",
               context: "build",
-              state: failure ? "FAILURE" : "PENDING",
+              state: failure ? "FAILURE" : "SUCCESS",
               isRequired: true,
             },
           ];
@@ -267,7 +300,7 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels, comm
       base: phase === "base-read" ? { ref: "main" } : { ref: "main", sha: "base-sha" },
     });
   }
-  if (["stale", "refresh", "rewrite", "manual", "optional"].includes(phase)) return;
+  if (["stale", "refresh", "rewrite", "manual", "optional", "rerun"].includes(phase)) return;
   const mutation =
     args.includes("--method") || ["edit", "close", "create", "delete", "comment"].includes(args[1]);
   const leaseCleanup = method === "DELETE" && route.endsWith("/issues/comments/1");
@@ -284,6 +317,7 @@ for (const phase of [
   "recovery",
   "cleanup",
   "cleanup-unavailable",
+  "rerun",
   "conflict",
   "refresh",
   "rewrite",
@@ -326,7 +360,9 @@ for (const phase of [
       if (phase === "recovery-only")
         labels.push("proof: sufficient", "rating: 🦞 diamond lobster", recovery);
       const summary = `Required result for ${basename(w.root)}`;
-      const markdown = report(checks([pending]), { changeSummary: summary });
+      const markdown = report(checks([phase === "rerun" ? pending : passed]), {
+        changeSummary: summary,
+      });
       let stored = replaceFrontMatterValue(markdown, "labels", JSON.stringify(labels));
       const comment = (id, body) => ({
         id,
@@ -417,6 +453,14 @@ for (const phase of [
         }),
       );
       const [result] = JSON.parse(readText(w.reportPath));
+      if (phase === "rerun") {
+        const body = JSON.parse(
+          readText(join(w.root, "comment-state-" + subject.number + ".json")),
+        ).body;
+        assert.match(body, /clawsweeper-verdict:pass/);
+        assert.match(readText(join(w.root, "calls")), /--add-label.*ready for maintainer look/);
+        return;
+      }
       if (phase === "optional" || cleanup) {
         const body = JSON.parse(
           readText(join(w.root, "comment-state-" + subject.number + ".json")),

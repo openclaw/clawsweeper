@@ -1,1 +1,1 @@
-- Recheck required CI before publishing a passing review or adding its first ready label, including manual comments with hidden automation markers; confirm no-write delivery only from a fresh durable-comment read.
+- Recheck required CI before claiming merge readiness or adding the ready label. A same-head sync can recognize a successful rerun without changing the code assessment.
