@@ -268,6 +268,7 @@ import {
   exactReviewLoopItemKey,
   exactReviewRunawayReviewsPerDay,
   exactReviewScheduledOfferReleasesSourceDriftLoop,
+  exactReviewSourceDriftGeneration,
   exactReviewSourceDriftLoopCounted,
   exactReviewSourceDriftLoopReleases,
   exactReviewSourceDriftRequeueLimit,
@@ -3849,16 +3850,20 @@ export class ExactReviewQueue {
             lifecycleIdentity.revision,
           )
         : null;
-      const completionLifecycleTerminal =
-        ("commandSuperseded" in completionResult && completionResult.commandSuperseded) ||
-        (lifecycleTerminal === "requeue" &&
-          publicationItem &&
-          !directLifecycleRequeue &&
-          (publicationCompletion?.kind === "published" ||
-            publicationCompletion?.kind === "superseded") &&
-          !completionResult.requeued &&
-          !completionResult.parked &&
-          this.deferredRequeueLeavesCommandSync(leasedPublicationDecision))
+      const sourceDriftCommandVetoed =
+        "sourceDriftCommandVetoed" in completionResult &&
+        completionResult.sourceDriftCommandVetoed === true;
+      const completionLifecycleTerminal = sourceDriftCommandVetoed
+        ? ("policy_noop" as const)
+        : ("commandSuperseded" in completionResult && completionResult.commandSuperseded) ||
+            (lifecycleTerminal === "requeue" &&
+              publicationItem &&
+              !directLifecycleRequeue &&
+              (publicationCompletion?.kind === "published" ||
+                publicationCompletion?.kind === "superseded") &&
+              !completionResult.requeued &&
+              !completionResult.parked &&
+              this.deferredRequeueLeavesCommandSync(leasedPublicationDecision))
           ? "superseded"
           : lifecycleTerminal;
       const terminalDisposition = exactReviewLifecycleCompletionDisposition({
@@ -5263,17 +5268,6 @@ export class ExactReviewQueue {
           run.outcome === "success" &&
           item.revision <= leaseRevision &&
           directLifecycle?.owedRequeue;
-        if (owedDirectLifecycleRequeue) {
-          this.recordLifecycleTerminal(
-            {
-              canonicalTargetKey: directLifecycle.canonicalTargetKey,
-              fenceKey: item.key,
-              revision: leaseRevision,
-              kind: "requeue",
-            },
-            now,
-          );
-        }
         if (!exactReviewQueueIsPublication(item) && run.outcome !== "success") {
           this.recordReviewFailureAttemptSafely({
             item,
@@ -5302,6 +5296,36 @@ export class ExactReviewQueue {
               this.random,
               this.env,
             );
+        if (owedDirectLifecycleRequeue) {
+          // An exhausted command loop ends with the same deterministic veto as
+          // its /complete callback would; any other owed requeue records requeue.
+          const vetoed =
+            "sourceDriftCommandVetoed" in completion && completion.sourceDriftCommandVetoed;
+          const identity = {
+            canonicalTargetKey: directLifecycle.canonicalTargetKey,
+            fenceKey: item.key,
+            revision: leaseRevision,
+          };
+          this.recordLifecycleTerminal(
+            { ...identity, kind: vetoed ? "policy_noop" : "requeue" },
+            now,
+          );
+          const projection = vetoed
+            ? this.lifecycleProjectionStore.read(
+                identity.canonicalTargetKey,
+                identity.fenceKey,
+                identity.revision,
+              )
+            : null;
+          if (projection) {
+            this.ensureLifecycleTerminalFinalizationDriver({
+              state,
+              projection,
+              terminalDisposition: "policy_noop",
+              now,
+            });
+          }
+        }
         const { requeued: didRequeue, parked } = completion;
         if ("sourceDriftParked" in completion && completion.sourceDriftParked) {
           sourceDriftParks.push({
@@ -12073,15 +12097,33 @@ export class ExactReviewQueue {
     );
     // The successor is the same automatic source-drift generation that /enqueue
     // admits, so the same loop breaker applies. Without it, a review whose own
-    // writes keep moving updated_at would requeue itself forever.
+    // writes keep moving updated_at would requeue itself forever. A command
+    // continuation counts too: carrying the command's context does not make a
+    // self-feeding requeue new input.
     const loopKey = exactReviewLoopItemKey(decision);
     const sourceDriftRequeueLimit = exactReviewSourceDriftRequeueLimit(this.env);
     const sourceDriftLoopCounted =
-      sourceDriftRequeueLimit > 0 && exactReviewSourceDriftLoopCounted(decision);
-    const parksSourceDriftLoop =
+      sourceDriftRequeueLimit > 0 && exactReviewSourceDriftGeneration(decision);
+    const sourceDriftLoopExhausted =
       sourceDriftLoopCounted &&
       (this.reviewLoopStore.sourceDriftLoopSync(loopKey, now)?.consecutive ?? 0) >=
         sourceDriftRequeueLimit;
+    if (sourceDriftLoopExhausted && exactReviewDecisionHasCommandContext(decision)) {
+      // A parked command would leave its status open with no terminal path.
+      // End this generation instead: the caller finalizes the command with a
+      // deterministic policy veto, and the next explicit command or organic
+      // event resets the counter through ordinary admission.
+      delete state.items[item.key];
+      return {
+        requeued: false,
+        retried: false,
+        refreshed: false,
+        parked: false,
+        deadLetter: undefined,
+        sourceDriftCommandVetoed: true,
+      };
+    }
+    const parksSourceDriftLoop = sourceDriftLoopExhausted;
     // This is a new review revision, not a replay of the direct receipt. The
     // old fenced projection retains its requeue terminal fact while the new
     // item receives fresh admission and claim facts when it is dispatched.

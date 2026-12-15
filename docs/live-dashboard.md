@@ -1159,7 +1159,9 @@ on the author, not the head. Any other parked reason, a command-bearing dead
 letter, or a queued publication for the target keeps the row open.
 
 `review_runaway_health` is the companion alert for any self-feeding loop the
-breaker does not stop, such as a command continuation. The queue records each
+breaker does not stop. A command continuation requeued through the direct
+lifecycle path is bounded: at the limit it ends with a `policy_noop` terminal
+status. The queue records each
 newly claimed review run per item (publication and finalizer-only claims
 excluded) and reports `degraded` with reason `review_runaway` when any item
 claimed more than `EXACT_REVIEW_RUNAWAY_REVIEWS_PER_DAY` (production: 24)

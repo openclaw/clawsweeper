@@ -30,7 +30,7 @@ budget:
 | `CLAWSWEEPER_AUTHOR_PR_BUDGET_CLOSE_ENABLED`      | `false` | Enables live per-author budget closes.               |
 | `CLAWSWEEPER_AUTHOR_PR_BUDGET`                    |      15 | Allowed open PRs per external author and repository. |
 | `CLAWSWEEPER_AUTHOR_PR_BUDGET_MAX_CLOSES_PER_RUN` |       5 | Gradual trim cap per author in one apply run.        |
-| `CLAWSWEEPER_BULK_FILER_THRESHOLD`                |      10 | Recent authored issues after profile exclusions.    |
+| `CLAWSWEEPER_BULK_FILER_THRESHOLD`                |      10 | Recent authored issues after profile exclusions.     |
 | `CLAWSWEEPER_BULK_FILER_WINDOW_DAYS`              |       7 | Lookback window ending at the issue's creation.      |
 | `CLAWSWEEPER_STALE_VERSION_BUG_CLOSE_ENABLED`     | `false` | Enables stale-version bug closes after 120 days.     |
 | `CLAWSWEEPER_OBSOLETE_FIX_PR_CLOSE_ENABLED`       | `false` | Enables obsolete small-fix PR closes after 90 days.  |
@@ -76,26 +76,26 @@ The mental model:
 
 Audit hydration is bounded independently of review capacity:
 
-| Name | Current | Meaning |
-| ---- | ------: | ------- |
-| `audit.max_parallel_targets` | 3 | Target audits dispatched per wave; wait for every run to complete before the next wave. |
+| Name                         | Current | Meaning                                                                                 |
+| ---------------------------- | ------: | --------------------------------------------------------------------------------------- |
+| `audit.max_parallel_targets` |       3 | Target audits dispatched per wave; wait for every run to complete before the next wave. |
 
 The fanout reads this limit through `AUTOMATION_LIMITS` in `src/limits.ts`.
 The signed audit cursor checkpoints remaining targets and outstanding children;
 resumed batches drain those children before admitting a new wave.
 It does not alter worker budgets, exact-review admission, or target selection.
 
-| Name                                       | Current | Meaning                                                                                         |
-| ------------------------------------------ | ------: | ----------------------------------------------------------------------------------------------- |
-| `workers.max`                              |     128 | Maximum global Codex worker budget used to derive lane limits.                                  |
-| `workers.reserve_for_interactive`          |      16 | Worker slots background lanes leave open for exact/manual/urgent work.                          |
-| `workers.expansion_reserve`                |       8 | Extra slots background lanes leave open for independently planned matrix expansion.             |
-| `workers.minimum_background`               |      16 | Target floor for background progress when enough global capacity is available.                  |
-| `lanes.exact_review.max_concurrent`        |      80 | Maximum concurrent exact-item review workflow runs admitted to Codex.                           |
-| `lanes.exact_review.target_max_concurrent` |      64 | Maximum concurrent exact-item review workflow runs one target repository may consume.           |
+| Name                                       | Current | Meaning                                                                                                       |
+| ------------------------------------------ | ------: | ------------------------------------------------------------------------------------------------------------- |
+| `workers.max`                              |     128 | Maximum global Codex worker budget used to derive lane limits.                                                |
+| `workers.reserve_for_interactive`          |      16 | Worker slots background lanes leave open for exact/manual/urgent work.                                        |
+| `workers.expansion_reserve`                |       8 | Extra slots background lanes leave open for independently planned matrix expansion.                           |
+| `workers.minimum_background`               |      16 | Target floor for background progress when enough global capacity is available.                                |
+| `lanes.exact_review.max_concurrent`        |      80 | Maximum concurrent exact-item review workflow runs admitted to Codex.                                         |
+| `lanes.exact_review.target_max_concurrent` |      64 | Maximum concurrent exact-item review workflow runs one target repository may consume.                         |
 | `lanes.exact_review.actions_budget`        |     194 | Separate Actions budget; preserves publication and control-plane headroom without raising the review ceiling. |
-| `lanes.assist.max`                         |      10 | Maximum concurrent lightweight assist jobs.                                                     |
-| `lanes.repair.cluster_max_live_runs`       |       2 | Default live repair workflow cap for imported gitcrawl cluster dispatches.                      |
+| `lanes.assist.max`                         |      10 | Maximum concurrent lightweight assist jobs.                                                                   |
+| `lanes.repair.cluster_max_live_runs`       |       2 | Default live repair workflow cap for imported gitcrawl cluster dispatches.                                    |
 
 ## Derived Limits
 
@@ -103,16 +103,16 @@ Review limits are percentages of `workers.max`, with small fixed floors. With
 `workers.max = 128`, normal and hot intake have configured ceilings of 89 and 44.
 The interactive and expansion reserves leave 104 background slots when quiet.
 
-| Name                                                | Current | Meaning                                                                               |
-| --------------------------------------------------- | ------: | ------------------------------------------------------------------------------------- |
-| `exact_review.concurrent_max`                       |      80 | Exact-item review admission cap, clamped to `workers.max`.                            |
-| `exact_review.target_concurrent_max`                |      64 | Exact-item per-target admission cap, clamped to global exact-review capacity.         |
-| `assist.default`                                    |      10 | Maintainer assist job cap.                                                            |
-| `review_shards.normal_default`                      |      89 | Quiet-system normal review shard ceiling.                                             |
-| `review_shards.normal_active_floor`                 |      38 | Minimum active normal review shards to keep queued for `openclaw/openclaw`.           |
-| `review_shards.hot_intake_default`                  |      44 | Quiet-system broad hot-intake review shard ceiling.                                   |
-| `review_shards.exact_item_default`                  |       1 | Exact-item hot-intake shard count.                                                    |
-| `review_shards.hard_cap`                            |     128 | Maximum accepted review shard count.                                                  |
+| Name                                 | Current | Meaning                                                                       |
+| ------------------------------------ | ------: | ----------------------------------------------------------------------------- |
+| `exact_review.concurrent_max`        |      80 | Exact-item review admission cap, clamped to `workers.max`.                    |
+| `exact_review.target_concurrent_max` |      64 | Exact-item per-target admission cap, clamped to global exact-review capacity. |
+| `assist.default`                     |      10 | Maintainer assist job cap.                                                    |
+| `review_shards.normal_default`       |      89 | Quiet-system normal review shard ceiling.                                     |
+| `review_shards.normal_active_floor`  |      38 | Minimum active normal review shards to keep queued for `openclaw/openclaw`.   |
+| `review_shards.hot_intake_default`   |      44 | Quiet-system broad hot-intake review shard ceiling.                           |
+| `review_shards.exact_item_default`   |       1 | Exact-item hot-intake shard count.                                            |
+| `review_shards.hard_cap`             |     128 | Maximum accepted review shard count.                                          |
 
 Formula summary:
 
@@ -209,6 +209,7 @@ one-second polling. Public `scheduled_feed.max_concurrent` and `active` expose
 these counts; OpenClaw Bay remains observer-only and needs no new controls.
 
 The public `scheduled_feed` also reports the admission budget itself:
+
 - `burst` and `token_balance` for the global bucket. The balance is negative while organic debt is outstanding, down to `-burst`.
 - `lanes.hot_intake` and `lanes.normal_backfill`, each with `target_rate_per_hour`, `burst` and `token_balance`.
 - `throttle_observed_at` and `throttle_recovery_at` after a review completion has reported a GitHub throttle. Scheduled admission is paused until the recovery time.
@@ -343,8 +344,15 @@ ClawSweeper's own post-review writes, such as lease-comment cleanup and label
 syncs, move `updated_at` and feed hot intake. If that review ends in another
 source-drift requeue, the item re-parks immediately. Older scheduled offers
 dedupe with reason `source_drift_loop`. A source-drift
-requeue that still carries command context continues that command's status
-lifecycle, so it is neither counted nor parked. The parked item spends no review
+requeue admitted through `/enqueue` that still carries command context
+continues that command's status lifecycle, so `/enqueue` neither counts nor
+parks it. The direct lifecycle requeue owns that command's terminal
+acknowledgement, so it counts command continuations too. At the limit it does
+not park a command, which would leave the command status open. It creates no
+successor and finalizes the command with the `policy_noop` lifecycle
+disposition (`Complete`, deterministic policy veto). This applies on both the
+`/complete` callback and workflow-run reconciliation. The next explicit
+command or organic event resets the counter. The parked item spends no review
 capacity, appears under `parked_reasons.source_drift_loop`, is operator-listable
 through the parked-review routes, and still receives the five-minute terminal
 check that removes closed or advanced targets. Set the limit to `0` to disable

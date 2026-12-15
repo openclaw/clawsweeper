@@ -1,0 +1,1 @@
+- Stop a re-review command from re-reviewing the same pull request head every few minutes when the review's own comment updates look like new activity; after the source-drift limit the command now ends with a terminal status.
