@@ -210,6 +210,11 @@ test("background re-review starts and releases its lease by editing the durable 
     assert.equal(result.lease.commentId, previous.id);
     assert.equal(fixture.read().comments.length, 1);
     const leased = fixture.read().comments[0]!;
+    const saved = publication.updateReviewCommentMetadata(
+      `---\nnumber: ${itemNumber}\n---\n`,
+      leased,
+      String(leased.body),
+    );
     assert.equal(clearInPlaceReviewStartStatus(String(leased.body), itemNumber), previous.body);
     assert.equal(
       state.durableReviewVersion(leased, itemNumber)?.reviewedAt,
@@ -240,6 +245,7 @@ test("background re-review starts and releases its lease by editing the durable 
     );
     assert.equal(deleteOwnedDedicatedReviewStartLease(itemNumber, result.lease), true);
     assert.equal(fixture.read().comments[0]!.body, previous.body);
+    assert.ok(saved.includes(`review_comment_sha256: ${sha256(String(previous.body))}`));
     assert.deepEqual(
       fixture.read().calls.map((call) => call[call.indexOf("--method") + 1]),
       ["PATCH", "PATCH"],

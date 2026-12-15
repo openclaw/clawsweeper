@@ -214,7 +214,7 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels, comm
           ];
     const pullRequest = {
       headRefOid: head,
-      baseRefName: "main",
+      baseRefName: phase === "branch" ? "release" : "main",
       baseRefOid: retarget && fs.existsSync(boundary) ? "new-base" : "base-sha",
       potentialMergeCommit: null,
     };
@@ -292,6 +292,7 @@ for (const phase of [
   "missing",
   "retarget",
   "hydrated",
+  "branch",
   "initial-gap",
   "vanished",
   "ordinary",
@@ -477,7 +478,7 @@ for (const phase of [
         conflict ||
         missingRevision ||
         vanished ||
-        ["retarget", "hydrated", "initial-gap"].includes(phase)
+        ["retarget", "hydrated", "initial-gap", "branch"].includes(phase)
       ) {
         assert.deepEqual(edits, []);
         const written = join(w.root, "comment-state-" + subject.number + ".json");

@@ -142,10 +142,13 @@ export function updateReviewCommentMetadata(
   comment: Record<string, unknown> | undefined,
   body: string,
 ): string {
+  // Compare the full live receipt, but store the digest readers see after lease cleanup.
+  const number = Number(frontMatterValue(markdown, "number"));
+  const completed = clearInPlaceReviewStartStatus(body, number);
   let next = replaceFrontMatterValue(
     markdown,
     "review_comment_sha256",
-    reviewCommentBodyDigest(body),
+    reviewCommentBodyDigest(completed),
   );
   const id = commentId(comment);
   const url = commentUrl(comment);
