@@ -73,16 +73,25 @@ export function exactReviewLoopItemKey(
   return `${decision.targetRepo}#${decision.itemNumber}`.toLowerCase();
 }
 
+/** Any automatic source-drift review generation, with or without command context. */
+export function exactReviewSourceDriftGeneration(decision: ExactReviewDecision): boolean {
+  return (
+    !decision.publication &&
+    decision.sourceAction === EXACT_REVIEW_SOURCE_DRIFT_REQUEUE_SOURCE_ACTION
+  );
+}
+
 /**
- * An automatic source-drift requeue counts toward the breaker. One that still
- * carries command context continues an explicit command's lifecycle: it is
- * neither counted nor parked, so the command's status obligation is preserved.
+ * An automatic source-drift requeue without command context counts toward the
+ * breaker and parks at the limit. One that carries command context is never
+ * parked, which would leave the command's status open. It counts only where
+ * the queue can still answer the command at the limit: a direct lifecycle
+ * requeue (finalized as policy_noop) or a deferred publisher's held
+ * continuation (not admitted, so its requeue record ends as superseded).
  */
 export function exactReviewSourceDriftLoopCounted(decision: ExactReviewDecision): boolean {
   return (
-    !decision.publication &&
-    decision.sourceAction === EXACT_REVIEW_SOURCE_DRIFT_REQUEUE_SOURCE_ACTION &&
-    !exactReviewDecisionHasCommandContext(decision)
+    exactReviewSourceDriftGeneration(decision) && !exactReviewDecisionHasCommandContext(decision)
   );
 }
 

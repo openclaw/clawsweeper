@@ -2374,6 +2374,73 @@ test("direct lifecycle requeues count toward and trip the source-drift loop brea
   }
 });
 
+const explicitReReviewOverrides = {
+  itemKind: "pull_request" as const,
+  sourceEvent: "pull_request",
+  sourceAction: "re_review",
+  sourceHeadSha: "a".repeat(40),
+  sourceBaseSha: "c".repeat(40),
+  sourceCommentId: 200,
+  sourceCommentUpdatedAt: "2026-09-04T10:00:00Z",
+  commandBodyDigest: "e".repeat(64),
+  commandOrigin: "comment_router",
+  sourceCommentVerified: true,
+  commandStatusMarker: "<!-- clawsweeper-command-status:705:re_review:" + "d".repeat(64) + " -->",
+};
+
+for (const path of ["complete", "reconcile"] as const) {
+  test(`an exhausted command source-drift loop ends with a terminal veto via ${path}`, async (t) => {
+    for (const priorGenerations of [2, 3]) {
+      const f = await savedDirectRequeueFixture("accepted", true, explicitReReviewOverrides);
+      t.after(() => f.storage.sql.close());
+      const loops = new ExactReviewReviewLoopStore(f.storage);
+      for (let generation = 0; generation < priorGenerations; generation += 1) {
+        loops.recordSourceDriftGenerationSync(f.leased.key, Date.now());
+      }
+      const response =
+        path === "complete"
+          ? await f.post("complete", f.complete)
+          : await f.post("reconcile", { terminal_runs: [f.terminalRun] });
+      assert.equal(response.status, 200);
+      const body = await response.json();
+      const queued = (await f.readState()).items[f.leased.key];
+      if (priorGenerations < 3) {
+        // Below the limit the command continues, and its generation counts.
+        if (path === "complete") assert.deepEqual(body, { ok: true, requeued: true });
+        assert.equal(queued?.decision.sourceAction, "source_drift_requeue");
+        assert.equal(queued?.state, "pending");
+        assert.equal(loops.sourceDriftLoopSync(f.leased.key, Date.now())?.consecutive, 3);
+        continue;
+      }
+      if (path === "complete") assert.equal(body.requeued, false);
+      assert.notEqual(
+        queued?.decision.sourceAction,
+        "source_drift_requeue",
+        "an exhausted command loop spends no further review",
+      );
+      assert.notEqual(queued?.state, "leased");
+      assert.equal(f.projection()?.terminalDisposition?.kind, "policy_noop");
+      const finalizer = Object.values((await f.readState()).items).find(
+        (entry) => entry.terminalFinalization?.disposition === "policy_noop",
+      );
+      assert.match(
+        String(finalizer?.terminalFinalization?.statusDetail),
+        /source-drift limit.*Request a new review/,
+        "the requester learns why reviews stopped and how to ask again",
+      );
+      assert.equal(loops.sourceDriftLoopSync(f.leased.key, Date.now())?.consecutive, 3);
+
+      // A fresh explicit command restarts the budget through ordinary admission.
+      const command = await f.post("enqueue", {
+        delivery_id: "command-again-705",
+        decision: { ...f.leased.decision, ...explicitReReviewOverrides, sourceCommentId: 201 },
+      });
+      assert.equal(command.status, 202);
+      assert.equal(loops.sourceDriftLoopSync(f.leased.key, Date.now()), null);
+    }
+  });
+}
+
 test("reconciled source-drift parks emit only after a successful state write", async (t) => {
   const parks: Array<Record<string, unknown>> = [];
   t.mock.method(console, "warn", (message: string, details: Record<string, unknown>) => {
