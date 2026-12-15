@@ -31,6 +31,7 @@ import {
   completePullChecksContext,
   hydratePullRequestReviewSource,
 } from "../dist/clawsweeper-context-hydration.js";
+import { GitHubRateLimitError } from "../dist/github-retry.js";
 import { withGitHubRun } from "../dist/clawsweeper-github-runtime.js";
 import {
   materializePullRequestReviewTree,
@@ -205,6 +206,7 @@ const scheduledScenarios = [
   "changed-pr-exact-source-incompatible",
   "changed-pr-clean",
   "changed-pr-incomplete-checks",
+  "changed-pr-throttled",
   "changed-pr-proof-invalid-cursor",
   "changed-pr-proof-maintainer-change",
   "changed-pr-write-access",
@@ -677,6 +679,7 @@ process.exitCode = 1;
       }),
       fetchReviewStructuralRecord: async ({ onPullIdentity }) => {
         structuralFetches += 1;
+        if (scenario === "changed-pr-throttled") throw new GitHubRateLimitError("rate limited");
         if (pull) onPullIdentity?.({ baseSha: baseSha, headSha, trustBase: true });
         return currentRecord;
       },
@@ -1044,6 +1047,11 @@ process.exitCode = 1;
         );
       };
 
+      if (scenario === "changed-pr-throttled") {
+        await assert.rejects(execute, GitHubRateLimitError);
+        assert.equal(hydrationCalls, 0);
+        return;
+      }
       if (outputCase) {
         if (cumulativeCase) {
           const stdout: string[] = [];

@@ -2,7 +2,7 @@ import { reviewBodyWithoutPreflight } from "./review-preflight-body.js";
 import { AgentInputScanError } from "./agent-input-scan.js";
 import {
   GitHubOperationDeadlineError,
-  GitHubRuntimeBudgetError,
+  rethrowGitHubLimitError,
 } from "./clawsweeper-github-runtime.js";
 import { ghJson, ghJsonEach, ghJsonOnce } from "./clawsweeper-github-execution.js";
 import { readCommitChecks, readRequiredChecks } from "./github-commit-checks.js";
@@ -54,7 +54,7 @@ import type {
   ItemKind,
   PreviousClawSweeperReview,
 } from "./clawsweeper-types.js";
-import { GitHubRateLimitError, isGitHubNotFoundError } from "./github-retry.js";
+import { isGitHubNotFoundError } from "./github-retry.js";
 import { compareCodeUnits, stableJson } from "./stable-json.js";
 import { asRecord, login, nonBlankStringOrUndefined } from "./value-coerce.js";
 import { frontMatterValue, replaceFrontMatterValue } from "./report-front-matter.js";
@@ -318,9 +318,7 @@ function compactCommitStatus(value: unknown): unknown {
 function readCheckPages(paths: string[]) {
   return ghJsonEach<unknown>(paths.map((path) => ["api", path])).map((read) => {
     if (read.ok) return read.value;
-    const { error } = read;
-    if (error instanceof GitHubRateLimitError || error instanceof GitHubRuntimeBudgetError)
-      throw error;
+    rethrowGitHubLimitError(read.error);
     return null;
   });
 }
@@ -373,8 +371,7 @@ function pullChecksContext(number: number, headSha: string, baseRef?: string): u
       statusesTruncated: !checks.complete,
     };
   } catch (error) {
-    if (error instanceof GitHubRateLimitError || error instanceof GitHubRuntimeBudgetError)
-      throw error;
+    rethrowGitHubLimitError(error);
     console.error(
       `[review] ${new Date().toISOString()} check-state=unavailable #${number}: ${
         error instanceof Error ? error.message : String(error)
@@ -394,7 +391,7 @@ function completePullChecksContext(value: unknown): boolean {
   const checks = asRecord(value);
   return (
     checks.complete === true &&
-    (checks.requiredChecks === undefined || asRecord(checks.requiredChecks).complete === true) &&
+    asRecord(checks.requiredChecks).complete === true &&
     checks.checkRunsTruncated !== true &&
     checks.statusesTruncated !== true &&
     Array.isArray(checks.checkRuns) &&

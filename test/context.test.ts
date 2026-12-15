@@ -918,6 +918,9 @@ const value=route==="graphql"?{errors:[{path:["repository","ref"],message:"Unrel
 :{total_count:0,statuses:[]};
 console.log(JSON.stringify(value));if(value.errors?.length)process.exitCode=1;`,
   );
+  const missingBranch = hydration.pullChecksContext(123, head);
+  assert.equal(missingBranch.complete, true);
+  assert.equal(completePullChecksContext(missingBranch), false);
   const checks = hydration.pullChecksContext(123, head, "main");
   assert.equal(completePullChecksContext(checks), false);
   assert.equal(checks.requiredChecks.complete, false);

@@ -1,3 +1,4 @@
+import { rethrowGitHubLimitError } from "./clawsweeper-github-runtime.js";
 import { localReviewCommand } from "./clawsweeper-local-composition.js";
 import { runPreparedReviewItem, writePreparedReviewReport } from "./clawsweeper-review-item.js";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
@@ -790,6 +791,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
                 structuralRecord = null;
               }
             } catch (error) {
+              rethrowGitHubLimitError(error);
               structuralCacheProbeFailures += 1;
               console.error(
                 `[review] ${new Date().toISOString()} shard=${shardIndex}/${shardCount} structural-cache=probe-failed #${item.number}: ${
@@ -921,6 +923,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
                 }
                 revalidatedPreviousReviewDigest = liveClawSweeperReviewDigest(item.number);
               } catch (error) {
+                rethrowGitHubLimitError(error);
                 structuralCacheRevalidationFailures += 1;
                 console.error(
                   `[review] ${new Date().toISOString()} shard=${shardIndex}/${shardCount} structural-cache=revalidation-probe-failed #${item.number}: ${
@@ -1172,6 +1175,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
               hydratedStructuralAnchor = candidate;
             }
           } catch (error) {
+            rethrowGitHubLimitError(error);
             structuralCacheRevalidationFailures += 1;
             console.error(
               `[review] ${new Date().toISOString()} shard=${shardIndex}/${shardCount} structural-cache=hydrated-anchor-probe-failed #${item.number}: ${
@@ -1203,6 +1207,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
               reviewModel: PUBLIC_CODEX_MODEL,
             });
           } catch (error) {
+            rethrowGitHubLimitError(error);
             structuralCacheRevalidationFailures += 1;
             console.error(
               `[review] ${new Date().toISOString()} shard=${shardIndex}/${shardCount} structural-cache=verdict-probe-failed #${item.number}: ${

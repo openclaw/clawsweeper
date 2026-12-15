@@ -155,6 +155,11 @@ export class GitHubRuntimeBudgetError extends Error {
   }
 }
 
+export function rethrowGitHubLimitError(error: unknown): void {
+  if (error instanceof GitHubRateLimitError || error instanceof GitHubRuntimeBudgetError)
+    throw error;
+}
+
 /** Scopes the budget without splitting the command's retained responses or claims. */
 export function withGitHubRuntimeBudget<T>(
   runtimeBudget: GitHubRuntimeBudget,
