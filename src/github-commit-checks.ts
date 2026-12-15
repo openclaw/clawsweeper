@@ -240,7 +240,9 @@ export function readRequiredChecks(
             commit = merge;
           }
         }
-        const classic = asRecord(asRecord(source.ref).branchProtectionRule);
+        const rule = asRecord(source.ref).branchProtectionRule;
+        const classic = asRecord(rule);
+        partialRollup ||= rule !== null && typeof classic.requiresStatusChecks !== "boolean";
         if (classic.requiresStatusChecks === true) {
           if (!Array.isArray(classic.requiredStatusChecks)) partialRollup = true;
           else

@@ -120,6 +120,7 @@ function checks(
     issuer = 7,
     fail = false,
     classic = undefined,
+    missingRef = false,
     nullRollup = false,
     fieldError = false,
     fieldErrorPath = undefined as string[] | undefined,
@@ -163,7 +164,7 @@ function checks(
           : {}),
         data: {
           repository: {
-            ref: { branchProtectionRule: classic },
+            ref: missingRef ? null : { branchProtectionRule: classic ?? null },
             pullRequest: {
               headRefOid: head,
               baseRefName: "main",
@@ -465,6 +466,8 @@ test("failed required results remain held even when labeled historical", () => {
 test("an explicit empty rollup is complete only without missing requirements or read errors", () => {
   const empty = { nullRollup: true, classic: { requiresStatusChecks: false } };
   assert.equal(checks([[]], empty).complete, true);
+  assert.equal(checks([[]], { ...empty, classic: null }).complete, true);
+  assert.equal(checks([[]], { ...empty, missingRef: true }).complete, false);
   assert.deepEqual(checks([[]], empty).attempts, []);
   assert.equal(checks([[]], { ...empty, fieldError: true }).complete, false);
   assert.equal(checks([[]], { nullRollup: true }).complete, false);
