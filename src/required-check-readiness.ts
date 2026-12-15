@@ -59,20 +59,21 @@ export function reviewedRequiredChecks(markdown: string): Record<string, unknown
   return rows;
 }
 
-// Reuse the code review on a same-head sync. Losing a check name is not proof
-// that the check passed or was retired. Preserve older detailed holds and withdrawals.
-export function clearResolvedCheckHolds(markdown: string, checks: unknown, head: string) {
+// Reconcile only compact holds. A missing job is not proof of retirement.
+// The incomplete list is a property of the read, never a job to look up by name.
+export function syncRequiredCheckHolds(markdown: string, checks: unknown, head: string) {
   const saved = reviewedRequiredChecks(markdown);
-  if (!saved?.length || saved.some((row) => row.key !== undefined)) return markdown;
-  if (requiredCheckSummary(checks, head).blockers.length) return markdown;
-  const attempts = asRecord(asRecord(checks).requiredChecks).attempts;
-  if (!Array.isArray(attempts)) return markdown;
-  const passed = new Set(
-    attempts
-      .map(asRecord)
-      .filter((row) => row.failed === false && !row.pending)
-      .map((row) => row.name),
-  );
-  if (!saved.every((row) => passed.has(row.name))) return markdown;
-  return markdown.replace(/^reviewed_required_checks:[^\r\n]*\r?\n/m, "");
+  if (!saved || saved.some((row) => row.key !== undefined)) return markdown;
+  const live = asRecord(checks);
+  const required = asRecord(live.requiredChecks);
+  if (live.headSha !== head || required.complete !== true || !Array.isArray(required.attempts))
+    return markdown;
+  const names = new Set(required.attempts.map(asRecord).map((row) => row.name));
+  if (saved.some((row) => row.conclusion !== "incomplete" && !names.has(row.name))) return markdown;
+  const { blockers } = requiredCheckSummary(checks, head);
+  if (!saved.length && !blockers.length) return markdown;
+  const line = blockers.length ? `${receiptKey}: ${JSON.stringify(blockers)}\n` : "";
+  if (saved.length) return markdown.replace(/^reviewed_required_checks:[^\r\n]*\r?\n/m, () => line);
+  // Keep the bounded coverage prefix intact and the typed record last.
+  return markdown.replace(/^review_record:/m, () => line + "review_record:");
 }

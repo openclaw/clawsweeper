@@ -1,1 +1,1 @@
-- Recheck required CI before claiming merge readiness or adding the ready label. A same-head sync can recognize a successful rerun without changing the code assessment.
+- Recheck required CI before granting merge readiness. On the next sync, reflect failed or successful reruns in the status label and merge readiness without changing the code assessment.

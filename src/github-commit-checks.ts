@@ -120,7 +120,7 @@ export function requiredCheckSummary(value: unknown, headSha: string) {
     (state.complete !== true || !Array.isArray(state.attempts)) &&
     !attempts.some((row) => row.failed === null)
   )
-    blockers.push({ name: "the required check list", failed: null });
+    blockers.push({ name: "the required check list", failed: null, conclusion: "incomplete" });
   // Use the existing unresolved receipt so earlier readers also wait for pending CI.
   for (const row of attempts) {
     if (row.failed === false && row.pending === true)

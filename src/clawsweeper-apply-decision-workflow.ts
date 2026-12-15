@@ -1,4 +1,4 @@
-import { clearResolvedCheckHolds } from "./required-check-readiness.js";
+import { syncRequiredCheckHolds } from "./required-check-readiness.js";
 import { pullRequestReviewReadinessFromReport } from "./clawsweeper-report-comment-helpers.js";
 import { ghPaged } from "./clawsweeper-github-context.js";
 import {
@@ -1998,13 +1998,12 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           continue;
         }
       }
-      if (!restrictedPublication && !stalePrReviewHead && state === "open" && item.kind === "pull_request" &&
-          decision === "keep_open" && frontMatterValue(markdown, "reviewed_required_checks") &&
-          freshPullRequestReviewHead(markdown, currentItemContext())) {
-        markdown = clearResolvedCheckHolds(markdown, currentItemContext().pullChecks, initialReviewHeadSha);
+      const currentReview = state === "open" && item.kind === "pull_request" && !stalePrReviewHead && decision === "keep_open";
+      const currentHeadReady = () => currentReview && pullRequestReviewReadinessFromReport(markdown).state === "ready";
+      if (currentReview && !restrictedPublication && freshPullRequestReviewHead(markdown, currentItemContext()) &&
+          (frontMatterValue(markdown, "reviewed_required_checks") || (existingReviewComment && currentHeadReady()))) {
+        markdown = syncRequiredCheckHolds(markdown, currentItemContext().pullChecks, initialReviewHeadSha);
       }
-      const currentHeadReady = () => state === "open" && item.kind === "pull_request" && !stalePrReviewHead &&
-        decision === "keep_open" && pullRequestReviewReadinessFromReport(markdown).state === "ready";
       if (!restrictedPublication && state === "open" && (exactEventPublication || currentHeadReady()) && !dryRun) {
         beginIssueLabelMutationBatch(number);
         issueLabelBatchActive = true;

@@ -550,9 +550,12 @@ This conservative executable limit does not assign a patch defect or replace
 the general policy assessment. The failure stays in the review context; no
 exemption is saved for reuse.
 
-On a later sync of the same head, a complete read can clear compact holds
-when all saved names now have passing results. A vanished name, withdrawal
-or incomplete read cannot clear them. The code assessment stays unchanged.
+On a later sync of the same head, a complete read updates the CI line and
+merge readiness without changing the code assessment. A failed rerun removes
+a previous ready label and automation pass. A successful rerun clears compact
+holds only when all saved check names are still accounted for. The `incomplete`
+conclusion identifies a missing inventory, which a complete read resolves.
+A vanished job name, withdrawal or partial read cannot clear a named hold.
 A CI event alone does not schedule another review.
 
 Before a comment claiming merge readiness or the first ready label, confirm the results,

@@ -291,7 +291,7 @@ test("verified per-job attempts select newer reruns without hiding tied jobs", (
       const summary = requiredCheckSummary({ headSha: head, requiredChecks: result }, head);
       assert.deepEqual(summary.blockers, [
         { name: "gate", failed: null },
-        { name: "the required check list", failed: null },
+        { name: "the required check list", failed: null, conclusion: "incomplete" },
       ]);
     }
   }
