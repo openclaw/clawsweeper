@@ -2530,7 +2530,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
               readyAfterComment ||
               (complete && item.labels.includes(REVIEW_RECOVERY_STUCK_LABEL))
             );
-            const flushIssueLabelBatchForDurableComment = (): void => {
+            const flushIssueLabelBatchForDurableComment = (): string | null => {
               const labelMutationPublished = flushIssueLabelBatch(false, readyAfterComment);
               preserveGuardReadCacheAfterMutation = false;
               resetMutationGuardBoundary();
@@ -2539,6 +2539,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
                 deferredSelfMutationReceipt = false;
                 resetMutationGuardBoundary();
               }
+              return readyLabelVeto;
             };
             if (!labelsAfterComment) {
               flushIssueLabelBatchForDurableComment();
@@ -2569,8 +2570,8 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
               syncReasons.push("updated durable Codex review comment");
               // The accepted comment stands even if the ready label is withheld.
               if (readyAfterComment && issueLabelBatchActive) {
-                flushIssueLabelBatchForDurableComment();
-                if (readyLabelVeto) syncReasons.push(`withheld ready label: ${readyLabelVeto}`);
+                const veto = flushIssueLabelBatchForDurableComment();
+                if (veto) syncReasons.push(`withheld ready label: ${veto}`);
               }
               if (complete && item.labels.includes(REVIEW_RECOVERY_STUCK_LABEL)) {
                 try {
@@ -2604,7 +2605,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
                   );
                 }
               }
-              if (labelsAfterComment) {
+              if (labelsAfterComment && issueLabelBatchActive) {
                 flushIssueLabelBatchForDurableComment();
               }
             } catch (error) {
