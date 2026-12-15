@@ -248,15 +248,26 @@ test("verified per-job attempts select newer reruns without hiding tied jobs", (
     version ??= result.attempts[0].version;
     assert.equal(result.attempts[0].version, version);
   }
-  const expected = { ...status, context: "other", state: "EXPECTED" };
-  for (const rows of [
-    [expected, older, newer],
-    [older, newer, expected],
+  const unresolved = { ...status, context: "unrelated", state: "EXPECTED" };
+  for (const order of [
+    [unresolved, older, newer],
+    [unresolved, newer, older],
+    [older, unresolved, newer],
+    [newer, unresolved, older],
+    [older, newer, unresolved],
+    [newer, older, unresolved],
   ]) {
-    const result = checks([rows], { jobs });
+    const result = checks(
+      order.map((row) => [row]),
+      { jobs },
+    );
     assert.equal(result.complete, false);
-    assert.equal(result.attempts.find((row) => row.name === "other")?.failed, null);
     assert.equal(result.attempts.find((row) => row.name === "gate")?.id, "check-run:CR_newer");
+    assert.equal(result.attempts.find((row) => row.name === "gate")?.failed, false);
+    assert.deepEqual(
+      requiredCheckSummary({ headSha: head, requiredChecks: result }, head).blockers,
+      [{ name: "unrelated", failed: null }],
+    );
   }
   for (const pages of [
     [[older], [newer]],

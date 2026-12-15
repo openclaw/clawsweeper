@@ -105,20 +105,16 @@ test("review-activity drift still blocks before any lease read", () => {
 
 test("lease acquisition keeps its own review-activity barrier", () => {
   const calls: string[] = [];
-  const guards = leaseGuards(calls);
-  assert.equal(
-    guards.acquireApplyMutationLease({
-      comment: undefined,
-      comments: [leaseComment],
-      leaseComments: [leaseComment],
-      headSha,
-      lease: { ...lease, startedAt, expiresAt: startedAt },
-      preserve: false,
-      blockReason: null,
-    }),
-    null,
-  );
+  let missing = false;
+  const guards = leaseGuards(calls, null, () => (missing ? { state: "open", head: {} } : {}));
+  const reserved = guards.refreshReviewStartLeaseState();
+  assert.equal(reserved.lease?.commentId, lease.commentId);
+  calls.length = 0;
+  assert.equal(guards.acquireApplyMutationLease(reserved), null);
   assert.deepEqual(calls, ["activity", "pull", "comments", "canonical", "pull"]);
+  missing = true;
+  assert.equal(guards.refreshReviewStartLeaseState().incomplete, true);
+  assert.equal(guards.acquireApplyMutationLease(reserved)?.incomplete, true);
 });
 
 // Unknown dependencies fail the test, so the close path uses only the listed fakes.

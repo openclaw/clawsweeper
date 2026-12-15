@@ -20,12 +20,14 @@ import {
 import {
   createOversizedPrFreshnessGuard,
   parseOversizedPrSourceSnapshot,
+  pendingOversizedLabelRemoval,
 } from "./clawsweeper-oversized-pr-freshness.js";
 import { REVIEW_SECTIONS, requiresPrCloseCoverageProof } from "./clawsweeper-policy.js";
 import {
   oversizedPrCloseEnabled,
   parseOversizedPullRequestEvidence,
   oversizedPullRequestContext,
+  oversizedPullRequestLiveBlock,
 } from "./clawsweeper-oversized-pr-policy.js";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -109,6 +111,7 @@ import type {
 import { type DecisionPacketSubjectState, type MaintainerDecision } from "./decision-packets.js";
 import {
   GitHubRateLimitError,
+  isGitHubForbiddenError,
   isGitHubNotFoundError,
   isGitHubRequiresAuthenticationError,
   isLockedConversationCommentError,
@@ -604,6 +607,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       activeApplyItem = { repo, number, mutationOccurred: false };
       startApplyActionLedgerItem(applyLedger, entry);
       const applyItemResultStart = results.length;
+      let oversizedPublicationResult: ApplyResult | undefined;
       let applyItemFailed = false;
       let currentApplyMutationGuard: (() => string | null) | null = null;
       let postDeferredItemMutationLease: (() => string | null) | null = null;
@@ -849,8 +853,12 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       let storedUpdatedAt = frontMatterValue(markdown, "item_updated_at");
       const storedAuthorAssociation = frontMatterValue(markdown, "author_association");
       let requiredMaintainerDecision: MaintainerDecision | null;
-      const oversizedMetadataDecision = closeReason === "oversized_pull_request" &&
-        parseOversizedPullRequestEvidence(frontMatterValue(markdown, "oversized_pull_request")) !== null;
+      const oversizedEvidence = closeReason === "oversized_pull_request"
+        ? parseOversizedPullRequestEvidence(frontMatterValue(markdown, "oversized_pull_request"))
+        : null;
+      const oversizedMetadataDecision = oversizedEvidence !== null;
+      const priorOversizedReceipt = oversizedMetadataDecision ? frontMatterValue(markdown, "oversized_activity_receipt") : undefined;
+      const labelRetry = oversizedMetadataDecision && pendingOversizedLabelRemoval(priorOversizedReceipt) !== null;
       let oversizedActivityGuard: ReturnType<typeof createOversizedPrFreshnessGuard> | undefined;
       const persistOversizedActivityReceipt = (): void => {
         const receipt = oversizedActivityGuard?.receipt();
@@ -1309,6 +1317,32 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         item.kind === "pull_request"
           ? (pullHeadShaFromContext(currentItemContext()) ?? "")
           : liveIssueSourceRevision(number, { liveReadGeneration });
+      const keepOversizedProposalOpen = (reason: string, canRetry = true): boolean => {
+        const retry = canRetry && (oversizedActivityGuard?.needsLabelRetry() ?? labelRetry);
+        // A later item would advance the cursor past this unfinished removal.
+        if (retry) removeCurrentCursorTraceItem(examinedItemNumbers, number);
+        else {
+          const pending = pendingOversizedLabelRemoval(frontMatterValue(markdown, "oversized_activity_receipt"));
+          if (pending) {
+            delete pending.ownedLabelRemoval;
+            delete pending.applyLease;
+            markdown = replaceFrontMatterValue(markdown, "oversized_activity_receipt", JSON.stringify(pending));
+          }
+        }
+        if (!oversizedPublicationResult) return markApplySkipped("kept_open", reason) || retry;
+        oversizedPublicationResult.action = "kept_open";
+        oversizedPublicationResult.reason += "; " + reason;
+        markdown = replaceFrontMatterValue(markdown, "action_taken", "kept_open");
+        markApplyChecked();
+        return retry || processedCount >= processedLimit;
+      };
+      if (labelRetry && state === "open" && item.kind === "pull_request") {
+        const block = oversizedPullRequestLiveBlock(oversizedEvidence, asRecord(currentItemContext().pullRequest));
+        if (block) {
+          if (keepOversizedProposalOpen(block.reason, block.retryLabelRemoval)) break;
+          continue;
+        }
+      }
       if (state === "open" && exactEventPublication && !oversizedMetadataDecision) {
         const exactLeaseDisposition = exactEventReviewLeaseDisposition(
           markdownBeforeApplyDecisionMutations,
@@ -1370,6 +1404,8 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         requiresApplyMutationLease,
         setActiveApplyMutationLease: (lease) => {
           activeApplyMutationLease = lease;
+          // The next guard read can exhaust quota and leave this lease in place.
+          if (oversizedActivityGuard && lease?.lease.comment) persistOversizedActivityReceipt();
           // Allow time for the ownership read and release without extending the run.
           runtimeBudget.leaseCleanupReserveMs = Math.min(
             10_000,
@@ -1458,6 +1494,12 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         refreshedReviewStaleReason,
         shouldCheckCanonicalCommentSync,
       } = reviewGuards;
+      const recordLeaseReadBlock = ({ blockReason, incomplete }: { blockReason: string | null; incomplete: boolean }, restoreOriginal = true) => {
+        if (!blockReason) return false;
+        return labelRetry && incomplete
+          ? keepOversizedProposalOpen(blockReason)
+          : recordReviewLeaseSkip(blockReason, restoreOriginal);
+      };
       canonicalBoundStaleReviewReason = reviewGuards.canonicalBoundStaleReviewReason;
       recordApplyMutationGuardReason = (reason) => recordReviewLeaseSkip(reason, false);
       const initialCanonicalCommentSyncGuard = applyCanonicalCommentSyncGuard();
@@ -1705,7 +1747,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       const earlyLeaseState = refreshReviewStartLeaseState();
       existingReviewComment = earlyLeaseState.comment;
       if (state === "open" && earlyLeaseState.blockReason) {
-        if (recordReviewLeaseSkip(earlyLeaseState.blockReason)) break;
+        if (recordLeaseReadBlock(earlyLeaseState)) break;
         continue;
       }
       if (state === "open" && earlyLeaseState.preserve && earlyLeaseState.lease) {
@@ -1743,7 +1785,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       const applyClosePolicy = (phase: "before-canonical" | "after-canonical") =>
         evaluateApplyClosePolicy(dependencies, {
           applyCloseReasons,
-          applyKind,
+          applyKind: oversizedMetadataDecision ? "all" : applyKind,
           closeReason,
           currentAuthorPrBudgetApplyGate,
           currentObsoleteFixPrBlock: candidateObsoleteFixPrBlock,
@@ -1758,6 +1800,8 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           syncCommentsOnly,
         });
       const recordClosePolicyBlock = (block: NonNullable<ReturnType<typeof applyClosePolicy>["block"]>): boolean => {
+        if (labelRetry && block.retryLabelRemoval !== undefined)
+          return keepOversizedProposalOpen(block.reason, block.retryLabelRemoval);
         return block.preserveOriginalAction
           ? recordApplySkipped("kept_open", block.reason, false, { closePolicyHoldVerified: block.closePolicyHoldVerified === true })
           : markApplySkipped("kept_open", block.reason, false, { closePolicyHoldVerified: block.closePolicyHoldVerified === true });
@@ -1893,7 +1937,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         }
         const lateLeaseState = refreshReviewStartLeaseState();
         if (lateLeaseState.blockReason) {
-          if (recordReviewLeaseSkip(lateLeaseState.blockReason)) break;
+          if (recordLeaseReadBlock(lateLeaseState)) break;
           continue;
         }
         const lateStaleReason = refreshedReviewStaleReason(lateLeaseState.comment, lateLeaseState.currentLease);
@@ -1934,9 +1978,9 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           });
         lockedMetadataOnly = Boolean(lockedIssueReason && !lateLeaseState.lease);
         if (!lockedMetadataOnly) {
-          const mutationLeaseBlockReason = acquireApplyMutationLease(lateLeaseState);
-          if (mutationLeaseBlockReason) {
-            if (recordReviewLeaseSkip(mutationLeaseBlockReason)) break;
+          const leaseBlock = acquireApplyMutationLease(lateLeaseState);
+          if (leaseBlock) {
+            if (recordLeaseReadBlock(leaseBlock)) break;
             continue;
           }
         }
@@ -2047,6 +2091,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         state === "open" &&
         (isCloseProposal || guardedReviewAction) &&
         !stalePrReviewHead &&
+        !oversizedMetadataDecision &&
         !reviewedSourceFresh()
       ) {
         if (markReviewedSourceDrift()) break;
@@ -2081,12 +2126,19 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       if (oversizedMetadataDecision && state === "open") {
         oversizedActivityGuard = createOversizedPrFreshnessGuard({
           repo, number, source: parseOversizedPrSourceSnapshot(frontMatterValue(markdown, "oversized_pr_source")),
-          priorReceipt: frontMatterValue(markdown, "oversized_activity_receipt"),
+          priorReceipt: priorOversizedReceipt,
+          reviewLeaseId: reportReviewLeaseCommentId,
+          activeLease: currentPublicationLease,
           ...(existingReviewComment && commentBodyMatches(existingReviewComment, markedReviewComment) ? { ownedComment: existingReviewComment } : {}),
           ghJson,
         });
         const block = oversizedActivityGuard.check(liveReadGeneration.id, true);
-        if (block) { if (markApplySkipped("kept_open", block)) break; continue; }
+        if (block) {
+          if (keepOversizedProposalOpen(block)) break;
+          continue;
+        }
+        item.labels = oversizedActivityGuard.labels();
+        markdown = replaceFrontMatterValue(markdown, "labels", JSON.stringify(item.labels));
         persistOversizedActivityReceipt();
       }
       const { postProofCoveringPrFreshnessBlock, postProofFreshnessBlock } =
@@ -2485,7 +2537,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
             }
             const latestLeaseState = refreshReviewStartLeaseState();
             if (latestLeaseState.blockReason) {
-              if (recordReviewLeaseSkip(latestLeaseState.blockReason, false)) break;
+              if (recordLeaseReadBlock(latestLeaseState, false)) break;
               continue;
             }
             const finalCanonicalGuard = applyCanonicalCommentSyncGuard(true);
@@ -2572,12 +2624,9 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
               // Label reconciliation can change the report, but the receipt belongs to the body just sent.
               refreshRenderedReviewComment = () => {};
               oversizedActivityGuard?.recordOwnComment(syncedComment);
-              if (oversizedActivityGuard) {
-                markdown = updateReviewCommentMetadata(markdown, syncedComment, markedReviewComment);
-                // Persist the original baseline and exact write identity before any further reads.
-                persistOversizedActivityReceipt();
+              if (!oversizedActivityGuard) {
+                rememberSelfMutationUpdatedAt({ ownedWriteUpdatedAt: commentUpdatedAt(syncedComment) });
               }
-              rememberSelfMutationUpdatedAt({ ownedWriteUpdatedAt: commentUpdatedAt(syncedComment) });
               deferredSelfMutationReceipt = false;
               syncReasons.push("updated durable Codex review comment");
               if (complete && item.labels.includes(REVIEW_RECOVERY_STUCK_LABEL)) {
@@ -2658,8 +2707,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           markdown = completeStaleCanonicalCommentSyncReport(markdown);
         }
         if (!isCloseProposal || syncCommentsOnly) flushIssueLabelBatch();
-        if (!dryRun && !issueLabelBatchActive) writeReportMarkdown(path, markdown);
-        results.push({
+        const publicationResult: ApplyResult = {
           number,
           action: closeBlockedForCommentSync?.actionTaken ?? "review_comment_synced",
           reason: closeBlockedForCommentSync
@@ -2667,11 +2715,71 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
             : syncReasons.join("; "),
           commentMutationOccurred: !dryRun && needsReviewCommentBodySync,
           ...(emitEventApplyProof ? { durableReviewSynced: true } : {}),
-        });
+        };
+        results.push(publicationResult);
         processedCount += 1;
+        if (oversizedActivityGuard) oversizedPublicationResult = publicationResult;
+        else if (!dryRun && !issueLabelBatchActive) writeReportMarkdown(path, markdown);
         maybeLogProgress(`synced review comment #${number}`);
-        if (processedCount >= processedLimit) break;
       }
+      if (oversizedActivityGuard && !dryRun) {
+        const readyLabel = prStatusLabelForKind("ready_for_maintainer_look").name;
+        const removeReadiness = item.labels.includes(readyLabel);
+        // Checkpoint the proposal and any pending edit together before the first live read.
+        if (removeReadiness) oversizedActivityGuard.prepareOwnLabelRemoval(readyLabel, Date.now());
+        if (removeReadiness || oversizedPublicationResult) persistOversizedActivityReceipt();
+        if (oversizedPublicationResult?.commentMutationOccurred) {
+          rememberSelfMutationUpdatedAt();
+          writeReportMarkdown(path, markdown);
+        }
+        if (removeReadiness) {
+          let block: string | null;
+          let refused = false;
+          try {
+            flushIssueLabelBatch();
+            preserveGuardReadCacheAfterMutation = false;
+            resetMutationGuardBoundary();
+            removeIssueLabel(number, readyLabel);
+            block = oversizedActivityGuard.check(liveReadGeneration.id, true);
+            if (!block && oversizedActivityGuard.needsLabelRetry()) {
+              block = "oversized PR label removal was not observed";
+            }
+          } catch (error) {
+            if (error instanceof ApplyMutationReviewGuardError) block = error.message;
+            else if (isGitHubRequiresAuthenticationError(error)) {
+              refused = true;
+              block = "GitHub rejected oversized PR label removal with Requires authentication";
+            } else if (
+              isGitHubForbiddenError(error) ||
+              (!(error instanceof GitHubRateLimitError) &&
+                /non-200 OK status code: 403 Forbidden body: .*Resource not accessible by (?:integration|personal access token)/i.test(mutationErrorMessage(error)))
+            ) {
+              refused = true;
+              block = "GitHub rejected oversized PR label removal with insufficient permissions";
+            } else throw error;
+          }
+          if (block) {
+            if (keepOversizedProposalOpen(block, !refused)) break;
+            continue;
+          }
+          item.labels = item.labels.filter((label) => label !== readyLabel);
+          markdown = replaceFrontMatterValue(markdown, "labels", JSON.stringify(item.labels));
+          rememberPublishedLabelSync();
+          persistOversizedActivityReceipt();
+          if (!labelRetry && !needsReviewCommentSync && closedCount >= limit) {
+            removeCurrentCursorTraceItem(examinedItemNumbers, number);
+            markApplySkipped("kept_open", "removed stale maintainer readiness; close limit reached");
+            break;
+          }
+        }
+      }
+      if (labelRetry) {
+        // Scheduled cleanup has no authority to close an oversized PR.
+        if (!needsReviewCommentSync) markApplySkipped("kept_open", "confirmed oversized PR readiness removal");
+        if (processedCount >= processedLimit) break;
+        continue;
+      }
+      if (needsReviewCommentSync && processedCount >= processedLimit) break;
       if (closeBlockedForCommentSync) {
         if (!needsReviewCommentSync) {
           discardIssueLabelBatch();
@@ -2822,7 +2930,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
             lease: AcquiredReviewStartLease;
           } | null;
           if (
-            leaseBlock?.includes("changed while holding the apply mutation lease") &&
+            leaseBlock?.blockReason.includes("changed while holding the apply mutation lease") &&
             acquiredLease
           ) {
             const postLeaseRevision = liveIssueSourceRevision(pairedNumber, {
@@ -2849,7 +2957,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
               );
             }
           }
-          if (leaseBlock) throw new ApplyMutationReviewGuardError(leaseBlock);
+          if (leaseBlock) throw new ApplyMutationReviewGuardError(leaseBlock.blockReason);
           currentApplyMutationGuard = pairedLeaseGuards.currentApplyMutationLeaseBlockReason;
           const result = operation();
           options.onOperationCompleted?.();
@@ -3063,6 +3171,13 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           discardIssueLabelBatch();
           if (recordApplyMutationGuardReason(error.message)) break;
           continue;
+        }
+        if (
+          oversizedPublicationResult &&
+          (error instanceof GitHubRuntimeBudgetError || error instanceof GitHubRateLimitError)
+        ) {
+          oversizedPublicationResult.action = "skipped_runtime_budget";
+          oversizedPublicationResult.reason = [oversizedPublicationResult.reason, error.message].join("; ");
         }
         applyItemFailed = true;
         if (error instanceof GitHubRateLimitError) {

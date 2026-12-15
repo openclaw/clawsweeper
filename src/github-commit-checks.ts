@@ -506,8 +506,9 @@ export function readRequiredChecks(
       attemptVersions.set(key, seenAttempts);
       // An incomplete inventory cannot rule out a competing job on an unread page.
       // Keep the observed failure until the full rollup can qualify its replacement.
-      const preferFailure = !inventoryComplete && previous.failed !== failed;
-      if (preferFailure ? previous.failed : priorAttempt > attempt) {
+      if (
+        !inventoryComplete && previous.failed !== failed ? previous.failed : priorAttempt > attempt
+      ) {
         previous.version = JSON.stringify([prior!.version, priorAttempt]);
         continue;
       }
