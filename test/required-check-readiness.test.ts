@@ -325,7 +325,7 @@ for (const phase of [
         const synced = reportWithSyncedReviewComment(stored, subject.number);
         if (!refresh && !vanished && phase !== "metadata") stored = synced.report;
         if (phase === "metadata") {
-          const prior = synced.comment.replace(/updated_at=\S+/, "updated_at=2026-01-01T00:00:00Z");
+          const prior = synced.comment.replace(/updated_at=\S+/, "updated_at=2026-01-02T00:00:00Z");
           assert.notEqual(prior, synced.comment);
           synced.comment = prior;
         }
