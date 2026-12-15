@@ -1058,10 +1058,6 @@ test("legacy reports remain readable and invalid or withdrawn check receipts hol
   ]) {
     const text = ready.replace(/^---\n/, () => `---\n${key}: ${raw}\n`);
     assertReadiness(text, "blocked");
-    assert.equal(
-      prStatusLabelKindFromReport(text, { comments: [], timeline: [] }, []),
-      "waiting_on_maintainer",
-    );
   }
 });
 

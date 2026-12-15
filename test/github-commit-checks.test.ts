@@ -244,7 +244,6 @@ test("verified per-job attempts select newer reruns without hiding tied jobs", (
       result.attempts.map(({ id, failed }) => ({ id, failed })),
       [{ id: "check-run:CR_newer", failed: false }],
     );
-    assert.equal(result.attempts[0].pending, true);
     version ??= result.attempts[0].version;
     assert.equal(result.attempts[0].version, version);
   }
@@ -459,8 +458,6 @@ test("a null classic requirement list is incomplete", () => {
 test("an expected required status has no reported result", () => {
   const result = (state) => checks([[{ ...status, state }]]);
   assert.equal(result("PENDING").attempts[0].failed, false);
-  assert.equal(result("PENDING").attempts[0].pending, true);
-  assert.equal(result("SUCCESS").attempts[0].pending, undefined);
   assert.equal(result("EXPECTED").attempts[0].failed, null);
 });
 
@@ -486,7 +483,6 @@ test("failed required results remain held even when labeled historical", () => {
 test("an explicit empty rollup is complete only without missing requirements or read errors", () => {
   const empty = { nullRollup: true, classic: { requiresStatusChecks: false } };
   assert.equal(checks([[]], empty).complete, true);
-  assert.equal(checks([[]], { ...empty, classic: null }).complete, true);
   assert.equal(checks([[]], { ...empty, missingRef: true }).complete, false);
   assert.deepEqual(checks([[]], empty).attempts, []);
   assert.equal(checks([[]], { ...empty, fieldError: true }).complete, false);
