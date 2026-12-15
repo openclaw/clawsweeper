@@ -1,5 +1,4 @@
 import { requiredCheckSummary } from "./github-commit-checks.js";
-import { withReviewedRequiredChecks } from "./required-check-readiness.js";
 import type { RequiredDocsSources } from "./issue-docs-close-evidence.js";
 import { sha256 } from "./content-hash.js";
 import { parseOversizedPullRequestEvidence } from "./clawsweeper-oversized-pr-policy.js";
@@ -587,6 +586,11 @@ export function markdownFor(options: {
   const pullFilesTruncated = Boolean(options.context.counts?.pullFilesTruncated);
   const prSurfaceFiles = prSurfaceFilesFromContext(options.context);
   const reviewedPullStateDigest = reviewStructuralPullStateFromContext(options.context);
+  const headSha = pullHeadShaFromContext(options.context);
+  const checkHolds =
+    options.item.kind === "pull_request" && options.decision.decision === "keep_open"
+      ? requiredCheckSummary(options.context.pullChecks, headSha ?? "").blockers
+      : [];
   const reviewRecordLine = reviewRecordFrontMatterLine(
     { decision: options.decision },
     options.item,
@@ -598,7 +602,7 @@ number: ${options.item.number}
 repository: ${options.item.repo}
 type: ${options.item.kind}
 reviewed_at: ${reviewedAt}
-pull_head_sha: ${pullHeadShaFromContext(options.context) ?? "unknown"}
+pull_head_sha: ${headSha ?? "unknown"}
 review_status: ${reviewStatusForDecision(options.decision)}
 local_checkout_access: ${localCheckoutAccessForDecision(options.decision)}
 local_checkout_access_source: ${localCheckoutAccessSourceForDecision(options.decision)}
@@ -747,7 +751,7 @@ provenance_overrides_without_reason: ${
     options.decision.provenance.filter((entry) => entry.verdict === "overrides_without_reason")
       .length
   }
-${reviewRecordLine === null ? "" : `${reviewRecordLine}\n`}---
+${checkHolds.length ? `reviewed_required_checks: ${JSON.stringify(checkHolds)}\n` : ""}${reviewRecordLine === null ? "" : `${reviewRecordLine}\n`}---
 
 # ${markdownLink(`#${options.item.number}: ${options.item.title}`, options.item.url)}
 
@@ -923,11 +927,5 @@ ${renderReviewContextBudget(options.context)}
 - context collection ms: ${reviewTelemetryNumber(options.runtime.contextElapsedMs)}
 - Codex review ms: ${reviewTelemetryNumber(options.runtime.codexElapsedMs)}
   `;
-  if (options.item.kind !== "pull_request" || options.decision.decision !== "keep_open")
-    return markdown;
-  const { blockers } = requiredCheckSummary(
-    options.context.pullChecks,
-    pullHeadShaFromContext(options.context) ?? "",
-  );
-  return blockers.length ? withReviewedRequiredChecks(markdown, blockers) : markdown;
+  return markdown;
 }

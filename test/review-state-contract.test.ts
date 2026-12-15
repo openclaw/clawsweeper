@@ -432,6 +432,7 @@ test("stored next-step lists preserve every obligation through report rendering 
         comments: [],
         timeline: [],
         pullRequest: { head: { sha: reviewedHead } },
+        pullChecks: { headSha: reviewedHead, requiredChecks: { complete: true, attempts: [] } },
       },
       git: { mainSha: "b".repeat(40), latestRelease: null, releaseStateComplete: true },
       action: { actionTaken: "kept_open" },
