@@ -187,7 +187,7 @@ export function readRequiredChecks(
                   isRequired(pullRequestNumber: ${pullNumber})
                   checkSuite { id app { databaseId } commit { oid }
                     workflowRun { id url runAttempt workflow { id } } } }
-                ... on StatusContext { id context state description targetUrl createdAt creator { __typename url }
+                ... on StatusContext { id context state createdAt creator { __typename url }
                   isRequired(pullRequestNumber: ${pullNumber}) }
               }
             }
@@ -297,6 +297,8 @@ export function readRequiredChecks(
     }
   }
   complete &&= rulesComplete && Boolean(baseSha);
+  // An unresolved check must not change how we select another check's rerun.
+  const inventoryComplete = complete;
   const issuerIds = new Map<string, number | null>();
   // Unknown issuer evidence must survive a successful same-name job.
   const unknownSources = new Set<string>();
@@ -486,7 +488,8 @@ export function readRequiredChecks(
       attemptVersions.set(key, seenAttempts);
       // An incomplete inventory cannot rule out a competing job on an unread page.
       // Keep the observed failure until the full rollup can qualify its replacement.
-      if (!complete && previous.failed !== failed ? previous.failed : priorAttempt > attempt) {
+      const preferFailure = !inventoryComplete && previous.failed !== failed;
+      if (preferFailure ? previous.failed : priorAttempt > attempt) {
         previous.version = JSON.stringify([prior!.version, priorAttempt]);
         continue;
       }

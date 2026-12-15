@@ -246,6 +246,16 @@ test("verified per-job attempts select newer reruns without hiding tied jobs", (
     version ??= result.attempts[0].version;
     assert.equal(result.attempts[0].version, version);
   }
+  const expected = { ...status, context: "other", state: "EXPECTED" };
+  for (const rows of [
+    [expected, older, newer],
+    [older, newer, expected],
+  ]) {
+    const result = checks([rows], { jobs });
+    assert.equal(result.complete, false);
+    assert.equal(result.attempts.find((row) => row.name === "other")?.failed, null);
+    assert.equal(result.attempts.find((row) => row.name === "gate")?.id, "check-run:CR_newer");
+  }
   for (const pages of [
     [[older], [newer]],
     [[newer], [older]],
