@@ -165,9 +165,11 @@ export function reportWithoutReviewRecord(markdown: string): string {
 // the opening delimiter.
 export function replaceFrontMatterValue(markdown: string, key: string, value: string): string {
   const line = `${key}: ${value}`;
-  const pattern = new RegExp(`^${escapeRegExp(key)}:\\s*.*$`, "m");
-  if (pattern.test(markdown)) return markdown.replace(pattern, () => line);
-  return markdown.replace(/^---(\r?\n)/, (opening, ending: string) => `${opening}${line}${ending}`);
+  const pattern = new RegExp(`^${escapeRegExp(key)}:[^\\r\\n]*`, "m");
+  return markdown.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, (header) => {
+    if (pattern.test(header)) return header.replace(pattern, () => line);
+    return header.replace(/^---(\r?\n)/, (opening, ending: string) => `${opening}${line}${ending}`);
+  });
 }
 
 function sectionPattern(heading: string): RegExp {
