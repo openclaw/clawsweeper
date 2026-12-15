@@ -89,6 +89,7 @@ export interface RequiredCheckAttempt {
   key: string;
   name: string;
   failed: boolean | null;
+  newerAttemptObserved?: true;
   conclusion?: string;
   version: string;
 }
@@ -118,7 +119,14 @@ export function requiredCheckSummary(value: unknown, headSha: string) {
     !blockers.some((row) => row.failed === null)
   )
     blockers.push({ name: "the required check list", failed: null });
-  return { blockers, baseRef: state.baseRef, baseSha: state.baseSha, mergeSha: state.mergeSha };
+  const verifiedFailure = attempts.some((row) => row.failed === true && !row.newerAttemptObserved);
+  return {
+    blockers,
+    verifiedFailure,
+    baseRef: state.baseRef,
+    baseSha: state.baseSha,
+    mergeSha: state.mergeSha,
+  };
 }
 
 type RequiredBranch = {
@@ -505,6 +513,14 @@ export function readRequiredChecks(
       version: attempt ? JSON.stringify([version, attempt]) : version,
       ...(conclusion ? { conclusion } : {}),
     });
+  }
+  // An older failure retained for display cannot prove the current job failed.
+  if (!inventoryComplete) {
+    for (const [key, versions] of attemptVersions) {
+      const row = results.get(key);
+      if (row?.failed && versions.get(Math.max(...versions.keys())) !== sources.get(key)?.version)
+        row.newerAttemptObserved = true;
+    }
   }
   attempts.push(...results.values());
   return {

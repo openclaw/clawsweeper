@@ -274,6 +274,7 @@ test("verified per-job attempts select newer reruns without hiding tied jobs", (
         [{ id: `check-run:${older.id}`, failed: true }],
       );
       const summary = requiredCheckSummary({ headSha: head, requiredChecks: result }, head);
+      assert.equal(summary.verifiedFailure, false);
       assert.ok(
         summary.blockers.some((blocker) => blocker.name === "gate" && blocker.failed === true),
       );
