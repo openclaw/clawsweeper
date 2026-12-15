@@ -1,0 +1,1 @@
+- Preserve neighboring metadata and quoted report text when updating front-matter fields.
