@@ -5,9 +5,17 @@ const receiptKey = "reviewed_required_checks";
 
 // Only absence is a legacy report. A damaged receipt cannot establish readiness.
 export function reviewedRequiredChecks(markdown: string): Record<string, unknown>[] | null {
-  if (!parseReportFrontMatter(markdown)) return null;
+  const parsed = parseReportFrontMatter(markdown);
+  if (!parsed) return null;
   const field = readReportFrontMatterField(markdown, receiptKey);
-  if (field.status === "ambiguous") return null;
+  if (field.status === "ambiguous") {
+    // A fenced example is not a displaced receipt in an otherwise legacy report.
+    return parsed.fields.has(receiptKey) ||
+      parsed.competingKeys.has(receiptKey) ||
+      parsed.unfencedBodyKeys.has(receiptKey)
+      ? null
+      : [];
+  }
   if (field.status === "absent") return [];
   let rows: unknown;
   try {

@@ -358,7 +358,7 @@ export function pullRequestReviewReadinessFromReport(markdown: string): PullRequ
     block(
       checks === null,
       "Required checks unavailable",
-      "A maintainer needs to verify the saved check results.",
+      "A maintainer needs to verify the current check results and request a fresh review.",
       "maintainer",
     );
     for (const check of checks ?? []) {
@@ -376,7 +376,12 @@ export function pullRequestReviewReadinessFromReport(markdown: string): PullRequ
             : check.conclusion === "cancelled"
               ? "was canceled"
               : "did not pass";
-        block(true, "Required check", `GitHub reports that ${name} ${result}.`, "maintainer");
+        block(
+          true,
+          "Required check",
+          `GitHub reports that ${name} ${result}. A maintainer needs to verify the current result and request a fresh review after the hold is resolved.`,
+          "maintainer",
+        );
       }
     }
     const number = frontMatterValue(markdown, "number") ?? "";

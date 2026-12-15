@@ -183,10 +183,10 @@ export function readRequiredChecks(
             contexts(first: 100, after: ${JSON.stringify(cursor)}) {
               pageInfo { hasNextPage endCursor }
               nodes {
-                ... on CheckRun { databaseId name status conclusion completedAt
+                ... on CheckRun { id name status conclusion completedAt
                   isRequired(pullRequestNumber: ${pullNumber})
-                  checkSuite { databaseId app { databaseId } commit { oid }
-                    workflowRun { databaseId runAttempt workflow { databaseId } } } }
+                  checkSuite { id app { databaseId } commit { oid }
+                    workflowRun { id runAttempt workflow { id } } } }
                 ... on StatusContext { id context state description targetUrl createdAt creator { __typename url }
                   isRequired(pullRequestNumber: ${pullNumber}) }
               }
@@ -249,6 +249,7 @@ export function readRequiredChecks(
             }
         }
       }
+      if (typeof commit.oid !== "string" || !commit.oid) break;
       if (commit.oid !== sha) {
         unverifiedMerge = true;
         break;
@@ -372,11 +373,9 @@ export function readRequiredChecks(
     const app = asRecord(suite.app).databaseId;
     const workflow = asRecord(suite.workflowRun);
     const key = JSON.stringify(
-      status
-        ? ["status", name]
-        : ["check-run", name, app, asRecord(workflow.workflow).databaseId ?? null],
+      status ? ["status", name] : ["check-run", name, app, asRecord(workflow.workflow).id ?? null],
     );
-    const id = status ? (typeof node.id === "string" ? node.id : null) : count(node.databaseId);
+    const id = typeof node.id === "string" ? node.id : null;
     const state = typeof node.state === "string" ? node.state : "";
     const conclusion = typeof node.conclusion === "string" ? node.conclusion.toLowerCase() : "";
     const failed = status
@@ -393,7 +392,7 @@ export function readRequiredChecks(
       state,
       node.status,
       conclusion,
-      workflow.databaseId,
+      workflow.id,
       workflow.runAttempt,
     ]);
     const previous = results.get(key);
@@ -401,7 +400,11 @@ export function readRequiredChecks(
       !id ||
       failed === null ||
       (previous && previous.version !== version) ||
-      (!status && (asRecord(suite.commit).oid !== sha || !count(suite.databaseId) || !count(app)))
+      (!status &&
+        (asRecord(suite.commit).oid !== sha ||
+          typeof suite.id !== "string" ||
+          !suite.id ||
+          !count(app)))
     ) {
       results.set(key, { key, name, id: key, failed: null, version: "unresolved" });
       complete = false;
