@@ -1,0 +1,1 @@
+- When required checks fail, a passing review says “Code review passed” and links to the PR’s status summary.

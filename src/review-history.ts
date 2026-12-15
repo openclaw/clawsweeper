@@ -1,3 +1,4 @@
+import { CODE_PASS_WITH_FAILED_CHECKS } from "./clawsweeper-markdown.js";
 import { clearInPlaceReviewStartStatus } from "./review-comment-markers.js";
 
 export interface ReviewHistoryCycle {
@@ -527,13 +528,10 @@ export function reviewHistoryCycleFromCommentBody(body: string): ReviewHistoryCy
     return null;
   }
   const lines = body.split(/\r?\n/);
-  let verdict = "";
+  let verdict = body.startsWith(CODE_PASS_WITH_FAILED_CHECKS) ? "passed." : "";
   for (const line of lines) {
-    const match = line.trim().match(VERDICT_LINE_PATTERN);
-    if (match?.[1]) {
-      verdict = match[1].trim();
-      break;
-    }
+    if (verdict) break;
+    verdict = line.trim().match(VERDICT_LINE_PATTERN)?.[1]?.trim() ?? "";
   }
   if (!verdict) return null;
   const freshnessIndex = verdict.toLowerCase().indexOf("_reviewed ");

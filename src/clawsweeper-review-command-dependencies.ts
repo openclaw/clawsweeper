@@ -22,6 +22,7 @@ import type {
   PreviousClawSweeperReview,
   ReviewActionLedger,
   ReviewCheckout,
+  ReviewCommentRenderOptions,
   ReviewGitInfoOptions,
   ReviewPromptBuild,
   ReviewPromptRuntimeHints,
@@ -266,7 +267,7 @@ export interface CreateReviewCommandWorkflowDependencies {
   renderReviewCommentFromReport: (
     markdown: string,
     reason: "none",
-    options?: { previousReviewCommentBody?: string },
+    options?: ReviewCommentRenderOptions,
   ) => string;
   repoFromArgs: (args: Args) => RepositoryProfile;
   reportFileName: (repo: string, number: number) => string;

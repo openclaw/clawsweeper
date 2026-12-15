@@ -590,6 +590,7 @@ export interface ReviewMetric {
 }
 
 export interface ReviewCommentRenderOptions {
+  pullChecks?: ItemContext["pullChecks"];
   prStatusKind?: PrStatusLabelKind | null;
   previousLabels?: readonly string[];
   publishedLabels?: readonly string[];

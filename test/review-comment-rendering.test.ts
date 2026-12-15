@@ -1,5 +1,12 @@
-import { reviewFindingsForReviewer } from "../dist/review-history.js";
-import { previousReviewRating, previousReviewProofStatus } from "../dist/clawsweeper-markdown.js";
+import {
+  reviewFindingsForReviewer,
+  reviewHistoryCycleFromCommentBody,
+} from "../dist/review-history.js";
+import {
+  previousReviewRating,
+  previousReviewProofStatus,
+  previousReviewStatus,
+} from "../dist/clawsweeper-markdown.js";
 import { renderReviewCommentFromReport } from "../dist/clawsweeper-report-comment-presentation.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -196,6 +203,32 @@ test("a report without a typed next step fails closed; explicit none is ready", 
   assert.match(reviewAutomationMarkersFromReport(report), /clawsweeper-review-state:ready/);
   assert.doesNotMatch(before, /clawsweeper-verdict:pass/);
   assert.match(after, /clawsweeper-verdict:pass/);
+});
+
+test("a passing code review links failing required checks on the reviewed head only", () => {
+  const report = readyNextStepReport({ kind: "none", text: "" });
+  const headSha = "c".repeat(40);
+  const render = (sha: string, failed: boolean | null) =>
+    renderReviewCommentFromReport(report, "none", {
+      pullChecks: {
+        headSha: sha,
+        requiredChecks: { complete: true, attempts: [{ id: "status:gate", name: "gate", failed }] },
+      },
+    });
+  const red = render(headSha, true);
+  assert.match(red, /^Code review passed\./);
+  assert.ok(
+    markdownLinkDestinations(red.split("\n")[0]!).has(
+      "https://github.com/openclaw/openclaw/pull/123",
+    ),
+  );
+  assert.ok(isCodexReviewCommentBody(red));
+  assert.equal(previousReviewStatus(red), "passed.");
+  assert.equal(reviewHistoryCycleFromCommentBody(red)?.verdict, "passed.");
+  const clean = renderReviewCommentFromReport(report, "none");
+  assert.equal(red.slice(red.indexOf("\n")), clean.slice(clean.indexOf("\n")));
+  assert.equal(render("b".repeat(40), true), clean);
+  assert.equal(render(headSha, null), clean);
 });
 
 test("a required next step is one Before-merge item without a priority, whatever its wording", () => {

@@ -195,7 +195,11 @@ export function firstBeforeMergeAction(body: string): string {
   return sawTask ? firstDecisionNeededQuestion(body) : firstNonEmptyLine(section);
 }
 
+export const CODE_PASS_WITH_FAILED_CHECKS =
+  "Code review passed. [See failing checks in the PR status summary]";
+
 export function previousReviewStatus(body: string): string {
+  if (body.startsWith(CODE_PASS_WITH_FAILED_CHECKS)) return "passed.";
   const status = firstLineAfterPrefix(body, "Codex review:");
   const reviewedIndex = status.toLowerCase().indexOf("_reviewed ");
   return (reviewedIndex < 0 ? status : status.slice(0, reviewedIndex)).trim();
