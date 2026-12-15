@@ -244,6 +244,7 @@ test("verified per-job attempts select newer reruns without hiding tied jobs", (
       result.attempts.map(({ id, failed }) => ({ id, failed })),
       [{ id: "check-run:CR_newer", failed: false }],
     );
+    assert.equal(result.attempts[0].pending, true);
     version ??= result.attempts[0].version;
     assert.equal(result.attempts[0].version, version);
   }
@@ -428,6 +429,9 @@ test("an unreadable continuation preserves verified test-merge failures", () => 
       const summary = requiredCheckSummary({ headSha: head, requiredChecks: result }, head);
       assert.ok(summary.blockers.some((blocker) => blocker.failed === true));
       assert.ok(summary.blockers.some((blocker) => blocker.failed === null));
+    } else {
+      assert.equal(result.baseSha, "b".repeat(40));
+      assert.equal(result.mergeSha, null);
     }
   }
 });
@@ -441,6 +445,8 @@ test("a null classic requirement list is incomplete", () => {
 test("an expected required status has no reported result", () => {
   const result = (state) => checks([[{ ...status, state }]]);
   assert.equal(result("PENDING").attempts[0].failed, false);
+  assert.equal(result("PENDING").attempts[0].pending, true);
+  assert.equal(result("SUCCESS").attempts[0].pending, undefined);
   assert.equal(result("EXPECTED").attempts[0].failed, null);
 });
 

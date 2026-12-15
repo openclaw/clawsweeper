@@ -31,6 +31,8 @@ function checksOutline(value: unknown): unknown {
   const checks = asRecord(value);
   const checkRuns = Array.isArray(checks.checkRuns) ? checks.checkRuns.map(asRecord) : [];
   const statuses = Array.isArray(checks.statuses) ? checks.statuses.map(asRecord) : [];
+  const required = asRecord(checks.requiredChecks);
+  const attempts = Array.isArray(required.attempts) ? required.attempts.map(asRecord) : [];
   const outcome = (value: unknown) => (typeof value === "string" ? value : "unknown");
   const runOutcome = (run: Record<string, unknown>) =>
     outcome(run.status === "completed" ? run.conclusion : run.status);
@@ -38,7 +40,14 @@ function checksOutline(value: unknown): unknown {
   return {
     ...(checks.requiredChecks === undefined
       ? {}
-      : { headSha: checks.headSha, requiredChecks: checks.requiredChecks }),
+      : {
+          headSha: checks.headSha,
+          requiredChecks: {
+            ...required,
+            attemptCount: attempts.length,
+            attempts: attempts.filter((row) => row.failed !== false || row.pending === true),
+          },
+        }),
     complete: checks.complete,
     checkRunsTruncated: checks.checkRunsTruncated,
     statusesTruncated: checks.statusesTruncated,
