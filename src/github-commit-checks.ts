@@ -297,6 +297,7 @@ export function readRequiredChecks(
     }
   }
   complete &&= rulesComplete && Boolean(baseSha);
+  const inventoryComplete = complete;
   const issuerIds = new Map<string, number | null>();
   // Unknown issuer evidence must survive a successful same-name job.
   const unknownSources = new Set<string>();
@@ -486,7 +487,9 @@ export function readRequiredChecks(
       attemptVersions.set(key, seenAttempts);
       // An incomplete inventory cannot rule out a competing job on an unread page.
       // Keep the observed failure until the full rollup can qualify its replacement.
-      if (!complete && previous.failed !== failed ? previous.failed : priorAttempt > attempt) {
+      if (
+        !inventoryComplete && previous.failed !== failed ? previous.failed : priorAttempt > attempt
+      ) {
         previous.version = JSON.stringify([prior!.version, priorAttempt]);
         continue;
       }
