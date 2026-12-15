@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -560,7 +561,7 @@ test("workflow shell boundaries", { concurrency: 4 }, async (t) => {
   const checks: Promise<void>[] = [];
   for (const { file, job, step, variables } of rows) {
     const check = t.test(`${file}:${job}:${step.name ?? step.id}`, async () => {
-      const scratch = mkdtempSync(join(tmpdir(), "actions-output-"));
+      const scratch = realpathSync(mkdtempSync(join(tmpdir(), "actions-output-")));
       const root = join(scratch, "workspace");
       try {
         mkdirSync(root);

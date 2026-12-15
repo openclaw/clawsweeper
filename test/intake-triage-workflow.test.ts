@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -20,7 +20,7 @@ import { INTAKE_POLICY, intakeRequest } from "../dist/intake-triage-contract.js"
 import { githubTest, installGhFixture } from "./github-runtime-fixture.ts";
 
 function fixture(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), "intake-workflow-"));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "intake-workflow-")));
   const values = {
     CLAWSWEEPER_ACTION_LEDGER_FORCE: "1",
     CLAWSWEEPER_ACTION_LEDGER_DISABLED: "0",
