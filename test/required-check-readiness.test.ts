@@ -159,7 +159,7 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels, comm
   const fs = require("node:fs");
   const missingRevision = phase === "base-read" || phase === "head-read";
   const vanished = phase === "vanished" || phase === "ordinary";
-  const afterComment = ["cleanup", "conflict", "already-ready"].includes(phase);
+  const afterComment = ["cleanup", "conflict", "already-ready", "recovery-only"].includes(phase);
   const args = process.argv.slice(2);
   const route = args[1] ?? "";
   const method = args[args.indexOf("--method") + 1];
@@ -283,21 +283,25 @@ for (const phase of [
   "base-read",
   "head-read",
   "already-ready",
+  "recovery-only",
 ]) {
   test(`required CI changes during ${phase} publication`, () => {
     withApplyTestWorkspace(join(tmpdir(), "required-sync-"), (w) => {
       const refresh = phase === "refresh" || phase === "rewrite";
       const vanished = phase === "vanished" || phase === "ordinary";
-      const conflict = phase === "conflict" || phase === "already-ready";
+      const conflict = ["conflict", "already-ready", "recovery-only"].includes(phase);
       const missingRevision = phase === "base-read" || phase === "head-read";
+      const recovery = "clawsweeper-recovery-stuck";
       const labels =
         phase === "cleanup" || phase === "conflict"
-          ? ["status: 📣 needs proof", "clawsweeper-recovery-stuck"]
-          : refresh || phase === "already-ready"
+          ? ["status: 📣 needs proof", recovery]
+          : refresh || phase === "already-ready" || phase === "recovery-only"
             ? ["status: 👀 ready for maintainer look"]
             : phase === "recovery"
-              ? ["clawsweeper-recovery-stuck"]
+              ? [recovery]
               : [];
+      if (phase === "recovery-only")
+        labels.push("proof: sufficient", "rating: 🦞 diamond lobster", recovery);
       const summary = `Required result for ${basename(w.root)}`;
       const markdown = report(checks([pending]), { changeSummary: summary });
       let stored = replaceFrontMatterValue(markdown, "labels", JSON.stringify(labels));
@@ -463,6 +467,8 @@ for (const phase of [
       }
       if (phase === "cleanup") {
         assert.equal(existsSync(inputs.boundary), true);
+        assert.equal(edits.length, 1);
+        assert.match(edits[0], /--remove-label.*clawsweeper-recovery-stuck/);
         assert.match(edits.join("\n"), /--remove-label.*needs proof/);
         assert.match(edits.join("\n"), /--add-label.*proof: sufficient/);
         assert.doesNotMatch(edits.join("\n"), /ready for maintainer look/);

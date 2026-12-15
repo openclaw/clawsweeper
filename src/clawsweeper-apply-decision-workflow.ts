@@ -2538,7 +2538,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
               (complete && item.labels.includes(REVIEW_RECOVERY_STUCK_LABEL))
             );
             const flushIssueLabelBatchForDurableComment = (): string | null => {
-              const labelMutationPublished = flushIssueLabelBatch(false, readyAfterComment);
+              const labelMutationPublished = flushIssueLabelBatch(false, writingPass && labelsAfterComment);
               preserveGuardReadCacheAfterMutation = false;
               resetMutationGuardBoundary();
               if (labelMutationPublished && deferredSelfMutationReceipt) {
@@ -2575,11 +2575,6 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
               rememberSelfMutationUpdatedAt({ ownedWriteUpdatedAt: commentUpdatedAt(syncedComment) });
               deferredSelfMutationReceipt = false;
               syncReasons.push("updated durable Codex review comment");
-              // The accepted comment stands even if the ready label is withheld.
-              if (readyAfterComment && issueLabelBatchActive) {
-                const veto = flushIssueLabelBatchForDurableComment();
-                if (veto) syncReasons.push(`withheld ready label: ${veto}`);
-              }
               if (complete && item.labels.includes(REVIEW_RECOVERY_STUCK_LABEL)) {
                 try {
                   clearResolvedReviewRecoveryLabel({
@@ -2603,7 +2598,8 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
                   }
                   syncReasons.push("cleared resolved review recovery label");
                 } catch (error) {
-                  if (error instanceof GitHubRuntimeBudgetError || error instanceof GitHubRateLimitError)
+                  if (error instanceof ApplyMutationReviewGuardError ||
+                      error instanceof GitHubRuntimeBudgetError || error instanceof GitHubRateLimitError)
                     throw error;
                   console.error(
                     `[apply] could not clear resolved review recovery label for #${number}: ${
@@ -2612,8 +2608,9 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
                   );
                 }
               }
-              if (labelsAfterComment && issueLabelBatchActive) {
-                flushIssueLabelBatchForDurableComment();
+              if (labelsAfterComment) {
+                const veto = flushIssueLabelBatchForDurableComment();
+                if (veto) syncReasons.push(`withheld ready label: ${veto}`);
               }
             } catch (error) {
               if (error instanceof DurableReviewPublicationBlockedError) {
