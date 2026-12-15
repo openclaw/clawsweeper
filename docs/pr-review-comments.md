@@ -307,7 +307,10 @@ Codex review: needs real behavior proof before merge.
 PR comments use a verdict-first shape. The visible part answers "should this
 merge, and why not yet" in this order:
 
-1. The verdict line (`Codex review: ...`).
+1. The verdict line. When a passing review has a failing required check on
+   the reviewed head, it says `Code review passed.` and links to the PR
+   conversation. Its status summary includes check runs and commit statuses.
+   The checklist, labels and automation stay unchanged.
 2. `## What this changes` comes from the typed `changeSummary` field and
    should define unfamiliar subsystem terms briefly and explain the effect in
    plain language. When the typed `changeExample` has a scenario, before,
@@ -848,8 +851,9 @@ the published rank-up moves and vision evidence come from the structured
 decision rather than from quoted prose.
 
 Automerge and autofix state belongs in the command/status comment and hidden
-markers, not in the public review section headings. A clean opted-in PR should
-still read as `Codex review: passed.` in the durable review comment.
+markers, not in the public review section headings. A clean opted-in PR
+without a reported required failure still reads as `Codex review: passed.`
+in the durable review comment.
 
 Issues use `**Next step**` instead of the PR-specific `**Next step before
 merge**` heading. Non-PR comments are never repair triggers.

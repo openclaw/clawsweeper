@@ -311,13 +311,10 @@ export function writePreparedReviewReport(
   if (itemLocalReviewHistoryPath) {
     const nextLocalReviewCommentBody =
       reviewStatusForDecision(decision) === "complete"
-        ? renderReviewCommentFromReport(
-            reportMarkdown,
-            "none",
-            previousLocalReviewCommentBody
-              ? { previousReviewCommentBody: previousLocalReviewCommentBody }
-              : undefined,
-          )
+        ? renderReviewCommentFromReport(reportMarkdown, "none", {
+            pullChecks: context.pullChecks,
+            previousReviewCommentBody: previousLocalReviewCommentBody,
+          })
         : previousLocalReviewCommentBody;
     if (nextLocalReviewCommentBody) {
       if (localRange) {

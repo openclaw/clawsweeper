@@ -31,6 +31,9 @@ import {
   reviewVersionMarkerFromReport,
 } from "./clawsweeper-review-comment-automation.js";
 import { targetProfile } from "./repository-profiles.js";
+import { CODE_PASS_WITH_FAILED_CHECKS } from "./clawsweeper-markdown.js";
+import { repoUrl } from "./clawsweeper-links.js";
+import { requiredCheckSummary } from "./github-commit-checks.js";
 import {
   appendHeadingSection,
   appendPublicSection,
@@ -309,6 +312,11 @@ function renderKeepOpenCommentFromReport(
   const reviewDetails: string[] = [];
   const labelDetails: string[] = [];
   const evidenceDetails: string[] = [];
+  const requiredCheckFailed =
+    reviewReadiness?.state === "ready" &&
+    requiredCheckSummary(options.pullChecks, reviewReadiness.headSha ?? "").blockers.some(
+      (check) => check.failed === true,
+    );
   const verdictLine = reviewFailed
     ? "ClawSweeper review: did not complete due to Codex infrastructure failure."
     : reviewReadiness?.state === "blocked"
@@ -319,11 +327,13 @@ function renderKeepOpenCommentFromReport(
         ? "Codex review: needs changes before merge."
         : reviewReadiness?.state === "awaiting-maintainer"
           ? "Codex review: ready, awaiting a maintainer decision."
-          : reviewReadiness?.state === "ready" && reviewDecision.decision === "keep_open"
-            ? "Codex review: passed."
-            : isPullRequest
-              ? "Codex review: needs maintainer review before merge."
-              : "Codex review: this still needs some work.";
+          : requiredCheckFailed
+            ? `${CODE_PASS_WITH_FAILED_CHECKS}(${repoUrl(`/pull/${frontMatterValue(markdown, "number")}`)}).`
+            : reviewReadiness?.state === "ready" && reviewDecision.decision === "keep_open"
+              ? "Codex review: passed."
+              : isPullRequest
+                ? "Codex review: needs maintainer review before merge."
+                : "Codex review: this still needs some work.";
   const reviewHistory = reviewHistoryForRender(markdown, options.previousReviewCommentBody);
   const revision = reviewHistory.totalCompletedCycles + 1;
   const lines = [verdictLine, ""];

@@ -1281,10 +1281,10 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         Number.isInteger(reportReviewLeaseCommentId) &&
         reportReviewLeaseCommentId > 0,
       );
-      const initialReviewHeadSha =
-        item.kind === "pull_request"
-          ? (pullHeadShaFromContext(currentItemContext()) ?? "")
-          : liveIssueSourceRevision(number, { liveReadGeneration });
+      const pullContext = item.kind === "pull_request" ? currentItemContext() : undefined;
+      const initialReviewHeadSha = pullContext
+        ? (pullHeadShaFromContext(pullContext) ?? "")
+        : liveIssueSourceRevision(number, { liveReadGeneration });
       const keepOversizedProposalOpen = (reason: string, canRetry = true): boolean => {
         const retry = canRetry && (oversizedActivityGuard?.needsLabelRetry() ?? labelRetry);
         // A later item would advance the cursor past this unfinished removal.
@@ -2074,6 +2074,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         continue;
       }
       const renderOptions: ReviewCommentRenderOptions = {
+        pullChecks: pullContext?.pullChecks,
         prStatusKind: currentPrStatusKind,
         previousLabels,
         suppressAutomationMarkers,

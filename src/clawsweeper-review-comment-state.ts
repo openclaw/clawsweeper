@@ -29,6 +29,7 @@ import {
   clearInPlaceReviewStartStatus,
   REVIEW_STARTED_STATUS,
 } from "./review-comment-markers.js";
+import { CODE_PASS_WITH_FAILED_CHECKS } from "./clawsweeper-markdown.js";
 import { neutralizeReviewControlMarkers } from "./review-history.js";
 import { targetRepo } from "./repository-profiles.js";
 import { ghPaged } from "./clawsweeper-github-context.js";
@@ -228,6 +229,7 @@ export function renderReviewStartStatusComment(
 
 export function isCodexReviewCommentBody(body: string): boolean {
   return (
+    body.startsWith(CODE_PASS_WITH_FAILED_CHECKS) ||
     body.includes("Codex review:") ||
     body.includes("Codex review notes:") ||
     body.includes("Codex Review notes:") ||
