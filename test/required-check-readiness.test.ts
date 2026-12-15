@@ -146,6 +146,7 @@ for (const scenario of [
   "base change after comment",
   "vanished live comment",
   "successful rerun",
+  "failed rerun",
 ]) {
   test(`required CI: ${scenario}`, () => {
     withApplyTestWorkspace(join(tmpdir(), "required-sync-"), (w) => {
@@ -156,8 +157,12 @@ for (const scenario of [
       const removed = join(w.root, "removed");
       const labels = scenario.endsWith("after comment")
         ? ["status: 📣 needs proof", "clawsweeper-recovery-stuck"]
-        : [];
-      const review = report(checks([scenario === "successful rerun" ? pending : passed]));
+        : scenario === "failed rerun"
+          ? ["status: 👀 ready for maintainer look"]
+          : [];
+      const review = report(
+        scenario === "successful rerun" ? checks([pending], false) : checks([passed]),
+      );
       writeFileSync(path, replaceFrontMatterValue(review, "labels", JSON.stringify(labels)));
       const comment = (id, body) => ({
         id,
@@ -179,7 +184,7 @@ for (const scenario of [
         }),
       );
       const comments = [lease];
-      if (scenario === "vanished live comment")
+      if (scenario === "vanished live comment" || scenario === "failed rerun")
         comments.push(
           comment(9000 + number, reportWithSyncedReviewComment(review, number).comment),
         );
@@ -202,7 +207,7 @@ for (const scenario of [
           reply(args.includes("--slurp") ? [[${JSON.stringify(lease)}]] : [${JSON.stringify(lease)}]);
         if (route === "graphql" && args.some(a => a.includes("statusCheckRollup"))) {
           if (scenario === "unavailable checks before publication") reply({errors:[{message:"unavailable"}]});
-          const failed = scenario === "failure before manual publication" || (sent && scenario === "failure after comment");
+          const failed = scenario === "failed rerun" || scenario === "failure before manual publication" || (sent && scenario === "failure after comment");
           const nodes = [{id:"build",context:"build",isRequired:true,state:failed?"FAILURE":"SUCCESS"}];
           const object = {oid:"${head}",statusCheckRollup:{contexts:{nodes,pageInfo:{hasNextPage:false}}}};
           const pullRequest = {headRefOid:object.oid,baseRefName:"main",baseRefOid:"base-sha",potentialMergeCommit:null};
@@ -249,6 +254,12 @@ for (const scenario of [
       if (scenario === "successful rerun") {
         assert.match(edits.join("\n"), /--add-label.*ready for maintainer look/);
         assert.match(JSON.parse(readText(sent)).body, /clawsweeper-verdict:pass/);
+      } else if (scenario === "failed rerun") {
+        assert.match(edits.join("\n"), /--remove-label.*ready for maintainer look/);
+        const body = JSON.parse(readText(sent)).body;
+        assert.match(body, /Codex review: passed\./);
+        assert.match(body, /Blocked before merge/);
+        assert.doesNotMatch(body, /clawsweeper-verdict:pass/);
       } else if (scenario === "failure after comment") {
         assert.doesNotMatch(edits.join("\n"), /ready for maintainer look/);
         assert.equal(edits.length, 1);
