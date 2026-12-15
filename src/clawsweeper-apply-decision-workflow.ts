@@ -657,6 +657,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       let readyLabelVeto: string | null = null;
       let unchangedPassBody: string | undefined;
       let livePassConfirmed = false;
+      let checkingPassLabels = false;
       const flushIssueLabelBatch = (rememberMutation = true, commentSent = false): boolean => {
         if (!issueLabelBatchActive) return false;
         try {
@@ -665,9 +666,10 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
             number,
             (additions) => {
               const ready = prStatusLabelForKind("ready_for_maintainer_look").name;
+              checkingPassLabels = commentSent || Boolean(unchangedPassBody);
               grantingReadiness = additions.includes(ready);
               resetMutationGuardBoundary();
-              if (!grantingReadiness || (!commentSent && !unchangedPassBody)) return;
+              if (!grantingReadiness || !checkingPassLabels) return;
               // Check before constructing the command so only the ready addition can be omitted.
               const reason = postDeferredItemMutationLease?.() ?? currentApplyMutationBoundaryBlockReason();
               if (!reason) return;
@@ -1379,14 +1381,14 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         if (preserveGuardReadCacheAfterMutation && mutationGuardBoundaryCached) {
           return mutationGuardBoundaryReason;
         }
-        const reason = currentApplyMutationLeaseBlockReason(grantingReadiness || readyLabelVeto
+        const reason = currentApplyMutationLeaseBlockReason(grantingReadiness || checkingPassLabels
           ? (pull, comment) => {
               const block = reviewGuards.readinessWriteBlockReason(markdown, pull);
               if (unchangedPassBody) {
                 livePassConfirmed = isReviewPublicationReceipt(comment, unchangedPassBody);
                 if (!livePassConfirmed) return block ?? "live passing review could not be confirmed";
               }
-              return !grantingReadiness && readyLabelVeto && checkResultHold(block) ? null : block;
+              return !grantingReadiness && checkResultHold(block) ? null : block;
             }
           : undefined);
         if (preserveGuardReadCacheAfterMutation) {

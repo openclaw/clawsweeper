@@ -156,7 +156,8 @@ export function createApplyLeaseGuards({
       throw new PullChangedDuringApply("PR body changed since context capture");
     }
     const sha = asRecord(pull.head).sha;
-    return { sha: typeof sha === "string" ? sha.trim().toLowerCase() : "", pull };
+    if (typeof sha !== "string" || !sha.trim()) throw new Error("live PR head SHA unavailable");
+    return { sha: sha.trim().toLowerCase(), pull };
   };
 
   const refreshReviewStartLeaseState = () => {

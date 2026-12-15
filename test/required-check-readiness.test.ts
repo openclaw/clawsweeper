@@ -99,6 +99,7 @@ test("a new pass needs a complete required read, even without a saved receipt", 
     [checks([pending], false), unavailable],
     [checks(), drift],
     [checks([failed], false), drift],
+    [checks([{ ...failed, newerAttemptObserved: true }], false), unavailable],
     [{ ...checks(), headSha: "b".repeat(40) }, unavailable],
   ]) {
     assert.equal(pass(report(snapshot)), false);
@@ -151,6 +152,8 @@ test("CI drift does not displace an independently blocked review", () => {
 // This function runs inside the fixture's gh subprocess. All writes go to the test workspace.
 function checkApi({ phase, number, summary, boundary, writes, head, labels, comments }) {
   const fs = require("node:fs");
+  const missingRevision = phase === "base-read" || phase === "head-read";
+  const afterComment = ["cleanup", "conflict", "already-ready"].includes(phase);
   const args = process.argv.slice(2);
   const route = args[1] ?? "";
   const method = args[args.indexOf("--method") + 1];
@@ -158,7 +161,7 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels, comm
     fs.writeFileSync(boundary, "skipped");
     process.exit(1);
   }
-  if (["cleanup", "conflict"].includes(phase) && method === "POST" && route.endsWith("/comments"))
+  if (afterComment && method === "POST" && route.endsWith("/comments"))
     fs.writeFileSync(boundary, "publishing");
   function reply(value) {
     console.log(JSON.stringify(value));
@@ -187,8 +190,8 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels, comm
       if (phase === "recovery" && failure) fs.writeFileSync(boundary, "staged pass");
     }
     if (phase === "partial" && failure) reply({ errors: [{ message: "rollup unavailable" }] });
-    // Drop the base from the revision read immediately after the final check rollup.
-    if (phase === "base-read" && failure) fs.writeFileSync(boundary, "rollup read");
+    // Drop a field from the revision read immediately after the final check rollup.
+    if (missingRevision && failure) fs.writeFileSync(boundary, "rollup read");
     const nodes =
       phase === "stale"
         ? []
@@ -213,7 +216,10 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels, comm
   if (route.includes("/rules/branches/")) reply([]);
   if (route.includes("/commits/")) reply({ total_count: 0, statuses: [], check_runs: [] });
   if (route.endsWith("/labels?per_page=100")) {
-    if (["labels", "confirmed", "missing", "retarget", "vanished", "base-read"].includes(phase))
+    if (
+      missingRevision ||
+      ["labels", "confirmed", "missing", "retarget", "vanished"].includes(phase)
+    )
       fs.writeFileSync(boundary, "preparing publication");
     const current = labels.map((name) => ({ name }));
     reply(args.includes("--slurp") ? [current] : current);
@@ -227,22 +233,24 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels, comm
     reply(args.includes("--slurp") ? [comments.slice(0, 1)] : comments.slice(0, 1));
   }
   if (
-    phase === "base-read" &&
+    missingRevision &&
     route.endsWith("/pulls/" + number) &&
     fs.existsSync(boundary) &&
     fs.readFileSync(boundary, "utf8") === "rollup read"
   ) {
-    fs.writeFileSync(boundary, "base unavailable");
-    reply({ state: "open", body: "Stale PR body.", head: { sha: head }, base: { ref: "main" } });
+    fs.writeFileSync(boundary, "revision unavailable");
+    reply({
+      state: "open",
+      body: "Stale PR body.",
+      head: phase === "head-read" ? {} : { sha: head },
+      base: phase === "base-read" ? { ref: "main" } : { ref: "main", sha: "base-sha" },
+    });
   }
   if (["stale", "refresh", "rewrite", "manual", "optional"].includes(phase)) return;
   const mutation =
     args.includes("--method") || ["edit", "close", "create", "delete", "comment"].includes(args[1]);
-  if (
-    !["cleanup", "conflict"].includes(phase) &&
-    mutation &&
-    !(method === "DELETE" && route.endsWith("/issues/comments/1"))
-  ) {
+  const leaseCleanup = method === "DELETE" && route.endsWith("/issues/comments/1");
+  if (!afterComment && mutation && !leaseCleanup) {
     fs.appendFileSync(writes, JSON.stringify(args) + "\n");
     throw new Error("Unexpected publication write");
   }
@@ -264,14 +272,18 @@ for (const phase of [
   "retarget",
   "vanished",
   "base-read",
+  "head-read",
+  "already-ready",
 ]) {
   test(`required CI changes during ${phase} publication`, () => {
     withApplyTestWorkspace(join(tmpdir(), "required-sync-"), (w) => {
       const refresh = phase === "refresh" || phase === "rewrite";
+      const conflict = phase === "conflict" || phase === "already-ready";
+      const missingRevision = phase === "base-read" || phase === "head-read";
       const labels =
         phase === "cleanup" || phase === "conflict"
           ? ["status: 📣 needs proof", "clawsweeper-recovery-stuck"]
-          : refresh
+          : refresh || phase === "already-ready"
             ? ["status: 👀 ready for maintainer look"]
             : phase === "recovery"
               ? ["clawsweeper-recovery-stuck"]
@@ -301,7 +313,8 @@ for (const phase of [
       }
       if (
         refresh ||
-        ["confirmed", "missing", "retarget", "vanished", "base-read"].includes(phase)
+        missingRevision ||
+        ["confirmed", "missing", "retarget", "vanished"].includes(phase)
       ) {
         const synced = reportWithSyncedReviewComment(stored, subject.number);
         if (!refresh && phase !== "vanished") stored = synced.report;
@@ -335,8 +348,7 @@ for (const phase of [
           headSha: head,
           itemUpdatedAt: subject.updatedAt,
           commandLogPath: join(w.root, "calls"),
-          pullAfterCommentWrite:
-            phase === "conflict" ? { base: { ref: "main", sha: "new-base" } } : {},
+          pullAfterCommentWrite: conflict ? { base: { ref: "main", sha: "new-base" } } : {},
           labels,
           comment: "",
           comments,
@@ -404,13 +416,14 @@ for (const phase of [
       const edits = readText(join(w.root, "calls"))
         .split("\n")
         .filter((line) => line.includes("--add-label") || line.includes("--remove-label"));
-      if (["conflict", "retarget", "base-read", "vanished"].includes(phase)) {
+      if (conflict || missingRevision || phase === "retarget" || phase === "vanished") {
         assert.deepEqual(edits, []);
         assert.notEqual(result.durableReviewSynced, true);
-        if (phase === "base-read" || phase === "vanished") {
+        if (missingRevision || phase === "vanished") {
           assert.equal(result.action, "kept_open");
           assert.notEqual(result.sourceDriftVerified, true);
           if (phase === "base-read") assert.equal(result.reason, "PR revision unavailable");
+          if (phase === "head-read") assert.match(result.reason, /live PR head SHA unavailable/);
         } else {
           assert.equal(result.sourceDriftVerified, true);
           assert.equal(result.reason, "PR base or evaluated revision changed since review");
