@@ -544,3 +544,60 @@ test("the issue label sync identity does not depend on insertion order or runner
   assert.equal(child.status, 0, child.stderr);
   assert.equal(JSON.parse(child.stdout).candidate.verified, true);
 });
+
+test("a readiness veto retains independent labels in one confirmed edit", () => {
+  const ready = "status: 👀 ready for maintainer look";
+  const events: string[] = [];
+  const { operations, mutations } = createOperations();
+  operations.beginIssueLabelMutationBatch(321);
+  operations.addIssueLabel(321, ready);
+  operations.addIssueLabel(321, "proof: sufficient");
+  operations.removeIssueLabel(321, "status: 📣 needs proof");
+  const result = operations.flushIssueLabelMutationBatch(
+    321,
+    (additions) => {
+      events.push("guard:" + additions.join(","));
+      return ready;
+    },
+    (confirmed) => events.push("receipt:" + confirmed),
+  );
+  assert.deepEqual(result.skippedAdditions, [ready]);
+  assert.equal(result.itemMutationPublished, true);
+  assert.deepEqual(events, ["guard:proof: sufficient," + ready, "receipt:true"]);
+  assert.deepEqual(
+    mutations.map(({ args }) => args),
+    [
+      [
+        "issue",
+        "edit",
+        "321",
+        "--add-label",
+        "proof: sufficient",
+        "--remove-label",
+        "status: 📣 needs proof",
+      ],
+    ],
+  );
+});
+
+test("a failed source guard still blocks independent labels after a readiness veto", () => {
+  const ready = "status: 👀 ready for maintainer look";
+  const sourceDrift = new Error("head changed");
+  const { operations, mutations } = createOperations({
+    mutate: () => {
+      throw sourceDrift;
+    },
+  });
+  operations.beginIssueLabelMutationBatch(321);
+  operations.addIssueLabel(321, ready);
+  operations.addIssueLabel(321, "proof: sufficient");
+  assert.throws(() => operations.flushIssueLabelMutationBatch(321, () => ready), sourceDrift);
+  assert.equal(mutations.length, 1);
+  assert.deepEqual(mutations[0]?.args, [
+    "issue",
+    "edit",
+    "321",
+    "--add-label",
+    "proof: sufficient",
+  ]);
+});

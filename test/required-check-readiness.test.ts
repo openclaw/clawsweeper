@@ -197,7 +197,8 @@ function checkApi({ phase, number, summary, boundary, writes, head, labels, comm
       });
       if (phase === "recovery" && failure) fs.writeFileSync(boundary, "staged pass");
     }
-    if (phase === "partial" && failure) reply({ errors: [{ message: "rollup unavailable" }] });
+    if ((phase === "partial" || phase === "cleanup-unavailable") && failure)
+      reply({ errors: [{ message: "rollup unavailable" }] });
     // Drop a field from the revision read immediately after the final check rollup.
     if (missingRevision && failure) fs.writeFileSync(boundary, "rollup read");
     const nodes =
@@ -282,6 +283,7 @@ for (const phase of [
   "partial",
   "recovery",
   "cleanup",
+  "cleanup-unavailable",
   "conflict",
   "refresh",
   "rewrite",
@@ -311,9 +313,10 @@ for (const phase of [
       const restConflict = ["conflict", "already-ready", "recovery-only"].includes(phase);
       const conflict = restConflict || phase === "merge-unavailable";
       const missingRevision = phase === "base-read" || phase === "head-read";
+      const cleanup = phase.startsWith("cleanup");
       const recovery = "clawsweeper-recovery-stuck";
       const labels =
-        phase === "cleanup" || phase === "conflict"
+        cleanup || phase === "conflict"
           ? ["status: 📣 needs proof", recovery]
           : refresh || phase === "already-ready" || phase === "recovery-only"
             ? ["status: 👀 ready for maintainer look"]
@@ -372,7 +375,7 @@ for (const phase of [
       writeFileSync(join(w.itemsDir, subject.number + ".md"), stored);
       const inputs = {
         phase,
-        posted: phase === "cleanup" || conflict,
+        posted: cleanup || conflict,
         summary,
         head,
         labels,
@@ -414,7 +417,7 @@ for (const phase of [
         }),
       );
       const [result] = JSON.parse(readText(w.reportPath));
-      if (phase === "optional" || phase === "cleanup") {
+      if (phase === "optional" || cleanup) {
         const body = JSON.parse(
           readText(join(w.root, "comment-state-" + subject.number + ".json")),
         ).body;
@@ -498,7 +501,14 @@ for (const phase of [
         }
         return;
       }
-      if (phase === "cleanup") {
+      if (cleanup) {
+        const savedLabels = JSON.parse(
+          frontMatterValue(readText(join(w.itemsDir, subject.number + ".md")), "labels"),
+        );
+        assert.ok(savedLabels.includes("proof: sufficient"), JSON.stringify(savedLabels));
+        assert.ok(!savedLabels.includes("status: 📣 needs proof"), JSON.stringify(savedLabels));
+        assert.ok(!savedLabels.includes("status: 👀 ready for maintainer look"));
+        assert.ok(!savedLabels.includes(recovery));
         assert.equal(existsSync(inputs.boundary), true);
         assert.equal(edits.length, 1);
         assert.match(edits[0], /--remove-label.*clawsweeper-recovery-stuck/);
