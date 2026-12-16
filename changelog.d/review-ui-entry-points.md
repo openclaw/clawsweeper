@@ -1,0 +1,1 @@
+- Ask PR reviewers to spot overlapping UI entry points and explain when an existing control or section fits.
