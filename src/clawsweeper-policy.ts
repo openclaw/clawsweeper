@@ -82,9 +82,8 @@ export const LOW_SIGNAL_UNMERGEABLE_PR_MIN_INACTIVE_DAYS = 30;
 export const DAY_MS = 24 * 60 * 60 * 1000;
 export const RECENT_MISSING_OPEN_MS = DAY_MS;
 export const DEFAULT_CODEX_MODEL = PUBLIC_CODEX_MODEL;
-export const DEFAULT_REASONING_EFFORT = "medium";
-// Ordinary items use standard service. Maintainer-authored items are promoted
-// per item to high reasoning and fast service.
+export const DEFAULT_REASONING_EFFORT = "high";
+// Hosted Codex runs use standard service for every item.
 export const DEFAULT_SERVICE_TIER = "";
 export const DEFAULT_REVIEW_CODEX_TIMEOUT_MS = 1_200_000;
 export const REVIEW_POLICY_VERSION = "2026-10-10-policy-v43";

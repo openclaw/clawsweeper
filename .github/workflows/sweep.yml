@@ -3471,7 +3471,7 @@ jobs:
             --close-delay-ms 0 \
             --max-runtime-ms 2700000 \
             --codex-model internal \
-            --codex-reasoning-effort medium \
+            --codex-reasoning-effort high \
             --artifact-dir .artifacts/apply-proof \
             --report-path .artifacts/apply-proof/apply-report.json \
             --progress-every 1

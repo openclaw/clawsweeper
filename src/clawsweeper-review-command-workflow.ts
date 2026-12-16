@@ -21,6 +21,7 @@ import type { Args } from "./clawsweeper-args.js";
 import { boolArg } from "./clawsweeper-args.js";
 
 import { isMaintainerAuthorAssociation, labelNames } from "./clawsweeper-item-policy.js";
+import { HOSTED_CODEX_PROFILE } from "./codex-item-profile.js";
 import {
   isMaintainerRepositoryPermission,
   verifiedMaintainerAuthorAssociation,
@@ -36,7 +37,6 @@ import type {
   ReviewActionLedger,
 } from "./clawsweeper-types.js";
 import { PUBLIC_CODEX_MODEL } from "./codex-env.js";
-import { codexItemProfile } from "./codex-item-profile.js";
 import { UserFacingCommandError } from "./command.js";
 
 import { isReviewedPrActivityCursor } from "./review-activity-cursor.js";
@@ -608,18 +608,12 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
             continue;
           }
         }
-        let authorRepositoryPermission: string | null = null;
         const restoredMaintainerAssociation =
           !localOnly &&
-          restoreVerifiedMaintainerAuthorAssociation(item, (author) => {
-            authorRepositoryPermission = bulkFilerRepositoryPermission(
-              author,
-              bulkFilerRepositoryPermissionCache,
-            );
-            return authorRepositoryPermission;
-          });
-        // Plain write access selects priority service without granting maintainer policy.
-        const itemCodexProfile = codexItemProfile(item.authorAssociation, authorRepositoryPermission);
+          restoreVerifiedMaintainerAuthorAssociation(item, (author) =>
+            bulkFilerRepositoryPermission(author, bulkFilerRepositoryPermissionCache),
+          );
+        const itemCodexProfile = HOSTED_CODEX_PROFILE;
         const bulkFilerDetection =
           !localOnly && item.kind === "issue"
             ? detectBulkFiler({

@@ -838,18 +838,11 @@ process.exitCode = 1;
           "workflow supplies the runtime prompt; media fallback is unreachable",
         );
         assert.equal(reviewEnv.GH_TOKEN, "synthetic-inspection-token");
-        if (scenario === "changed-pr-clean" && !outputCase && !publicationCase) {
-          assert.equal(reasoningEffort, "medium");
-          assert.equal(serviceTier, "");
-        }
-        if (scenario === "changed-pr-proof-maintainer-change") {
-          assert.equal(reasoningEffort, "medium");
-          assert.equal(serviceTier, "fast");
-        }
+        // Every author gets the same hosted profile: high reasoning, standard service.
+        assert.equal(reasoningEffort, "high");
+        assert.equal(serviceTier, "");
         if (writeAccessAuthor) {
-          assert.equal(reasoningEffort, "medium");
-          assert.equal(serviceTier, "fast");
-          // Write access alone selects priority service; it is not maintainer authorship.
+          // Write access is not maintainer authorship.
           assert.equal(reviewItem.authorAssociation, "CONTRIBUTOR");
         }
         generationCalls += 1;

@@ -258,8 +258,7 @@ export function createAssistWorkflow({
       ...(options.mode === undefined ? {} : { mode: options.mode }),
       ...(options.lens === undefined ? {} : { lens: options.lens }),
     });
-    // Assist is maintainer-only, so every request comes from someone with write access.
-    const codexConfig = [codexLoginConfig(), 'approval_policy="never"', 'service_tier="fast"'];
+    const codexConfig = [codexLoginConfig(), 'approval_policy="never"'];
     const emptyGitHubConfigDir = join(options.workDir, ".gh-empty");
     ensureDir(emptyGitHubConfigDir);
     const result = runAgentProcess({
@@ -511,7 +510,7 @@ export function createAssistWorkflow({
       sourceCommentId: stringArg(args.comment_id, "").trim(),
       sourceCommentUrl: stringArg(args.comment_url, "").trim(),
       author: stringArg(args.author, "").trim(),
-      reasoningEffort: "medium",
+      reasoningEffort: "high",
     };
     if (Buffer.byteLength(request.sourceCommentUrl, "utf8") > 1_000) {
       throw new Error("--comment-url exceeds the 1000-byte assist limit");

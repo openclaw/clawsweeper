@@ -304,16 +304,12 @@ Review is proposal-only. It never closes items.
 - Each admitted item gets its own review workflow for the selected target.
 - The `CLAWSWEEPER_CODEX_AUTH_MODE` repository variable determines how hosted
   Codex reviews select a model. In `login` and `proxy` modes, the
-  `CLAWSWEEPER_MODEL` GitHub Actions secret sets the model. Both modes use
-  medium reasoning. In `clawrouter` mode, Codex uses a
+  `CLAWSWEEPER_MODEL` GitHub Actions secret sets the model (GPT-6.1 Sol). In
+  `clawrouter` mode, Codex uses a
   [private inference alias](docs/private-inference.md) instead.
-- Issues and pull requests authored by an OWNER, MEMBER, or
-  COLLABORATOR, or by anyone whose live repository permission is `write`,
-  `maintain`, or `admin`, use priority (fast) service; other items use standard
-  service. Write access alone does not make an item maintainer-authored for
-  close policy. Assist answers always use priority service because only
-  write-access maintainers can request them. Sweep planning and close-coverage
-  proofs use the configured ordinary-item defaults. Reviews have
+- Every hosted Codex run (reviews, assist answers, sweep planning, and
+  close-coverage proofs) uses high reasoning on standard service, whoever
+  authored the item. Local reviews keep medium reasoning. Reviews have
   a 10-minute per-item timeout.
 - Each item becomes a flat report under
   `records/<repo-slug>/items/<number>.md` with the decision, evidence,
