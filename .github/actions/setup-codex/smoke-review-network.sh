@@ -13,6 +13,11 @@ canary_pid=$!
 trap 'kill "$canary_pid" 2>/dev/null || true; rm -rf "$canary_dir"' EXIT
 for _ in $(seq 50); do [[ -s "$canary_dir/port" ]] && break; sleep 0.1; done
 canary_port="$(cat "$canary_dir/port")"
+# Denials only count while the canary is provably reachable from the host.
+canary_alive() {
+  [[ "$(curl -sS --noproxy '*' --max-time 5 "http://127.0.0.1:$canary_port/")" == canary-reached ]]
+}
+canary_alive
 # Use an empty environment so setup-step credentials cannot reach the sandbox.
 env -i PATH="$PATH" HOME="$HOME" CODEX_HOME="$CODEX_HOME" CANARY_PORT="$canary_port" \
   codex sandbox --permission-profile clawsweeper-review -C "$GITHUB_WORKSPACE" -- /bin/sh -eu -c '
@@ -29,14 +34,20 @@ env -i PATH="$PATH" HOME="$HOME" CODEX_HOME="$CODEX_HOME" CANARY_PORT="$canary_p
     case "$blocked_output" in *"CONNECT tunnel failed, response 403"*) ;; *) exit 1 ;; esac
     echo "unlisted HTTPS: blocked by proxy"
     for target in "http://127.0.0.1:$CANARY_PORT/" "http://localhost:$CANARY_PORT/"; do
-      if curl -sS --max-time 10 "$target" 2>&1 | grep -q canary-reached; then
-        echo "review sandbox reached host loopback via proxy: $target" >&2
-        exit 1
-      fi
-      if curl -sS --noproxy "*" --max-time 10 "$target" 2>&1 | grep -q canary-reached; then
-        echo "review sandbox reached host loopback directly: $target" >&2
-        exit 1
-      fi
+      # Through the proxy (overriding the sandbox NO_PROXY), only an explicit
+      # policy rejection counts as blocked.
+      set +e
+      proxied=$(curl -sS --noproxy "" --max-time 10 -w "\nstatus=%{http_code}" "$target" 2>&1)
+      direct=$(curl -sS --noproxy "*" --max-time 10 "$target" 2>&1)
+      direct_exit=$?
+      set -e
+      case "$proxied" in
+        *canary-reached*) echo "proxy reached host loopback: $target" >&2; exit 1 ;;
+        *"status=403") ;;
+        *) printf "inconclusive proxied loopback probe: %s\n" "$proxied" >&2; exit 1 ;;
+      esac
+      case "$direct" in *canary-reached*) echo "sandbox reached host loopback: $target" >&2; exit 1 ;; esac
+      test "$direct_exit" -ne 0
     done
     echo "host loopback: blocked"
     probe="$PWD/.clawsweeper-sandbox-probe.$$"
@@ -48,3 +59,4 @@ env -i PATH="$PATH" HOME="$HOME" CODEX_HOME="$CODEX_HOME" CANARY_PORT="$canary_p
     fi
     echo "checkout write: blocked"
   '
+canary_alive

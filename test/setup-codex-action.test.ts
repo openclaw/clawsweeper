@@ -1009,4 +1009,6 @@ test("only review setup opts into the profile and enforcement smoke", () => {
   assert.match(smoke, /http:\/\/localhost:\$CANARY_PORT\//);
   assert.match(smoke, /--noproxy "\*"/);
   assert.match(smoke, /host loopback: blocked/);
+  assert.match(smoke, /\*"status=403"\)/);
+  assert.equal(smoke.match(/^canary_alive$/gm)?.length, 2);
 });
