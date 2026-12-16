@@ -119,7 +119,7 @@ fs.writeFileSync(path.join(prefix, "bin/codex"), ${JSON.stringify(sandbox)}, { m
       assert.notEqual(calls[0].prefix, calls[2].prefix);
       assert.notEqual(calls[1].home, calls[3].home);
       const smoke = readFileSync(".github/actions/setup-codex/smoke-review-network.sh", "utf8");
-      const command = smoke.match(/-c '\n([\s\S]+)\n  '\n$/)![1];
+      const command = smoke.match(/-c '\n([\s\S]+?)\n  '\n/)![1];
       for (const [install, sandboxCall] of [
         [calls[0], calls[1]],
         [calls[2], calls[3]],

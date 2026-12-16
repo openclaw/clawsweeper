@@ -1,0 +1,1 @@
+- Keep reviews running on hosted runners that route GitHub API traffic through a local egress forwarder, while still blocking host loopback services from the review sandbox.
