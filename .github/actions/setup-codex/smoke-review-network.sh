@@ -47,7 +47,8 @@ env -i PATH="$PATH" HOME="$HOME" CODEX_HOME="$CODEX_HOME" CANARY_PORT="$canary_p
         *) printf "inconclusive proxied loopback probe: %s\n" "$proxied" >&2; exit 1 ;;
       esac
       case "$direct" in *canary-reached*) echo "sandbox reached host loopback: $target" >&2; exit 1 ;; esac
-      test "$direct_exit" -ne 0
+      # Only a refused connection proves isolation; timeouts are inconclusive.
+      test "$direct_exit" -eq 7
     done
     echo "host loopback: blocked"
     probe="$PWD/.clawsweeper-sandbox-probe.$$"

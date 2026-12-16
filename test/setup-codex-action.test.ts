@@ -1011,4 +1011,5 @@ test("only review setup opts into the profile and enforcement smoke", () => {
   assert.match(smoke, /host loopback: blocked/);
   assert.match(smoke, /\*"status=403"\)/);
   assert.equal(smoke.match(/^canary_alive$/gm)?.length, 2);
+  assert.match(smoke, /test "\$direct_exit" -eq 7/);
 });
