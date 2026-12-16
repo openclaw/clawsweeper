@@ -1,4 +1,5 @@
 import { sha256 } from "./content-hash.js";
+import { hostedCodexProfile } from "./codex-item-profile.js";
 import {
   closeSync,
   existsSync,
@@ -258,8 +259,12 @@ export function createAssistWorkflow({
       ...(options.mode === undefined ? {} : { mode: options.mode }),
       ...(options.lens === undefined ? {} : { lens: options.lens }),
     });
-    // Assist is maintainer-only, so every request comes from someone with write access.
-    const codexConfig = [codexLoginConfig(), 'approval_policy="never"', 'service_tier="fast"'];
+    const { serviceTier } = hostedCodexProfile();
+    const codexConfig = [
+      codexLoginConfig(),
+      'approval_policy="never"',
+      ...(serviceTier ? [`service_tier="${serviceTier}"`] : []),
+    ];
     const emptyGitHubConfigDir = join(options.workDir, ".gh-empty");
     ensureDir(emptyGitHubConfigDir);
     const result = runAgentProcess({
@@ -500,7 +505,7 @@ export function createAssistWorkflow({
     }
     rejectRetiredCodexProfileArgs(
       args,
-      "assist; assist uses the fixed medium reasoning, priority service profile",
+      "assist; set the CLAWSWEEPER_REASONING_EFFORT and CLAWSWEEPER_SERVICE_TIER repository variables",
     );
     const request: AssistRequestBinding = {
       targetRepo: targetRepo(),
@@ -511,7 +516,7 @@ export function createAssistWorkflow({
       sourceCommentId: stringArg(args.comment_id, "").trim(),
       sourceCommentUrl: stringArg(args.comment_url, "").trim(),
       author: stringArg(args.author, "").trim(),
-      reasoningEffort: "medium",
+      reasoningEffort: hostedCodexProfile().reasoningEffort,
     };
     if (Buffer.byteLength(request.sourceCommentUrl, "utf8") > 1_000) {
       throw new Error("--comment-url exceeds the 1000-byte assist limit");

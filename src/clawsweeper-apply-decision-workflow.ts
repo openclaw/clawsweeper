@@ -1,4 +1,5 @@
 import { ghPaged } from "./clawsweeper-github-context.js";
+import { hostedCodexProfile } from "./codex-item-profile.js";
 import {
   isScheduledReadOnlyDecision,
   isScheduledIssueRepeat,
@@ -75,8 +76,6 @@ import {
 import {
   DAY_MS,
   DEFAULT_CODEX_MODEL,
-  DEFAULT_REASONING_EFFORT,
-  DEFAULT_SERVICE_TIER,
   STALE_INSUFFICIENT_INFO_MIN_AGE_DAYS,
   isGitHubVerifiedFixedPullRequestSource,
 } from "./clawsweeper-policy.js";
@@ -279,9 +278,9 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
     }
     const prCloseCoverageProofRuntime: PrCloseCoverageProofRuntime = {
       model: stringArg(args.codex_model, DEFAULT_CODEX_MODEL),
-      reasoningEffort: stringArg(args.codex_reasoning_effort, DEFAULT_REASONING_EFFORT),
+      reasoningEffort: stringArg(args.codex_reasoning_effort, hostedCodexProfile().reasoningEffort),
       sandboxMode: stringArg(args.codex_sandbox, "read-only"),
-      serviceTier: stringArg(args.codex_service_tier, DEFAULT_SERVICE_TIER),
+      serviceTier: stringArg(args.codex_service_tier, hostedCodexProfile().serviceTier),
       timeoutMs: numberArg(args.codex_timeout_ms, 600_000),
       workDir: join(artifactDir, "pr-close-coverage-proof"),
       rootDir: ROOT,

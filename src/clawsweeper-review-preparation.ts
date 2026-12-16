@@ -204,7 +204,7 @@ export function prepareReviewCommand(args: Args, dependencies: PrepareReviewDepe
     const model = stringArg(args.codex_model, DEFAULT_CODEX_MODEL);
     rejectRetiredCodexProfileArgs(
       args,
-      "item reviews; author association selects the fixed profile",
+      "item reviews; set the CLAWSWEEPER_REASONING_EFFORT and CLAWSWEEPER_SERVICE_TIER repository variables",
     );
     const sandboxMode = stringArg(args.codex_sandbox, "read-only");
     const timeoutMs = numberArg(args.codex_timeout_ms, DEFAULT_REVIEW_CODEX_TIMEOUT_MS);

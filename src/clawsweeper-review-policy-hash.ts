@@ -22,6 +22,8 @@ export function reviewPolicyHash(
       // Model changes roll through normal review cadence. Keep this sentinel
       // stable; bump REVIEW_POLICY_VERSION to invalidate stored reviews.
       model: "model-excluded-2026-07",
+      // Historical sentinels: execution profile changes also roll through
+      // normal cadence instead of invalidating every stored review.
       reasoningEffort: "per-item-author-profile-v1",
       itemExecutionProfile: "maintainer-high-fast-otherwise-medium-standard-v1",
       sandboxMode: options.sandboxMode ?? "read-only",

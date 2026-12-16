@@ -129,6 +129,8 @@ env:
   CLAWSWEEPER_IDEA_REVIVAL_REACTIONS: ${{ vars.CLAWSWEEPER_IDEA_REVIVAL_REACTIONS || '5' }}
   CLAWSWEEPER_APP_CLIENT_ID: Iv23liOECG0slfuhz093
   CLAWSWEEPER_MODEL: internal
+  CLAWSWEEPER_REASONING_EFFORT: ${{ vars.CLAWSWEEPER_REASONING_EFFORT }}
+  CLAWSWEEPER_SERVICE_TIER: ${{ vars.CLAWSWEEPER_SERVICE_TIER }}
   CLAWSWEEPER_RUNNER: ${{ vars.CLAWSWEEPER_RUNNER || 'codex' }}
   CLAWSWEEPER_OPENCLAW_MODEL: ${{ secrets.CLAWSWEEPER_OPENCLAW_MODEL }}
   CLAWSWEEPER_OPENCLAW_PROVIDERS_JSON: ${{ secrets.CLAWSWEEPER_OPENCLAW_PROVIDERS_JSON }}
@@ -3471,7 +3473,6 @@ jobs:
             --close-delay-ms 0 \
             --max-runtime-ms 2700000 \
             --codex-model internal \
-            --codex-reasoning-effort medium \
             --artifact-dir .artifacts/apply-proof \
             --report-path .artifacts/apply-proof/apply-report.json \
             --progress-every 1

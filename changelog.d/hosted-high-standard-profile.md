@@ -1,0 +1,1 @@
+- Run hosted Codex at high reasoning on standard service for every author by default, overridable per run with the `CLAWSWEEPER_REASONING_EFFORT` and `CLAWSWEEPER_SERVICE_TIER` repository variables.

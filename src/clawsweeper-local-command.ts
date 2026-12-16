@@ -2,7 +2,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { boolArg, stringArg, type Args } from "./clawsweeper-args.js";
 import { agentInputScanFailureExitCode } from "./agent-input-scan.js";
-import { codexItemProfile } from "./codex-item-profile.js";
+import { LOCAL_CODEX_PROFILE } from "./codex-item-profile.js";
 import { UserFacingCommandError } from "./command.js";
 import {
   prepareReviewCommand,
@@ -180,7 +180,7 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
         itemOutputBudget,
         codexWorkDir,
         forcedLoginMethod,
-        itemCodexProfile: codexItemProfile(item.authorAssociation, null),
+        itemCodexProfile: LOCAL_CODEX_PROFILE,
         existingPriorReview: null,
         contextElapsedMs: Date.now() - contextStartedAt,
       },

@@ -1,62 +1,39 @@
-import {
-  isMaintainerAuthorAssociation,
-  isWriteAccessRepositoryPermission,
-} from "./clawsweeper-item-policy.js";
-import { asRecord } from "./value-coerce.js";
-
 export interface CodexItemProfile {
   reasoningEffort: string;
   serviceTier: string;
 }
 
-// Maintainers and anyone with write access get priority ("fast") service. The
-// permission check also covers authors whose association a token redacts.
-export function codexItemProfile(
-  authorAssociations: unknown,
-  repositoryPermissions: unknown = [],
-): CodexItemProfile {
-  return asList(authorAssociations).some(isMaintainerAuthorAssociation) ||
-    asList(repositoryPermissions).some(isWriteAccessRepositoryPermission)
-    ? { reasoningEffort: "medium", serviceTier: "fast" }
-    : { reasoningEffort: "medium", serviceTier: "" };
+// Hosted ClawSweeper runs every item with one Codex profile, whoever authored
+// it. The CLAWSWEEPER_REASONING_EFFORT and CLAWSWEEPER_SERVICE_TIER repository
+// variables override these defaults without a deploy; the CLAWSWEEPER_MODEL
+// secret selects the model.
+export function hostedCodexProfile(env: NodeJS.ProcessEnv = process.env): CodexItemProfile {
+  const serviceTier = codexSetting(env, "CLAWSWEEPER_SERVICE_TIER", "standard", /^[a-z]+$/);
+  return {
+    // Assist artifacts accept only these efforts, so reject others before inference.
+    reasoningEffort: codexSetting(
+      env,
+      "CLAWSWEEPER_REASONING_EFFORT",
+      "high",
+      /^(?:low|medium|high|xhigh)$/,
+    ),
+    // Codex uses standard service when no tier is configured.
+    serviceTier: serviceTier === "standard" ? "" : serviceTier,
+  };
 }
 
-export function canonicalItemCodexProfile(
-  frontmatter: unknown,
-  clusterPlan: unknown,
-): CodexItemProfile {
-  const items = canonicalPlanItems(frontmatter, clusterPlan);
-  return codexItemProfile(
-    items.map((item) => item.author_association),
-    items.map((item) => item.author_repository_permission),
-  );
-}
+// Local reviews keep medium reasoning; an empty tier leaves service to the
+// local Codex configuration.
+export const LOCAL_CODEX_PROFILE: CodexItemProfile = { reasoningEffort: "medium", serviceTier: "" };
 
-function canonicalPlanItems(frontmatter: unknown, clusterPlan: unknown): Record<string, unknown>[] {
-  const job = asRecord(frontmatter);
-  const plan = asRecord(clusterPlan);
-  const items = Array.isArray(plan.items) ? plan.items.map(asRecord) : [];
-  const canonicalRefs = Array.isArray(job.canonical) ? job.canonical : [];
-  const refs = (
-    canonicalRefs.length > 0 ? canonicalRefs : Array.isArray(job.candidates) ? job.candidates : []
-  ).filter((ref): ref is string => typeof ref === "string");
-  return refs.flatMap((ref) => {
-    const normalizedRef = normalizeItemRef(ref);
-    const item = items.find(
-      (candidate) =>
-        typeof candidate.ref === "string" && normalizeItemRef(candidate.ref) === normalizedRef,
-    );
-    return item ? [item] : [];
-  });
-}
-
-function normalizeItemRef(value: string): string {
-  const match = value.trim().match(/^#?(\d+)$/);
-  if (!match) return value;
-  const digits = (match[1] ?? "").replace(/^0+(?=\d)/, "");
-  return `#${digits}`;
-}
-
-function asList(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : [value];
+// Values are written into Codex TOML config, so each must match a plain word.
+function codexSetting(
+  env: NodeJS.ProcessEnv,
+  name: string,
+  fallback: string,
+  allowed: RegExp,
+): string {
+  const value = (env[name] ?? "").trim().toLowerCase() || fallback;
+  if (!allowed.test(value)) throw new Error(`${name} is not a supported value: ${value}`);
+  return value;
 }
