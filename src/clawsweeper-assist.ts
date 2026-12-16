@@ -505,7 +505,7 @@ export function createAssistWorkflow({
     }
     rejectRetiredCodexProfileArgs(
       args,
-      "assist; assist uses the fixed medium reasoning, priority service profile",
+      "assist; set the CLAWSWEEPER_REASONING_EFFORT and CLAWSWEEPER_SERVICE_TIER repository variables",
     );
     const request: AssistRequestBinding = {
       targetRepo: targetRepo(),

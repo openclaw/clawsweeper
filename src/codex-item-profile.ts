@@ -8,9 +8,15 @@ export interface CodexItemProfile {
 // variables override these defaults without a deploy; the CLAWSWEEPER_MODEL
 // secret selects the model.
 export function hostedCodexProfile(env: NodeJS.ProcessEnv = process.env): CodexItemProfile {
-  const serviceTier = codexSetting(env, "CLAWSWEEPER_SERVICE_TIER", "standard");
+  const serviceTier = codexSetting(env, "CLAWSWEEPER_SERVICE_TIER", "standard", /^[a-z]+$/);
   return {
-    reasoningEffort: codexSetting(env, "CLAWSWEEPER_REASONING_EFFORT", "high"),
+    // Assist artifacts accept only these efforts, so reject others before inference.
+    reasoningEffort: codexSetting(
+      env,
+      "CLAWSWEEPER_REASONING_EFFORT",
+      "high",
+      /^(?:low|medium|high|xhigh)$/,
+    ),
     // Codex uses standard service when no tier is configured.
     serviceTier: serviceTier === "standard" ? "" : serviceTier,
   };
@@ -20,9 +26,14 @@ export function hostedCodexProfile(env: NodeJS.ProcessEnv = process.env): CodexI
 // local Codex configuration.
 export const LOCAL_CODEX_PROFILE: CodexItemProfile = { reasoningEffort: "medium", serviceTier: "" };
 
-function codexSetting(env: NodeJS.ProcessEnv, name: string, fallback: string): string {
+// Values are written into Codex TOML config, so each must match a plain word.
+function codexSetting(
+  env: NodeJS.ProcessEnv,
+  name: string,
+  fallback: string,
+  allowed: RegExp,
+): string {
   const value = (env[name] ?? "").trim().toLowerCase() || fallback;
-  // The value is written into Codex TOML config, so accept only a plain word.
-  if (!/^[a-z]+$/.test(value)) throw new Error(`${name} must be a single word such as ${fallback}`);
+  if (!allowed.test(value)) throw new Error(`${name} is not a supported value: ${value}`);
   return value;
 }

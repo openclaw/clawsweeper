@@ -22,14 +22,20 @@ test("repository variables override the hosted profile without a deploy", () => 
   assert.equal(hostedCodexProfile({ CLAWSWEEPER_SERVICE_TIER: "standard" }).serviceTier, "");
 });
 
-test("a value that is not a plain word cannot reach Codex config", () => {
+test("unsupported values are rejected before they reach Codex config", () => {
   assert.throws(
     () => hostedCodexProfile({ CLAWSWEEPER_SERVICE_TIER: 'fast"\nmodel="x' }),
-    /CLAWSWEEPER_SERVICE_TIER must be a single word/,
+    /CLAWSWEEPER_SERVICE_TIER is not a supported value/,
   );
-  assert.throws(
-    () => hostedCodexProfile({ CLAWSWEEPER_REASONING_EFFORT: "x-high" }),
-    /CLAWSWEEPER_REASONING_EFFORT must be a single word/,
+  for (const effort of ["x-high", "minimal"]) {
+    assert.throws(
+      () => hostedCodexProfile({ CLAWSWEEPER_REASONING_EFFORT: effort }),
+      /CLAWSWEEPER_REASONING_EFFORT is not a supported value/,
+    );
+  }
+  assert.equal(
+    hostedCodexProfile({ CLAWSWEEPER_REASONING_EFFORT: "xhigh" }).reasoningEffort,
+    "xhigh",
   );
 });
 
