@@ -539,8 +539,12 @@ publication, and queue lifecycle.
   the token in a URL, log it, or send it to a non-GitHub host. Without a token,
   use public endpoints and pre-fetched context. Read downloaded media through
   the local proof manifest. A blocked request is not evidence against a PR.
-  Setup must prove allowed HTTPS, denied unlisted HTTPS, and denied checkout
-  writes before reviews can publish. Offline local reviews retain their existing
+  On Linux the profile lets an allowlisted hostname resolve to a loopback
+  address, because hosted runners with the Actions egress proxy answer
+  `api.github.com` with a local forwarder; loopback and private IP literals and
+  unlisted names stay blocked, and macOS keeps the stricter default.
+  Setup must prove allowed HTTPS, denied unlisted HTTPS, an unreachable host
+  loopback listener, and denied checkout writes before reviews can publish. Offline local reviews retain their existing
   network restriction. The `review-network-smoke` PR CI job proves the same
   enforcement on Ubuntu without secrets. Capability text follows the active
   runner: OpenClaw uses gateway network execution without the Codex proxy or

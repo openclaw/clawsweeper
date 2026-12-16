@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 
 import { parse } from "yaml";
 
@@ -949,7 +950,10 @@ test("review network writer preserves provider settings and uses one bounded pro
     assert.match(config, /mode = "limited"/);
     assert.match(config, /approval_policy = "never"/);
     assert.match(config, /allow_upstream_proxy = false/);
-    assert.match(config, /allow_local_binding = false/);
+    assert.match(
+      config,
+      process.platform === "linux" ? /allow_local_binding = true/ : /allow_local_binding = false/,
+    );
     const domains = config
       .split("[permissions.clawsweeper-review.network.domains]\n")[1]!
       .trim()
@@ -964,6 +968,32 @@ test("review network writer preserves provider settings and uses one bounded pro
   }
 });
 
+test("review network admits allowlisted hosts behind a loopback egress forwarder only on Linux", async () => {
+  const { renderReviewNetworkConfig } = await import(
+    pathToFileURL(resolve(actionPath, "review-network-config.mjs")).href
+  );
+  const profile = readFileSync(join(actionPath, "review-permissions.toml"), "utf8");
+  assert.match(profile, /^allow_local_binding = false$/m);
+  const existing = 'model = "test-model"\n';
+  const localBinding = (platform: string) =>
+    renderReviewNetworkConfig(existing, profile, platform).match(/^allow_local_binding = (\w+)$/gm);
+  // Hosted Linux runners may resolve api.github.com to 127.0.0.2; bubblewrap ignores the flag.
+  assert.deepEqual(localBinding("linux"), ["allow_local_binding = true"]);
+  // Seatbelt uses the flag to open local sockets, so other platforms keep the default.
+  for (const platform of ["darwin", "win32"]) {
+    assert.deepEqual(localBinding(platform), ["allow_local_binding = false"]);
+  }
+  assert.throws(
+    () =>
+      renderReviewNetworkConfig(
+        existing,
+        profile.replace("allow_local_binding = false", ""),
+        "linux",
+      ),
+    /must declare allow_local_binding = false/,
+  );
+});
+
 test("only review setup opts into the profile and enforcement smoke", () => {
   const action = parse(readFileSync(join(actionPath, "action.yml"), "utf8"));
   assert.equal(action.inputs["review-network"].default, "false");
@@ -975,4 +1005,8 @@ test("only review setup opts into the profile and enforcement smoke", () => {
   assert.match(smoke, /env -i/);
   assert.match(smoke, /sandbox --permission-profile clawsweeper-review/);
   assert.match(smoke, /CONNECT tunnel failed, response 403/);
+  assert.match(smoke, /http:\/\/127\.0\.0\.1:\$CANARY_PORT\//);
+  assert.match(smoke, /http:\/\/localhost:\$CANARY_PORT\//);
+  assert.match(smoke, /--noproxy "\*"/);
+  assert.match(smoke, /host loopback: blocked/);
 });
