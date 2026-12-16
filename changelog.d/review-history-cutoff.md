@@ -1,0 +1,1 @@
+- Tell PR reviewers when a shallow checkout hides earlier decisions and check what a simpler fix would lose before recommending removal.

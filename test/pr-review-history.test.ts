@@ -140,6 +140,41 @@ test("host prefetch makes the changed file's history and earlier name local; oth
   }
 });
 
+test("a shallow boundary behind a rename is not the original file creation", () => {
+  const f = historyFixture();
+  try {
+    const shallow = join(f.root, "shallow");
+    git(
+      f.root,
+      "clone",
+      "-q",
+      "--depth=4",
+      "--branch",
+      "pr",
+      `file://${join(f.root, "source")}`,
+      shallow,
+    );
+    git(shallow, "config", "log.showRoot", "false");
+    const read = () =>
+      pullRequestHistoryCoverage({
+        targetDir: shallow,
+        context: { pullRequest: { base: { sha: f.base }, head: { sha: f.head } } },
+        mainSha: f.base,
+      });
+    const limited = read();
+    assert.equal(limited.status, "partial");
+    assert.match(limited.reason ?? "", /src\/old\/guard\.ts/);
+    assert.doesNotMatch(
+      reviewHistoryCapability(limited, "none"),
+      /is local on main|not missing history/,
+    );
+    git(shallow, "fetch", "-q", "--unshallow");
+    assert.equal(read().status, "complete");
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
 test("history prefetch reports an unusable checkout instead of throwing", () => {
   const f = historyFixture();
   try {
