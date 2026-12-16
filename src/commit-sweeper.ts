@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { hostedCodexProfile } from "./codex-item-profile.js";
+import { LOCAL_CODEX_PROFILE } from "./codex-item-profile.js";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
@@ -504,10 +504,10 @@ function localReviewCommand(args: Args): void {
             reasoningEffort: argString(
               args,
               "codex_reasoning_effort",
-              hostedCodexProfile().reasoningEffort,
+              LOCAL_CODEX_PROFILE.reasoningEffort,
             ),
             sandboxMode: argString(args, "codex_sandbox", "read-only"),
-            serviceTier: argString(args, "codex_service_tier", hostedCodexProfile().serviceTier),
+            serviceTier: argString(args, "codex_service_tier", LOCAL_CODEX_PROFILE.serviceTier),
             timeoutMs: argNumber(args, "codex_timeout_ms", 1_800_000),
             workDir: runDir,
             additionalPrompt,

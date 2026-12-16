@@ -304,7 +304,7 @@ Review is proposal-only. It never closes items.
 - Each admitted item gets its own review workflow for the selected target.
 - The `CLAWSWEEPER_CODEX_AUTH_MODE` repository variable determines how hosted
   Codex reviews select a model. In `login` and `proxy` modes, the
-  `CLAWSWEEPER_MODEL` GitHub Actions secret sets the model (GPT-6.1 Sol). In
+  `CLAWSWEEPER_MODEL` GitHub Actions secret sets the model. In
   `clawrouter` mode, Codex uses a
   [private inference alias](docs/private-inference.md) instead.
 - Every hosted Codex run (reviews, assist answers, sweep planning, and

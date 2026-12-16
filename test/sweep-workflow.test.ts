@@ -362,25 +362,28 @@ function runCommentSyncShell(root: string, commands: string[]): string {
   );
 }
 
-test("item review commands use fixed author profiles without a global override", () => {
-  const workflow = YAML.parse(readText(".github/workflows/sweep.yml"));
-  const commands = Object.values(workflow.jobs).flatMap((job: any) =>
-    (job.steps ?? []).flatMap((step: any) =>
-      (step.run ?? "")
-        .split("\n")
-        .filter((line: string) => line.includes("--codex-reasoning-effort")),
-    ),
-  );
-  assert.equal(commands.length, 1);
-  assert.equal(workflow.env.CLAWSWEEPER_CODEX_REASONING_EFFORT, undefined);
-  const argv = execFileSync(
-    "bash",
-    ["-c", `printf '%s\\n' ${commands[0].trim().replace(/\\$/, "")}`],
-    { encoding: "utf8" },
-  )
-    .trim()
-    .split("\n");
-  assert.deepEqual(argv, ["--codex-reasoning-effort", "medium"]);
+test("hosted Codex effort and tier come from repository variables, not command flags", () => {
+  for (const path of [".github/workflows/sweep.yml", ".github/workflows/assist.yml"]) {
+    const workflow = YAML.parse(readText(path));
+    assert.equal(
+      workflow.env.CLAWSWEEPER_REASONING_EFFORT,
+      "${{ vars.CLAWSWEEPER_REASONING_EFFORT }}",
+      path,
+    );
+    assert.equal(
+      workflow.env.CLAWSWEEPER_SERVICE_TIER,
+      "${{ vars.CLAWSWEEPER_SERVICE_TIER }}",
+      path,
+    );
+    const overrides = Object.values(workflow.jobs).flatMap((job: any) =>
+      (job.steps ?? []).flatMap((step: any) =>
+        (step.run ?? "")
+          .split("\n")
+          .filter((line: string) => /--codex-(reasoning-effort|service-tier)/.test(line)),
+      ),
+    );
+    assert.deepEqual(overrides, [], path);
+  }
 });
 
 test("publication handoff settles only the posted lease using the terminal result", () => {

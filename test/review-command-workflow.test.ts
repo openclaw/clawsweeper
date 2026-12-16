@@ -838,8 +838,12 @@ process.exitCode = 1;
           "workflow supplies the runtime prompt; media fallback is unreachable",
         );
         assert.equal(reviewEnv.GH_TOKEN, "synthetic-inspection-token");
-        // Every author gets the same hosted profile: high reasoning, standard service.
-        assert.equal(reasoningEffort, "high");
+        // Every author gets one profile: hosted runs default to high reasoning on
+        // standard service; local runs keep the local medium profile.
+        const localRun = Boolean(
+          preflightCase?.local || outputCase?.localOnly || (!outputCase && partialJsonFailure),
+        );
+        assert.equal(reasoningEffort, localRun ? "medium" : "high");
         assert.equal(serviceTier, "");
         if (writeAccessAuthor) {
           // Write access is not maintainer authorship.
