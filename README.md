@@ -308,8 +308,11 @@ Review is proposal-only. It never closes items.
   `clawrouter` mode, Codex uses a
   [private inference alias](docs/private-inference.md) instead.
 - Every hosted Codex run (reviews, assist answers, sweep planning, and
-  close-coverage proofs) uses high reasoning on standard service, whoever
-  authored the item. Local reviews keep medium reasoning. Reviews have
+  close-coverage proofs) uses one profile, whoever authored the item: high
+  reasoning on standard service by default. The `CLAWSWEEPER_REASONING_EFFORT`
+  and `CLAWSWEEPER_SERVICE_TIER` repository variables (for example `medium`,
+  `fast`) override it on the next run, without a deploy. Local reviews keep
+  medium reasoning. Reviews have
   a 10-minute per-item timeout.
 - Each item becomes a flat report under
   `records/<repo-slug>/items/<number>.md` with the decision, evidence,

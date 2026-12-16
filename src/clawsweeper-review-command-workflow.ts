@@ -21,7 +21,7 @@ import type { Args } from "./clawsweeper-args.js";
 import { boolArg } from "./clawsweeper-args.js";
 
 import { isMaintainerAuthorAssociation, labelNames } from "./clawsweeper-item-policy.js";
-import { HOSTED_CODEX_PROFILE } from "./codex-item-profile.js";
+import { hostedCodexProfile } from "./codex-item-profile.js";
 import {
   isMaintainerRepositoryPermission,
   verifiedMaintainerAuthorAssociation,
@@ -613,7 +613,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
           restoreVerifiedMaintainerAuthorAssociation(item, (author) =>
             bulkFilerRepositoryPermission(author, bulkFilerRepositoryPermissionCache),
           );
-        const itemCodexProfile = HOSTED_CODEX_PROFILE;
+        const itemCodexProfile = hostedCodexProfile();
         const bulkFilerDetection =
           !localOnly && item.kind === "issue"
             ? detectBulkFiler({

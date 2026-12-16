@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { hostedCodexProfile } from "./codex-item-profile.js";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
@@ -44,8 +45,6 @@ interface CommitMetadata {
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_CODEX_MODEL = PUBLIC_CODEX_MODEL;
-const DEFAULT_REASONING_EFFORT = "high";
-const DEFAULT_SERVICE_TIER = "";
 
 function run(command: string, commandArgs: string[], options: { cwd?: string } = {}): string {
   return runText(command, commandArgs, { cwd: options.cwd });
@@ -502,9 +501,13 @@ function localReviewCommand(args: Args): void {
             baseSha,
             metadata,
             model: argString(args, "codex_model", DEFAULT_CODEX_MODEL),
-            reasoningEffort: argString(args, "codex_reasoning_effort", DEFAULT_REASONING_EFFORT),
+            reasoningEffort: argString(
+              args,
+              "codex_reasoning_effort",
+              hostedCodexProfile().reasoningEffort,
+            ),
             sandboxMode: argString(args, "codex_sandbox", "read-only"),
-            serviceTier: argString(args, "codex_service_tier", DEFAULT_SERVICE_TIER),
+            serviceTier: argString(args, "codex_service_tier", hostedCodexProfile().serviceTier),
             timeoutMs: argNumber(args, "codex_timeout_ms", 1_800_000),
             workDir: runDir,
             additionalPrompt,

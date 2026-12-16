@@ -1,4 +1,5 @@
 import { sha256 } from "./content-hash.js";
+import { hostedCodexProfile } from "./codex-item-profile.js";
 import {
   closeSync,
   existsSync,
@@ -258,7 +259,12 @@ export function createAssistWorkflow({
       ...(options.mode === undefined ? {} : { mode: options.mode }),
       ...(options.lens === undefined ? {} : { lens: options.lens }),
     });
-    const codexConfig = [codexLoginConfig(), 'approval_policy="never"'];
+    const { serviceTier } = hostedCodexProfile();
+    const codexConfig = [
+      codexLoginConfig(),
+      'approval_policy="never"',
+      ...(serviceTier ? [`service_tier="${serviceTier}"`] : []),
+    ];
     const emptyGitHubConfigDir = join(options.workDir, ".gh-empty");
     ensureDir(emptyGitHubConfigDir);
     const result = runAgentProcess({
@@ -510,7 +516,7 @@ export function createAssistWorkflow({
       sourceCommentId: stringArg(args.comment_id, "").trim(),
       sourceCommentUrl: stringArg(args.comment_url, "").trim(),
       author: stringArg(args.author, "").trim(),
-      reasoningEffort: "high",
+      reasoningEffort: hostedCodexProfile().reasoningEffort,
     };
     if (Buffer.byteLength(request.sourceCommentUrl, "utf8") > 1_000) {
       throw new Error("--comment-url exceeds the 1000-byte assist limit");
