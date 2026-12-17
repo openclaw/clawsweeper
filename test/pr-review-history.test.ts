@@ -12,6 +12,7 @@ import {
   reviewHistoryCapability,
   type ReviewHistoryCoverage,
 } from "../dist/pr-review-history.js";
+import { pullRequestProvenanceEvidence } from "../dist/pr-review-provenance.js";
 import { git as reviewGit, item } from "./helpers.ts";
 
 function git(cwd: string, ...args: string[]): string {
@@ -179,6 +180,62 @@ test("a shallow boundary behind a rename is not the original file creation", () 
     );
     git(shallow, "fetch", "-q", "--unshallow");
     assert.equal(read().status, "complete");
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test("a missing offline blob does not hide a neighboring rename and its earlier origin", () => {
+  const f = historyFixture();
+  try {
+    const dir = f.clone;
+    const source = join(f.root, "source");
+    git(source, "checkout", "-q", "pr");
+    writeFileSync(join(source, "other.ts"), "unrelated 4\n");
+    writeFileSync(
+      join(source, "src/new/guard.ts"),
+      guard("const MAGIC = null;").replace("line0 = 0", "line0 = 7"),
+    );
+    git(source, "commit", "-qam", "also update the unrelated file");
+    const head = git(source, "rev-parse", "HEAD");
+    git(dir, "fetch", "-q", "--filter=blob:none", "origin", "pr");
+    for (const ref of [
+      `${head}:src/new/guard.ts`,
+      `${f.moved}:src/new/guard.ts`,
+      `${f.introducing}:src/old/guard.ts`,
+      `${f.first}:src/old/guard.ts`,
+      `${head}:other.ts`,
+      `${f.base}:other.ts`,
+    ])
+      git(dir, "show", ref);
+    writeFileSync(join(dir, ".git", "shallow"), `${f.introducing}\n`);
+    const context = { pullRequest: { base: { sha: f.base }, head: { sha: head } } };
+    const coverage = pullRequestHistoryCoverage({
+      targetDir: dir,
+      context,
+      mainSha: f.base,
+      localRange: true,
+    });
+    assert.deepEqual(coverage.renames, [
+      { from: "src/old/guard.ts", to: "src/new/guard.ts", commit: f.moved },
+    ]);
+    assert.equal(coverage.status, "partial");
+    assert.equal(coverage.fetched, 0);
+    assert.notEqual(offline(dir, "show", `${f.introducing}:other.ts`).status, 0);
+    const evidence = pullRequestProvenanceEvidence({
+      targetDir: dir,
+      context,
+      repo: "o/r",
+      localRange: true,
+      shallowCommits: coverage.shallowCommits ?? [],
+      resolvePull: () => null,
+    });
+    assert.deepEqual(
+      evidence.areas
+        .filter((area) => area.path === "src/new/guard.ts")
+        .map((area) => area.commits[0]?.sha),
+      [f.first, f.moved],
+    );
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }

@@ -156,6 +156,7 @@ export function prefetchReviewHistory(options: {
   const selected = new Set<string>();
   const truncated = new Map<string, string>();
   let fetched = 0;
+  let unavailableOffline = 0;
   const renames: ReviewHistoryCoverage["renames"] = [];
   const shallowCommits = new Set<string>();
   let changedPaths = 0;
@@ -388,15 +389,15 @@ export function prefetchReviewHistory(options: {
         reasons.push("The host deadline ended history preparation early.");
         break;
       }
-      if (!options.fetchBlobs) {
-        reasons.push(`${missing.size} historical blobs are unavailable offline.`);
-        break;
+      if (options.fetchBlobs) {
+        options.fetchBlobs([...missing], deadlineAt);
+        const unresolved = localBlobs(git, [...missing]).missing;
+        fetched += missing.size - unresolved.size;
+        if (unresolved.size > 0)
+          reasons.push(`The remote did not supply ${unresolved.size} historical blobs.`);
+      } else {
+        unavailableOffline = missing.size;
       }
-      options.fetchBlobs([...missing], deadlineAt);
-      const unresolved = localBlobs(git, [...missing]).missing;
-      fetched += missing.size - unresolved.size;
-      if (unresolved.size > 0)
-        reasons.push(`The remote did not supply ${unresolved.size} historical blobs.`);
     }
 
     // Exact pathspecs keep rename detection on the fetched candidates.
@@ -434,6 +435,8 @@ export function prefetchReviewHistory(options: {
     }
     round = next;
   }
+  if (unavailableOffline)
+    reasons.push(`${unavailableOffline} historical blobs are unavailable offline.`);
   if (boundaryPaths.size > 0) {
     const affected = paths.every((path) => boundaryPaths.has(path))
       ? "all changed paths"
