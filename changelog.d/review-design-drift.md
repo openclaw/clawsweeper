@@ -1,0 +1,1 @@
+- Help PR reviewers distinguish a broken assumption from a deliberate limit and compare fixing the cause with adding a guard.
