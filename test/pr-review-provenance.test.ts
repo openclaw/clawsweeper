@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -16,7 +16,6 @@ import {
   type ProvenanceGitRead,
 } from "../dist/pr-review-provenance.js";
 import { ReviewGitError } from "../dist/clawsweeper-review-blobs.js";
-import { pullRequestHistoryCoverage } from "../dist/pr-review-history.js";
 import { git as reviewGit, item } from "./helpers.ts";
 
 const A = "a".repeat(40);
@@ -486,57 +485,6 @@ test("real Git blame at the merge base attributes changed lines to their introdu
       resolvePull: () => null,
     });
     assert.equal(missing.status, "unavailable");
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("local review recovers separate line origins behind a shallow cutoff without moving it", () => {
-  const root = mkdtempSync(join(tmpdir(), "clawsweeper-cutoff-"));
-  try {
-    run(root, "init", "-q", "-b", "main");
-    run(root, "config", "user.name", "Review Fixture");
-    run(root, "config", "user.email", "fixture@example.invalid");
-    run(root, "config", "commit.gpgsign", "false");
-    const save = (subject: string, text: string) => {
-      writeFileSync(join(root, "counts.ts"), text);
-      run(root, "add", ".");
-      run(root, "commit", "-qm", subject);
-      return run(root, "rev-parse", "HEAD");
-    };
-    save("initial import", "a\nb\nc\n");
-    const first = save("limit previews", "preview\nb\nc\n");
-    const second = save("reuse preview", "preview\nb\nbadge\n");
-    const boundary = save("release", "preview\nb\nbadge\nd\n");
-    const base = save("add footer", "preview\nb\nbadge\nd\nfooter\n");
-    const head = save("update labels", "preview2\nb\nbadge2\nd\nfooter2\n");
-    const absent = join(root, "absent");
-    run(root, "clone", "-q", "--depth=3", `file://${root}`, absent);
-    const shallow = join(root, ".git", "shallow");
-    writeFileSync(shallow, `${boundary}\n`);
-    const context = { pullRequest: { base: { sha: base }, head: { sha: head } } };
-    const origins = (targetDir: string) => {
-      run(targetDir, "config", "blame.showRoot", "true");
-      const coverage = pullRequestHistoryCoverage({
-        targetDir,
-        context,
-        mainSha: base,
-        localRange: true,
-      });
-      assert.deepEqual(coverage.shallowCommits, [boundary]);
-      return pullRequestProvenanceEvidence({
-        targetDir,
-        repo: "o/r",
-        context,
-        shallowCommits: coverage.shallowCommits ?? [],
-        localRange: true,
-        resolvePull: () => null,
-      }).areas.map((area) => area.commits.map((c) => c.sha));
-    };
-    assert.deepEqual(origins(root), [[first], [second], [base]]);
-    assert.deepEqual(origins(absent), [[], [], [base]]);
-    assert.equal(readFileSync(shallow, "utf8"), `${boundary}\n`);
-    assert.equal(run(root, "log", "--format=%H", base), `${base}\n${boundary}`);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

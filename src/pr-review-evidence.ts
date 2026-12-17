@@ -96,7 +96,6 @@ export interface ReviewGitReadOptions {
   // Host-only provenance reads may fetch missing historical blobs from the
   // promisor remote. Transport then needs the same environment as a fetch.
   lazyFetch?: boolean;
-  recoverShallowBlame?: boolean;
 }
 
 // Read raw objects without target callbacks, replacement objects, or grafts.
@@ -114,8 +113,7 @@ export function readReviewGit(
       args.includes("--get") &&
       ["core.autocrlf", "core.eol", "core.symlinks"].includes(args.at(-1) ?? ""));
   if (normalizationQuery && !readsNormalization) return null;
-  const recover = options.recoverShallowBlame === true && args[0] === "blame";
-  const lazyFetch = options.lazyFetch === true && !normalizationQuery && !recover;
+  const lazyFetch = options.lazyFetch === true && !normalizationQuery;
   const timeout =
     options.deadlineAt === null
       ? undefined
@@ -166,7 +164,6 @@ export function readReviewGit(
                   GIT_CONFIG_GLOBAL: gitNullDevice,
                   GIT_ATTR_NOSYSTEM: "1",
                 }),
-            ...(recover && { GIT_SHALLOW_FILE: gitNullDevice, LC_ALL: "C" }),
             GIT_NO_LAZY_FETCH: "1",
             GIT_OPTIONAL_LOCKS: "0",
             GIT_NO_REPLACE_OBJECTS: "1",
@@ -175,15 +172,13 @@ export function readReviewGit(
             GIT_TERMINAL_PROMPT: "0",
             GIT_LFS_SKIP_SMUDGE: "1",
           },
-      stdio: ["pipe", "pipe", recover ? "pipe" : "ignore"],
+      stdio: ["pipe", "pipe", "ignore"],
       maxBuffer: maxBytes,
       timeout,
       killSignal: "SIGKILL",
     },
   );
   if (result.error || result.signal || result.status !== 0) return null;
-  // Blame can exit zero and credit a snapshot after reporting a missing parent.
-  if (recover && /^(?:error|fatal):/m.test(result.stderr.toString("utf8"))) return null;
   return result.stdout.length > maxBytes ? null : result.stdout;
 }
 
