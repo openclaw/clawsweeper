@@ -1,0 +1,1 @@
+- Update the dashboard build to Vite 8.3.7 to address GHSA-p4f5-76q4-ffq7.
