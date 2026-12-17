@@ -1,0 +1,1 @@
+- Recover earlier decisions from local Git history behind a shallow cutoff during range reviews, and report gaps when older objects are missing.
