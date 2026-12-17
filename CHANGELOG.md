@@ -7,6 +7,8 @@ checkpoint, and status-only commits are intentionally omitted.
 
 ## 0.3.6 - Unreleased
 
+- Update the dashboard build to Vite 8.3.7 to address GHSA-p4f5-76q4-ffq7.
+
 ## 0.3.5 - 2026-11-26
 
 - Avoid unnecessary re-reviews when GitHub delays updating a pull request after a ClawSweeper closeout comment.

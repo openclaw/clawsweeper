@@ -3,6 +3,9 @@ packages:
 
 minimumReleaseAge: 2880
 
+overrides:
+  vite: 8.3.7
+
 allowBuilds:
   esbuild: true
   sharp: false
