@@ -466,7 +466,10 @@ function relatedItemPattern(repo: string): RegExp | null {
 }
 
 function relatedItemReference(value: unknown, repo: string, currentNumber: number): boolean {
-  if (typeof value !== "string" || (!value.includes("#") && !value.includes("github.com/"))) {
+  if (
+    typeof value !== "string" ||
+    (!value.includes("#") && !value.includes("/issues/") && !value.includes("/pull/"))
+  ) {
     return false;
   }
   const pattern = relatedItemPattern(repo);
