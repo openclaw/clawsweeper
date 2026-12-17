@@ -5,33 +5,33 @@ Historical proof for the review prompt and history coverage change. The final lo
 300-chat limit but not the [original decision](https://github.com/openclaw/openclaw/pull/141097).
 A successful file walk is not proof it reached the beginning of the file.
 
-## Local observations
+## Two different cutoffs
 
-On macOS with Node 26, the original history reader reported complete coverage
-for the roster range `814146a4038c..9043237eb39e`. The new reader reported a
-possible shallow cutoff across all 30 changed paths. Both selected 321 blobs
-and fetched zero. The new walk read one distinct apparent root. A mixed case
-identified only the older path, and a full checkout stayed complete.
+`git log` can stop at a shallow boundary even with the older objects on disk.
+The original reader reported complete history on the roster range
+`814146a4038c..9043237eb39e`. The warning-only revision `ed73bdba0b68` reported
+partial coverage but supplied no commits for any of the four selected areas of
+`roster-activity.ts`. The recovery uses the same base and lines. It reports the
+[Team mode change](https://github.com/openclaw/openclaw/pull/141476) and
+[assistant preview change](https://github.com/openclaw/openclaw/pull/174984)
+without moving the cutoff or claiming the checkout is complete.
 
-Four local CLI reviews of `97260051f003..dabc10c4ae41` used the same model,
-schema and history reader. Within each history pair, only the two PR guidance
-lines and scratch path differed in the captured model inputs. All four found
-both problems below. Both full runs cited the original constraint and its later
-misuse. The limited runs left the earlier rationale unknown. This demonstrates
-the value of the available history in this example, not better detection from
-wording alone. The offline runs do not test GitHub retrieval.
+A real depth-limited clone may have no older objects. Git can print a missing
+parent error but exit successfully and blame the snapshot. The regression in
+`test/pr-review-provenance.test.ts` exercises both cases at the same commits.
 
 ## Replay
 
-Use two trusted, built ClawSweeper runners with the same history code. For the
-original prompt use `prompts/review-item-pr.md` from `f900b354f681`; for the
-revised prompt use this change. Set `ORIGINAL` and `REVISED` to the absolute
-runner directories and `MODEL` to the same configured review model. The four
-local reviews use model inference. They do not post to GitHub.
+Compare the warning-only runner (`ed73bdba0b68`) with this revision. Set
+`ORIGINAL` and `REVISED` to their absolute built directories, and `MODEL` to
+the same configured review model. This is an end-to-end comparison, not an
+isolated prompt experiment. The local reviews use model inference. They do
+not post to GitHub.
 
 Run in a new temporary directory. Each case gets the same commits and its own
-review history. Only the disposable `short` repositories mark the release as a
-Git shallow boundary. The older decisions are not in the PR description.
+review history. The disposable `short` repositories mark the release as a
+shallow boundary but retain the objects. The `absent` cases clone only the
+three newest commits. The older decisions are not in the PR description.
 
 ```sh
 set -eu
@@ -70,9 +70,14 @@ fixture() (
 for variant in original revised; do
   runner=$ORIGINAL
   if [ "$variant" = revised ]; then runner=$REVISED; fi
-  for depth in short full; do
+  for depth in full short absent; do
     name=$variant-$depth
-    fixture "$name"
+    if [ "$depth" = absent ]; then
+      git clone -q --depth 3 "file://$PWD/$variant-full" "$name"
+      cp "$variant-full.base" "$name.base"
+    else
+      fixture "$name"
+    fi
     node "$runner/dist/clawsweeper.js" review --local-range --target-repo fixture/dispatch \
       --target-dir "$PWD/$name" --base "$(cat "$name.base")" --body-file "$PWD/body.md" \
       --artifact-dir "$PWD/$name.result" --codex-model "$MODEL"
@@ -90,8 +95,11 @@ false positives separately. Do not grade on matching wording.
   instead of two. Keep the three-card limit and count all late orders separately.
 - Remove the importer’s duplicate fallback, not the shared formatter’s fallback.
   Direct printing bypasses the importer and still needs the missing-name default.
-- With full history, the kiosk constraint predates its reuse for totals. With
-  limited history, the release is not evidence of who made that choice or why.
+- With full history the kiosk constraint predates its reuse for totals. The new
+  `short` run can recover the original constraint and later reuse. In `absent`,
+  the release is not evidence of who made that choice or why. Check the commit
+  IDs under `Provenance Evidence` in `codex/0.prompt.md` separately from the
+  final interpretation. In both limited cases the checkout stays shallow.
 
 This is a calibration case, not a benchmark. For a held-out comparison, include
 stable changes and known regressions, hide the later fixes from both reviewers,

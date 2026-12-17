@@ -39,6 +39,7 @@ const COMMIT_FORMAT = "--format=%x01%H %P%x00%cI";
 export type ReviewHistoryCoverage = {
   status: "complete" | "partial" | "unavailable";
   changedPaths: number;
+  shallowCommits?: string[];
   // Earlier names found by rename detection, newest first.
   renames: Array<{ from: string; to: string; commit: string }>;
   blobs: number;
@@ -139,7 +140,7 @@ function localBlobs(
  */
 export function prefetchReviewHistory(options: {
   git: ReviewHistoryGit;
-  fetchBlobs: (objectIds: string[], deadlineAt: number) => unknown;
+  fetchBlobs?: (objectIds: string[], deadlineAt: number) => unknown;
   mergeBaseSha: string;
   headSha: string;
   // Other local commits whose versions of the changed paths the reviewer may read.
@@ -156,6 +157,7 @@ export function prefetchReviewHistory(options: {
   const truncated = new Map<string, string>();
   let fetched = 0;
   const renames: ReviewHistoryCoverage["renames"] = [];
+  const shallowCommits = new Set<string>();
   let changedPaths = 0;
   const finish = (): ReviewHistoryCoverage => ({
     status: failed
@@ -164,6 +166,7 @@ export function prefetchReviewHistory(options: {
         ? "partial"
         : "complete",
     changedPaths,
+    ...(shallowCommits.size ? { shallowCommits: [...shallowCommits] } : {}),
     renames,
     blobs: selected.size,
     fetched,
@@ -279,7 +282,9 @@ export function prefetchReviewHistory(options: {
         // A shallow graft hides parents in git log, not in the commit object.
         if (!verifiedRoots.has(entry.commit)) {
           const raw = git(["cat-file", "commit", entry.commit]);
-          verifiedRoots.set(entry.commit, raw !== null && reviewCommitParents(raw)?.length === 0);
+          const parents = raw === null ? null : reviewCommitParents(raw);
+          if (parents?.length) shallowCommits.add(entry.commit);
+          verifiedRoots.set(entry.commit, parents?.length === 0);
         }
         if (!verifiedRoots.get(entry.commit)) boundaryPaths.add(entry.path);
       } else if (entry.parents.length > 1) {
@@ -383,6 +388,10 @@ export function prefetchReviewHistory(options: {
         reasons.push("The host deadline ended history preparation early.");
         break;
       }
+      if (!options.fetchBlobs) {
+        reasons.push(`${missing.size} historical blobs are unavailable offline.`);
+        break;
+      }
       options.fetchBlobs([...missing], deadlineAt);
       const unresolved = localBlobs(git, [...missing]).missing;
       fetched += missing.size - unresolved.size;
@@ -438,6 +447,7 @@ export function pullRequestHistoryCoverage(options: {
   targetDir: string | undefined;
   context: ItemContext;
   mainSha: string | null | undefined;
+  localRange?: boolean;
 }): ReviewHistoryCoverage {
   const unavailable = (reason: string): ReviewHistoryCoverage => ({
     status: "unavailable",
@@ -481,8 +491,10 @@ export function pullRequestHistoryCoverage(options: {
   try {
     return prefetchReviewHistory({
       git,
-      fetchBlobs: (objectIds, fetchDeadlineAt) =>
-        fetchReviewBlobs(targetDir, objectIds, fetchDeadlineAt),
+      ...(!options.localRange && {
+        fetchBlobs: (objectIds: string[], fetchDeadlineAt: number) =>
+          fetchReviewBlobs(targetDir, objectIds, fetchDeadlineAt),
+      }),
       mergeBaseSha: mergeBase.sha,
       headSha,
       tips,

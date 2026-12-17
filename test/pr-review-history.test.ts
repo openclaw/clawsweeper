@@ -89,6 +89,15 @@ test("host prefetch makes the changed file's history and earlier name local; oth
   const f = historyFixture();
   try {
     assert.notEqual(offline(f.clone, "show", `${f.first}:src/old/guard.ts`).status, 0);
+    const local = pullRequestHistoryCoverage({
+      targetDir: f.clone,
+      context: { pullRequest: { base: { sha: f.base }, head: { sha: f.head } } },
+      mainSha: f.base,
+      localRange: true,
+    });
+    assert.equal(local.status, "partial");
+    assert.equal(local.fetched, 0);
+    assert.notEqual(offline(f.clone, "show", `${f.first}:src/old/guard.ts`).status, 0);
     const coverage = pullRequestHistoryCoverage({
       targetDir: f.clone,
       context: { pullRequest: { base: { sha: f.base }, head: { sha: f.head } } },

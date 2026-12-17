@@ -1,1 +1,1 @@
-- Tell PR reviewers when a shallow checkout hides earlier decisions and check what a simpler fix would lose before recommending removal.
+- Recover earlier decisions from local Git history behind a shallow cutoff during range reviews, and report gaps when older objects are missing.
