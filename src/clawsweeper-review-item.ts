@@ -114,12 +114,7 @@ export function runPreparedReviewItem(
   // history local first, so host blame and the reviewer both read it.
   const historyCoverage =
     item.kind === "pull_request"
-      ? pullRequestHistoryCoverage({
-          targetDir: reviewOpenclawDir,
-          context,
-          mainSha: git.mainSha,
-          localRange,
-        })
+      ? pullRequestHistoryCoverage({ targetDir: reviewOpenclawDir, context, mainSha: git.mainSha })
       : undefined;
   if (historyCoverage) {
     console.error(
@@ -134,10 +129,6 @@ export function runPreparedReviewItem(
           repo: item.repo,
           context,
           resolvePull: resolveProvenancePull,
-          localRange,
-          ...(historyCoverage?.shallowCommits
-            ? { shallowCommits: historyCoverage.shallowCommits }
-            : {}),
         })
       : undefined;
   const prompt = buildReviewPrompt(item, context, git, additionalPrompt, {

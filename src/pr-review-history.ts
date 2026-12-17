@@ -1,11 +1,6 @@
 import type { ItemContext } from "./clawsweeper-types.js";
 import { fetchReviewBlobs, ReviewGitError } from "./clawsweeper-review-blobs.js";
-import {
-  readReviewGit,
-  reviewCommitParents,
-  reviewMergeBase,
-  reviewRecord as record,
-} from "./pr-review-evidence.js";
+import { readReviewGit, reviewMergeBase, reviewRecord as record } from "./pr-review-evidence.js";
 
 // The review checkout is a blob:none partial clone. The sandboxed reviewer
 // cannot lazily fetch old blobs: Git's object fetch is a smart-HTTP POST and
@@ -39,7 +34,6 @@ const COMMIT_FORMAT = "--format=%x01%H %P%x00%cI";
 export type ReviewHistoryCoverage = {
   status: "complete" | "partial" | "unavailable";
   changedPaths: number;
-  shallowCommits?: string[];
   // Earlier names found by rename detection, newest first.
   renames: Array<{ from: string; to: string; commit: string }>;
   blobs: number;
@@ -99,9 +93,6 @@ export function parseRawHistory(output: string): RawEntry[] {
   return entries;
 }
 
-const listed = <T>(items: readonly T[], format: (item: T) => string) =>
-  `${items.slice(0, MAX_LISTED).map(format).join(", ")}${items.length > MAX_LISTED ? `, and ${items.length - MAX_LISTED} more` : ""}`;
-
 /** Split object ids into local blob sizes and missing ids without fetching. */
 function localBlobs(
   git: ReviewHistoryGit,
@@ -140,7 +131,7 @@ function localBlobs(
  */
 export function prefetchReviewHistory(options: {
   git: ReviewHistoryGit;
-  fetchBlobs?: (objectIds: string[], deadlineAt: number) => unknown;
+  fetchBlobs: (objectIds: string[], deadlineAt: number) => unknown;
   mergeBaseSha: string;
   headSha: string;
   // Other local commits whose versions of the changed paths the reviewer may read.
@@ -156,9 +147,7 @@ export function prefetchReviewHistory(options: {
   const selected = new Set<string>();
   const truncated = new Map<string, string>();
   let fetched = 0;
-  let unavailableOffline = 0;
   const renames: ReviewHistoryCoverage["renames"] = [];
-  const shallowCommits = new Set<string>();
   let changedPaths = 0;
   const finish = (): ReviewHistoryCoverage => ({
     status: failed
@@ -167,7 +156,6 @@ export function prefetchReviewHistory(options: {
         ? "partial"
         : "complete",
     changedPaths,
-    ...(shallowCommits.size ? { shallowCommits: [...shallowCommits] } : {}),
     renames,
     blobs: selected.size,
     fetched,
@@ -205,8 +193,6 @@ export function prefetchReviewHistory(options: {
   let queued = 0;
   let estimatedBytes = 0;
   let budgetExhausted = false;
-  const verifiedRoots = new Map<string, boolean>();
-  const boundaryPaths = new Set<string>();
   const pathBytes = new Map<string, number>();
   let round = paths.slice(0, MAX_PATHS).map((path) => ({ path, estimate: 0 }));
   const seenPaths = new Set(round.map(({ path }) => path));
@@ -222,7 +208,6 @@ export function prefetchReviewHistory(options: {
     const history = git([
       "--literal-pathspecs",
       "log",
-      "--root",
       "-z",
       "--raw",
       "--no-renames",
@@ -279,18 +264,10 @@ export function prefetchReviewHistory(options: {
       estimatedBytes += bytes;
       pathBytes.set(entry.path, (pathBytes.get(entry.path) ?? 0) + bytes);
       if (entry.status !== "A" || !entry.newOid) continue;
-      if (entry.parents.length === 0) {
-        // A shallow graft hides parents in git log, not in the commit object.
-        if (!verifiedRoots.has(entry.commit)) {
-          const raw = git(["cat-file", "commit", entry.commit]);
-          const parents = raw === null ? null : reviewCommitParents(raw);
-          if (parents?.length) shallowCommits.add(entry.commit);
-          verifiedRoots.set(entry.commit, parents?.length === 0);
-        }
-        if (!verifiedRoots.get(entry.commit)) boundaryPaths.add(entry.path);
-      } else if (entry.parents.length > 1) {
-        // A merge can inherit a path from another parent. Otherwise its earlier
-        // name, if any, is not searched.
+      // A merge adds a path from its other parent, whose history the walk
+      // continues. A merge whose other parents lack the path created it, maybe
+      // renaming while resolving; that earlier name is not searched.
+      if (entry.parents.length > 1) {
         // ls-tree reads only trees; `cat-file -e rev:path` also needs the blob.
         if (
           entry.parents
@@ -389,15 +366,11 @@ export function prefetchReviewHistory(options: {
         reasons.push("The host deadline ended history preparation early.");
         break;
       }
-      if (options.fetchBlobs) {
-        options.fetchBlobs([...missing], deadlineAt);
-        const unresolved = localBlobs(git, [...missing]).missing;
-        fetched += missing.size - unresolved.size;
-        if (unresolved.size > 0)
-          reasons.push(`The remote did not supply ${unresolved.size} historical blobs.`);
-      } else {
-        unavailableOffline = missing.size;
-      }
+      options.fetchBlobs([...missing], deadlineAt);
+      const unresolved = localBlobs(git, [...missing]).missing;
+      fetched += missing.size - unresolved.size;
+      if (unresolved.size > 0)
+        reasons.push(`The remote did not supply ${unresolved.size} historical blobs.`);
     }
 
     // Exact pathspecs keep rename detection on the fetched candidates.
@@ -435,14 +408,6 @@ export function prefetchReviewHistory(options: {
     }
     round = next;
   }
-  if (unavailableOffline)
-    reasons.push(`${unavailableOffline} historical blobs are unavailable offline.`);
-  if (boundaryPaths.size > 0) {
-    const affected = paths.every((path) => boundaryPaths.has(path))
-      ? "all changed paths"
-      : listed([...boundaryPaths], (path) => JSON.stringify(path));
-    reasons.push(`Possible shallow cutoff: ${affected}.`);
-  }
   return finish();
 }
 
@@ -450,7 +415,6 @@ export function pullRequestHistoryCoverage(options: {
   targetDir: string | undefined;
   context: ItemContext;
   mainSha: string | null | undefined;
-  localRange?: boolean;
 }): ReviewHistoryCoverage {
   const unavailable = (reason: string): ReviewHistoryCoverage => ({
     status: "unavailable",
@@ -494,10 +458,8 @@ export function pullRequestHistoryCoverage(options: {
   try {
     return prefetchReviewHistory({
       git,
-      ...(!options.localRange && {
-        fetchBlobs: (objectIds: string[], fetchDeadlineAt: number) =>
-          fetchReviewBlobs(targetDir, objectIds, fetchDeadlineAt),
-      }),
+      fetchBlobs: (objectIds, fetchDeadlineAt) =>
+        fetchReviewBlobs(targetDir, objectIds, fetchDeadlineAt),
       mergeBaseSha: mergeBase.sha,
       headSha,
       tips,
@@ -528,15 +490,15 @@ export function reviewHistoryCapability(
       : "Git cannot download any other old blob without network access; report such a gap once as a local limit.";
   if (coverage.status === "unavailable")
     return `Old file contents were not prefetched: ${coverage.reason ?? "the host could not prepare file history."} ${miss}`;
+  const listed = <T>(items: readonly T[], format: (item: T) => string) =>
+    `${items.slice(0, MAX_LISTED).map(format).join(", ")}${items.length > MAX_LISTED ? `, and ${items.length - MAX_LISTED} more` : ""}`;
   const renames =
     coverage.renames.length > 0
       ? ` Continue across renames with \`git log -- <earlier name>\`: ${listed(coverage.renames, ({ from, to, commit }) => `\`${from}\` became \`${to}\` in ${commit.slice(0, 10)}`)}.`
       : "";
   return [
-    coverage.status === "partial"
-      ? "Only part of the changed-file history is available locally. A missing parent is not proof of file creation."
-      : `Git history of the ${coverage.changedPaths} changed files and their earlier names is local on main and the PR; scope \`git log -S/-G\` to those paths.`,
-    downloads || coverage.status === "partial"
+    `Git history of the ${coverage.changedPaths} changed files and their earlier names is local on main and the PR; scope \`git log -S/-G\` to those paths.`,
+    downloads
       ? renames.trim()
       : `\`git log --follow\` ends with a missing-object error at each file's creation commit; that is not missing history.${renames}`,
     coverage.truncated.length > 0

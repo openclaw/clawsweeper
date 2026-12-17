@@ -706,12 +706,6 @@ or apply. The range is `merge-base(<base>, HEAD)..HEAD`, includes
 committed work only, and refuses a dirty working tree. `--body-file` can supply
 the proposed PR body and `--additional-policy` can layer an extra local policy.
 
-When the checkout is shallow, local range review can still use older commits
-and file versions already on disk. It checks the affected lines beyond the
-cutoff without changing the checkout, the merge base or the reviewed diff.
-The reviewer gets any recovered attribution alongside the history limitation.
-If the older objects are missing, it keeps the evidence it already had.
-
 This mode withholds GitHub token variables, points `gh` at an empty config
 directory inside private run scratch, disables Codex web search, skips host-side
 URL/media preprocessing, and makes no GitHub reads or writes. It is not

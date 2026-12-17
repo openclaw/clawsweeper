@@ -154,11 +154,7 @@ export function selectProvenanceHunks(patch: string): {
 }
 
 /** Introducing commits from `git blame --porcelain`, most attributed lines first. */
-export function parseBlamePorcelain(
-  output: string,
-  range?: ProvenanceHunk,
-  cutoff?: { commits: readonly string[]; hit: boolean },
-): BlameCommit[] {
+export function parseBlamePorcelain(output: string): BlameCommit[] {
   type Entry = {
     sha: string;
     time: number | null;
@@ -168,22 +164,14 @@ export function parseBlamePorcelain(
   };
   const commits = new Map<string, Entry>();
   let current: Entry | null = null;
-  let lineNumber = 0;
   for (const line of output.split("\n")) {
     if (line.startsWith("\t")) {
-      if (current && (!range || (lineNumber >= range.start && lineNumber <= range.end))) {
-        if (cutoff?.commits.includes(current.sha)) {
-          current.boundary = true;
-          cutoff.hit = true;
-        }
-        current.lines += 1;
-      }
+      if (current) current.lines += 1;
       continue;
     }
-    const header = /^([0-9a-f]{40}(?:[0-9a-f]{24})?) \d+ (\d+)(?: \d+)?$/.exec(line);
+    const header = /^([0-9a-f]{40}(?:[0-9a-f]{24})?) \d+ \d+(?: \d+)?$/.exec(line);
     if (header) {
       const sha = header[1]!;
-      lineNumber = Number(header[2]);
       current = commits.get(sha) ?? { sha, time: null, summary: "", boundary: false, lines: 0 };
       commits.set(sha, current);
       continue;
@@ -254,7 +242,6 @@ export function buildProvenanceEvidence(options: {
   git: ProvenanceGitRead;
   resolvePull: CommitPullResolver;
   now?: () => number;
-  shallowCommits?: readonly string[];
 }): ProvenanceEvidence {
   const now = options.now ?? Date.now;
   const deadlineAt = now() + DEADLINE_MS;
@@ -288,63 +275,33 @@ export function buildProvenanceEvidence(options: {
       reasons.push(
         `${omitted} base hunks omitted by the ${MAX_FILES}-file and ${MAX_HUNKS_PER_FILE}-hunk-per-file caps.`,
       );
-    type Area = { hunk: ProvenanceHunk; commits: BlameCommit[] };
-    const blamed: Area[] = [];
-    const cutoffs: Area[] = [];
+    const blamed: Array<{ hunk: ProvenanceHunk; commits: BlameCommit[] }> = [];
     const failed: string[] = [];
     let unblamed = 0;
-    const blame = (ranges: Area[], recover: boolean) =>
-      now() >= deadlineAt
-        ? null
-        : options.git(
-            [
-              "blame",
-              "--porcelain",
-              ...(recover ? ["--root"] : []),
-              "--no-textconv",
-              "--ignore-revs-file",
-              "",
-              ...ranges.flatMap(({ hunk }) => ["-L", `${hunk.start},${hunk.end}`]),
-              options.mergeBaseSha,
-              "--",
-              ranges[0]!.hunk.path,
-            ],
-            {
-              deadlineAt,
-              maxBytes: MAX_BLAME_BYTES,
-              ...(recover && { recoverShallowBlame: true }),
-            },
-          );
-    // Batch ranges from one file. A missing blob or an oversized response for
-    // one range must not cost its siblings their evidence.
-    function* readAreas(areas: Area[], recover: boolean) {
-      const groups = options.shallowCommits?.length
-        ? Map.groupBy(areas, (area) => area.hunk.path).values()
-        : areas.map((area) => [area]);
-      for (const group of groups) {
-        const output = blame(group, recover);
-        for (const area of group) {
-          yield { area, output: output ?? (group.length > 1 ? blame([area], recover) : null) };
-        }
-      }
-    }
-    const selected = hunks.map((hunk) => ({ hunk, commits: [] }));
-    for (const { area, output } of readAreas(selected, false)) {
-      const { hunk } = area;
-      if (output === null) {
-        if (now() >= deadlineAt) unblamed++;
-        else failed.push(`${hunk.path}:${hunk.start}-${hunk.end}`);
+    for (const hunk of hunks) {
+      if (now() >= deadlineAt) {
+        unblamed += 1;
         continue;
       }
-      const cutoff = options.shallowCommits?.length
-        ? { commits: options.shallowCommits, hit: false }
-        : undefined;
-      area.commits = parseBlamePorcelain(output, cutoff ? hunk : undefined, cutoff).slice(
-        0,
-        MAX_COMMITS_PER_AREA,
+      const output = options.git(
+        [
+          "blame",
+          "--porcelain",
+          "--no-textconv",
+          // Configured ignore lists would attribute lines to older commits.
+          "--ignore-revs-file",
+          "",
+          "-L",
+          `${hunk.start},${hunk.end}`,
+          options.mergeBaseSha,
+          "--",
+          hunk.path,
+        ],
+        { deadlineAt, maxBytes: MAX_BLAME_BYTES },
       );
-      blamed.push(area);
-      if (cutoff?.hit) cutoffs.push(area);
+      if (output === null) failed.push(`${hunk.path}:${hunk.start}-${hunk.end}`);
+      else
+        blamed.push({ hunk, commits: parseBlamePorcelain(output).slice(0, MAX_COMMITS_PER_AREA) });
     }
     if (unblamed > 0) reasons.push(`Host deadline reached; ${unblamed} areas were not blamed.`);
     if (failed.length > 0)
@@ -378,21 +335,6 @@ export function buildProvenanceEvidence(options: {
         `${ranked.length - MAX_RESOLVED_COMMITS} commits not resolved to pull requests (cap ${MAX_RESOLVED_COMMITS}).`,
       );
 
-    // Only attribution reads may look beyond a shallow boundary. Keep normal
-    // evidence if an older object is absent, and never resolve extra PRs.
-    let incomplete = 0;
-    for (const { area, output } of readAreas(cutoffs, true)) {
-      if (output === null) {
-        incomplete++;
-        continue;
-      }
-      const recovered = parseBlamePorcelain(output, area.hunk);
-      if (recovered.length) area.commits = recovered.slice(0, MAX_COMMITS_PER_AREA);
-    }
-    if (incomplete)
-      reasons.push(
-        `Earlier local blame unavailable for ${incomplete} areas; retained the original evidence.`,
-      );
     const areas = blamed.map(({ hunk, commits }) => ({
       path: hunk.path,
       baseLines: `${hunk.start}-${hunk.end}`,
@@ -419,8 +361,6 @@ export function pullRequestProvenanceEvidence(options: {
   targetDir: string | undefined;
   repo: string;
   context: ItemContext;
-  localRange?: boolean;
-  shallowCommits?: readonly string[];
   resolvePull: CommitPullResolver;
 }): ProvenanceEvidence {
   const { targetDir } = options;
@@ -443,15 +383,10 @@ export function pullRequestProvenanceEvidence(options: {
     };
   return buildProvenanceEvidence({
     repo: options.repo,
-    ...(options.localRange && options.shallowCommits
-      ? { shallowCommits: options.shallowCommits }
-      : {}),
     mergeBaseSha: mergeBase.sha,
     headSha,
     git: (args, readOptions) =>
-      readReviewGit(targetDir, args, { lazyFetch: !options.localRange, ...readOptions })?.toString(
-        "utf8",
-      ) ?? null,
+      readReviewGit(targetDir, args, { lazyFetch: true, ...readOptions })?.toString("utf8") ?? null,
     resolvePull: options.resolvePull,
   });
 }
