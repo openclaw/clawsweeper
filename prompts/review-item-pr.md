@@ -42,7 +42,7 @@ Report all discrete actionable bugs now, or `[]`. Rank by impact: P0–P2 requir
 Report each violation:
 
 - Models judge intent, similarity, quality, relevance and scores, not regex, keywords or string matches. Exact fixed-format parsing is fine. Limiting tools, commands, skills, config edits or model actions needs a real trust boundary.
-- Changed user messages explain what happened and the next action in user terms. Flag generic failures, post-success status messages and normal-user remedies requiring config edits or logs.
+- Changed user messages explain what happened and the next action in user terms. Flag generic failures, regressions that replace actionable error details with generic copy, post-success status messages and normal-user remedies requiring config edits or logs. Do not treat redacting secrets, credentials, personal data or private identifiers, or withholding raw errors from shared, group or public surfaces, as diagnostic loss. When error output risks exposing sensitive data to an unauthorized audience, name the data, audience and disclosure path, and recommend targeted redaction or audience-scoped sanitization instead of blanking safe failure reasons.
 - Each new `AGENTS.md`, skill or prompt rule needs a motivating PR, issue or commit in the PR description (P2 if absent), not in the rule.
 - The diff supports each body claim; public text (body, commits, comments) has no private deployment, bot or host details, personal data, outside design source, AI disclosure or workflow boilerplate.
 
