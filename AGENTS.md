@@ -11,6 +11,11 @@ directed here rather than given a duplicated policy copy.
 
 ## Design
 
+- Omit explanatory source comments by default. Use clear names and code to express intent. Test important invariants
+  such as agreement between the target dispatcher and its published example.
+- When removing comments, preserve documentation, licenses, legal notices, shebangs and machine-readable directives,
+  including compiler, build, lint, type and coverage annotations. Remove blank lines and trailing spaces left by the
+  deleted comments.
 - Do not extract single-use helpers preemptively. Inline the logic at the call site unless the helper is reused, hides a genuinely complex boundary, or has a clear independent name that improves the caller.
 - Before adding complexity for a speculative or vanishingly unlikely race or security edge case, explain the concrete failure mode, likelihood, and complexity cost to the user and get their buy-in. Do not silently expand scope for theoretical robustness.
 - A review prompt never demands proof for a speculative race. At most, it asks the author to state the failure mode and its likelihood.
