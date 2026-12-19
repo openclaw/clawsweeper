@@ -72,6 +72,59 @@ test("code-unit stable JSON canonicalizes nested object keys without locale stat
   );
 });
 
+test("single-pass stable JSON matches sortStable serialization across edge cases", () => {
+  const sample = {
+    z: [1, undefined, Number.NaN, Number.POSITIVE_INFINITY, null, true, false, 'a"b\\c'],
+    a: {
+      "10": "ten",
+      "2": "two",
+      "0": "zero",
+      b: undefined,
+      a: "first",
+      c: () => "ignored",
+    },
+    emptyObj: {},
+    emptyArr: [],
+    withOwnToJson: {
+      b: 1,
+      a: 2,
+      toJSON() {
+        return { custom: true };
+      },
+    },
+  };
+
+  assert.equal(stableJson(sample), JSON.stringify(sortStable(sample)));
+  assert.equal(stableJsonCodeUnit(sample), JSON.stringify(sortStable(sample)));
+  assert.equal(stableJson(undefined), JSON.stringify(sortStable(undefined)));
+  assert.equal(stableJsonCodeUnit(null), "null");
+});
+
+test("stableJson preserves array-index boundaries and omitted values without hooks", () => {
+  const input = {
+    "4294967295": [undefined, NaN, Infinity, -Infinity, Symbol()],
+    "4294967294": true,
+    "01": null,
+    "1e2": false,
+    "2": -0,
+    missing: undefined,
+    ignored: () => 1,
+  };
+  assert.equal(stableJson(input), JSON.stringify(sortStable(input)));
+});
+
+test("nested toJSON receives its property key and sorted receiver", () => {
+  const item = {
+    z: 1,
+    a: 2,
+    toJSON(key: string) {
+      return [key, Object.keys(this)];
+    },
+  };
+  const input = { nested: item, items: [item] };
+  assert.equal(stableJson(input), JSON.stringify(sortStable(input)));
+});
+
 test("stableJson is a canonical form: insertion order cannot change the output", () => {
   // Collation-ignorable characters make localeCompare return 0 for distinct keys.
   // Array.prototype.sort is stable, so a tie would leave property-insertion order
