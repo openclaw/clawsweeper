@@ -1,0 +1,1 @@
+- Guide PR reviews to flag loss of actionable error details as a regression while preserving redaction of sensitive data and shared-surface boundaries.
