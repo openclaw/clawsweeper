@@ -2,7 +2,7 @@
   "version": 1,
   "repository": "https://github.com/openclaw/agent-skills.git",
   "path": "skills/crabbox",
-  "commit": "605ab9e8013ab696bdc911698751fbd5c5fd07e7",
+  "commit": "0944ef7f928923627813da3dab03e7102a59f81c",
   "files": {
     "LICENSE": {
       "mode": "100644",
@@ -26,8 +26,8 @@
     },
     "references/lease-lifetime.md": {
       "mode": "100644",
-      "bytes": 2355,
-      "sha256": "8f3919b841015c8b12fa4f8c91cd85b9611ab7d8fe97b3880231b0798938f4a3"
+      "bytes": 2838,
+      "sha256": "f1f9272f9767fea88d7c5833ee93ddba6116e901c83fb91158ecda2c5fa553dc"
     },
     "references/providers-and-desktop.md": {
       "mode": "100644",
