@@ -1166,3 +1166,40 @@ test("ClawSweeper optional label sync recognizes GitHub label capacity errors", 
     false,
   );
 });
+
+test("PR review blocks core prompt anti-refusal regressions and requires full-prompt eval proof for maintainer PRs", () => {
+  const pullFiles = [
+    { filename: "src/agents/system-prompt-policy-sections.ts" },
+    { filename: "src/agents/model-profiles/gpt-5.yml" },
+  ];
+  const context = {
+    issue: { body: "Shorten agent instructions and reuse approvals." },
+    comments: [],
+    timeline: [],
+    pullFiles,
+    counts: { comments: 0, timeline: 0, pullFiles: pullFiles.length },
+  };
+  const git = { mainSha: "abc123", latestRelease: null };
+
+  for (const authorAssociation of ["NONE", "MEMBER"] as const) {
+    const prompt = reviewPromptForTest(
+      item({ kind: "pull_request", authorAssociation }),
+      context,
+      git,
+    );
+    assert.match(prompt, /removed anti-refusal\/completion invariants/);
+    assert.match(prompt, /intent-vs-diff inversion/);
+    assert.match(prompt, /Core prompt eval proof required:/);
+    assert.match(prompt, /before\/after full-prompt evals \(not excerpts\)/);
+  }
+
+  const maintainerPrompt = reviewPromptForTest(
+    item({ kind: "pull_request", authorAssociation: "MEMBER" }),
+    context,
+    git,
+  );
+  assert.match(
+    maintainerPrompt,
+    /Authority-chain, stored-data and core-prompt eval proof still apply when triggered/,
+  );
+});

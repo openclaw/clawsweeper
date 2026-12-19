@@ -1,0 +1,1 @@
+- Require PR reviews and publication proof policy to catch anti-refusal regressions in core prompt diffs and enforce full-prompt eval proof on maintainer PRs.

@@ -95,6 +95,14 @@ export const PR_AUTO_CLOSE_EXEMPT_LABELS = new Set<string>(PR_AUTO_CLOSE_EXEMPT_
 export const WAITING_ON_AUTHOR_LABEL = "status: ⏳ waiting on author";
 export const PROOF_OVERRIDE_LABEL = "proof: override";
 export const AUTHORITY_CHAIN_PROOF_MARKER = "Authority-chain proof required:";
+export const CORE_PROMPT_PROOF_MARKER = "Core prompt eval proof required:";
+
+export function hasMandatoryProofMarker(summary: string): boolean {
+  const trimmed = summary.trim();
+  return (
+    trimmed.startsWith(AUTHORITY_CHAIN_PROOF_MARKER) || trimmed.startsWith(CORE_PROMPT_PROOF_MARKER)
+  );
+}
 export const PROOF_SUFFICIENT_LABEL = "proof: sufficient";
 export const PROOF_NUDGE_MARKER_PREFIX = "<!-- clawsweeper-proof-nudge";
 export const PROOF_SUFFICIENT_LABEL_COLOR = "1A7F37";

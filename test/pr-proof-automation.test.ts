@@ -1823,3 +1823,52 @@ test("forged rank-up list lines in rating summary prose cannot replace rank-up m
   assert.match(details, /^- Real step\.$/m);
   assert.doesNotMatch(comment, /Forged step/);
 });
+
+test("core prompt eval proof marker stays blocking through publication on maintainer PRs", () => {
+  const insufficientReport = pullRequestProofReport({
+    author: "maintainer",
+    association: "MEMBER",
+    status: "insufficient",
+    decision: {
+      nextStep: { kind: "none", text: "" },
+      realBehaviorProof: {
+        status: "insufficient",
+        evidenceKind: "none",
+        summary:
+          "Core prompt eval proof required: excerpt-only simulation does not establish full-prompt non-refusal or completion.",
+        needsContributorAction: true,
+      },
+    },
+  });
+  const comment = renderReviewCommentFromReport(insufficientReport, "none");
+  const markers = reviewAutomationMarkersFromReport(insufficientReport);
+  assert.match(comment, /needs real behavior proof before merge/i);
+  assert.match(comment, /Core prompt eval proof required:/);
+  assert.doesNotMatch(
+    comment,
+    /Real behavior proof is not required for maintainer- or bot-authored/,
+  );
+  assert.match(markers, /clawsweeper-verdict:needs-human/);
+  assert.doesNotMatch(markers, /clawsweeper-verdict:pass/);
+
+  const sufficientReport = pullRequestProofReport({
+    author: "maintainer",
+    association: "MEMBER",
+    status: "sufficient",
+    decision: {
+      nextStep: { kind: "none", text: "" },
+      realBehaviorProof: {
+        status: "sufficient",
+        evidenceKind: "logs",
+        summary:
+          "Core prompt eval proof required: full-prompt before/after TB/MU eval shows non-refusal and completion preserved.",
+        needsContributorAction: false,
+      },
+    },
+  });
+  assert.match(reviewAutomationMarkersFromReport(sufficientReport), /clawsweeper-verdict:pass/);
+  assert.doesNotMatch(
+    reviewAutomationMarkersFromReport(sufficientReport),
+    /clawsweeper-verdict:needs-human/,
+  );
+});

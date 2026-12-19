@@ -16,24 +16,24 @@ export function reportRealBehaviorProofPolicy(markdown: string): RealBehaviorPro
   const {
     hostProof: assessment,
     authorityChainProofRequired,
+    corePromptProofRequired,
     productReview,
     decision,
     closeReason,
   } = reportReviewDecision(markdown);
+  const mandatoryProofRequired = authorityChainProofRequired || corePromptProofRequired;
   const applies =
     frontMatterValue(markdown, "review_status") !== "failed" &&
     !frontMatterStringArray(markdown, "labels").includes(PROOF_OVERRIDE_LABEL) &&
-    (authorityChainProofRequired || isExternalPullRequestReport(markdown));
+    (mandatoryProofRequired || isExternalPullRequestReport(markdown));
   const required =
     applies &&
     productReview.worthIt !== "no" &&
     !(decision === "close" && closeReason === "duplicate_or_superseded");
-  // The reviewer model decides when proof does not apply, for example for a docs-only PR.
-  // A not-applicable status cannot clear the authority-chain proof that the model itself requires.
   const proofSatisfied =
     assessment.status === "sufficient" ||
     assessment.status === "override" ||
-    (assessment.status === "not_applicable" && !authorityChainProofRequired);
+    (assessment.status === "not_applicable" && !mandatoryProofRequired);
   const blocksMerge = applies && (assessment.needsContributorAction || !proofSatisfied);
   const proofBlocksMerge = required && blocksMerge;
   return {

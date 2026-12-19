@@ -1,5 +1,10 @@
 import { isExternalPullRequestReport, reviewSectionValue } from "./clawsweeper-record-metadata.js";
-import { AUTHORITY_CHAIN_PROOF_MARKER, PROOF_OVERRIDE_LABEL } from "./clawsweeper-policy.js";
+import {
+  AUTHORITY_CHAIN_PROOF_MARKER,
+  CORE_PROMPT_PROOF_MARKER,
+  PROOF_OVERRIDE_LABEL,
+  hasMandatoryProofMarker,
+} from "./clawsweeper-policy.js";
 import type { Decision, RealBehaviorProof } from "./clawsweeper-types.js";
 import { frontMatterStringArray, frontMatterValue } from "./report-front-matter.js";
 import { requireReviewRecord } from "./review-record.js";
@@ -91,6 +96,7 @@ export type ReportReviewDecision = Pick<
   /** Use hostProof for proof-based automation, including close promotions. realBehaviorProof is the recorded reviewer assessment. */
   hostProof: RealBehaviorProof;
   authorityChainProofRequired: boolean;
+  corePromptProofRequired: boolean;
 };
 
 /** Apply publication policy without changing the recorded reviewer assessment. */
@@ -130,7 +136,7 @@ export function applyHostProofRules(markdown: string, proof: RealBehaviorProof):
   if (
     frontMatterValue(markdown, "type") !== "pull_request" ||
     external ||
-    proof.summary.trim().startsWith(AUTHORITY_CHAIN_PROOF_MARKER) ||
+    hasMandatoryProofMarker(proof.summary) ||
     (!proof.needsContributorAction &&
       proof.status !== "missing" &&
       proof.status !== "mock_only" &&
@@ -179,6 +185,9 @@ export function reportReviewDecision(markdown: string): ReportReviewDecision {
     authorityChainProofRequired: decision.realBehaviorProof.summary
       .trim()
       .startsWith(AUTHORITY_CHAIN_PROOF_MARKER),
+    corePromptProofRequired: decision.realBehaviorProof.summary
+      .trim()
+      .startsWith(CORE_PROMPT_PROOF_MARKER),
     risks: decision.risks.length ? decision.risks.map((risk) => `- ${risk}`).join("\n") : "- none",
     agentsPolicyStatus: decision.agentsPolicyStatus,
     bestSolution: decision.bestSolution.trim() || "_Not provided._",
