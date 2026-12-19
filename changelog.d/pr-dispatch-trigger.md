@@ -1,0 +1,1 @@
+- Restore keyless target dispatch on supported pull-request events through a trusted reusable workflow, retaining App-webhook delivery for fork PRs.
