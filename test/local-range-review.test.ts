@@ -1052,12 +1052,18 @@ test("both local-range entrypoints review unlisted targets without hosted admiss
     const capturePath = join(harness, "capture.json");
     const fakeCodex = writeLocalReviewCodex(harness);
     let index = 0;
-    for (const cli of [LOCAL_CLI, CLI]) {
+    for (const [cli, ...deadline] of [
+      [LOCAL_CLI],
+      [CLI],
+      [LOCAL_CLI, "--codex-timeout-ms", "0"],
+      [CLI, "--codex-timeout-ms", "0"],
+    ] as const) {
       const result = spawnReview(
         cli,
         [
           "review",
           "--local-range",
+          ...deadline,
           "--base",
           "base-ref",
           "--target-dir",

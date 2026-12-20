@@ -26,7 +26,7 @@ import {
 interface WorkerOptions {
   args: string[];
   command: string;
-  timeoutMs: number;
+  timeoutMs: number | null;
   resultPath: string;
   stdoutPath: string;
   stderrPath: string;
@@ -64,11 +64,14 @@ let sessionHeader = options.decisionRepair ? Buffer.alloc(0) : undefined;
 let timeoutError: Error | undefined;
 let terminating = false;
 let forceKillTimer: NodeJS.Timeout | undefined;
-const timeout = setTimeout(() => {
-  timeoutError = new Error(`Codex process timed out after ${options.timeoutMs}ms`);
-  (timeoutError as NodeJS.ErrnoException).code = "ETIMEDOUT";
-  if (child) forceKillTimer = terminateCodexProcessTree(child);
-}, options.timeoutMs);
+const timeout =
+  options.timeoutMs === null
+    ? undefined
+    : setTimeout(() => {
+        timeoutError = new Error(`Codex process timed out after ${options.timeoutMs}ms`);
+        (timeoutError as NodeJS.ErrnoException).code = "ETIMEDOUT";
+        if (child) forceKillTimer = terminateCodexProcessTree(child);
+      }, options.timeoutMs);
 
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
   process.on(signal, () => {

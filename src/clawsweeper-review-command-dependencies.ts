@@ -319,7 +319,7 @@ export interface CreateReviewCommandWorkflowDependencies {
     serviceTier: string;
     forcedLoginMethod?: string;
     preserveCodexAuth?: boolean;
-    timeoutMs: number;
+    timeoutMs: number | null;
     workDir: string;
     additionalPrompt?: string;
     proofScratchDir?: string;

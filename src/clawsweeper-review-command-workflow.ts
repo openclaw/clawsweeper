@@ -1,3 +1,4 @@
+import { DEFAULT_REVIEW_CODEX_TIMEOUT_MS } from "./clawsweeper-policy.js";
 import { localReviewCommand } from "./clawsweeper-local-composition.js";
 import { runPreparedReviewItem, writePreparedReviewReport } from "./clawsweeper-review-item.js";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
@@ -543,7 +544,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
               itemNumber: item.number,
               openclawDir: reviewOpenclawDir,
               preserveCodexAuth: localOnly,
-              timeoutMs,
+              timeoutMs: timeoutMs === 0 ? DEFAULT_REVIEW_CODEX_TIMEOUT_MS : timeoutMs,
             });
             cachePreflightState =
               !inspection.error && inspection.status === 0 ? "passed" : "failed";

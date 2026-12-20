@@ -41,6 +41,9 @@ pnpm local-review -- --base main
 # prints the review and retains no ClawSweeper output by default
 ```
 
+For a manual Codex run, add `--codex-timeout-ms 0` to wait for completion or Ctrl+C.
+The input scan remains bounded.
+
 It is GitHub-isolated by contract, not air-gapped: it still calls the configured
 Codex model service and requires model authentication and network connectivity.
 On first use without a trusted host scanner, it also fetches the one pinned

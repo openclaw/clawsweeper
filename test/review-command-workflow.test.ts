@@ -208,6 +208,7 @@ const scheduledScenarios = [
   "changed-pr-partial-json-incomplete-source",
   "changed-pr-partial-json-generic",
   "content-clean",
+  "content-local-untimed",
   "content-held",
   "content-target-drift",
   "content-target-drift-expired",
@@ -276,6 +277,7 @@ function testScheduledCacheScenario(
       cacheRecovery ||
       publicationCacheMiss ||
       Boolean(preflightCase?.local);
+    const untimed = scenario === "content-local-untimed";
     const heldElsewhere = scenario === "content-held";
     // Only the target branch moved since the last full issue review.
     const targetDrift = scenario.startsWith("content-target-drift");
@@ -784,6 +786,7 @@ process.exitCode = 1;
       reviewPolicyHash: () => POLICY,
       runReviewCheckoutInspection: (options) => {
         checkoutInspectionCalls += 1;
+        if (untimed) assert.ok(Number.isFinite(options.timeoutMs) && options.timeoutMs > 0);
         inspectedPrompt = options.initialPrompt;
         if (refuseScan)
           return runAgentCheckoutInspection({
@@ -960,6 +963,21 @@ process.exitCode = 1;
     try {
       const { reviewCommand } = createReviewCommandWorkflow(dependencies);
       const execute = () => {
+        if (untimed) {
+          return reviewCommand(
+            parseArgs([
+              "--target-repo",
+              REPO,
+              "--items-dir",
+              itemsDir,
+              "--local-only",
+              "--artifact-dir",
+              artifactDir,
+              "--codex-timeout-ms",
+              "0",
+            ]),
+          );
+        }
         const commonArgs = [
           "--target-repo",
           REPO,
@@ -1451,6 +1469,14 @@ process.exitCode = 1;
       assert.equal(hydrationCalls, hydrated ? 1 : 0);
       assert.equal(generationCalls, 0);
       assert.equal(startCommentCalls, 0);
+      if (untimed) {
+        assert.equal(checkoutInspectionCalls, 1);
+        assert.match(
+          readFileSync(join(artifactDir, `${ITEM_NUMBER}.md`), "utf8"),
+          /^local_checkout_access: verified$/m,
+        );
+        return;
+      }
       assert.ok(structuralFetches >= 2);
       assert.equal(cachedCompletions, 1);
       assert.equal(checkoutInspectionCalls, 1);

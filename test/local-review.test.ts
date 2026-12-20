@@ -64,7 +64,7 @@ function runLocalReview(
   return { status: result.status, out: `${stderr}${stdout}`, stdout, stderr };
 }
 
-for (const admission of ["clean", "invalid-output"])
+for (const admission of ["clean", "untimed", "invalid-output"])
   test(
     `local-review ${admission} preserves GitHub isolation without diagnostic prompt copies`,
     { skip: process.platform === "win32" },
@@ -121,6 +121,7 @@ process.stdout.write("---\\nresult: success\\n---\\n\\nOffline local review comp
             "local-base",
             "--report-dir",
             reportDir,
+            ...(admission === "untimed" ? ["--codex-timeout-ms", "0"] : []),
           ],
           {
             CODEX_BIN: fakeCodex,
