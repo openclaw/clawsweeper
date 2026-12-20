@@ -1,0 +1,1 @@
+- Flag backward-incompatible behavior changes when PRs remove or narrow persisted options without preserving prior effective behavior. Thanks @VACInc.
