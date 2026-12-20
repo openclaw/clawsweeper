@@ -277,7 +277,7 @@ function runCodex(options: {
   reasoningEffort: string;
   sandboxMode: string;
   serviceTier: string;
-  timeoutMs: number;
+  timeoutMs: number | null;
   workDir: string;
   additionalPrompt: string;
   extraCodexConfig?: readonly string[];
@@ -508,7 +508,8 @@ function localReviewCommand(args: Args): void {
             ),
             sandboxMode: argString(args, "codex_sandbox", "read-only"),
             serviceTier: argString(args, "codex_service_tier", LOCAL_CODEX_PROFILE.serviceTier),
-            timeoutMs: argNumber(args, "codex_timeout_ms", 1_800_000),
+            timeoutMs:
+              args.codex_timeout_ms === "0" ? null : argNumber(args, "codex_timeout_ms", 1_800_000),
             workDir: runDir,
             additionalPrompt,
             extraCodexConfig: [LOCAL_REVIEW_WEB_SEARCH_CONFIG],

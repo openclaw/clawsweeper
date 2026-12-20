@@ -150,7 +150,7 @@ export function runPreparedReviewItem(
     if (humanLocalReview) {
       console.error("");
       console.error("Running Codex review");
-      console.error(`  timeout: ${displayDurationMs(timeoutMs)}`);
+      console.error(`  timeout: ${timeoutMs === 0 ? "none" : displayDurationMs(timeoutMs)}`);
       if (outputSelection.retention === "none") {
         console.error("  retained output: none");
       } else {
@@ -187,7 +187,7 @@ export function runPreparedReviewItem(
           serviceTier: itemCodexProfile.serviceTier,
           forcedLoginMethod,
           preserveCodexAuth: localOnly,
-          timeoutMs,
+          timeoutMs: localOnly && timeoutMs === 0 ? null : timeoutMs,
           workDir: codexWorkDir,
           additionalPrompt,
           proofScratchDir,

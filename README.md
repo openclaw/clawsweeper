@@ -618,6 +618,11 @@ model request. It does not prove model access or review readiness. Omit
 `--diagnostics` to also run the existing model smoke test, which consumes model
 usage.
 
+For a manual Codex review with `--local-only` or `--local-range`, pass
+`--codex-timeout-ms 0` to let the reviewer run until it finishes or you stop it
+with Ctrl+C. This removes the model execution deadline, not the checks on input,
+checkout or output. Hosted and scheduled reviews keep their time limits.
+
 `review` is the single issue/PR review command. `--local-only` makes it an
 advisory local run: it skips the review-start placeholder comment, defaults the
 Codex service tier to `fast` for local CLI compatibility, and preserves local

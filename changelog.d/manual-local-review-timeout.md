@@ -1,0 +1,1 @@
+- Let manual local Codex reviews run until completion or cancellation with `--codex-timeout-ms 0`.

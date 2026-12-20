@@ -50,7 +50,7 @@ export function runCodexProcess(options: {
   cwd: string;
   env: NodeJS.ProcessEnv;
   input: string;
-  timeoutMs: number;
+  timeoutMs: number | null;
   tailBytes?: number;
   outputFileBytes?: number;
   outputLastMessagePath?: string;
@@ -95,7 +95,7 @@ export function runCodexProcess(options: {
       env: options.env,
       input: options.input,
       stdio: ["pipe", "ignore", "ignore"],
-      timeout: options.timeoutMs + 10_000,
+      ...(options.timeoutMs === null ? {} : { timeout: options.timeoutMs + 10_000 }),
     });
     if (existsSync(resultPath)) {
       const resultBytes = statSync(resultPath).size;

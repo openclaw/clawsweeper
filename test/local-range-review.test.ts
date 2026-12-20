@@ -1025,6 +1025,53 @@ process.stdout.write(fs.readFileSync(process.env.LOCAL_REVIEW_DECISION, "utf8") 
   );
 }
 
+test("a local Codex review can finish without a deadline", (t) => {
+  useFakeScanner(t);
+  const dir = initRepo();
+  const harness = mkdtempSync(join(tmpdir(), "lrr-no-deadline-"));
+  t.after(() => {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(harness, { recursive: true, force: true });
+  });
+  writeFileSync(join(dir, "file.txt"), "before\n");
+  git(dir, "add", ".");
+  git(dir, "commit", "-qm", "base");
+  writeFileSync(join(dir, "file.txt"), "after\n");
+  git(dir, "commit", "-qam", "change");
+  const decision = join(harness, "decision.json");
+  writeFileSync(decision, JSON.stringify(changelogReviewDecision()));
+  const result = spawnReview(
+    CLI,
+    [
+      "review",
+      "--local-range",
+      "--base",
+      "HEAD^",
+      "--target-repo",
+      "openclaw/openclaw",
+      "--target-dir",
+      dir,
+      "--codex-timeout-ms",
+      "0",
+      "--result-format",
+      "json",
+    ],
+    {
+      encoding: "utf8",
+      timeout: 60_000,
+      env: {
+        ...process.env,
+        CLAWSWEEPER_RUNNER: "codex",
+        CODEX_BIN: writeLocalReviewCodex(harness),
+        LOCAL_REVIEW_CAPTURE: join(harness, "capture.json"),
+        LOCAL_REVIEW_DECISION: decision,
+      },
+    },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).status, "completed");
+});
+
 test("both local-range entrypoints review unlisted targets without hosted admission", (t) => {
   useFakeScanner(t);
   const dir = initRepo();

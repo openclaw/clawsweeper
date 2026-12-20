@@ -245,6 +245,22 @@ test("initial fetch timeout retains native evidence before any review work", asy
   }
 });
 
+test("only local Codex reviews accept an explicit zero deadline", () => {
+  const deps = new Proxy({} as Parameters<typeof prepareReviewCommand>[1], {
+    get: () => () => assert.fail("invalid deadline must fail before review preparation"),
+  });
+  for (const args of [
+    [],
+    ["--local-range", "--planned-automatic-review"],
+    ["--local-only", "--review-source-action", "scheduled_hot_intake"],
+  ]) {
+    assert.throws(
+      () => prepareReviewCommand(parseArgs([...args, "--codex-timeout-ms", "0"]), deps),
+      /requires a local Codex review/,
+    );
+  }
+});
+
 test("local-range preparation remains offline even with a claimed exact item in the environment", () => {
   const root = mkdtempSync(join(tmpdir(), "clawsweeper-local-range-"));
   const oldEnv = process.env;

@@ -1,3 +1,4 @@
+import { DEFAULT_REVIEW_CODEX_TIMEOUT_MS } from "./clawsweeper-policy.js";
 import { randomInt } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { lstatSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -24,7 +25,7 @@ export interface RunAgentProcessOptions {
   reasoningEffort?: string;
   cwd: string;
   env: NodeJS.ProcessEnv;
-  timeoutMs: number;
+  timeoutMs: number | null;
   tailBytes?: number;
   outputFileBytes?: number;
   outputLastMessageBytes?: number;
@@ -64,7 +65,11 @@ export function reviewNetworkCapability(
 export function runAgentProcess(options: RunAgentProcessOptions): CodexProcessResult {
   if (options.diagnosticPromptPath) rmSync(options.diagnosticPromptPath, { force: true });
   const runner = agentRunner(options.env);
-  if (runner === "openclaw") openclawModel(options.env);
+  if (runner === "openclaw") {
+    if (options.timeoutMs === null) throw new Error("An untimed review requires Codex.");
+    openclawModel(options.env);
+  }
+  const scanBudget = options.timeoutMs ?? DEFAULT_REVIEW_CODEX_TIMEOUT_MS;
   const startedAt = Date.now();
   const outputPath = codexOutputLastMessagePath(options.codexExtraArgs);
   if (
@@ -83,7 +88,7 @@ export function runAgentProcess(options: RunAgentProcessOptions): CodexProcessRe
     cwd: options.cwd,
     prompt: options.prompt,
     source: options.scanSource,
-    timeoutMs: options.timeoutMs,
+    timeoutMs: scanBudget,
     ...(schemaPath ? { schemaPath } : {}),
   });
   // OpenClaw has no structured-output option, so it reads the same schema file that Codex
@@ -95,8 +100,8 @@ export function runAgentProcess(options: RunAgentProcessOptions): CodexProcessRe
   if (options.diagnosticPromptPath) {
     writeFileSync(options.diagnosticPromptPath, prompt, { mode: 0o600, flag: "wx" });
   }
-  options = { ...options, timeoutMs: options.timeoutMs - (Date.now() - startedAt) };
-  if (options.timeoutMs <= 0) {
+  const remainingMs = scanBudget - (Date.now() - startedAt);
+  if (remainingMs <= 0) {
     if (options.diagnosticPromptPath) rmSync(options.diagnosticPromptPath, { force: true });
     throw new AgentInputScanError("deadline");
   }
@@ -108,7 +113,7 @@ export function runAgentProcess(options: RunAgentProcessOptions): CodexProcessRe
       cwd: options.cwd,
       env: options.env,
       input: prompt,
-      timeoutMs: options.timeoutMs,
+      timeoutMs: options.timeoutMs === null ? null : remainingMs,
       ...(options.tailBytes === undefined ? {} : { tailBytes: options.tailBytes }),
       ...(options.outputFileBytes === undefined
         ? {}
@@ -133,7 +138,7 @@ export function runAgentProcess(options: RunAgentProcessOptions): CodexProcessRe
     ...(options.reasoningEffort?.trim() ? { reasoningEffort: options.reasoningEffort.trim() } : {}),
     cwd: options.cwd,
     env: options.env,
-    timeoutMs: options.timeoutMs,
+    timeoutMs: remainingMs,
     ...(options.tailBytes === undefined ? {} : { tailBytes: options.tailBytes }),
     ...(options.outputFileBytes === undefined ? {} : { outputFileBytes: options.outputFileBytes }),
     ...(options.stdoutPath ? { stdoutPath: options.stdoutPath } : {}),
