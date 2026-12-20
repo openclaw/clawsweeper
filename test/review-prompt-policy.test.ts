@@ -41,19 +41,17 @@ import {
   mediaFixtureUrls,
 } from "./primary-body-fixture.ts";
 
-test("PR review flags silent behavior changes when persisted options are removed or narrowed", () => {
+test("PR review enforces zero-breakage upgrades and forward migration continuity", () => {
   const prompt = reviewPrompt("pull_request");
+  assert.match(prompt, /prioritize zero-breakage upgrades and upgrade continuity/);
   assert.match(
     prompt,
-    /removes, narrows or reinterprets a persisted config, session, state, CLI or model option or value/,
+    /introduces, changes, removes, narrows or reinterprets defaults, routing, schemas or persisted config, session, database, CLI or model options or values/,
   );
+  assert.match(prompt, /automatic forward migration of existing config or database state/);
   assert.match(
     prompt,
-    /preserve their prior effective runtime behavior rather than silently collapsing to a different fallback/,
-  );
-  assert.match(
-    prompt,
-    /avoiding crashes or falling back to a different default does not prove compatibility/,
+    /avoiding crashes or falling back to a different default does not prove upgrade continuity/,
   );
 });
 

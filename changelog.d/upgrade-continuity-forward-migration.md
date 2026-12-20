@@ -1,0 +1,1 @@
+- Broaden PR review guidance to lead with zero-breakage upgrades, upgrade continuity, and automatic forward migration of existing config and database state. Thanks @VACInc.
