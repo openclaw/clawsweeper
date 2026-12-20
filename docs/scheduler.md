@@ -1268,6 +1268,12 @@ pending deliveries; a newer push survives an old acknowledgement. The
 existing live apply guards remain the authority to retire a verdict or
 remove review labels.
 
+Scheduled comment sync selects only records that ordinary automation may
+publish. Records with a `publication_policy` (manual record-comment-only or
+scheduled stale-PR-only reviews) are left to their exact publication path:
+apply would skip them without examining them, so selecting one would hold the
+comment-sync cursor at that number on every run.
+
 Review publication requires the exact comment ID, a trusted author, and the
 complete intended body. If the write response cannot verify those facts, a
 fresh byte-preserving read verifies the target. This avoids the GitHub CLI's
