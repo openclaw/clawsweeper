@@ -3010,6 +3010,41 @@ test("post-sync guarded action changes return to the durable comment queue", () 
   }
 });
 
+test("comment sync never selects restricted-publication records that apply cannot examine", () => {
+  // Apply skips every publication_policy record outside exact-event publication
+  // before tracing it, so a selected one would pin the cursor frontier forever.
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "clawsweeper-workflow-"));
+  const cursorPath = path.join(root, "results/comment-sync-cursors/openclaw-openclaw.json");
+  try {
+    fs.mkdirSync(path.dirname(cursorPath), { recursive: true });
+    fs.writeFileSync(
+      cursorPath,
+      JSON.stringify({ target_repo: "openclaw/openclaw", next_after_number: 5 }),
+    );
+    writeCommentSyncRecord(root, 10, "pull_request", "kept_open", {
+      publicationPolicy: "record_comment_only",
+    });
+    writeCommentSyncRecord(root, 11, "pull_request", "kept_open", {
+      publicationPolicy: "scheduled_stale_pr_only",
+    });
+    writeCommentSyncRecord(root, 12, "pull_request", "kept_open");
+
+    const result = withCwd(root, () =>
+      commentSyncBatchOutput({
+        targetRepo: "openclaw/openclaw",
+        applyKind: "all",
+        batchSize: 40,
+        cursorPath,
+      }),
+    );
+
+    assert.equal(result.item_numbers, "12");
+    assert.equal(result.next_cursor, "12");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("invalid decisions never enqueue close reasons forbidden by their target repository", () => {
   for (const { targetRepo, expected } of [
     { targetRepo: "openclaw/openclaw", expected: "1,2,3" },
@@ -3539,6 +3574,7 @@ function writeCommentSyncRecord(root, number, type, actionTaken, options = {}) {
   if (options.applyCheckedAt) lines.push(`apply_checked_at: ${options.applyCheckedAt}`);
   if (options.reviewCommentSyncedAt)
     lines.push(`review_comment_synced_at: ${options.reviewCommentSyncedAt}`);
+  if (options.publicationPolicy) lines.push(`publication_policy: ${options.publicationPolicy}`);
   lines.push("---", "");
   writeReview(
     path.join(root, `records/${targetSlug}/items/${targetSlug}-${number}.md`),

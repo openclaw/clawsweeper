@@ -1,0 +1,1 @@
+- Stop scheduled comment sync from selecting restricted-publication records that apply never examines, so one such record can no longer pin the comment-sync cursor and make every run revisit the same window.

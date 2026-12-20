@@ -13,6 +13,7 @@ import {
 } from "../pr-review-policy.js";
 import { githubReadModelRequestSync } from "../github-webhook-read-model-client.js";
 import { frontMatterValue } from "../report-front-matter.js";
+import { reportAllowsAutomation } from "../manual-publication-policy.js";
 import { reportReviewDecision } from "../report-review-decision.js";
 import { requireReviewRecord, ReviewRecordFormatError } from "../review-record.js";
 import { AUTOMATION_LIMITS, WORKER_CONFIG, workerLimit, type WorkerLane } from "../limits.js";
@@ -2254,6 +2255,9 @@ function commentSyncCandidates(
     .flatMap((name) => {
       const markdown = fs.readFileSync(path.join(itemsDir, name), "utf8");
       if (repoFor(markdown, name) !== targetRepo) return [];
+      // Apply skips restricted-publication records before tracing them, so
+      // selecting one would leave an unexaminable item at the cursor frontier.
+      if (!reportAllowsAutomation(markdown)) return [];
       const type = frontMatterValue(markdown, "type");
       if (applyKind !== "all" && type !== applyKind) return [];
       const reviewStatus = frontMatterValue(markdown, "review_status");
