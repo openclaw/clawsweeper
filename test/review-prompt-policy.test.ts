@@ -41,6 +41,22 @@ import {
   mediaFixtureUrls,
 } from "./primary-body-fixture.ts";
 
+test("PR review flags silent behavior changes when persisted options are removed or narrowed", () => {
+  const prompt = reviewPrompt("pull_request");
+  assert.match(
+    prompt,
+    /removes, narrows or reinterprets a persisted config, session, state, CLI or model option or value/,
+  );
+  assert.match(
+    prompt,
+    /preserve their prior effective runtime behavior rather than silently collapsing to a different fallback/,
+  );
+  assert.match(
+    prompt,
+    /avoiding crashes or falling back to a different default does not prove compatibility/,
+  );
+});
+
 test("PR review scopes upgrade proof to changes in stored data or its format", () => {
   const prompt = reviewPrompt("pull_request");
   assert.match(prompt, /Use `not_applicable` for ordinary writes under the existing contract/);
