@@ -213,10 +213,7 @@ test("generated shared-channel review prompt preserves scoped policy and real fa
 
   assert.match(runtimePrompt, /"filename": "src\/channels\/draft-stream-loop\.ts"/);
   assert.match(runtimePrompt, /grammY HTTP client produced a recorded 429 older → 200 newest/);
-  const cutRule = runtimePrompt.split("\n").find((line) => line.includes("test redundancy"));
-  for (const field of ["testingReview.lowValueTests", "prRating", "reviewMetrics"]) {
-    assert.ok(cutRule?.includes(`\`${field}\``), `Missing test redundancy policy for ${field}`);
-  }
+  assert.match(runtimePrompt, /Never mention or point to cuts in `prRating`, `reviewMetrics`/);
   assert.doesNotMatch(runtimePrompt, /extensions\/telegram\/AGENTS\.md/);
 });
 
