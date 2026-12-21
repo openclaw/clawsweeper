@@ -1,0 +1,1 @@
+- Update Astro and the SVG optimizer dependencies to apply dashboard security fixes.

@@ -5,6 +5,9 @@ minimumReleaseAge: 2880
 
 overrides:
   vite: 8.3.7
+  # Remove when SVGO publishes support for the fixed selector parser.
+  'svgo>css-select': 7.0.0
+  css-what: 8.1.0
 
 allowBuilds:
   esbuild: true
