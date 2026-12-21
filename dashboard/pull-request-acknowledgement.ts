@@ -128,7 +128,9 @@ export async function completedReviewHoldEdit(
   if (!Number.isSafeInteger(id) || id < 1) return null;
   const body = ownedAcknowledgementBody(comment, options.targetRepo, options.itemNumber, id);
   if (!body) return null;
-  const start = body.indexOf(REVIEW_PROGRESS_START + "\n### ClawSweeper review blocked\n");
+  const start = body.indexOf(REVIEW_PROGRESS_START);
+  const heading = body.slice(start + REVIEW_PROGRESS_START.length);
+  if (!/^\n### ClawSweeper review (?:blocked|started|interrupted)\n/.test(heading)) return null;
   const end = body.indexOf(REVIEW_PROGRESS_END);
   if (start < 0 || end < start) return null;
   const pull = objectValue(

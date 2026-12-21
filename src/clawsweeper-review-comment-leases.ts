@@ -345,6 +345,9 @@ export function postReviewStartStatusComment(
     );
   }
   const acquired = { owner: leaseOwner, commentId: createdCommentId, headSha: normalizedHead };
+  if (options.purpose === "apply" && !options.queueAuthority && created) {
+    return { status: "posted", lease: { ...acquired, comment: created }, didMutate: true };
+  }
   const confirmedState = issueReviewCommentState(options.item.number);
   const confirmed = freshDedicatedReviewStartLeases({
     comments: confirmedState.leaseComments,

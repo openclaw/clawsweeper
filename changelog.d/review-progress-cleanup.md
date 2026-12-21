@@ -1,0 +1,1 @@
+- Explain when an automatic review ends without a verdict and clear stale progress after a later review or an interruption during cleanup.

@@ -25,7 +25,7 @@ type Options = {
   itemNumber: number;
   statusCommentId: number;
   trustedBots: Set<string>;
-  state: "reviewing" | "complete" | "closed" | "blocked";
+  state: "reviewing" | "complete" | "closed" | "blocked" | "interrupted";
   failureReason: TerminalReviewFailureReason | null;
   runUrl: string;
 };
@@ -74,6 +74,18 @@ export function renderReviewProgressSection(
   if (options.state === "complete") {
     return automaticReviewCompleteSection(options.runUrl);
   }
+  if (options.state === "interrupted") {
+    return [
+      REVIEW_PROGRESS_START,
+      "### ClawSweeper review interrupted",
+      "",
+      "This attempt ended without a verdict. ClawSweeper retries automatically up to a limit.",
+      "",
+      "If no verdict appears, comment `@clawsweeper re-review` to request a fresh review.",
+      ...(options.runUrl ? ["", `[View the workflow run](${options.runUrl}).`] : []),
+      REVIEW_PROGRESS_END,
+    ].join("\n");
+  }
   if (options.state === "closed") {
     return [
       REVIEW_PROGRESS_START,
@@ -107,6 +119,11 @@ export function mergeReviewProgressSection(
   existingBody: string,
   options: Pick<Options, "state" | "failureReason" | "runUrl">,
 ) {
+  if (options.state === "interrupted") {
+    return existingBody.replace(automaticReviewStartSection(options.runUrl), () =>
+      renderReviewProgressSection(options),
+    );
+  }
   const body = refreshLegacyReceiptIntro(existingBody);
   const section = renderReviewProgressSection(options);
   const start = body.indexOf(REVIEW_PROGRESS_START);
@@ -217,7 +234,13 @@ export function parseOptions(argv: string[]): Options {
   if (!Number.isSafeInteger(statusCommentId) || statusCommentId < 1) {
     throw new Error("invalid review acknowledgement comment id");
   }
-  if (state !== "reviewing" && state !== "complete" && state !== "closed" && state !== "blocked") {
+  if (
+    state !== "reviewing" &&
+    state !== "complete" &&
+    state !== "closed" &&
+    state !== "blocked" &&
+    state !== "interrupted"
+  ) {
     throw new Error("invalid review status state");
   }
   if ((state === "blocked") !== Boolean(failureReason)) {

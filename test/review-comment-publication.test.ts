@@ -40,7 +40,7 @@ import {
 } from "./helpers.ts";
 import { ReviewRecordFormatError } from "../dist/review-record.js";
 import { repositoryProfileFor, withTargetProfile } from "../dist/repository-profiles.js";
-import { withGitHubRun } from "../dist/clawsweeper-github-runtime.js";
+import { withGitHubRun, withGitHubRuntimeBudget } from "../dist/clawsweeper-github-runtime.js";
 
 const itemNumber = 120232;
 const headSha = "522ac4a03828a827c5c266194459d995b9982ff9";
@@ -516,6 +516,23 @@ test("background issue re-review supports source revisions and legacy unversione
       fixture.read().calls.map((call) => call[call.indexOf("--method") + 1]),
       ["PATCH"],
     );
+  });
+});
+
+test("apply can release the new comment even when the next read runs out of time", (t) => {
+  withPublicationFixture([], (fixture) => {
+    const startedAtMs = Date.now();
+    t.mock.method(Date, "now", () => startedAtMs + (fixture.read().calls.length ? 27_000 : 0));
+    const budget = { startedAtMs, maxRuntimeMs: 30_000 };
+    const posted = withGitHubRuntimeBudget({ ...budget, leaseCleanupReserveMs: 3_000 }, () =>
+      postReviewStartStatusComment({ ...startOptions(), purpose: "apply" }, () => headSha),
+    );
+    assert.equal(posted.status, "posted");
+    if (posted.status !== "posted") return;
+    withGitHubRuntimeBudget(budget, () =>
+      deleteOwnedDedicatedReviewStartLease(itemNumber, posted.lease),
+    );
+    assert.deepEqual(fixture.read().comments, []);
   });
 });
 
