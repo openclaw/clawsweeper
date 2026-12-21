@@ -57,6 +57,9 @@ for (const state of ["open", "closed"] as const) {
         enqueues++;
         return Response.json({ queued: true });
       }
+      if (url.pathname === "/repos/openclaw/openclaw/issues/42/comments") {
+        return Response.json([comment]);
+      }
       if (url.pathname === "/repos/openclaw/openclaw/issues/42") return Response.json({ state });
       if (url.pathname === "/repos/openclaw/openclaw/issues/comments/4201") {
         if (!init?.method || init.method === "GET") return Response.json(comment);
@@ -106,7 +109,7 @@ test("placeholder snapshot and repair poll choose the same recovery with fewer G
     updated_at: "2026-08-14T08:00:00.000Z",
     user: { login: "clawsweeper[bot]", type: "Bot" },
   };
-  const run = async (snapshotUsable: boolean) => {
+  const run = async (snapshotUsable: boolean, completed = false) => {
     let githubReads = 0;
     let enqueues = 0;
     const fetchImpl = async (
@@ -148,7 +151,17 @@ test("placeholder snapshot and repair poll choose the same recovery with fewer G
       }
       if (url.pathname === "/repos/openclaw/openclaw/issues/42/comments") {
         githubReads += 1;
-        return Response.json([comment]);
+        const verdict = {
+          user: comment.user,
+          created_at: "2026-08-01T00:00:00Z",
+          updated_at: "2026-08-14T09:01:00Z",
+          body: [
+            "Codex review: keep open.",
+            "<!-- clawsweeper-review-version item=42 reviewed_at=2026-08-14T09:00:00Z sha=na v=1 -->",
+            "<!-- clawsweeper-review item=42 -->",
+          ].join("\n\n"),
+        };
+        return Response.json(completed ? [comment, verdict] : [comment]);
       }
       throw new Error(`unexpected request ${url}`);
     };
@@ -174,7 +187,13 @@ test("placeholder snapshot and repair poll choose the same recovery with fewer G
   assert.deepEqual(snapshotted.summary, polled.summary);
   assert.equal(snapshotted.enqueues, 1);
   assert.equal(polled.enqueues, 1);
-  assert.equal(snapshotted.githubReads, 0);
+  for (const snapshot of [true, false]) {
+    const { summary, enqueues } = await run(snapshot, true);
+    assert.equal(summary.orphaned, 0);
+    assert.equal(summary.errors, 0);
+    assert.equal(enqueues, 0);
+  }
+  assert.equal(snapshotted.githubReads, 1);
   assert.equal(polled.githubReads, 3);
 });
 
@@ -191,12 +210,17 @@ test("the scheduled recovery CLI clears the recovery label of an exact-head comp
     };
     if (url.pathname === "/search/issues") {
       json(
-        (url.searchParams.get("q") ?? "").includes("label:")
+        (url.searchParams.get("q") ?? "").includes("is:open")
           ? { total_count: 1, items: [{ number: 112370, pull_request: {} }] }
           : { total_count: 0, items: [] },
       );
     } else if (url.pathname === "/repos/openclaw/openclaw/issues/112370/comments") {
       json([
+        {
+          body: REVIEW_PLACEHOLDER_MARKER,
+          created_at: "2026-08-05T08:00:00.000Z",
+          user: { login: "clawsweeper[bot]", type: "Bot" },
+        },
         {
           body: [
             "ClawSweeper review: keep open.",
@@ -240,6 +264,7 @@ test("the scheduled recovery CLI clears the recovery label of an exact-head comp
     child.stderr.on("data", (chunk) => (output += chunk));
     const [status] = await once(child, "exit");
     assert.equal(deletions, 1, `${output}\n${requests.join("\n")}`);
+    assert.match(output, /orphaned=0/);
     assert.equal(status, 0, output);
   } finally {
     server.close();

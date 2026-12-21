@@ -12,6 +12,7 @@ import {
   type DurableCursorStoreOptions,
 } from "./durable-cursor-store.js";
 import {
+  completedReviewSupersedesPlaceholder,
   REVIEW_RECOVERY_STUCK_LABEL,
   runReviewRecoveryLabelBackfill,
 } from "./review-recovery-label-backfill.js";
@@ -448,25 +449,6 @@ export async function runReviewPlaceholderRecovery(
     }
     return { comments, complete: false };
   };
-  const fetchPlaceholderComment = async (
-    number: number,
-  ): Promise<ReviewPlaceholderComment | null> => {
-    const cached = readModelComments.get(number);
-    if (cached) return selectReviewPlaceholderComment(number, cached);
-    const fetched = await fetchReviewComments(number, true);
-    repairObjects.push(
-      ...fetched.comments.flatMap((comment) => {
-        const object = githubReadModelCommentObject(
-          repo,
-          number,
-          comment as Record<string, unknown>,
-        );
-        return object ? [object] : [];
-      }),
-    );
-    return selectReviewPlaceholderComment(number, fetched.comments);
-  };
-
   const candidates = new Map<number, { candidate: ReviewPlaceholderCandidate; closed: boolean }>();
   const readModelComments = new Map<number, ReviewPlaceholderComment[]>();
   const repairObjects: Record<string, unknown>[] = [];
@@ -650,6 +632,7 @@ export async function runReviewPlaceholderRecovery(
     }
   }
 
+  const reviewChecks = { repository: repo, github, isBotComment: isClawSweeperBotComment };
   const orphanedCandidates: {
     number: number;
     itemKind: "issue" | "pull_request";
@@ -658,8 +641,28 @@ export async function runReviewPlaceholderRecovery(
   for (const [number, { candidate, closed }] of candidates) {
     checked += 1;
     try {
-      const comment = await fetchPlaceholderComment(number);
+      const cached = readModelComments.get(number);
+      // Discovery snapshots omit verdicts. Recheck aged open starts live,
+      // including older pages where the durable comment may have been edited.
+      if (cached) {
+        const start = selectReviewPlaceholderComment(number, cached);
+        if (!isOrphanedReviewPlaceholder(start, now, minimumAgeHours)) continue;
+      }
+      const { comments, complete } =
+        cached && closed
+          ? { comments: cached, complete: false }
+          : await fetchReviewComments(number, closed);
+      if (!cached) readModelComments.set(number, comments);
+      const comment = selectReviewPlaceholderComment(number, comments);
       if (!comment || !isOrphanedReviewPlaceholder(comment, now, minimumAgeHours)) continue;
+      const isPullRequest = Boolean(candidate.pull_request);
+      if (
+        !closed &&
+        complete &&
+        (await completedReviewSupersedesPlaceholder(number, comments, isPullRequest, reviewChecks))
+      ) {
+        continue;
+      }
       orphaned += 1;
       if (closed) {
         // A closed item can never be recovered by re-enqueueing a review; the
@@ -686,7 +689,7 @@ export async function runReviewPlaceholderRecovery(
         }
         continue;
       }
-      const itemKind = candidate.pull_request ? "pull_request" : "issue";
+      const itemKind = isPullRequest ? "pull_request" : "issue";
       const createdAtMs = commentCreatedAtMs(comment) ?? now.getTime();
       orphanedCandidates.push({ number, itemKind, createdAtMs });
       if (
@@ -734,15 +737,13 @@ export async function runReviewPlaceholderRecovery(
   if (options.reconcileRecoveryLabels && targetWriteToken) {
     try {
       const backfill = await runReviewRecoveryLabelBackfill({
-        repository: repo,
+        ...reviewChecks,
         now,
         maximumChecks: Math.min(maximumChecks, 100),
         maximumRecoveries: Math.min(maximumRecoveries, 20),
-        github,
         fetchComments: fetchReviewComments,
         removeLabel: (number) =>
           mutateRecoveryLabel(number, REVIEW_PLACEHOLDER_STUCK_LABEL, "DELETE"),
-        isBotComment: isClawSweeperBotComment,
       });
       console.log(
         `review-recovery label reconciliation: checked=${backfill.checked} cleared=${backfill.cleared} retained=${backfill.retained} errors=${backfill.errors} matched=${backfill.matched} remaining=${backfill.remaining}`,

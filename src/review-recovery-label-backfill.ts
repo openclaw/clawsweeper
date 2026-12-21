@@ -52,12 +52,17 @@ function commentActivity(comment: ReviewPlaceholderComment): number {
   return Math.max(...times.filter(Number.isFinite));
 }
 
-function completedReviewSupersedesPlaceholder(
+export async function completedReviewSupersedesPlaceholder(
   number: number,
   comments: readonly ReviewPlaceholderComment[],
-  isBotComment: ReviewRecoveryLabelBackfillOptions["isBotComment"],
-  headSha?: string,
-): boolean {
+  isPullRequest: boolean,
+  {
+    repository,
+    github,
+    isBotComment,
+  }: Pick<ReviewRecoveryLabelBackfillOptions, "repository" | "github" | "isBotComment">,
+): Promise<boolean> {
+  let headSha: string | undefined;
   let completedAt = Number.NEGATIVE_INFINITY;
   let startedAt = Number.NEGATIVE_INFINITY;
   let failedAt = Number.NEGATIVE_INFINITY;
@@ -102,15 +107,20 @@ function completedReviewSupersedesPlaceholder(
     const version = markers.findLast((marker) => markerForItem(marker, "review-version"));
     if (version && markerAttribute(version, "v") !== "1") continue;
     const reviewedAt = version ? Date.parse(markerAttribute(version, "reviewed_at") ?? "") : NaN;
-    if (
-      headSha &&
-      (!version ||
-        !Number.isFinite(reviewedAt) ||
-        markerAttribute(version, "sha")?.toLowerCase() !== headSha)
-    ) {
-      continue;
+    if (isPullRequest) {
+      if (!version || !Number.isFinite(reviewedAt)) continue;
+      if (!headSha) {
+        const pull = await github<{ head?: { sha?: unknown } }>(
+          `/repos/${repository}/pulls/${number}`,
+        );
+        const sha = pull.head?.sha;
+        if (typeof sha !== "string" || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(sha)) return false;
+        headSha = sha.toLowerCase();
+      }
+      if (markerAttribute(version, "sha")?.toLowerCase() !== headSha) continue;
     }
-    const activity = Number.isFinite(reviewedAt) ? reviewedAt : commentActivity(comment);
+    // Editing an old verdict does not finish a newer review.
+    const activity = version ? reviewedAt : Date.parse(String(comment.created_at));
     if (Number.isFinite(activity)) completedAt = Math.max(completedAt, activity);
   }
   return Number.isFinite(completedAt) && completedAt >= startedAt && completedAt > failedAt;
@@ -153,22 +163,10 @@ export async function runReviewRecoveryLabelBackfill(
     summary.checked += 1;
     try {
       const { comments, complete } = await fetchComments(number);
-      let headSha: string | undefined;
-      if (complete && (candidate as { pull_request?: unknown }).pull_request) {
-        const pull = await github<{ head?: { sha?: unknown } }>(
-          `/repos/${repository}/pulls/${number}`,
-        );
-        const sha = pull.head?.sha;
-        if (typeof sha === "string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(sha)) {
-          headSha = sha.toLowerCase();
-        } else {
-          summary.retained += 1;
-          continue;
-        }
-      }
+      const isPullRequest = Boolean((candidate as { pull_request?: unknown }).pull_request);
       if (
         !complete ||
-        !completedReviewSupersedesPlaceholder(number, comments, options.isBotComment, headSha)
+        !(await completedReviewSupersedesPlaceholder(number, comments, isPullRequest, options))
       ) {
         summary.retained += 1;
         continue;
