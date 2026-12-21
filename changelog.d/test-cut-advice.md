@@ -1,0 +1,1 @@
+- Keep claims about redundant tests in the Tests section with the check that would still catch each regression. Explain scores and line counts without pointing to suggestions that may never appear.
