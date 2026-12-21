@@ -1,0 +1,1 @@
+- Update the dashboard SVG optimizer dependencies to use the patched CSS selector parser.
