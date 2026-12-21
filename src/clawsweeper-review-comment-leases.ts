@@ -13,6 +13,7 @@ import {
   freshExactHeadReviewStartLease,
   supersededReviewStartStatusLeases,
 } from "./repair/comment-router/admission.js";
+import { GitHubRuntimeBudgetError } from "./clawsweeper-github-runtime.js";
 import { ghObservedMutationCommand } from "./clawsweeper-github-execution.js";
 import { heldReviewStartStatusCommentResult } from "./clawsweeper-review-lease.js";
 import {
@@ -218,6 +219,7 @@ export function postReviewStartStatusComment(
     queueAuthority?: ExactReviewQueueAuthority | null;
     allowSupersededLeaseCleanup?: boolean;
     backgroundReview?: boolean;
+    releaseUnconfirmed?: (number: number, lease: AcquiredReviewStartLease) => void;
   },
   readLiveReviewRevision: (item: Item) => string,
 ): ReviewStartStatusCommentResult {
@@ -345,31 +347,33 @@ export function postReviewStartStatusComment(
     );
   }
   const acquired = { owner: leaseOwner, commentId: createdCommentId, headSha: normalizedHead };
-  const confirmedState = issueReviewCommentState(options.item.number);
-  const confirmed = freshDedicatedReviewStartLeases({
+  let confirmedState;
+  try {
+    confirmedState = issueReviewCommentState(options.item.number);
+  } catch (error) {
+    if (error instanceof GitHubRuntimeBudgetError) {
+      options.releaseUnconfirmed?.(options.item.number, acquired);
+    }
+    throw error;
+  }
+  const winner = freshDedicatedReviewStartLeases({
     comments: confirmedState.leaseComments,
     itemNumber: options.item.number,
     headSha: normalizedHead,
     nowMs: Date.now(),
-  });
-  if (confirmed.length === 0) {
-    deleteOwnedDedicatedReviewStartLease(options.item.number, acquired);
-    throw new Error(
-      `could not confirm the review lease comment for #${options.item.number}; retry required`,
-    );
-  }
-  const winner = confirmed[0];
-  if (!winner) {
-    deleteOwnedDedicatedReviewStartLease(options.item.number, acquired);
-    throw new Error(
-      `could not identify the winning review lease for #${options.item.number}; retry required`,
-    );
-  }
+  })[0];
   if (
+    !winner ||
     commentId(winner.comment) !== createdCommentId ||
     reviewStartLeaseOwner(winner.comment) !== leaseOwner
   ) {
-    deleteOwnedDedicatedReviewStartLease(options.item.number, acquired);
+    const release = options.releaseUnconfirmed ?? deleteOwnedDedicatedReviewStartLease;
+    release(options.item.number, acquired);
+    if (!winner) {
+      throw new Error(
+        `could not confirm the review lease comment for #${options.item.number}; retry required`,
+      );
+    }
     return heldReviewStartStatusCommentResult(winner.expiresAt, true);
   }
   if (options.queueAuthority) {

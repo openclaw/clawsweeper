@@ -25,7 +25,7 @@ type Options = {
   itemNumber: number;
   statusCommentId: number;
   trustedBots: Set<string>;
-  state: "reviewing" | "complete" | "closed" | "blocked";
+  state: "reviewing" | "complete" | "closed" | "blocked" | "clear";
   failureReason: TerminalReviewFailureReason | null;
   runUrl: string;
 };
@@ -107,6 +107,9 @@ export function mergeReviewProgressSection(
   existingBody: string,
   options: Pick<Options, "state" | "failureReason" | "runUrl">,
 ) {
+  if (options.state === "clear") {
+    return existingBody.replace(`\n\n${automaticReviewStartSection(options.runUrl)}`, "");
+  }
   const body = refreshLegacyReceiptIntro(existingBody);
   const section = renderReviewProgressSection(options);
   const start = body.indexOf(REVIEW_PROGRESS_START);
@@ -217,7 +220,13 @@ export function parseOptions(argv: string[]): Options {
   if (!Number.isSafeInteger(statusCommentId) || statusCommentId < 1) {
     throw new Error("invalid review acknowledgement comment id");
   }
-  if (state !== "reviewing" && state !== "complete" && state !== "closed" && state !== "blocked") {
+  if (
+    state !== "reviewing" &&
+    state !== "complete" &&
+    state !== "closed" &&
+    state !== "blocked" &&
+    state !== "clear"
+  ) {
     throw new Error("invalid review status state");
   }
   if ((state === "blocked") !== Boolean(failureReason)) {

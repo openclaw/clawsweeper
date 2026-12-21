@@ -141,6 +141,15 @@ test("review progress replaces one marker-backed section in place", () => {
     /review in progress|is reviewing|review blocked|remove and rotate/i,
   );
   assert.match(reviewing, /clawsweeper-pr-ack:opened item=42/);
+  const clear = { state: "clear", failureReason: null, runUrl } as const;
+  assert.equal(
+    mergeReviewProgressSection(reviewing, clear),
+    "<!-- clawsweeper-pr-ack:opened item=42 -->\n🦞👀\nPull request received.",
+  );
+  assert.equal(
+    mergeReviewProgressSection(reviewing, { ...clear, runUrl: runUrl + "6" }),
+    reviewing,
+  );
   const complete = mergeReviewProgressSection(reviewing, {
     state: "complete",
     failureReason: null,

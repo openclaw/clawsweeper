@@ -4213,10 +4213,15 @@ async function pendingTerminalFinalizerFixture(storage = new MemoryDurableStorag
   return { storage, lifecycle, finalizer, oldMarker, identity };
 }
 
-test("the completed finalizer refreshes only an unowned older hold on the reviewed head", async () => {
-  for (const scenario of ["older hold", "dispatched owner", "same-second hold", "different head"]) {
-    const original =
-      "<!-- clawsweeper-pr-ack:opened item=790 -->\n<!-- clawsweeper-review-progress:start -->\n### ClawSweeper review blocked\n<!-- clawsweeper-review-progress:end -->";
+test("the completed finalizer refreshes only unowned older holds and starts on the reviewed head", async () => {
+  for (const scenario of [
+    "older hold",
+    "older start",
+    "dispatched owner",
+    "same-second hold",
+    "different head",
+  ]) {
+    const original = `<!-- clawsweeper-pr-ack:opened item=790 -->\n<!-- clawsweeper-review-progress:start -->\n### ClawSweeper review ${scenario === "older start" ? "started" : "blocked"}\n<!-- clawsweeper-review-progress:end -->`;
     const receipt = {
       id: 42,
       user: { login: "clawsweeper[bot]" },
@@ -4259,7 +4264,8 @@ test("the completed finalizer refreshes only an unowned older hold on the review
       };
       await harness.queue.alarm();
       assert.equal(harness.dispatched.length, 1, "the command finalizer still dispatches");
-      if (scenario === "older hold") assert.match(receipt.body, /### ClawSweeper review complete/);
+      if (scenario === "older hold" || scenario === "older start")
+        assert.match(receipt.body, /### ClawSweeper review complete/);
       else assert.equal(receipt.body, original, scenario);
     } finally {
       harness.restore();

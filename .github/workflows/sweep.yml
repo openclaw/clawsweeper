@@ -1721,7 +1721,22 @@ jobs:
 
       - name: Fence terminal automatic review failure
         id: terminal-review-status-fence
-        if: ${{ always() && steps.claim-exact-review-queue.outputs.claimed == 'true' && steps.target.outputs.has_command_context != 'true' && steps.review-exact-event-item.outputs.failure_reason != '' && fromJSON(steps.claim-exact-review-queue.outputs.decision).itemKind == 'pull_request' && steps.automatic-review-status.outputs.status_comment_id != '' }}
+        if: >-
+          ${{
+            always() &&
+            steps.claim-exact-review-queue.outputs.claimed == 'true' &&
+            steps.target.outputs.has_command_context != 'true' &&
+            steps.automatic-review-status.outputs.status_comment_id != '' &&
+            fromJSON(steps.claim-exact-review-queue.outputs.decision).itemKind == 'pull_request' &&
+            (
+              steps.review-exact-event-item.outputs.failure_reason != '' ||
+              (
+                steps.review-status-fence.outputs.authorized == 'true' &&
+                steps.review-exact-event-item.outputs.superseded != 'true' &&
+                (steps.review-exact-event-item.outcome != 'success' || steps.review-exact-event-item.outputs.retry_at != '')
+              )
+            )
+          }}
         continue-on-error: true
         env:
           QUEUE_URL: ${{ vars.CLAWSWEEPER_EXACT_REVIEW_QUEUE_URL || 'https://clawsweeper.openclaw.ai' }}
@@ -1771,7 +1786,7 @@ jobs:
             --repo "$TARGET_REPO" \
             --item-number "$ITEM_NUMBER" \
             --status-comment-id "$STATUS_COMMENT_ID" \
-            --state blocked \
+            --state "${{ steps.review-exact-event-item.outputs.failure_reason != '' && 'blocked' || 'clear' }}" \
             --failure-reason "$REVIEW_FAILURE_REASON" \
             --run-url "$RUN_URL"
 

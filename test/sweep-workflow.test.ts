@@ -1550,7 +1550,8 @@ test("exact event review publishes directly with a queue-bounded canonical fallb
   assert.match(fenceAutomatic.run ?? "", acknowledgedStatusHeartbeat);
   assert.match(fenceAutomatic.run ?? "", /internal\/exact-review\/heartbeat/);
   assert.match(terminalReviewStatus.if ?? "", /terminal-review-status-fence\.outputs\.authorized/);
-  assert.match(terminalReviewStatus.run ?? "", /--state blocked/);
+  assert.match(fenceAutomatic.if ?? "", /review-exact-event-item.outcome != 'success'/);
+  assert.match(terminalReviewStatus.run ?? "", /failure_reason != '' && 'blocked' \|\| 'clear'/);
   assert.match(terminalReviewStatus.run ?? "", /--failure-reason/);
   assert.match(releaseTerminalStatusFence.run ?? "", /heartbeat --phase finalizing\)/);
   assert.ok(

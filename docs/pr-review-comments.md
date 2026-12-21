@@ -228,13 +228,18 @@ Automatically received pull requests keep their lightweight
 confirms receipt, so it stays accurate when a requested review posts its own
 verdict. A status edit also replaces the old opening promise on existing receipts.
 The queue finalizes a completed requested review by refreshing
-the original receipt if it still shows a hold that predates the request and
+the original receipt if it still shows a hold or start notice that predates the request and
 the PR head matches the reviewed revision. This runs on both direct delivery
 and publisher recovery. The receipt edit finishes before the queue dispatches
 another automatic writer. A writer that already has a lease takes precedence.
 Source drift, a newer notice, or missing revision
 evidence leaves the receipt alone. A missing or locked original receipt does
 not prevent the command acknowledgement.
+
+Apply reserves cleanup time before posting a temporary comment. If confirmation
+runs out of time, apply uses that reserve to check ownership and remove the
+comment. If the authority check times out during cleanup after publication,
+apply checks ownership and authority again before retrying the removal.
 
 When a deterministic input refusal (any non-retryable agent-input scan reason,
 or `source_incompatible`) stops an automatic review, ClawSweeper edits that exact trusted-bot
@@ -250,6 +255,8 @@ or its generation-complete notice with “review superseded” before dispatchin
 successor. Delivery can retry while the supersession audit is retained. A newer
 owner that takes the receipt’s status fence takes precedence. A late callback
 from the old run cannot edit it.
+When an automatic attempt fails or defers without a hold, the workflow removes
+only its own start section under the same queue fence. The receipt stays in place.
 A superseded publication handoff releases the producer’s temporary banner or
 removes its status from an existing verdict. An ordinary queued handoff expires
 the matching lease and retains its marker for publication. When the automatic

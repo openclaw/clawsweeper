@@ -32,7 +32,10 @@ import {
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { reportPublicationPolicy } from "./manual-publication-policy.js";
-import { assertManualPublicationAuthority } from "./manual-publication-authority.js";
+import {
+  assertManualPublicationAuthority,
+  ManualPublicationAuthorityTransportError,
+} from "./manual-publication-authority.js";
 import { createApplyCandidateGuards } from "./clawsweeper-apply-candidate-guards.js";
 import {
   unreadableReviewRecordReason,
@@ -486,11 +489,17 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
     // Spend the remaining time only on releasing a known lease. Keep the original
     // deadline and the separate report-flush reserve, even after work has yielded.
     const leaseCleanupBudget = { ...runtimeBudget };
+    const reserveLeaseCleanup = () => {
+      runtimeBudget.leaseCleanupReserveMs = Math.min(
+        10_000,
+        Math.floor(runtimeBudget.maxRuntimeMs / 10),
+      );
+    };
     const releaseOwnedApplyLease = (itemNumber: number, lease: AcquiredReviewStartLease) =>
       withGitHubRuntimeBudget(leaseCleanupBudget, () =>
         deleteOwnedDedicatedReviewStartLease(itemNumber, lease, { throwOnError: true }),
       );
-    const releaseActiveApplyMutationLease = (): void => {
+    const releaseActiveApplyMutationLease = (applySucceeded = false): void => {
       const active = activeApplyMutationLease;
       activeApplyMutationLease = null;
       delete runtimeBudget.leaseCleanupReserveMs;
@@ -499,6 +508,10 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         releaseOwnedApplyLease(active.itemNumber, active.lease);
       } catch (error) {
         if (error instanceof GitHubRateLimitError) throw error;
+        if (applySucceeded && error instanceof ManualPublicationAuthorityTransportError) {
+          releaseOwnedApplyLease(active.itemNumber, active.lease);
+          return;
+        }
         console.error(
           `[apply] could not delete owned review lease comment ${active.lease.commentId}: ${mutationErrorMessage(error)}`,
         );
@@ -593,6 +606,13 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         ...dependencies,
         fetchItem: fetchApplyItem,
         collectItemContext: collectApplyItemContext,
+        postReviewStartStatusComment: (options) => {
+          reserveLeaseCleanup();
+          return dependencies.postReviewStartStatusComment({
+            ...options,
+            releaseUnconfirmed: releaseOwnedApplyLease,
+          });
+        },
       };
       activeApplyItem = { repo, number, mutationOccurred: false };
       startApplyActionLedgerItem(applyLedger, entry);
@@ -1373,11 +1393,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           activeApplyMutationLease = lease;
           // The next guard read can exhaust quota and leave this lease in place.
           if (oversizedActivityGuard && lease?.lease.comment) persistOversizedActivityReceipt();
-          // Allow time for the ownership read and release without extending the run.
-          runtimeBudget.leaseCleanupReserveMs = Math.min(
-            10_000,
-            Math.floor(runtimeBudget.maxRuntimeMs / 10),
-          );
+          reserveLeaseCleanup();
         },
       });
       currentApplyMutationBoundaryBlockReason = (): string | null => {
@@ -3129,7 +3145,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         throw error;
       } finally {
         discardIssueLabelBatch();
-        releaseActiveApplyMutationLease();
+        releaseActiveApplyMutationLease(!applyItemFailed);
         setGuardReadGeneration(null);
         dependencies.activeApplyMutationRunner = previousApplyMutationRunner;
         if (!applyItemFailed) {

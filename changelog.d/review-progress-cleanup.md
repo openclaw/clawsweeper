@@ -1,0 +1,1 @@
+- Clear stale review progress after a failed automatic review, a later requested review, or an interruption while removing a temporary comment.
