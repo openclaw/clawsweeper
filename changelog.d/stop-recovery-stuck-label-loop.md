@@ -1,0 +1,1 @@
+- Stop repeatedly flagging and requeuing reviewed issues and pull requests when an earlier review start comment remains visible.
