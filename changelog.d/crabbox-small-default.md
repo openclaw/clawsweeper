@@ -1,0 +1,1 @@
+- Use the small AWS Crabbox class and automatic root disk sizing for local proof.
