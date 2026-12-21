@@ -284,7 +284,6 @@ export interface CreateApplyDecisionWorkflowDependencies {
     purpose?: "review" | "apply";
     queueAuthority?: ExactReviewQueueAuthority | null;
     allowSupersededLeaseCleanup?: boolean;
-    releaseUnconfirmed?: (number: number, lease: AcquiredReviewStartLease) => void;
   }) => ReviewStartStatusCommentResult;
   PR_CLOSE_COVERAGE_PROOF_SCHEMA_PATH: string;
   prCloseCoverageProofGateResult: (options: {

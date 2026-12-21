@@ -130,7 +130,7 @@ export async function completedReviewHoldEdit(
   if (!body) return null;
   const start = body.indexOf(REVIEW_PROGRESS_START);
   const heading = body.slice(start + REVIEW_PROGRESS_START.length);
-  if (!/^\n### ClawSweeper review (?:blocked|started)\n/.test(heading)) return null;
+  if (!/^\n### ClawSweeper review (?:blocked|started|interrupted)\n/.test(heading)) return null;
   const end = body.indexOf(REVIEW_PROGRESS_END);
   if (start < 0 || end < start) return null;
   const pull = objectValue(

@@ -1782,12 +1782,15 @@ jobs:
           REVIEW_FAILURE_REASON: ${{ steps.review-exact-event-item.outputs.failure_reason }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          status=(--state blocked --failure-reason "$REVIEW_FAILURE_REASON")
+          if [ -z "$REVIEW_FAILURE_REASON" ]; then
+            status=(--state interrupted)
+          fi
           pnpm run repair:update-review-status -- \
             --repo "$TARGET_REPO" \
             --item-number "$ITEM_NUMBER" \
             --status-comment-id "$STATUS_COMMENT_ID" \
-            --state "${{ steps.review-exact-event-item.outputs.failure_reason != '' && 'blocked' || 'clear' }}" \
-            --failure-reason "$REVIEW_FAILURE_REASON" \
+            "${status[@]}" \
             --run-url "$RUN_URL"
 
       - name: Release terminal automatic review status fence

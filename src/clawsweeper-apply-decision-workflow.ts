@@ -489,12 +489,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
     // Spend the remaining time only on releasing a known lease. Keep the original
     // deadline and the separate report-flush reserve, even after work has yielded.
     const leaseCleanupBudget = { ...runtimeBudget };
-    const reserveLeaseCleanup = () => {
-      runtimeBudget.leaseCleanupReserveMs = Math.min(
-        10_000,
-        Math.floor(runtimeBudget.maxRuntimeMs / 10),
-      );
-    };
+    const leaseCleanupReserveMs = Math.min(10_000, Math.floor(runtimeBudget.maxRuntimeMs / 10));
     const releaseOwnedApplyLease = (itemNumber: number, lease: AcquiredReviewStartLease) =>
       withGitHubRuntimeBudget(leaseCleanupBudget, () =>
         deleteOwnedDedicatedReviewStartLease(itemNumber, lease, { throwOnError: true }),
@@ -607,11 +602,8 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         fetchItem: fetchApplyItem,
         collectItemContext: collectApplyItemContext,
         postReviewStartStatusComment: (options) => {
-          reserveLeaseCleanup();
-          return dependencies.postReviewStartStatusComment({
-            ...options,
-            releaseUnconfirmed: releaseOwnedApplyLease,
-          });
+          runtimeBudget.leaseCleanupReserveMs = leaseCleanupReserveMs;
+          return dependencies.postReviewStartStatusComment(options);
         },
       };
       activeApplyItem = { repo, number, mutationOccurred: false };
@@ -1393,7 +1385,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           activeApplyMutationLease = lease;
           // The next guard read can exhaust quota and leave this lease in place.
           if (oversizedActivityGuard && lease?.lease.comment) persistOversizedActivityReceipt();
-          reserveLeaseCleanup();
+          runtimeBudget.leaseCleanupReserveMs = leaseCleanupReserveMs;
         },
       });
       currentApplyMutationBoundaryBlockReason = (): string | null => {
@@ -3145,9 +3137,12 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         throw error;
       } finally {
         discardIssueLabelBatch();
-        releaseActiveApplyMutationLease(!applyItemFailed);
-        setGuardReadGeneration(null);
-        dependencies.activeApplyMutationRunner = previousApplyMutationRunner;
+        try {
+          releaseActiveApplyMutationLease(!applyItemFailed);
+        } finally {
+          setGuardReadGeneration(null);
+          dependencies.activeApplyMutationRunner = previousApplyMutationRunner;
+        }
         if (!applyItemFailed) {
           const state = applyLedger.items.get(actionLedgerItemKey(entry));
           if (!applyLedger.terminal && state?.started && !state.terminal) {

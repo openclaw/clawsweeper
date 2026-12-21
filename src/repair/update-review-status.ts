@@ -25,7 +25,7 @@ type Options = {
   itemNumber: number;
   statusCommentId: number;
   trustedBots: Set<string>;
-  state: "reviewing" | "complete" | "closed" | "blocked" | "clear";
+  state: "reviewing" | "complete" | "closed" | "blocked" | "interrupted";
   failureReason: TerminalReviewFailureReason | null;
   runUrl: string;
 };
@@ -74,6 +74,18 @@ export function renderReviewProgressSection(
   if (options.state === "complete") {
     return automaticReviewCompleteSection(options.runUrl);
   }
+  if (options.state === "interrupted") {
+    return [
+      REVIEW_PROGRESS_START,
+      "### ClawSweeper review interrupted",
+      "",
+      "This attempt ended without a verdict. ClawSweeper retries automatically up to a limit.",
+      "",
+      "If no verdict appears, comment `@clawsweeper re-review` to request a fresh review.",
+      ...(options.runUrl ? ["", `[View the workflow run](${options.runUrl}).`] : []),
+      REVIEW_PROGRESS_END,
+    ].join("\n");
+  }
   if (options.state === "closed") {
     return [
       REVIEW_PROGRESS_START,
@@ -107,8 +119,10 @@ export function mergeReviewProgressSection(
   existingBody: string,
   options: Pick<Options, "state" | "failureReason" | "runUrl">,
 ) {
-  if (options.state === "clear") {
-    return existingBody.replace(`\n\n${automaticReviewStartSection(options.runUrl)}`, "");
+  if (options.state === "interrupted") {
+    return existingBody.replace(automaticReviewStartSection(options.runUrl), () =>
+      renderReviewProgressSection(options),
+    );
   }
   const body = refreshLegacyReceiptIntro(existingBody);
   const section = renderReviewProgressSection(options);
@@ -225,7 +239,7 @@ export function parseOptions(argv: string[]): Options {
     state !== "complete" &&
     state !== "closed" &&
     state !== "blocked" &&
-    state !== "clear"
+    state !== "interrupted"
   ) {
     throw new Error("invalid review status state");
   }

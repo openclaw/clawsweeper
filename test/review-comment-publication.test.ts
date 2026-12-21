@@ -40,11 +40,7 @@ import {
 } from "./helpers.ts";
 import { ReviewRecordFormatError } from "../dist/review-record.js";
 import { repositoryProfileFor, withTargetProfile } from "../dist/repository-profiles.js";
-import {
-  GitHubRuntimeBudgetError,
-  withGitHubRun,
-  withGitHubRuntimeBudget,
-} from "../dist/clawsweeper-github-runtime.js";
+import { withGitHubRun, withGitHubRuntimeBudget } from "../dist/clawsweeper-github-runtime.js";
 
 const itemNumber = 120232;
 const headSha = "522ac4a03828a827c5c266194459d995b9982ff9";
@@ -523,27 +519,18 @@ test("background issue re-review supports source revisions and legacy unversione
   });
 });
 
-test("apply releases its posted comment when confirmation runs out of time", (t) => {
+test("apply can release the new comment even when the next read runs out of time", (t) => {
   withPublicationFixture([], (fixture) => {
     const startedAtMs = Date.now();
-    const budget = { startedAtMs, maxRuntimeMs: 30_000 };
     t.mock.method(Date, "now", () => startedAtMs + (fixture.read().calls.length ? 27_000 : 0));
-    assert.throws(
-      () =>
-        withGitHubRuntimeBudget({ ...budget, leaseCleanupReserveMs: 3_000 }, () =>
-          postReviewStartStatusComment(
-            {
-              ...startOptions(),
-              purpose: "apply",
-              releaseUnconfirmed: (number, lease) =>
-                withGitHubRuntimeBudget(budget, () =>
-                  deleteOwnedDedicatedReviewStartLease(number, lease),
-                ),
-            },
-            () => headSha,
-          ),
-        ),
-      GitHubRuntimeBudgetError,
+    const budget = { startedAtMs, maxRuntimeMs: 30_000 };
+    const posted = withGitHubRuntimeBudget({ ...budget, leaseCleanupReserveMs: 3_000 }, () =>
+      postReviewStartStatusComment({ ...startOptions(), purpose: "apply" }, () => headSha),
+    );
+    assert.equal(posted.status, "posted");
+    if (posted.status !== "posted") return;
+    withGitHubRuntimeBudget(budget, () =>
+      deleteOwnedDedicatedReviewStartLease(itemNumber, posted.lease),
     );
     assert.deepEqual(fixture.read().comments, []);
   });

@@ -1,1 +1,1 @@
-- Clear stale review progress after a failed automatic review, a later requested review, or an interruption while removing a temporary comment.
+- Explain when an automatic review ends without a verdict and clear stale progress after a later review or an interruption during cleanup.
