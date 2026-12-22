@@ -370,7 +370,7 @@ test("workflows publish only Git paths their state checkout contains", () => {
     };
     for (const [jobName, job] of Object.entries(workflow.jobs ?? {})) {
       const steps = job.steps ?? [];
-      const setup = steps.find((step) => step.uses === "./.github/actions/setup-state");
+      const setup = steps.find((step) => step.uses?.endsWith("/.github/actions/setup-state"));
       if (!setup) continue;
       const custom = entriesOf(setup.with?.["sparse-checkout"]);
       const entries = custom.length > 0 ? custom : defaultEntries;
@@ -389,5 +389,10 @@ test("workflows publish only Git paths their state checkout contains", () => {
       }
     }
   }
-  assert.ok(published.some((site) => site.startsWith("audit.yml:")));
+  for (const file of ["audit.yml", "review-plan.yml"]) {
+    assert.ok(
+      published.some((site) => site.startsWith(`${file}:`)),
+      file,
+    );
+  }
 });
