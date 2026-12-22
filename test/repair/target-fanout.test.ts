@@ -1651,6 +1651,16 @@ test("audit dispatch uncertainty and unavailable persistence cannot admit fresh 
   );
 });
 
+function auditRun(id: number, title: string, overrides: Record<string, unknown> = {}) {
+  return {
+    id,
+    display_title: title,
+    status: "completed",
+    actor: { login: "github-actions[bot]" },
+    ...overrides,
+  };
+}
+
 function lostReceiptHarness(
   listing: { total_count: number; workflow_runs: Record<string, unknown>[] },
   target = auditTargets[0].targetRepo,
@@ -1696,15 +1706,19 @@ function lostReceiptHarness(
 
 test("a lost audit receipt redispatches its target when GitHub created no run", async () => {
   const harness = lostReceiptHarness({
-    total_count: 1,
-    workflow_runs: [{ id: 7, display_title: "Audit synthetic/unrelated" }],
+    total_count: 3,
+    workflow_runs: [
+      auditRun(7, "Audit synthetic/unrelated"),
+      auditRun(8, `Audit ${auditTargets[0].targetRepo}`, { actor: { login: "operator" } }),
+      auditRun(9, "Audit ClawSweeper state"),
+    ],
   });
   await harness.work();
   assert.deepEqual(
     harness.dispatched,
     auditTargets.map((target) => target.targetRepo),
   );
-  assert.equal(harness.drained.includes("7"), false);
+  for (const id of ["7", "8", "9"]) assert.equal(harness.drained.includes(id), false);
   assert.deepEqual(harness.lookups, [
     [
       "api",
@@ -1727,8 +1741,8 @@ test("a lost audit receipt adopts the created run and drains it before new dispa
   const harness = lostReceiptHarness({
     total_count: 2,
     workflow_runs: [
-      { id: 7, display_title: "Audit synthetic/unrelated" },
-      { id: 42, display_title: `Audit ${target}` },
+      auditRun(7, "Audit synthetic/unrelated"),
+      auditRun(42, `Audit ${target}`, { status: "in_progress" }),
     ],
   });
   await harness.work();
@@ -1744,12 +1758,17 @@ test("a lost audit receipt adopts the created run and drains it before new dispa
   );
 });
 
-test("a lost audit receipt stays unresolved without a complete run listing", async () => {
+test("a lost audit receipt stays unresolved when the listing cannot settle it", async () => {
   const truncated = lostReceiptHarness({ total_count: 101, workflow_runs: [] });
   await assert.rejects(truncated.work(), /receipt unresolved/);
   const undated = lostReceiptHarness({ total_count: 0, workflow_runs: [] });
   await assert.rejects(undated.work(null), /receipt unresolved/);
-  for (const harness of [truncated, undated]) {
+  const untitled = lostReceiptHarness({
+    total_count: 1,
+    workflow_runs: [auditRun(9, "Audit ClawSweeper state", { status: "in_progress" })],
+  });
+  await assert.rejects(untitled.work(), /receipt unresolved/);
+  for (const harness of [truncated, undated, untitled]) {
     assert.deepEqual(harness.dispatched, []);
     assert.deepEqual(harness.saves, []);
   }

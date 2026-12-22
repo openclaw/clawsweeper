@@ -854,6 +854,7 @@ function workflowDispatchArgs(
 }
 
 // The title comes from run-name in audit.yml, the only place a run exposes its target.
+// Fanout dispatches with the workflow token, so operator runs have another actor.
 // Null means the listing cannot prove whether the dispatch created a run.
 function findDispatchedAuditRuns(
   target: string,
@@ -886,7 +887,16 @@ function findDispatchedAuditRuns(
   );
   if (!Array.isArray(listing.workflow_runs)) return null;
   const runs = listing.workflow_runs.map((entry) => record(entry, "audit run listing entry"));
-  const runIds = runs
+  const fanoutRuns = runs.filter(
+    (entry) => record(entry.actor, "audit run actor").login === "github-actions[bot]",
+  );
+  if (
+    fanoutRuns.some(
+      (entry) => entry.display_title === "Audit ClawSweeper state" && entry.status !== "completed",
+    )
+  )
+    return null;
+  const runIds = fanoutRuns
     .filter((entry) => entry.display_title === `Audit ${target}`)
     .map((entry) => String(entry.id));
   if (runIds.some((id) => !/^[1-9]\d*$/.test(id))) return null;

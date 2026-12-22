@@ -746,10 +746,12 @@ resumes that batch and drains the saved children before admitting another wave.
 Transient lookup errors retry twice with one- and two-second backoff. Audit
 dispatch requires available durable state. When a dispatch receipt was lost, the
 next invocation lists manual `audit.yml` runs created since the receipt was
-recorded and matches the `Audit <owner>/<repo>` title. A matching run is adopted
-and drained; a complete listing without a match dispatches the target again. If
-the listing is unavailable or longer than one page, the receipt stays unresolved
-and no slot is freed. Run status is
+recorded and matches the `Audit <owner>/<repo>` title on runs started by
+`github-actions[bot]`, so an operator's own audit never stands in for the fanout
+run. A matching run is adopted and drained; a complete listing without a match
+dispatches the target again. If the listing is unavailable, is longer than one
+page, or holds an active fanout run without a target title, the receipt stays
+unresolved and no slot is freed. Run status is
 read once per minute. Coverage inventory tokens are minted again after the waves,
 immediately before the trailing coverage summary. The fanout job
 allows four hours for the twelve-target batch; ordinary review/hot fanout keeps
