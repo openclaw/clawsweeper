@@ -1651,6 +1651,110 @@ test("audit dispatch uncertainty and unavailable persistence cannot admit fresh 
   );
 });
 
+function lostReceiptHarness(
+  listing: { total_count: number; workflow_runs: Record<string, unknown>[] },
+  target = auditTargets[0].targetRepo,
+) {
+  const dispatched: string[] = [];
+  const lookups: string[][] = [];
+  const drained: string[] = [];
+  const saves: (AuditWaveState | null)[] = [];
+  const work = (receiptRecordedAt: string | null = "2026-12-01T06:40:00.500Z") =>
+    dispatchAuditWaves(auditTargets, {
+      dispatchRepo: "synthetic/audits",
+      workflow: "audit.yml",
+      receiptRecordedAt,
+      state: {
+        remainingTargets: [...auditTargets],
+        outstandingRunIds: [],
+        dispatchingTarget: target,
+      },
+      commandForTarget: (entry) => ["dispatch", entry.targetRepo],
+      persist: async (state) => {
+        saves.push(structuredClone(state));
+      },
+      wait: async () => {},
+      run: (args) => {
+        if (args[0] === "dispatch") {
+          dispatched.push(args[1]!);
+          return JSON.stringify({ workflow_run_id: 100 + dispatched.length });
+        }
+        if (args[0] === "api") {
+          lookups.push([...args]);
+          return JSON.stringify(listing);
+        }
+        drained.push(args[2]!);
+        return JSON.stringify({
+          databaseId: Number(args[2]),
+          status: "completed",
+          conclusion: "success",
+        });
+      },
+    });
+  return { work, dispatched, lookups, drained, saves };
+}
+
+test("a lost audit receipt redispatches its target when GitHub created no run", async () => {
+  const harness = lostReceiptHarness({
+    total_count: 1,
+    workflow_runs: [{ id: 7, display_title: "Audit synthetic/unrelated" }],
+  });
+  await harness.work();
+  assert.deepEqual(
+    harness.dispatched,
+    auditTargets.map((target) => target.targetRepo),
+  );
+  assert.equal(harness.drained.includes("7"), false);
+  assert.deepEqual(harness.lookups, [
+    [
+      "api",
+      "repos/synthetic/audits/actions/workflows/audit.yml/runs",
+      "--method",
+      "GET",
+      "-f",
+      "event=workflow_dispatch",
+      "-f",
+      "created=>=2026-12-01T06:39:00Z",
+      "-F",
+      "per_page=100",
+    ],
+  ]);
+  assert.equal(harness.saves.at(-1), null);
+});
+
+test("a lost audit receipt adopts the created run and drains it before new dispatches", async () => {
+  const target = auditTargets[0].targetRepo;
+  const harness = lostReceiptHarness({
+    total_count: 2,
+    workflow_runs: [
+      { id: 7, display_title: "Audit synthetic/unrelated" },
+      { id: 42, display_title: `Audit ${target}` },
+    ],
+  });
+  await harness.work();
+  assert.deepEqual(harness.saves[0], {
+    remainingTargets: auditTargets.slice(1),
+    outstandingRunIds: ["42"],
+    dispatchingTarget: null,
+  });
+  assert.equal(harness.drained[0], "42");
+  assert.deepEqual(
+    harness.dispatched,
+    auditTargets.slice(1).map((entry) => entry.targetRepo),
+  );
+});
+
+test("a lost audit receipt stays unresolved without a complete run listing", async () => {
+  const truncated = lostReceiptHarness({ total_count: 101, workflow_runs: [] });
+  await assert.rejects(truncated.work(), /receipt unresolved/);
+  const undated = lostReceiptHarness({ total_count: 0, workflow_runs: [] });
+  await assert.rejects(undated.work(null), /receipt unresolved/);
+  for (const harness of [truncated, undated]) {
+    assert.deepEqual(harness.dispatched, []);
+    assert.deepEqual(harness.saves, []);
+  }
+});
+
 test("audit fanout requires batch-aware storage before advancing the cursor", async () => {
   await assert.rejects(
     loadFanoutCursor({

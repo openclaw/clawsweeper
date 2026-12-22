@@ -1,6 +1,6 @@
 name: ClawSweeper audit
 
-run-name: Audit ClawSweeper state
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('Audit {0}', github.event.inputs.target_repo) || 'Audit ClawSweeper state' }}
 
 on:
   workflow_dispatch:

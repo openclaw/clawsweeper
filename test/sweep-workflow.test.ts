@@ -2880,7 +2880,10 @@ test("audit cron and manual dispatches route exclusively through the standalone 
   assert.deepEqual(Object.keys(audit.on).sort(), ["schedule", "workflow_dispatch"]);
   assert.deepEqual(Object.keys(audit.on.workflow_dispatch.inputs), ["target_repo"]);
   assert.equal(audit.on.workflow_dispatch.inputs.target_repo.default, "openclaw/openclaw");
-  assert.equal(audit["run-name"], "Audit ClawSweeper state");
+  assert.equal(
+    audit["run-name"],
+    "${{ github.event_name == 'workflow_dispatch' && format('Audit {0}', github.event.inputs.target_repo) || 'Audit ClawSweeper state' }}",
+  );
   assert.deepEqual(audit.permissions, sweep.permissions);
   assert.deepEqual(audit.env, sweep.env);
   assert.deepEqual(Object.keys(audit.jobs).sort(), ["audit-dashboard", "hosted-target-admission"]);
