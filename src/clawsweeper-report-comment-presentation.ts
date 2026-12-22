@@ -264,12 +264,14 @@ function renderKeepOpenCommentFromReport(
   ]
     .filter((line): line is string => Boolean(line))
     .join("\n\n");
-  const summary = reviewDecision.summary;
+  // Budget promotion replaces the summary and solution with closure instructions.
+  const budgetReview = reviewDecision.closeReason === "author_pr_budget_exceeded";
+  const summary = budgetReview ? "" : reviewDecision.summary;
   const changeSummary = reviewDecision.changeSummary;
   const systemContext = neutralizeOwnedSectionSpoofing(reviewDecision.systemContext);
   const architectureDiagram = sanitizeArchitectureDiagram(reviewDecision.architectureDiagram);
   const rejected = isPullRequest && reviewDecision.productReview.worthIt === "no";
-  const bestSolution = rejected ? "" : reviewDecision.bestSolution;
+  const bestSolution = rejected || budgetReview ? "" : reviewDecision.bestSolution;
   const reproductionAssessment = reviewDecision.reproductionAssessment;
   const solutionAssessment = reviewDecision.solutionAssessment;
   const risks = reviewDecision.risks;
@@ -462,7 +464,7 @@ function renderKeepOpenCommentFromReport(
         ? publicFailedReviewReadinessBlock(markdown)
         : publicMergeReadinessBlock(
             reviewReadiness.state,
-            summaryLine,
+            budgetReview ? "" : summaryLine,
             beforeMergeItems.length,
             Boolean(decisionPacketBlock),
             pullHeadShaFromReport(markdown) ?? "",
@@ -648,13 +650,13 @@ export function renderReviewCommentFromReport(
       : reviewAutomationMarkersFromReport(markdown, reviewReadiness);
     return [body, markers, reviewVersionMarkerFromReport(markdown)].filter(Boolean).join("\n\n");
   }
-  const requiresMaintainerDecision = reviewDecision.maintainerDecision?.required === true;
+  const action = frontMatterValue(markdown, "action_taken");
+  const showCloseComment =
+    reason === "author_pr_budget_exceeded"
+      ? action === "proposed_close" || action === "closed"
+      : !reviewDecision.maintainerDecision?.required || reason === "unsponsored_feature_request";
   const body =
-    decision === "close" &&
-    reason !== "none" &&
-    (!requiresMaintainerDecision ||
-      reason === "unsponsored_feature_request" ||
-      reason === "author_pr_budget_exceeded")
+    decision === "close" && reason !== "none" && showCloseComment
       ? renderCloseCommentFromReport(markdown, reason, targetProfile(), {
           proposeDuplicateClose: true,
         })

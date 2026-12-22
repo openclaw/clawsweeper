@@ -265,6 +265,7 @@ test("author PR-budget apply promotes and closes an over-budget idle D-rated PR"
   );
   assert.match(result.markdown, /^close_reason: author_pr_budget_exceeded$/m);
   assert.match(result.markdown, /@reporter currently has 16 open PRs.*budget of 15/);
+  assert.doesNotMatch(result.markdown, /ClawSweeper is closing this PR/);
   assert.match(result.markdown, /Closing or finishing other PRs frees review budget/);
   assert.match(
     result.markdown,

@@ -1,0 +1,1 @@
+- Keep review findings visible when ClawSweeper skips closing a pull request over the author's open PR budget.
