@@ -273,7 +273,11 @@ test("metadata fences expected head, base, scope and changed file count", () => 
   const source = f.source();
   source.assertCurrent();
   f.metadata.base.sha = "c".repeat(40);
-  assert.throws(source.assertCurrent, /drift/);
+  f.metadata.changed_files++;
+  assert.throws(source.assertCurrent, {
+    diagnostic: "source-drift",
+    changedFields: ["baseSha", "changedFiles"],
+  });
 });
 
 test("source file validation rejects nonfiles, symlinks, submodules, malformed base64 and binary", () => {

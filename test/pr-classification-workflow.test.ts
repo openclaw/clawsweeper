@@ -174,7 +174,11 @@ test("drift before paid intent prevents inference", async (t) => {
     if (++reads > 1) f.live.body += " edited";
     return structuredClone(f.live);
   };
-  await assert.rejects(runPrClassificationWorkflow(f.options), /snapshot-drift|source changed/);
+  await assert.rejects(runPrClassificationWorkflow(f.options), {
+    diagnostic: "snapshot-drift",
+    phase: "inference",
+    changedFields: ["body"],
+  });
   assert.equal(f.calls(), 0);
   assert.deepEqual(f.writes, []);
 });
@@ -237,10 +241,14 @@ test("source/base drift blocks paid intent and writes", async (t) => {
     diff: "private-patch",
     readTool: () => "context",
     assertCurrent() {
-      throw Error("source changed");
+      throw new PrClassificationError("source-drift", true, ["baseSha"]);
     },
   });
-  await assert.rejects(runPrClassificationWorkflow(f.options), /snapshot-drift|source changed/);
+  await assert.rejects(runPrClassificationWorkflow(f.options), {
+    diagnostic: "source-drift",
+    phase: "inference",
+    changedFields: ["baseSha"],
+  });
   assert.equal(f.calls(), 0);
   assert.deepEqual(f.writes, []);
 });
@@ -345,7 +353,11 @@ test("repeated drift stops after exactly two attempts", async (t) => {
     f.live.body += " edited";
     return result;
   };
-  await assert.rejects(runPrClassificationWorkflow(f.options), /snapshot-drift/);
+  await assert.rejects(runPrClassificationWorkflow(f.options), {
+    diagnostic: "snapshot-drift",
+    phase: "publication",
+    changedFields: ["body"],
+  });
   assert.equal(f.calls(), 2);
   assert.deepEqual(f.writes, []);
 });

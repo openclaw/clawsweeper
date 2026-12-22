@@ -103,6 +103,30 @@ export type PrClassificationResult = {
   classification: PrClassification | null;
   usage: IntakeUsage;
   retryable?: boolean;
+  reason?:
+    | "response-empty"
+    | "response-size"
+    | "response-json"
+    | "response-shape"
+    | "usage"
+    | "response-incomplete"
+    | "tool-count"
+    | "tool-call"
+    | "tool-output"
+    | "tool-required"
+    | "answer-shape"
+    | "answer-json"
+    | "answer-schema"
+    | "round-limit"
+    | "tool-arguments"
+    | "read-file"
+    | "search-file"
+    | "http-401"
+    | "http-403"
+    | "http-429"
+    | "http-4xx"
+    | "http-5xx"
+    | "http-other";
   diagnostic?:
     | "missing-key"
     | "provider-http"
@@ -170,6 +194,12 @@ export async function classifyPullRequest(
     usage,
     ...(diagnostic ? { diagnostic } : {}),
     ...(retryable ? { retryable: true } : {}),
+  });
+  const invalid = (
+    reason: NonNullable<PrClassificationResult["reason"]>,
+  ): PrClassificationResult => ({
+    ...abstain("invalid", usage),
+    reason,
   });
   if (!options.apiKey.trim()) return abstain("unavailable", null, "missing-key");
   const request = prClassificationRequest(options.packet);
@@ -266,15 +296,21 @@ export async function classifyPullRequest(
       });
       if (!response.ok) {
         await response.body?.cancel();
-        return abstain(
-          "unavailable",
-          usage,
-          "provider-http",
-          response.status === 429 || response.status >= 500,
-        );
+        const { status } = response;
+        return {
+          ...abstain("unavailable", usage, "provider-http", status === 429 || status >= 500),
+          reason:
+            status === 401 || status === 403 || status === 429
+              ? `http-${status}`
+              : status >= 500
+                ? "http-5xx"
+                : status >= 400
+                  ? "http-4xx"
+                  : "http-other",
+        };
       }
       const reader = response.body?.getReader();
-      if (!reader) return abstain("invalid", usage);
+      if (!reader) return invalid("response-empty");
       const chunks: Uint8Array[] = [];
       let size = 0;
       for (;;) {
@@ -283,7 +319,7 @@ export async function classifyPullRequest(
         size += chunk.value.length;
         if (size > 32_000) {
           await reader.cancel();
-          return abstain("invalid", usage);
+          return invalid("response-size");
         }
         chunks.push(chunk.value);
       }
@@ -291,19 +327,19 @@ export async function classifyPullRequest(
       try {
         body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
       } catch {
-        return abstain("invalid", usage);
+        return invalid("response-json");
       }
-      if (!isRecord(body)) return abstain("invalid", usage);
+      if (!isRecord(body)) return invalid("response-shape");
       const currentUsage = intakeUsage(body.usage);
-      if (!currentUsage) return abstain("invalid", usage);
+      if (!currentUsage) return invalid("usage");
       usage ??= { inputTokens: 0, outputTokens: 0 };
       usage.inputTokens += currentUsage.inputTokens;
       usage.outputTokens += currentUsage.outputTokens;
       if (body.status !== "completed" || !Array.isArray(body.output))
-        return abstain("invalid", usage);
+        return invalid("response-incomplete");
       const calls = body.output.filter((item) => isRecord(item) && item.type === "function_call");
       if (calls.length) {
-        if (calls.length !== 1 || round === 3) return abstain("invalid", usage);
+        if (calls.length !== 1 || round === 3) return invalid("tool-count");
         const call = calls[0];
         if (
           !isRecord(call) ||
@@ -311,21 +347,30 @@ export async function classifyPullRequest(
           typeof call.call_id !== "string" ||
           typeof call.arguments !== "string"
         )
-          return abstain("invalid", usage);
+          return invalid("tool-call");
+        let args: unknown;
+        try {
+          args = JSON.parse(call.arguments);
+        } catch {
+          return { ...abstain("unavailable", usage, "source-tool"), reason: "tool-arguments" };
+        }
         let output: string;
         try {
-          output = options.readTool(String(call.name), JSON.parse(call.arguments));
+          output = options.readTool(String(call.name), args);
         } catch (error) {
           if (!(error instanceof PrClassificationToolInputError))
-            return abstain("unavailable", usage, "source-tool");
+            return {
+              ...abstain("unavailable", usage, "source-tool"),
+              reason: call.name === "read_file" ? "read-file" : "search-file",
+            };
           output = JSON.stringify({ error: error.message });
         }
         if (typeof output !== "string" || Buffer.byteLength(output) > 16_000)
-          return abstain("invalid", usage);
+          return invalid("tool-output");
         input.push(...body.output, { type: "function_call_output", call_id: call.call_id, output });
         continue;
       }
-      if (round === 0) return abstain("invalid", usage);
+      if (round === 0) return invalid("tool-required");
       const contents = body.output.flatMap((item) =>
         isRecord(item) && Array.isArray(item.content) ? item.content : [],
       );
@@ -333,20 +378,20 @@ export async function classifyPullRequest(
         return abstain("refused", usage);
       const texts = contents.filter((item) => isRecord(item) && item.type === "output_text");
       if (texts.length !== 1 || !isRecord(texts[0]) || typeof texts[0].text !== "string")
-        return abstain("invalid", usage);
+        return invalid("answer-shape");
       let value: unknown;
       try {
         value = JSON.parse(texts[0].text);
       } catch {
-        return abstain("invalid", usage);
+        return invalid("answer-json");
       }
       const classification = parseModelClassification(value);
       return classification
         ? { outcome: "classified", classification, usage }
-        : abstain("invalid", usage);
+        : invalid("answer-schema");
     } catch {
       return abstain(signal.aborted ? "timeout" : "unavailable", usage, "transport", true);
     }
   }
-  return abstain("invalid", usage);
+  return invalid("round-limit");
 }

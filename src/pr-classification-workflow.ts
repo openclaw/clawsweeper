@@ -53,9 +53,14 @@ export interface PrClassificationWorkflowOptions {
   waitBeforeRetry?: () => Promise<void>;
 }
 
+type WorkflowResult = Pick<PrClassificationResult, "diagnostic" | "reason"> & {
+  outcome: string;
+  labels: string[];
+};
+
 export async function runPrClassificationWorkflow(
   options: PrClassificationWorkflowOptions,
-): Promise<{ outcome: string; labels: string[] }> {
+): Promise<WorkflowResult> {
   for (let attempt = 1; ; attempt++) {
     try {
       const { retryable, ...result } = await runPrClassificationAttempt(options, attempt);
@@ -72,13 +77,14 @@ export async function runPrClassificationWorkflow(
 async function runPrClassificationAttempt(
   options: PrClassificationWorkflowOptions,
   attempt: number,
-): Promise<{ outcome: string; labels: string[]; retryable?: boolean }> {
+): Promise<WorkflowResult & { retryable?: boolean }> {
   const model = options.model?.trim() || PR_CLASSIFICATION_MODEL;
   if (!options.apiKey.trim() || model === "off") return { outcome: "disabled", labels: [] };
   return withGitHubRun(async () => {
     const root = options.root ?? repoRoot();
     let digest: string | undefined;
     let mutationAttempted = false;
+    let phase: PrClassificationError["phase"] = "setup";
     const context = {
       phase: ACTION_EVENT_TYPES.workflowAttempt,
       operation: "pr-classification",
@@ -159,6 +165,7 @@ async function runPrClassificationAttempt(
             }),
           ),
       );
+      phase = "source";
       const source =
         options.readSource?.(maxDiffBytes) ??
         readPrClassificationSource(
@@ -179,24 +186,40 @@ async function runPrClassificationAttempt(
       // Only what the packet or the labeling decision used. Size, area, intake and
       // review labels and their updated_at bumps land within seconds of opening and
       // caused repeated snapshot-drift failures (https://github.com/openclaw/openclaw/pull/205042).
-      const relevant = (value: IntakeSnapshot) =>
-        JSON.stringify({
-          ...value,
-          updatedAt: undefined,
-          labels: value.labels
-            .map((label) => label.toLowerCase())
-            .filter(
-              (label) =>
-                IMPACT_LABEL_NAMES.has(label) ||
-                PRIORITY_LABELS.some((priority) => priority.name.toLowerCase() === label),
-            )
-            .sort(),
-        });
+      const relevant = (value: IntakeSnapshot) => ({
+        ...value,
+        updatedAt: undefined,
+        labels: value.labels
+          .map((label) => label.toLowerCase())
+          .filter(
+            (label) =>
+              IMPACT_LABEL_NAMES.has(label) ||
+              PRIORITY_LABELS.some((priority) => priority.name.toLowerCase() === label),
+          )
+          .sort(),
+      });
       const identity = relevant(snapshot);
       const assertCurrent = () => {
         source.assertCurrent();
-        if (relevant(read()) !== identity) throw new PrClassificationError("snapshot-drift", true);
+        const current = relevant(read());
+        if (JSON.stringify(current) !== JSON.stringify(identity)) {
+          const changed = (
+            [
+              "repository",
+              "number",
+              "kind",
+              "title",
+              "body",
+              "headSha",
+              "state",
+              "locked",
+              "labels",
+            ] as const
+          ).filter((key) => JSON.stringify(current[key]) !== JSON.stringify(identity[key]));
+          throw new PrClassificationError("snapshot-drift", true, changed);
+        }
       };
+      phase = "inference";
       let guardFailure: unknown;
       const result = await (options.infer ?? classifyPullRequest)({
         packet,
@@ -228,7 +251,8 @@ async function runPrClassificationAttempt(
             " outcome=" +
             result.outcome +
             " diagnostic=" +
-            (result.diagnostic ?? "none"),
+            (result.diagnostic ?? "none") +
+            (result.reason ? " reason=" + result.reason : ""),
         );
       if (guardFailure) throw guardFailure;
       const classification =
@@ -237,8 +261,11 @@ async function runPrClassificationAttempt(
         return {
           outcome: result.outcome === "classified" ? "unclear" : result.outcome,
           labels: [],
+          ...(result.diagnostic ? { diagnostic: result.diagnostic } : {}),
+          ...(result.reason ? { reason: result.reason } : {}),
           retryable: result.retryable === true,
         };
+      phase = "publication";
       const priority = PRIORITY_LABELS.find((label) => label.name === classification.priority)!;
       // Existing impact labels also remain human/review-owned. Never remove labels.
       const impact = snapshot.labels.some((label) => IMPACT_LABEL_NAMES.has(label.toLowerCase()))
@@ -371,9 +398,15 @@ async function runPrClassificationAttempt(
       const diagnostic =
         error instanceof PrClassificationError ? error.diagnostic : "workflow-error";
       record("failed", "workflow-failure", { status_kind: diagnostic });
-      if (error instanceof PrClassificationError)
-        throw new PrClassificationError(error.diagnostic, error.retryable && !mutationAttempted);
-      throw error;
+      const changedFields = error instanceof PrClassificationError ? error.changedFields : [];
+      if (changedFields.length)
+        console.warn(JSON.stringify({ attempt, diagnostic, phase, changedFields }));
+      throw new PrClassificationError(
+        diagnostic,
+        error instanceof PrClassificationError && error.retryable && !mutationAttempted,
+        changedFields,
+        phase,
+      );
     }
   });
 }
@@ -389,15 +422,46 @@ export async function prClassificationWorkflowMain(): Promise<void> {
     apiKey: process.env.OPENAI_API_KEY ?? "",
     model: process.env.CLAWSWEEPER_CLASSIFICATION_MODEL ?? "",
   });
-  console.log(JSON.stringify({ classification: result.outcome, labels: result.labels }));
+  const { outcome: classification, labels, diagnostic, reason } = result;
+  const terminal = [
+    "disabled",
+    "not_open",
+    "already_classified",
+    "label-capacity",
+    "unchanged",
+    "unclear",
+    "refused",
+  ].includes(classification)
+    ? "expected_skip"
+    : classification;
+  console.log(JSON.stringify({ classification, labels, terminal, diagnostic, reason }));
   if (["unavailable", "timeout"].includes(result.outcome)) process.exitCode = 1;
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   prClassificationWorkflowMain().catch((error: unknown) => {
+    const failure =
+      error instanceof PrClassificationError ? error : new PrClassificationError("workflow-error");
+    const { diagnostic, changedFields, phase = "setup" } = failure;
+    const terminal =
+      diagnostic === "snapshot-drift" || diagnostic === "source-drift"
+        ? "drift"
+        : phase === "publication"
+          ? "publication_failure"
+          : phase === "setup"
+            ? "setup_failure"
+            : "classification_failure";
+    console.log(
+      JSON.stringify({
+        classification: "failed",
+        labels: [],
+        terminal,
+        diagnostic,
+        phase,
+        changedFields,
+      }),
+    );
     console.error(
-      "PR classification failed; diagnostic=" +
-        (error instanceof PrClassificationError ? error.diagnostic : "workflow-error") +
-        "; review admission is unchanged.",
+      "PR classification failed; diagnostic=" + diagnostic + "; review admission is unchanged.",
     );
     process.exitCode = 1;
   });

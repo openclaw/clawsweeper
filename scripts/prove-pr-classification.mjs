@@ -50,7 +50,7 @@ writeFileSync(
     'else if (args[0] === "api" && args[1].includes("/git/trees/")) console.log(JSON.stringify({truncated:false,tree:[{path:"src",type:"tree",mode:"040000",sha:"d".repeat(40)},{path:"start.ts",type:"blob",mode:"100644",sha:"e".repeat(40)}]}));\n' +
     'else if (args[0] === "api" && args[1].startsWith("repos/openclaw/openclaw/contents/src/start.ts?")) console.log(JSON.stringify({type:"file",encoding:"base64",size:9,content:Buffer.from("start();\\n").toString("base64")}));\n' +
     'else if (args[0] === "api" && args[1].startsWith("repos/openclaw/openclaw/labels?")) console.log("[[]]");\n' +
-    'else { assert.ok(scope >= 0); state.writes.push(args); if (state.failMutation) { fs.writeFileSync(path, JSON.stringify(state)); process.stderr.write("private-mutation-detail"); process.exit(1); } if (args[0] === "issue" && args[1] === "edit") { for (let i=0;i<args.length;i++) if (args[i] === "--add-label") for (const name of args[++i].split(",")) state.labels.push({ name }); state.updated_at = "2026-11-23T00:00:01Z"; } else assert.equal(args[0], "label"); fs.writeFileSync(path, JSON.stringify(state)); }\n',
+    'else { assert.ok(scope >= 0); state.writes.push(args); if (args[0] === "issue" && state.itemFailure === "label-capacity") { fs.writeFileSync(path, JSON.stringify(state)); process.stderr.write("GraphQL: Validation failed: Labels can have a maximum of 100 labels (addLabelsToLabelable)"); process.exit(1); } if (state.failMutation) { fs.writeFileSync(path, JSON.stringify(state)); process.stderr.write("private-mutation-detail"); process.exit(1); } if (args[0] === "issue" && args[1] === "edit") { for (let i=0;i<args.length;i++) if (args[i] === "--add-label") for (const name of args[++i].split(",")) state.labels.push({ name }); state.updated_at = "2026-11-23T00:00:01Z"; if (state.itemFailure === "verified-edit") { fs.writeFileSync(path, JSON.stringify(state)); process.exit(1); } } else assert.equal(args[0], "label"); fs.writeFileSync(path, JSON.stringify(state)); }\n',
 );
 const server = createServer((request, response) => {
   let body = "";
@@ -190,7 +190,7 @@ async function run(name) {
     GH_TOKEN: "synthetic-proof-token",
     OPENAI_API_KEY: "synthetic-proof-key",
     TARGET_REPO: "openclaw/openclaw",
-    ITEM_NUMBER: "42",
+    ITEM_NUMBER: name === "setup-failure" ? "invalid" : "42",
     CLAWSWEEPER_CLASSIFICATION_MODEL: "gpt-6-luna",
     CLAWSWEEPER_ACTION_LEDGER_FORCE: "1",
     CLAWSWEEPER_ACTION_LEDGER_DISABLED: "0",
@@ -241,6 +241,33 @@ async function run(name) {
     assert.ok(!receipts.some((e) => e.attributes.status_kind === "source-limit"));
     assert.deepEqual(readState().filePages, [1]);
   }
+  const summary = JSON.parse(result.stdout);
+  assert.ok(summary.classification && Array.isArray(summary.labels) && summary.terminal);
+  assert.doesNotMatch(
+    result.stdout + result.stderr,
+    /private-mutation-detail|Startup crashes| edited|src\/start\.ts|a{40}|b{40}/,
+  );
+  if (name === "attempt-guard")
+    assert.match(result.stderr, /"phase":"inference","changedFields":\["headSha"\]/);
+  if (name === "drift") {
+    assert.equal(summary.terminal, "drift");
+    assert.equal(summary.phase, "publication");
+    assert.deepEqual(summary.changedFields, ["body"]);
+  }
+  if (name === "provider-http") assert.equal(summary.reason, "http-429");
+  if (name === "contradictory-labels") {
+    assert.equal(summary.terminal, "invalid");
+    assert.equal(summary.reason, "answer-schema");
+  }
+  if (name === "uncertain-mutation") assert.equal(summary.terminal, "publication_failure");
+  if (name === "label-capacity") {
+    assert.equal(summary.classification, "label-capacity");
+    assert.equal(summary.terminal, "expected_skip");
+  }
+  if (name === "verified-edit") assert.equal(summary.terminal, "labels_verified");
+  if (name === "repeat-no-spend") assert.equal(summary.terminal, "expected_skip");
+  if (name === "edit-once") assert.equal(summary.terminal, "published");
+  if (name === "setup-failure") assert.equal(summary.terminal, "setup_failure");
   traces.push({
     scenario: name,
     exit: result.code,
@@ -280,6 +307,7 @@ try {
   assert.equal((await run("repeat-no-spend")).code, 0);
   assert.equal(traces.at(-1).modelCalls, 0);
   for (const scenario of [
+    "setup-failure",
     "refusal",
     "contradictory-labels",
     "drift",
@@ -292,6 +320,8 @@ try {
     "priority-before-retry",
     "large-diff",
     "uncertain-mutation",
+    "label-capacity",
+    "verified-edit",
     "tool-refused",
     "label-churn",
   ]) {
@@ -300,12 +330,13 @@ try {
     if (scenario === "locked") state.locked = true;
     if (scenario === "closed") state.state = "closed";
     if (scenario === "large-diff") state.changed_files = 123;
+    if (["label-capacity", "verified-edit"].includes(scenario)) state.itemFailure = scenario;
     if (scenario === "uncertain-mutation") state.failMutation = true;
     saveState(state);
     const result = await run(scenario);
     assert.equal(
       result.code,
-      ["drift", "provider-http", "uncertain-mutation"].includes(scenario) ? 1 : 0,
+      ["setup-failure", "drift", "provider-http", "uncertain-mutation"].includes(scenario) ? 1 : 0,
       result.stderr,
     );
     if (["edit-once", "provider-once", "attempt-guard"].includes(scenario)) {
@@ -320,6 +351,8 @@ try {
       assert.equal(readState().writes.filter((args) => args[0] === "issue").length, 1);
       assert.ok(readState().labels.some((label) => label.name === "P1"));
       assert.deepEqual(traces.at(-1).attempts, [1]);
+    } else if (["label-capacity", "verified-edit"].includes(scenario)) {
+      assert.equal(readState().writes.filter((args) => args[0] === "issue").length, 1);
     } else if (scenario === "uncertain-mutation") {
       assert.equal(readState().writes.length, 1);
       assert.equal(traces.at(-1).modelCalls, 2);

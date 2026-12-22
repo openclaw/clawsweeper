@@ -196,6 +196,7 @@ for (const [name, output] of [
     });
     assert.equal(tools, 0);
     assert.notEqual(result.outcome, "classified");
+    if (name === "invalid arguments") assert.equal(result.reason, "tool-arguments");
   });
 }
 test("tool errors fail closed and retain spend", async (t) => {
@@ -209,6 +210,7 @@ test("tool errors fail closed and retain spend", async (t) => {
   });
   assert.equal(result.outcome, "unavailable");
   assert.equal(result.diagnostic, "source-tool");
+  assert.equal(result.reason, "read-file");
   assert.deepEqual(result.usage, { inputTokens: 100, outputTokens: 20 });
 });
 test("a refused tool argument goes back to the model and classification continues", async (t) => {
@@ -248,6 +250,7 @@ test("oversized tool output is not sent", async (t) => {
     },
   });
   assert.equal(result.outcome, "invalid");
+  assert.equal(result.reason, "tool-output");
   assert.equal(calls, 1);
 });
 for (const [name, body, outcome] of [
@@ -374,5 +377,6 @@ test("oversized response abstains without retry", async (t) => {
     },
   });
   assert.equal(result.outcome, "invalid");
+  assert.equal(result.reason, "response-size");
   assert.equal(calls, 1);
 });

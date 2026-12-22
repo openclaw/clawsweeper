@@ -177,6 +177,27 @@ mutation is not blindly retried. Deployment requires the workflow on main, the
 Worker dispatch change, and the existing App's Actions-write permission on
 `openclaw/clawsweeper` and label-write permissions on the target.
 
+### Classification monitor contract
+
+Read one JSON line from the classification step per completed CLI invocation, not
+one per attempt. `classification` and `labels` retain their existing meanings;
+`terminal` is `published`, `labels_verified` (labels present after an ambiguous
+write, without attributing publication), `expected_skip` (disabled, not open,
+already classified, label capacity reached, unchanged, unclear or refused), `invalid`, `unavailable`, `timeout`, `drift`,
+`setup_failure`, `classification_failure` or `publication_failure`. Use `classification`
+for the specific skip. A failed invocation reports `classification: "failed"` and
+no confirmed labels; publication failure does not prove no mutation occurred.
+Optional `diagnostic` and `reason` are bounded codes, not provider text. Drift
+warnings identify the attempt, phase (source acquisition, inference or publication)
+and changed field names only. A recovered warning is not a terminal outcome.
+
+For a completed Actions attempt without a CLI line, use job and step conclusions:
+failed admission → `admission_failure`; failed setup before the classification
+step → `setup_failure`; skipped classifier after successful admission → `not_started`
+(non-public, unresolved eligibility or disabled; do not infer which). Keep cancellation
+and timeout distinct. Otherwise report missing evidence, never a publication or
+expected skip. Track later receipt upload failures separately from label publication.
+
 To reproduce the controlled runtime proof after building and installing the
 trusted scanner, run `node scripts/prove-pr-classification.mjs`. It executes the
 compiled workflow main in child processes against a loopback Responses service
