@@ -6488,7 +6488,42 @@ test("audit cursor checkpoints survive reconstruction and reject stale batch wri
   // An older cursor-only writer cannot erase a live batch.
   const preserved = await putDurableCursor(store, 12, written.revision);
   assert.deepEqual(preserved.auditBatch, batch);
-  const completed = await putDurableCursor(store, 12, preserved.revision, null);
+  // The store commits the write, but its response never reaches the client.
+  const loseFirstResponse = (afterCommit = async () => {}) => {
+    let lost = false;
+    return {
+      ...store,
+      attempts: 3,
+      sleep: async () => {},
+      fetchImpl: async (url, init) => {
+        const response = await store.fetchImpl(url, init);
+        if (lost) return response;
+        lost = true;
+        await afterCommit();
+        throw new Error("The operation was aborted due to timeout");
+      },
+    };
+  };
+  const drained = { ...batch, outstandingRunIds: ["1"] };
+  const recovered = await putDurableCursor(loseFirstResponse(), 12, preserved.revision, drained);
+  assert.equal(recovered.revision, preserved.revision + 1);
+  assert.deepEqual(await fetchDurableCursor(store), recovered);
+  assert.deepEqual(recovered.auditBatch, drained);
+  // A different writer that moved the cursor in between still conflicts.
+  await assert.rejects(
+    putDurableCursor(
+      loseFirstResponse(async () => {
+        await putDurableCursor(store, 12, recovered.revision + 1, batch);
+      }),
+      12,
+      recovered.revision,
+      drained,
+    ),
+    /revision_conflict/,
+  );
+  const latest = await fetchDurableCursor(store);
+  assert.deepEqual(latest.auditBatch, batch);
+  const completed = await putDurableCursor(store, 12, latest.revision, null);
   assert.equal(completed.auditBatch, null);
   await assert.rejects(
     putDurableCursor(

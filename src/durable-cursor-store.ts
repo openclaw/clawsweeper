@@ -51,7 +51,18 @@ export async function putDurableCursor<Mode extends string>(
     expected_revision: nonNegativeNumber(expectedRevision, "durable cursor expected_revision"),
     ...(auditBatch !== undefined ? { audit_batch: parseAuditWaveState(auditBatch) } : {}),
   });
-  const payload = await durableCursorRequest(options, "PUT", body);
+  const payload = await durableCursorRequest(
+    options,
+    "PUT",
+    body,
+    (current) =>
+      current.mode === options.mode &&
+      current.revision === expectedRevision + 1 &&
+      current.next_cursor === nextCursor &&
+      (auditBatch === undefined ||
+        JSON.stringify(parseAuditWaveState(current.audit_batch)) ===
+          JSON.stringify(parseAuditWaveState(auditBatch))),
+  );
   if (payload.mode !== options.mode) throw new Error("durable cursor response mode mismatch");
   if (
     auditBatch !== undefined &&
@@ -75,6 +86,7 @@ async function durableCursorRequest<Mode extends string>(
   options: DurableCursorStoreOptions<Mode>,
   method: "GET" | "PUT",
   body: string,
+  isOwnWrite?: (current: JsonRecord) => boolean,
 ): Promise<JsonRecord> {
   const baseUrl = options.baseUrl.replace(/\/$/, "");
   if (!baseUrl.startsWith("https://")) throw new Error("durable cursor store URL must use HTTPS");
@@ -103,6 +115,12 @@ async function durableCursorRequest<Mode extends string>(
       );
       const payload = record(await response.json().catch(() => ({})), "durable cursor response");
       if (response.ok && payload.ok === true) return payload;
+      // An earlier attempt can commit and lose its response. The retry then
+      // conflicts with our own write, which the store returns as current.
+      if (response.status === 409 && attempt > 1 && isOwnWrite) {
+        const current = record(payload.current, "durable cursor conflict");
+        if (isOwnWrite(current)) return current;
+      }
       lastFailure =
         typeof payload.error === "string" && payload.error
           ? payload.error
