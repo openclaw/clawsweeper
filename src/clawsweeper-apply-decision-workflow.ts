@@ -1720,7 +1720,8 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         if (recordRefreshedReviewStaleReason(earlyStaleReason, existingReviewComment)) break;
         continue;
       }
-      if (isUpgradedCloseCandidate && !syncCommentsOnly) {
+      const previouslyHeldPr = item.kind === "pull_request" && action === "skipped_same_author_pair";
+      if (isUpgradedCloseCandidate && !syncCommentsOnly && !previouslyHeldPr) {
         markdown = replaceFrontMatterValue(markdown, "action_taken", "proposed_close");
       }
       const promotion = promoteApplyPullRequest(dependencies, {
@@ -2418,10 +2419,18 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
             canClosePairCounterpartInThisRun(counterpartNumber) ||
             canStartSameAuthorPairCloseInThisRun(counterpartNumber, counterpartKind),
         );
+        if (item.kind === "pull_request" && (sameAuthorCounterpartReason || (previouslyHeldPr && needsReviewCommentSync))) {
+          if (sameAuthorCounterpartReason) discardIssueLabelBatch();
+          markdown = replaceFrontMatterValue(markdown, "action_taken", sameAuthorCounterpartReason ? "skipped_same_author_pair" : "proposed_close");
+          refreshRenderedReviewComment();
+          ({ needsReviewCommentBodySync, needsReviewCommentSync } = reviewCommentSyncState("rewritten"));
+        }
         if (sameAuthorCounterpartReason) {
-          if (markApplySkipped("skipped_same_author_pair", sameAuthorCounterpartReason, true))
-            break;
-          continue;
+          if (item.kind === "issue" || !needsReviewCommentSync) {
+            if (markApplySkipped("skipped_same_author_pair", sameAuthorCounterpartReason, true)) break;
+            continue;
+          }
+          closeBlockedForCommentSync = { actionTaken: "skipped_same_author_pair", reason: sameAuthorCounterpartReason };
         }
       }
       const labelSyncReason = issueAdvisoryLabelsChanged
