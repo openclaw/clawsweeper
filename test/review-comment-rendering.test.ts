@@ -33,6 +33,7 @@ import {
   item,
   prRatingReportSection,
   realBehaviorProofReportSection,
+  reviewFinding,
   reviewReportFrontMatter as reportFrontMatter,
   withMockGh,
   withReviewRecord,
@@ -2544,6 +2545,24 @@ Full review comments:
     /<!-- clawsweeper-verdict:pass item=74453 sha=abc123def456abc123def456abc123def456abcd/,
   );
   assert.doesNotMatch(comment, /clawsweeper-verdict:needs-human/);
+});
+
+test("a skipped author budget close keeps the PR findings visible on sync", () => {
+  const reason = "author_pr_budget_exceeded";
+  const report = nextStepReport(
+    {
+      decision: "close",
+      closeReason: reason,
+      changeSummary: "",
+      summary: "ClawSweeper is closing this PR as one of the author's lowest-signal submissions.",
+      bestSolution: "Close this lowest-signal PR for now.",
+      reviewFindings: [reviewFinding({ title: "Keep unrelated databases open", priority: 1 })],
+    },
+    { decision: "close", close_reason: reason, action_taken: "skipped_maintainer_authored" },
+  );
+  const comment = renderReviewCommentFromReport(report, reason);
+  assert.match(publicSection(comment, "Before merge"), /Keep unrelated databases open/);
+  assert.doesNotMatch(comment, /is closing this PR|Close this lowest-signal PR|recommends closure/);
 });
 
 test("coverage-proof blocked PR reports do not emit repair pass verdicts", () => {
