@@ -1,0 +1,1 @@
+- Keep scheduled audit batches running when a saved cursor write loses its response, instead of failing on a conflict with that same write.
