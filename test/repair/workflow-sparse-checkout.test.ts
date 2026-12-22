@@ -345,3 +345,49 @@ test("sweep workflow preserves one claimed target branch through exact review", 
   assert.match(checkout, /TARGET_BRANCH: \$\{\{ steps\.live-item\.outputs\.target_branch \}\}/);
   assert.match(checkout, /"\$CHECKOUT_DIR" "\$TARGET_BRANCH"$/);
 });
+
+test("workflows publish only Git paths their state checkout contains", () => {
+  type StateStep = { uses?: string; run?: string; with?: Record<string, unknown> };
+  const entriesOf = (value: unknown) =>
+    String(value ?? "")
+      .split(/\r?\n/)
+      .map((entry) => entry.trim().replace(/^\/|\/$/g, ""))
+      .filter(Boolean);
+  const setupState = parse(readText(".github/actions/setup-state/action.yml")) as {
+    runs: { steps: Array<{ name?: string; with?: Record<string, unknown> }> };
+  };
+  const defaultEntries = entriesOf(
+    setupState.runs.steps.find((step) => step.name === "Check out operational state")?.with?.[
+      "sparse-checkout"
+    ],
+  );
+  assert.ok(defaultEntries.includes("results"));
+
+  const published: string[] = [];
+  for (const file of fs.readdirSync(".github/workflows").filter((name) => name.endsWith(".yml"))) {
+    const workflow = parse(readText(`.github/workflows/${file}`)) as {
+      jobs?: Record<string, { steps?: StateStep[] }>;
+    };
+    for (const [jobName, job] of Object.entries(workflow.jobs ?? {})) {
+      const steps = job.steps ?? [];
+      const setup = steps.find((step) => step.uses === "./.github/actions/setup-state");
+      if (!setup) continue;
+      const custom = entriesOf(setup.with?.["sparse-checkout"]);
+      const entries = custom.length > 0 ? custom : defaultEntries;
+      for (const step of steps) {
+        if (!step.run?.includes("repair:publish-main")) continue;
+        for (const match of step.run.matchAll(/--path\s+["']?([^\s"'\\]+)/g)) {
+          const path = match[1]!;
+          // Records go to the Worker, and a variable path names no checkout entry.
+          if (path.startsWith("records/") || path.startsWith("$")) continue;
+          published.push(`${file}:${jobName}:${path}`);
+          assert.ok(
+            sparseEntriesCover(entries, path),
+            `${file}:${jobName} publishes ${path}, which its state checkout excludes`,
+          );
+        }
+      }
+    }
+  }
+  assert.ok(published.some((site) => site.startsWith("audit.yml:")));
+});

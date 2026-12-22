@@ -1,0 +1,1 @@
+- Publish audit results to the state dashboard again; the audit had also tried to publish a README its checkout excludes, which rejected every update.

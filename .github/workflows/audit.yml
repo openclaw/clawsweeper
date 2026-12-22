@@ -186,7 +186,6 @@ jobs:
             --rebase-strategy normal
           if ! pnpm run repair:publish-main -- \
             --message "chore: publish sweep audit status" \
-            --path README.md \
             --path "results/audit/${target_slug}.json" \
             --path "results/sweep-status/${target_slug}.json" \
             --rebase-strategy theirs; then

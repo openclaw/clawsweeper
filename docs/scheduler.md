@@ -1397,9 +1397,9 @@ uses one ordinary fetch, commit, and push.
 ## Audit
 
 Audit is target-read-only and runs separately from review and apply in
-`.github/workflows/audit.yml`. It refreshes `results/audit/<repo-slug>.json` and
-the README Audit Health table from live GitHub state. Scheduled audit currently
-covers:
+`.github/workflows/audit.yml`. It refreshes `results/audit/<repo-slug>.json`
+from live GitHub state; the state repository renders its dashboard from those
+files. Scheduled audit currently covers:
 
 - `openclaw/openclaw`: `7 */6 * * *`
 - `openclaw/clawhub`: `12 */6 * * *`
