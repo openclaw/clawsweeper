@@ -1,0 +1,1 @@
+- Keep clean local reviews marked as passed on the next review, while carrying forward unresolved findings.

@@ -590,6 +590,7 @@ export interface ReviewMetric {
 }
 
 export interface ReviewCommentRenderOptions {
+  destination?: "local-history" | "publication";
   pullChecks?: ItemContext["pullChecks"];
   prStatusKind?: PrStatusLabelKind | null;
   previousLabels?: readonly string[];

@@ -312,6 +312,7 @@ export function writePreparedReviewReport(
     const nextLocalReviewCommentBody =
       reviewStatusForDecision(decision) === "complete"
         ? renderReviewCommentFromReport(reportMarkdown, "none", {
+            destination: "local-history",
             pullChecks: context.pullChecks,
             previousReviewCommentBody: previousLocalReviewCommentBody,
           })
