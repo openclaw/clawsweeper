@@ -393,6 +393,8 @@ export async function runTargetFanout(argv: string[]): Promise<void> {
     let revision = cursor.revision;
     await dispatchAuditWaves(selection.repositories, {
       dispatchRepo: options.dispatchRepo,
+      workflow: options.workflow,
+      receiptRecordedAt: cursor.updatedAt,
       commandForTarget: (target) => workflowDispatchArgs(target, options),
       run: (command) => runGh(command, dispatchEnv(), 30_000),
       ...(cursor.auditBatch
@@ -851,10 +853,62 @@ function workflowDispatchArgs(
   ];
 }
 
+// The title comes from run-name in audit.yml, the only place a run exposes its target.
+// Fanout dispatches with the workflow token, so operator runs have another actor.
+// Null means the listing cannot prove whether the dispatch created a run.
+function findDispatchedAuditRuns(
+  target: string,
+  options: {
+    dispatchRepo: string;
+    workflow: string;
+    receiptRecordedAt: string | null;
+    run: (args: readonly string[]) => string;
+  },
+): string[] | null {
+  const recordedAt = Date.parse(options.receiptRecordedAt ?? "");
+  if (!Number.isFinite(recordedAt)) return null;
+  const since = new Date(recordedAt - 60_000).toISOString().replace(/\.\d+Z$/, "Z");
+  const listing = record(
+    JSON.parse(
+      options.run([
+        "api",
+        `repos/${options.dispatchRepo}/actions/workflows/${options.workflow}/runs`,
+        "--method",
+        "GET",
+        "-f",
+        "event=workflow_dispatch",
+        "-f",
+        `created=>=${since}`,
+        "-F",
+        "per_page=100",
+      ]),
+    ),
+    "audit run listing",
+  );
+  if (!Array.isArray(listing.workflow_runs)) return null;
+  const runs = listing.workflow_runs.map((entry) => record(entry, "audit run listing entry"));
+  const fanoutRuns = runs.filter(
+    (entry) => record(entry.actor, "audit run actor").login === "github-actions[bot]",
+  );
+  if (
+    fanoutRuns.some(
+      (entry) => entry.display_title === "Audit ClawSweeper state" && entry.status !== "completed",
+    )
+  )
+    return null;
+  const runIds = fanoutRuns
+    .filter((entry) => entry.display_title === `Audit ${target}`)
+    .map((entry) => String(entry.id));
+  if (runIds.some((id) => !/^[1-9]\d*$/.test(id))) return null;
+  return listing.total_count === runs.length ? runIds : null;
+}
+
 export async function dispatchAuditWaves(
   targets: readonly SelectedRepository[],
   {
     dispatchRepo,
+    workflow = "audit.yml",
+    receiptRecordedAt = null,
     commandForTarget,
     run,
     state: savedState,
@@ -866,6 +920,8 @@ export async function dispatchAuditWaves(
     retryWait = delay,
   }: {
     dispatchRepo: string;
+    workflow?: string;
+    receiptRecordedAt?: string | null;
     commandForTarget: (target: SelectedRepository) => string[];
     run: (args: readonly string[]) => string;
     state?: AuditWaveState;
@@ -887,8 +943,26 @@ export async function dispatchAuditWaves(
       dispatchingTarget: null,
     },
   );
-  if (state.dispatchingTarget)
-    throw new Error(`audit dispatch receipt unresolved for ${state.dispatchingTarget}`);
+  if (state.dispatchingTarget) {
+    const target = state.dispatchingTarget;
+    const runIds = findDispatchedAuditRuns(target, {
+      dispatchRepo,
+      workflow,
+      receiptRecordedAt,
+      run,
+    });
+    if (!runIds) throw new Error(`audit dispatch receipt unresolved for ${target}`);
+    if (runIds.length) {
+      state.outstandingRunIds = [...new Set([...state.outstandingRunIds, ...runIds])];
+      state.remainingTargets = state.remainingTargets.filter(
+        (entry) => entry.targetRepo !== target,
+      );
+    }
+    state.dispatchingTarget = null;
+    console.log(
+      `[target-fanout] lost audit receipt for ${target}: ${runIds.length ? `adopted ${runIds.join(",")}` : "no run was created; dispatching again"}`,
+    );
+  }
   await persist(state);
   while (state.remainingTargets.length || state.outstandingRunIds.length) {
     const deadline = now() + waveTimeoutMs;

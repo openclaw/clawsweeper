@@ -744,8 +744,14 @@ dispatch. The existing signed audit cursor stores remaining targets and
 outstanding run IDs after each dispatch and completion. The next invocation
 resumes that batch and drains the saved children before admitting another wave.
 Transient lookup errors retry twice with one- and two-second backoff. Audit
-dispatch requires available durable state; an unresolved dispatch receipt stays
-marked for operator investigation rather than freeing its slot. Run status is
+dispatch requires available durable state. When a dispatch receipt was lost, the
+next invocation lists manual `audit.yml` runs created since the receipt was
+recorded and matches the `Audit <owner>/<repo>` title on runs started by
+`github-actions[bot]`, so an operator's own audit never stands in for the fanout
+run. A matching run is adopted and drained; a complete listing without a match
+dispatches the target again. If the listing is unavailable, is longer than one
+page, or holds an active fanout run without a target title, the receipt stays
+unresolved and no slot is freed. Run status is
 read once per minute. Coverage inventory tokens are minted again after the waves,
 immediately before the trailing coverage summary. The fanout job
 allows four hours for the twelve-target batch; ordinary review/hot fanout keeps
@@ -1408,7 +1414,9 @@ and apply remain in `sweep.yml`.
 gh workflow run audit.yml -f target_repo=openclaw/openclaw
 ```
 
-Audit runs retain the `Audit ClawSweeper state` title, the existing per-target
+Scheduled audit runs retain the `Audit ClawSweeper state` title. Manual and fanout
+dispatches are titled `Audit <owner>/<repo>` because fanout recovers a lost
+dispatch receipt from that title. Audit runs retain the existing per-target
 scheduled concurrency groups, and the run-scoped manual operator concurrency
 group. The hosted public-target admission gate remains in place.
 
