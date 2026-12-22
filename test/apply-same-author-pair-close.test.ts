@@ -559,7 +559,7 @@ if (args[0] === "api" && args[1] === "-i" && /\\/issues\\/321\\/timeline(?:\\?|$
   }
 });
 
-test("apply-decisions discards exact staged labels when a same-author counterpart blocks close", () => {
+test("apply-decisions publishes the PR review without staged labels when a same-author issue blocks close", () => {
   const root = mkdtempSync(tmpPrefix);
   try {
     const itemsDir = join(root, "items");
@@ -587,28 +587,23 @@ test("apply-decisions discards exact staged labels when a same-author counterpar
       320,
       "implemented_on_main",
     );
-    const pullSynced = reportWithSyncedReviewComment(
-      implementedCloseReport({
-        repository: "openclaw/openclaw",
-        number: 321,
-        type: "pull_request",
-        title: "Paired PR",
-        author: "reporter",
-        action_taken: "skipped_same_author_pair",
-        pull_head_sha: headSha,
-        item_source_revision: headSha,
-        review_lease_owner: leaseOwner,
-        review_lease_comment_id: String(leaseCommentId),
-        labels: JSON.stringify([]),
-        triage_priority: "P2",
-        reviewed_at: reviewedAt,
-        item_updated_at: reviewedAt,
-      }),
-      321,
-      "implemented_on_main",
-    );
+    const pullReport = implementedCloseReport({
+      repository: "openclaw/openclaw",
+      number: 321,
+      type: "pull_request",
+      title: "Paired PR",
+      author: "reporter",
+      pull_head_sha: headSha,
+      item_source_revision: headSha,
+      review_lease_owner: leaseOwner,
+      review_lease_comment_id: String(leaseCommentId),
+      labels: JSON.stringify([]),
+      triage_priority: "P2",
+      reviewed_at: reviewedAt,
+      item_updated_at: reviewedAt,
+    });
     writeFileSync(join(itemsDir, "320.md"), issueSynced.report, "utf8");
-    writeFileSync(join(itemsDir, "321.md"), pullSynced.report, "utf8");
+    writeFileSync(join(itemsDir, "321.md"), pullReport, "utf8");
     const leaseComment = renderReviewStartStatusComment({
       number: 321,
       kind: "pull_request",
@@ -620,10 +615,10 @@ test("apply-decisions discards exact staged labels when a same-author counterpar
     });
 
     const ghMock = `
-const { appendFileSync } = require("fs");
+const { appendFileSync, readFileSync, writeFileSync } = require("fs");
 const comments = {
   320: ${JSON.stringify(issueSynced.comment)},
-  321: ${JSON.stringify(pullSynced.comment)}
+  321: "ClawSweeper finished reviewing this revision."
 };
 const rawArgs = process.argv.slice(2);
 const args = rawArgs[0] === "--repo" ? rawArgs.slice(2) : rawArgs;
@@ -642,6 +637,12 @@ if (args[0] === "api" && args[1] === "-i" && /\\/issues\\/(320|321)\\/timeline(?
     user: { login: "clawsweeper[bot]" },
     body: comments[number]
   }];
+  if (number === 321 && args.includes("POST")) {
+    const { body } = JSON.parse(readFileSync(args[args.indexOf("--input") + 1], "utf8"));
+    writeFileSync(${JSON.stringify(join(root, "published.md"))}, body);
+    console.log(JSON.stringify({ ...reviewComments[0], id: 9322, body }));
+    process.exit(0);
+  }
   if (number === 321) reviewComments.push({
     id: ${leaseCommentId},
     html_url: "https://github.com/openclaw/openclaw/pull/321#issuecomment-${leaseCommentId}",
@@ -730,10 +731,11 @@ if (args[0] === "api" && args[1] === "-i" && /\\/issues\\/(320|321)\\/timeline(?
           "--apply-kind",
           "all",
           "--exact-event-publication",
-          "--item-numbers",
+          "--skip-dashboard",
+          "--item-number",
           "321",
           "--processed-limit",
-          "1",
+          "20",
           "--event-apply-proof",
         ],
       });
@@ -743,12 +745,16 @@ if (args[0] === "api" && args[1] === "-i" && /\\/issues\\/(320|321)\\/timeline(?
       {
         number: 321,
         action: "skipped_same_author_pair",
-        reason: "open issue #320 (Paired issue) by the same author is paired with this PR",
-        guardedOpenStateVerified: true,
-        terminalPolicyNoopVerified: true,
+        reason:
+          "open issue #320 (Paired issue) by the same author is paired with this PR; updated durable Codex review comment",
+        durableReviewSynced: true,
       },
     ]);
+    const published = readFileSync(join(root, "published.md"), "utf8");
+    assert.match(published, /already implemented/);
+    assert.match(published, /recommends closing this PR.*left it open.*issue.*another review/);
     const updatedReport = readFileSync(join(itemsDir, "321.md"), "utf8");
+    assert.match(updatedReport, /^action_taken: skipped_same_author_pair$/m);
     assert.match(updatedReport, /^labels: \[\]$/m);
     assert.doesNotMatch(updatedReport, /^labels_synced_at: /m);
     const commands = readFileSync(logPath, "utf8")

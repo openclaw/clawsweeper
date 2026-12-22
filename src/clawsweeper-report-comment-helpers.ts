@@ -587,7 +587,14 @@ function closeOutro(
   proposeDuplicateClose: boolean,
   notWorthMerging: boolean,
   actionTaken?: string,
+  kind?: ItemKind,
 ): string {
+  if (kind === "pull_request" && actionTaken === "skipped_same_author_pair") {
+    const nextStep = canonicalLinks.length
+      ? `Please continue the discussion in ${formatCanonicalLinks(canonicalLinks)}.`
+      : "If the review missed something, add the missing evidence here and ask for another review.";
+    return `ClawSweeper recommends closing this PR but left it open because your related issue was still open. ${nextStep}`;
+  }
   const outcome =
     actionTaken === "closed"
       ? "This item was closed."
@@ -819,6 +826,7 @@ function renderCloseComment(
     options.proposeDuplicateClose === true,
     options.notWorthMerging,
     options.actionTaken,
+    options.currentItem?.kind,
   );
   if (outro) lines.push("", outro);
   if (options.reviewLine) details.push("", options.reviewLine);
