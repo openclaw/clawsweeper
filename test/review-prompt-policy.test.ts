@@ -213,6 +213,7 @@ test("generated shared-channel review prompt preserves scoped policy and real fa
 
   assert.match(runtimePrompt, /"filename": "src\/channels\/draft-stream-loop\.ts"/);
   assert.match(runtimePrompt, /grammY HTTP client produced a recorded 429 older → 200 newest/);
+  assert.match(runtimePrompt, /Never mention or point to cuts in `prRating`, `reviewMetrics`/);
   assert.doesNotMatch(runtimePrompt, /extensions\/telegram\/AGENTS\.md/);
 });
 
