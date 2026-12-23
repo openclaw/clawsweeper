@@ -1,0 +1,1 @@
+- Support GPT-6.2 Sol hosted reviews with the full API context window on Codex 0.179.0.
