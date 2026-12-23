@@ -714,6 +714,7 @@ for (const kind of productHoldProof ? ["pull_request"] : ["issue", "pull_request
           resultingBody.includes(`clawsweeper-verdict:needs-human item=${number} sha=${head}`),
         );
         assert.match(resultingBody, /Should a maintainer close this scope/);
+        assert.doesNotMatch(resultingBody, /closing this PR|clawsweeper-action:close-required/i);
       } else if (variant === "candidate" || (productHoldProof && variant === "baseline")) {
         assert.equal(code, 0, stderr + stdout);
         assert.equal(actions[0]?.action, "kept_open");
