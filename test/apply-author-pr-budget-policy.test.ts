@@ -276,12 +276,11 @@ test("author PR-budget apply promotes and closes an over-budget idle D-rated PR"
     /lowest-signal PR over the author's open-PR budget/,
   );
   assert.match(result.markdown, /^close_reason: author_pr_budget_exceeded$/m);
-  assert.match(sectionValue(result.markdown, "Close Comment"), /open-PR budget/);
-  assert.match(result.markdown, /@reporter currently has 16 open PRs.*budget of 15/);
-  assert.doesNotMatch(result.markdown, /ClawSweeper is closing this PR/);
-  assert.match(result.markdown, /Closing or finishing other PRs frees review budget/);
+  assert.match(result.comment, /@reporter currently has 16 open PRs.*budget of 15/);
+  assert.doesNotMatch(result.comment, /ClawSweeper is closing this PR/);
+  assert.match(result.comment, /Closing or finishing other PRs frees review budget/);
   assert.match(
-    result.markdown,
+    result.comment,
     /reopened once the author is under budget or when real proof is added/,
   );
   const record = readReviewRecord(result.markdown)?.decision;

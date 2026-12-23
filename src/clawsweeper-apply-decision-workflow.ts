@@ -83,7 +83,10 @@ import {
   isGitHubVerifiedFixedPullRequestSource,
 } from "./clawsweeper-policy.js";
 import { rawCommentBody } from "./clawsweeper-review-comments.js";
-import { canPatchReviewComment } from "./clawsweeper-review-comment-state.js";
+import {
+  canPatchReviewComment,
+  losslessReviewComment,
+} from "./clawsweeper-review-comment-state.js";
 import { DurableReviewPublicationBlockedError } from "./clawsweeper-review-comment-publication.js";
 import {
   completeActivityContextSymbol,
@@ -2092,7 +2095,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           openClosingPullRequestApplyReason(currentClosingPullRequests) !== null;
       }
       const deferBudgetNotice =
-        closeReason === "author_pr_budget_exceeded" && reportReviewDecision(markdown).reviewFindings.length > 0;
+        state === "open" && closeReason === "author_pr_budget_exceeded" && reportReviewDecision(markdown).reviewFindings.length > 0;
       const renderCurrentReviewComment = (): string =>
         stalePrReviewHead
           ? stalePullRequestReviewComment({
@@ -3094,9 +3097,16 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           if (!budgetNotice && !oversizedActivityGuard) return;
           oversizedActivityGuard?.markClosed();
           try {
-          const liveComment = withGuardReadOptions({ bypassGenerationCache: true }, () => issueReviewComment(number));
+          let liveComment = withGuardReadOptions({ bypassGenerationCache: true }, () => issueReviewComment(number));
           // Finish only our pending notice; never replace a newer canonical review.
-          if (!liveComment || !commentBodyMatches(liveComment, markedReviewComment, { allowApplyCloseActionUpgrade: deferBudgetNotice && allowApplyCloseActionUpgrade })) return;
+          const matchOptions = { allowApplyCloseActionUpgrade: deferBudgetNotice && allowApplyCloseActionUpgrade };
+          if (!liveComment) return;
+          if (!commentBodyMatches(liveComment, markedReviewComment, matchOptions)) {
+            const id = commentId(liveComment);
+            if (!deferBudgetNotice || id === null) return;
+            liveComment = losslessReviewComment(id);
+            if (!liveComment || !commentBodyMatches(liveComment, markedReviewComment, matchOptions)) return;
+          }
           const completedBody = markedReviewCommentForApply(budgetNotice ?? renderReviewCommentFromReport(markdown, appliedCloseReason, renderOptions));
           const completedComment = upsertReviewComment(number, completedBody, liveComment, undefined, { suppressAutomationMarkers, preserveReviewStartLease: currentPublicationLease() });
           markdown = updateReviewCommentMetadata(markdown, completedComment, completedBody);

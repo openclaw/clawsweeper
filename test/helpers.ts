@@ -883,6 +883,7 @@ export function promotionGhMock(options: {
 	const closeCommandDelayMs = ${JSON.stringify(options.closeCommandDelayMs ?? 0)};
 	const number = ${options.number};
 	const commentStatePath = join(__dirname, "..", "comment-state-" + number + ".json");
+	const closeoutPath = join(__dirname, "..", "closeout-" + number + ".json");
 	const closedAtPath = join(__dirname, "..", "pr-closed-at-" + number);
 	const closedAt = existsSync(closedAtPath) ? readFileSync(closedAtPath, "utf8") : null;
 	const commentReadStatePath = join(__dirname, "..", "comment-read-" + number);
@@ -901,9 +902,10 @@ export function promotionGhMock(options: {
 	  const input = args[args.indexOf("--input") + 1];
 	  const body = JSON.parse(readFileSync(input, "utf8")).body;
 	  const idMatch = path.match(/\\/issues\\/comments\\/(\\d+)$/);
-	  const id = idMatch ? Number(idMatch[1]) : 9000 + number;
+	  const closeout = body.includes("<!-- clawsweeper-close-applied item=");
+	  const id = idMatch ? Number(idMatch[1]) : (closeout ? 10000 : 9000) + number;
 	  const comment = mutationComment(id, body);
-	  writeFileSync(commentStatePath, JSON.stringify(comment), "utf8");
+	  writeFileSync(closeout ? closeoutPath : commentStatePath, JSON.stringify(comment), "utf8");
 	  return comment;
 	};
 	const liveComments = () => {
@@ -1047,6 +1049,7 @@ export function promotionGhMock(options: {
 	  console.log(JSON.stringify(writeMutationComment()));
 	} else if (args[0] === "api" && new RegExp("/issues/" + number + "/comments(?:\\\\?|$)").test(path)) {
 	  const currentComments = liveComments();
+	  if (existsSync(closeoutPath)) currentComments.push(JSON.parse(readFileSync(closeoutPath, "utf8")));
 	  if (!existsSync(commentReadStatePath)) writeFileSync(commentReadStatePath, "read", "utf8");
 	  console.log(JSON.stringify(slurp ? [currentComments] : currentComments));
 } else if (args[0] === "api" && new RegExp("/issues/" + number + "/timeline(?:\\\\?|$)").test(path)) {
