@@ -994,6 +994,13 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           if (refreshed.state !== "open" || (typeof contextState === "string" && contextState !== "open") || (!policyHoldVerified && reviewHasCompleteActivityIdentity && context[completeActivityContextSymbol])) {
             return markApplySkipped("skipped_changed_since_review", "reviewed source or activity changed before close-policy hold");
           }
+          if (policyHoldVerified && exactEventPublication &&
+              closeReason === "unconfirmed_product_direction" &&
+              requiredMaintainerDecision?.required &&
+              frontMatterValue(markdown, "review_status") === "complete") {
+            closeBlockedForCommentSync = { actionTaken, reason, closePolicyHoldVerified: true };
+            return false;
+          }
         }
         markApplyChecked();
         results.push({
@@ -1791,10 +1798,10 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       const lateClosePolicy = applyClosePolicy("after-canonical");
       markdown = lateClosePolicy.markdown;
       if (lateClosePolicy.block) {
-        const stopped = recordClosePolicyBlock(lateClosePolicy.block);
-        if (stopped) break;
-        continue;
+        if (recordClosePolicyBlock(lateClosePolicy.block)) break;
+        if (!closeBlockedForCommentSync?.closePolicyHoldVerified) continue;
       }
+      const publishHeldReview = closeBlockedForCommentSync?.closePolicyHoldVerified;
       if (state === "open" && isCloseProposal && closeReason === "low_signal_unmergeable_pr") {
         // Reject stale low-signal verdicts before they can become durable public comments. The
         // final close gate repeats this live check to catch activity arriving after comment sync.
@@ -1996,13 +2003,14 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       if (stalePrReviewHead && !isCloseProposal && decision === "keep_open" && !dryRun) {
         pendingStaleHead = stalePrReviewHead.liveHeadSha;
       }
-      if (!restrictedPublication && state === "open" && (exactEventPublication || pendingStaleHead) && !dryRun) {
+      if (!restrictedPublication && !publishHeldReview && state === "open" && (exactEventPublication || pendingStaleHead) && !dryRun) {
         beginIssueLabelMutationBatch(number);
         issueLabelBatchActive = true;
         preserveGuardReadCacheAfterMutation = exactEventPublication;
         resetMutationGuardBoundary();
       }
-      if (!oversizedMetadataDecision && !restrictedPublication && state === "open") {
+      const allowReviewLabels = !oversizedMetadataDecision && !restrictedPublication && !publishHeldReview;
+      if (allowReviewLabels && state === "open") {
         if (exactEventPublication && !isCloseProposal && decision === "keep_open" &&
             frontMatterValue(markdown, "review_status") === "complete" &&
             reviewHasCompleteActivityIdentity && hasHumanActivityReceipt) {
@@ -2016,7 +2024,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           }
         }
       }
-      if (!oversizedMetadataDecision && !restrictedPublication && state === "open" && item.kind === "pull_request") {
+      if (allowReviewLabels && state === "open" && item.kind === "pull_request") {
         const pullRequestLabels = syncApplyPullRequestLabels(dependencies, {
           currentItemContext,
           dryRun,
@@ -2236,7 +2244,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           break;
         continue;
       }
-      const labelsCanSync = !oversizedMetadataDecision && !restrictedPublication && !lockedMetadataOnly && !stalePrReviewHead && labelSyncFreshEnough();
+      const labelsCanSync = allowReviewLabels && !lockedMetadataOnly && !stalePrReviewHead && labelSyncFreshEnough();
       const complete = frontMatterValue(markdown, "review_status") === "complete" && labelsCanSync;
       const reportLabelSync = syncApplyReportLabels(dependencies, {
         bulkFilerRepositoryPermissionCache,
@@ -2428,7 +2436,9 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           return `same-author pair could not be revalidated: ${mutationErrorMessage(error)}`;
         }
       };
-      if (isCloseProposal) {
+      if (publishHeldReview) {
+        needsReviewCommentSync = true;
+      } else if (isCloseProposal) {
         const sameAuthorCounterpartReason = sameAuthorCounterpartApplyReason(
           item,
           knownPairRelatedItems,
