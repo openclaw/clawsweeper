@@ -7,6 +7,7 @@ import { readReviewRecord } from "../dist/review-record.js";
 import {
   promotionGhMock,
   reportWithSyncedReviewComment,
+  reviewFinding,
   runApplyDecisionsForTest,
   tmpPrefix,
   withMockGh,
@@ -107,6 +108,7 @@ interface RunOptions {
   proposed?: boolean;
   checkActivityAt?: string;
   dryRun?: boolean;
+  processedLimit?: number;
 }
 
 function runBudgetApply(options: RunOptions = {}) {
@@ -128,6 +130,7 @@ function runBudgetApply(options: RunOptions = {}) {
     // The record holds the same review as the report text.
     const source = withReviewRecord(budgetCandidateReport(options), {
       decision: options.proposed ? "close" : "keep_open",
+      reviewFindings: [reviewFinding({ title: "Keep unrelated databases open", priority: 1 })],
       closeReason: options.proposed ? "author_pr_budget_exceeded" : "none",
       realBehaviorProof: {
         status: proof,
@@ -204,7 +207,7 @@ function runBudgetApply(options: RunOptions = {}) {
             "--apply-close-reasons",
             "author_pr_budget_exceeded",
             "--processed-limit",
-            "3",
+            String(options.processedLimit ?? 3),
             "--item-number",
             "321",
           ],
@@ -221,6 +224,9 @@ function runBudgetApply(options: RunOptions = {}) {
         action: string;
         reason: string;
       }>,
+      comment: existsSync(join(root, "comment-state-321.json"))
+        ? JSON.parse(readFileSync(join(root, "comment-state-321.json"), "utf8")).body
+        : synced.comment,
       markdown: readFileSync(storedPath, "utf8"),
       closedExists: existsSync(join(closedDir, "321.md")),
     };
@@ -257,6 +263,12 @@ test("author PR-budget apply keeps an under-budget author open", () => {
   assert.match(result.entries[0]?.reason ?? "", /author has 15 open PRs; author PR budget is 15/);
 });
 
+test("author PR-budget apply keeps findings visible if it stops after comment sync", () => {
+  const result = runBudgetApply({ dryRun: false, processedLimit: 1 });
+  assert.equal(result.entries[0]?.action, "review_comment_synced");
+  assert.match(result.comment, /## Before merge[\s\S]*Keep unrelated databases open/);
+});
+
 test("author PR-budget apply promotes and closes an over-budget idle D-rated PR", () => {
   const result = runBudgetApply({ openPrCount: 16, rating: "D", dryRun: false });
   assert.match(
@@ -264,11 +276,11 @@ test("author PR-budget apply promotes and closes an over-budget idle D-rated PR"
     /lowest-signal PR over the author's open-PR budget/,
   );
   assert.match(result.markdown, /^close_reason: author_pr_budget_exceeded$/m);
-  assert.match(result.markdown, /@reporter currently has 16 open PRs.*budget of 15/);
-  assert.doesNotMatch(result.markdown, /ClawSweeper is closing this PR/);
-  assert.match(result.markdown, /Closing or finishing other PRs frees review budget/);
+  assert.match(result.comment, /@reporter currently has 16 open PRs.*budget of 15/);
+  assert.doesNotMatch(result.comment, /ClawSweeper is closing this PR/);
+  assert.match(result.comment, /Closing or finishing other PRs frees review budget/);
   assert.match(
-    result.markdown,
+    result.comment,
     /reopened once the author is under budget or when real proof is added/,
   );
   const record = readReviewRecord(result.markdown)?.decision;

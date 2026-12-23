@@ -83,7 +83,10 @@ import {
   isGitHubVerifiedFixedPullRequestSource,
 } from "./clawsweeper-policy.js";
 import { rawCommentBody } from "./clawsweeper-review-comments.js";
-import { canPatchReviewComment } from "./clawsweeper-review-comment-state.js";
+import {
+  canPatchReviewComment,
+  losslessReviewComment,
+} from "./clawsweeper-review-comment-state.js";
 import { DurableReviewPublicationBlockedError } from "./clawsweeper-review-comment-publication.js";
 import {
   completeActivityContextSymbol,
@@ -2091,6 +2094,8 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         renderOptions.hasOpenLinkedPullRequest =
           openClosingPullRequestApplyReason(currentClosingPullRequests) !== null;
       }
+      const deferBudgetNotice =
+        state === "open" && closeReason === "author_pr_budget_exceeded" && reportReviewDecision(markdown).reviewFindings.length > 0;
       const renderCurrentReviewComment = (): string =>
         stalePrReviewHead
           ? stalePullRequestReviewComment({
@@ -2100,7 +2105,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
                 ? { previousReviewCommentBody: renderOptions.previousReviewCommentBody }
                 : {}),
             })
-          : renderReviewCommentFromReport(markdown, closeReason ?? "none", renderOptions);
+          : renderReviewCommentFromReport(markdown, deferBudgetNotice ? "none" : closeReason ?? "none", renderOptions);
       let reviewComment = renderCurrentReviewComment();
       const existingReviewCommentBody = rawCommentBody(existingReviewComment);
       if (existingReviewCommentBody.trim()) {
@@ -2787,6 +2792,9 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       preserveGuardReadCacheAfterMutation = false;
       resetMutationGuardBoundary();
       const appliedCloseReason = closeReason;
+      const budgetNotice = deferBudgetNotice
+        ? renderReviewCommentFromReport(replaceFrontMatterValue(markdown, "action_taken", "proposed_close"), appliedCloseReason, renderOptions)
+        : null;
       const withPairedIssueMutationLease = <T>(
         pairedNumber: number,
         operation: () => T,
@@ -3085,13 +3093,21 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           return processedCount >= processedLimit;
         },
         oversizedActivityBlock: () => oversizedActivityGuard ? oversizedActivityGuard.check(liveReadGeneration.id, true) : "missing metadata activity receipt",
-        onOversizedClosed: () => {
+        finalizeCloseNotice: () => {
+          if (!budgetNotice && !oversizedActivityGuard) return;
           oversizedActivityGuard?.markClosed();
           try {
-          const liveComment = withGuardReadOptions({ bypassGenerationCache: true }, () => issueReviewComment(number));
+          let liveComment = withGuardReadOptions({ bypassGenerationCache: true }, () => issueReviewComment(number));
           // Finish only our pending notice; never replace a newer canonical review.
-          if (!liveComment || !commentBodyMatches(liveComment, markedReviewComment)) return;
-          const completedBody = markedReviewCommentForApply(renderReviewCommentFromReport(markdown, "oversized_pull_request", renderOptions));
+          const matchOptions = { allowApplyCloseActionUpgrade: deferBudgetNotice && allowApplyCloseActionUpgrade };
+          if (!liveComment) return;
+          if (!commentBodyMatches(liveComment, markedReviewComment, matchOptions)) {
+            const id = commentId(liveComment);
+            if (!deferBudgetNotice || id === null) return;
+            liveComment = losslessReviewComment(id);
+            if (!liveComment || !commentBodyMatches(liveComment, markedReviewComment, matchOptions)) return;
+          }
+          const completedBody = markedReviewCommentForApply(budgetNotice ?? renderReviewCommentFromReport(markdown, appliedCloseReason, renderOptions));
           const completedComment = upsertReviewComment(number, completedBody, liveComment, undefined, { suppressAutomationMarkers, preserveReviewStartLease: currentPublicationLease() });
           markdown = updateReviewCommentMetadata(markdown, completedComment, completedBody);
           markdown = replaceSectionValue(markdown, REVIEW_SECTIONS.closeComment, completedBody);
@@ -3099,7 +3115,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           writeReportMarkdown(join(closedDir, file), markdown);
           } catch (error) {
             // Closing already succeeded; a notice failure must not recreate an open record.
-            console.error(`[apply] #${number} closed; size-policy notice update failed: ${error instanceof Error ? error.message : String(error)}`);
+            console.error(`[apply] #${number} closed; close notice update failed: ${error instanceof Error ? error.message : String(error)}`);
           }
         },
         pairedIssueCanonicalProvenanceBlock,
@@ -3115,7 +3131,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         recordRuntimeBudgetYield,
         repo,
         requiredMaintainerDecision,
-        reviewComment,
+        reviewComment: budgetNotice ?? reviewComment,
         runtimeBudget,
         setMarkdown: (value) => { markdown = value; },
         staleMinAgeDays,

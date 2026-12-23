@@ -1,0 +1,1 @@
+- Keep review findings visible when a pull request stays open after the final checks for an author budget closure.
