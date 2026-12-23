@@ -1,0 +1,1 @@
+- Start the replacement review promptly when a pull request or issue changes during a review, instead of waiting for the finished review's lease to expire.
