@@ -92,6 +92,9 @@ const { nextPrRatingLabels } = await import(
 const { nextPrStatusLabels, prStatusLabelKindFromReport } = await import(
   pathToFileURL(join(source, "dist/clawsweeper-label-policy.js"))
 );
+const { readRequiredChecks } = await import(
+  pathToFileURL(join(source, "dist/github-commit-checks.js"))
+);
 const { createReviewedPrActivityCursorV2, reviewedPrActivityCursorV2Query } = await import(
   pathToFileURL(join(source, "dist/review-activity-cursor.js"))
 );
@@ -353,6 +356,15 @@ for (const kind of productHoldProof ? ["pull_request"] : ["issue", "pull_request
     };
     writeFileSync(join(root, "items", number + ".md"), report);
     writeFileSync(join(root, "fixture.json"), JSON.stringify({ issue, pull, comments }));
+    let checksQuery;
+    readRequiredChecks(targetRepo, head, {
+      branch: pull.base.ref,
+      pullNumber: number,
+      read: () => [],
+      readGraphql: (query) => {
+        checksQuery = query;
+      },
+    });
     const trace = [];
     const server = createServer(async (req, res) => {
       let text = "";
@@ -371,7 +383,6 @@ for (const kind of productHoldProof ? ["pull_request"] : ["issue", "pull_request
       if (req.method === "POST" && path.endsWith("graphql")) {
         const payload = JSON.parse(text);
         const normalizeQuery = (value) => String(value).replace(/[\s,]+/g, "");
-        // Match the CLI's IssueByNumber read and the runtime's exact activity read.
         // Unknown operations must fail this peer rather than masquerade as reads.
         const issueQuery = `query IssueByNumber($owner: String!, $repo: String!, $number: Int!) {
           repository(owner: $owner, name: $repo) { hasIssuesEnabled
@@ -386,6 +397,16 @@ for (const kind of productHoldProof ? ["pull_request"] : ["issue", "pull_request
         }`;
         const activityQuery = reviewedPrActivityCursorV2Query(...targetRepo.split("/"), [number]);
         const isActivityQuery = normalizeQuery(payload.query) === normalizeQuery(activityQuery);
+        if (checksQuery && payload.query === checksQuery) {
+          const pullRequest = {
+            headRefOid: head,
+            baseRefOid: pull.base.sha,
+            baseRefName: pull.base.ref,
+            potentialMergeCommit: null,
+          };
+          const object = { oid: head, statusCheckRollup: null };
+          return send({ data: { repository: { pullRequest, object } } });
+        }
         if (
           ![issueQuery, activityQuery].some(
             (query) => normalizeQuery(query) === normalizeQuery(payload.query),
@@ -452,6 +473,7 @@ for (const kind of productHoldProof ? ["pull_request"] : ["issue", "pull_request
       }
       if (holdProof && req.method === "GET" && path === prefix + "/actions/runs")
         return send({ total_count: 0, workflow_runs: [] });
+      if (req.method === "GET" && path === prefix + "/rules/branches/main") return send([]);
       if (req.method === "GET" && path === prefix + "/commits/" + head + "/status")
         return send({ state: "pending", statuses: [], total_count: 0 });
       if (req.method === "GET" && path === prefix + "/commits/" + head + "/check-runs")
