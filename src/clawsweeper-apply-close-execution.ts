@@ -172,7 +172,7 @@ interface ApplyCloseExecutionOptions {
   minAgeDescription: string;
   minAgeMs: number;
   number: number;
-  onOversizedClosed?: () => void;
+  finalizeCloseNotice?: () => void;
   oversizedActivityBlock?: () => string | null;
   onClosed: (result: ApplyResult, dryRun: boolean) => boolean;
   onPairedIssueClosed: (result: ApplyResult, dryRun: boolean) => boolean;
@@ -1102,7 +1102,7 @@ export function executeApplyClose(
           },
           false,
         );
-        if (closeReason === "oversized_pull_request") options.onOversizedClosed?.();
+        options.finalizeCloseNotice?.();
       }
     }
   }
