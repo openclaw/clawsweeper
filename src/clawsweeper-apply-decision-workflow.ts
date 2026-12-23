@@ -1993,7 +1993,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           continue;
         }
       }
-      if (!restrictedPublication && state === "open" && exactEventPublication && !dryRun) {
+      if (!restrictedPublication && !publishHeldReview && state === "open" && exactEventPublication && !dryRun) {
         beginIssueLabelMutationBatch(number);
         issueLabelBatchActive = true;
         preserveGuardReadCacheAfterMutation = true;
