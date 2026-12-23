@@ -159,7 +159,7 @@ export function authorPrBudgetPromotion(
   state: AuthorPrBudgetApplyState,
 ): PullRequestClosePromotion {
   const { hostProof: proof, prRating: rating } = reportReviewDecision(markdown);
-  const author = `@${state.author.replace(/^@/, "")}`;
+  const author = state.author.replace(/^@/, "");
   const summary = `${author} currently has ${state.openPrCount} open PRs in this repository, above the budget of ${state.budget}. This PR is one of the author's lowest-signal submissions under that budget. Its overall rating is ${rating.overallTier} and its real behavior proof is ${proof.status}. Closing or finishing other PRs frees review budget. If closed, this PR can be reopened once the author is under budget or when real proof is added.`;
   return {
     closeReason: "author_pr_budget_exceeded",
