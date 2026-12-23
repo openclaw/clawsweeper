@@ -1102,7 +1102,12 @@ export function executeApplyClose(
           },
           false,
         );
-        options.finalizeCloseNotice?.();
+        if (
+          closeReason === "oversized_pull_request" ||
+          closeReason === "author_pr_budget_exceeded"
+        ) {
+          options.finalizeCloseNotice?.();
+        }
       }
     }
   }

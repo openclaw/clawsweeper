@@ -2790,7 +2790,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       resetMutationGuardBoundary();
       const appliedCloseReason = closeReason;
       const budgetNotice = deferBudgetNotice
-        ? renderReviewCommentFromReport(markdown, appliedCloseReason, renderOptions)
+        ? renderReviewCommentFromReport(replaceFrontMatterValue(markdown, "action_taken", "proposed_close"), appliedCloseReason, renderOptions)
         : null;
       const withPairedIssueMutationLease = <T>(
         pairedNumber: number,
@@ -3096,7 +3096,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           try {
           const liveComment = withGuardReadOptions({ bypassGenerationCache: true }, () => issueReviewComment(number));
           // Finish only our pending notice; never replace a newer canonical review.
-          if (!liveComment || !commentBodyMatches(liveComment, markedReviewComment)) return;
+          if (!liveComment || !commentBodyMatches(liveComment, markedReviewComment, { allowApplyCloseActionUpgrade: deferBudgetNotice && allowApplyCloseActionUpgrade })) return;
           const completedBody = markedReviewCommentForApply(budgetNotice ?? renderReviewCommentFromReport(markdown, appliedCloseReason, renderOptions));
           const completedComment = upsertReviewComment(number, completedBody, liveComment, undefined, { suppressAutomationMarkers, preserveReviewStartLease: currentPublicationLease() });
           markdown = updateReviewCommentMetadata(markdown, completedComment, completedBody);
