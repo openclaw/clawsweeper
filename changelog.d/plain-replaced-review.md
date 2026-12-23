@@ -1,0 +1,1 @@
+- Explain when a newer review replaces a re-review and link to its result or progress when available.

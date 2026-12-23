@@ -2853,6 +2853,7 @@ for (const queued of [
     const driver = state.items[`terminal-finalization:${item.key}:${identity.revision}`];
     if (superseded) {
       assert.equal(driver?.terminalFinalization?.disposition, "superseded");
+      assert.equal(driver?.terminalFinalization?.statusDetail, "A newer review replaced this one.");
       assert.equal(driver?.decision.commandStatusMarker, producerMarker);
     } else {
       assert.equal(driver, undefined);

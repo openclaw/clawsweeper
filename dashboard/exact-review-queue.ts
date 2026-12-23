@@ -70,6 +70,7 @@ import {
 } from "../src/hosted-target-admission.ts";
 import {
   directReReviewAdditionalPrompt,
+  REPLACED_REVIEW_DETAIL,
   renderClawSweeperQueuedAcknowledgement,
 } from "../src/repair/comment-command-text.ts";
 import {
@@ -16538,7 +16539,7 @@ function exactReviewTerminalFinalization(
         statusState: "Complete",
         statusDetail: sourceDriftExhausted
           ? EXACT_REVIEW_SOURCE_DRIFT_EXHAUSTED_STATUS_DETAIL
-          : "A newer review tuple already exists; this stale result was superseded.",
+          : REPLACED_REVIEW_DETAIL,
       });
     case "target_closed":
       return withProjection({
