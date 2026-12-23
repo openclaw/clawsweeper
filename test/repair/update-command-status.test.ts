@@ -9,6 +9,7 @@ import test from "node:test";
 import { promisify } from "node:util";
 
 import { renderClawSweeperQueuedAcknowledgement } from "../../dist/repair/comment-command-text.js";
+import { renderResponse } from "../../dist/repair/comment-router-core.js";
 import {
   commandReviewLeaseHeadSha,
   exactReviewQueueAuthorityFence,
@@ -578,6 +579,65 @@ function runUpdateCommandStatus(
       : null,
   };
 }
+
+test("a replaced re-review links to newer progress or its published result", (t) => {
+  const user = { login: "clawsweeper[bot]" };
+  const marker = "<!-- clawsweeper-command-status:42:re_review:old -->";
+  const current = { id: 20, user, body: renderClawSweeperQueuedAcknowledgement(19, marker) };
+  const next = {
+    id: 30,
+    user,
+    body: renderClawSweeperQueuedAcknowledgement(29, marker.replace("old", "new")),
+    html_url: "https://example.org/#issuecomment-30",
+  };
+  const result = {
+    id: 10,
+    user,
+    body: "<!-- clawsweeper-review-version item=42 reviewed_at=2026-08-01T08:14:07Z lease_comment_id=30 v=1 -->\n<!-- clawsweeper-review item=42 -->",
+    html_url: "https://example.org/#issuecomment-10",
+  };
+  const quoted = { ...next, id: 40, user: { login: "reader" } };
+  const rejected = {
+    id: 50,
+    user,
+    body: `<!-- clawsweeper-command-ack:49 -->\n${renderResponse(
+      { issue_number: 42, intent: "re_review", comment_id: 49 },
+      null,
+    )}`,
+    html_url: "https://example.org/#issuecomment-50",
+  };
+  for (const [comments, target] of [
+    [[quoted], null],
+    [[next], next],
+    [[next, result, rejected], result],
+  ] as const) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "replaced-review-"));
+    t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+    const update = runUpdateCommandStatus(
+      tmp,
+      [
+        "--repo",
+        "openclaw/openclaw",
+        "--item-number",
+        "42",
+        "--marker",
+        marker,
+        "--state",
+        "Superseded",
+        "--detail",
+        "A newer review replaced this one.",
+        "--verify-terminal-status-receipt",
+      ],
+      current,
+      [...comments],
+    );
+    assert.match(update.output, /^terminal_status_verified=true$/m, update.stderr);
+    assert.equal(
+      update.patchedBody?.match(/\[View the newer review\]\(([^)]+)\)/)?.[1],
+      target?.html_url,
+    );
+  }
+});
 
 test("legacy command updates verify their receipt without creating duplicate acknowledgements", () => {
   for (const alreadyComplete of [false, true]) {

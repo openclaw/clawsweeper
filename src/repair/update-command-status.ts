@@ -8,6 +8,8 @@ import type { JsonValue, LooseRecord } from "./json-types.js";
 import { repoRoot } from "./paths.js";
 import { terminalCommandStatusFence } from "./terminal-command-status-fence.js";
 import { DEFAULT_TRUSTED_BOTS } from "./config.js";
+import { durableReviewVersion } from "../clawsweeper-review-comment-state.js";
+import { REPLACED_REVIEW_DETAIL } from "./comment-command-text.js";
 import { isAllowedMutationActor } from "./comment-router/admission.js";
 import {
   commaSet,
@@ -222,6 +224,7 @@ async function updateCommandStatus(options: Options): Promise<CommandStatusUpdat
   })();
   const body = mergeCommandProgressSection(comment.body, {
     ...options,
+    newerReviewUrl: comment.newerReviewUrl,
     ...(queueLease ? { queueLease } : {}),
   });
   if (body === comment.body) {
@@ -386,10 +389,12 @@ function commandStatusLifecycle(options: Options): CommandLifecycleInput {
 
 async function findCommandStatusComment(options: Options): Promise<LooseRecord | null> {
   const deadline = Date.now() + Math.max(0, options.waitMs);
+  const replaced = options.state === "Superseded" && options.detail === REPLACED_REVIEW_DETAIL;
   while (true) {
     const exact = fetchExactStatusComment(options);
     if (
       exact &&
+      !replaced &&
       !commandAckMarkerFromBody(exact.body) &&
       !statusMarkerDiffersFromRequested(exact.body, options.marker)
     ) {
@@ -414,13 +419,42 @@ async function findCommandStatusComment(options: Options): Promise<LooseRecord |
       ) {
         options.statusCommentId = Number(match.id);
       }
-      return match;
+      return replaced
+        ? { ...match, newerReviewUrl: newerReviewUrl(comments, match, options) }
+        : match;
     }
     if (exact && !statusMarkerDiffersFromRequested(exact.body, options.marker)) return exact;
     if (Date.now() >= deadline) break;
     await sleep(5000);
   }
   return null;
+}
+
+function newerReviewUrl(comments: LooseRecord[], current: LooseRecord, options: Options) {
+  const currentMarker = commandStatusMarkerFromBody(current.body);
+  let newestLeaseId = 0;
+  let url: string | undefined;
+  for (const comment of comments) {
+    if (!isTrustedStatusComment(comment, options.trustedBots)) continue;
+    const version = durableReviewVersion(comment, Number(options.itemNumber));
+    const marker = commandStatusMarkerFromBody(comment.body);
+    const status = parseCommandStatusMarker(marker);
+    const progress =
+      marker !== currentMarker &&
+      status?.issueNumber === options.itemNumber &&
+      status.intent === "re_review" &&
+      (comment.body.includes(PROGRESS_START) ||
+        (hasCommandAckMarker(comment.body) && !commandResponseMarkersInBody(comment.body).length));
+    const leaseId = Number(version?.leaseCommentId ?? (progress ? comment.id : 0));
+    if (
+      leaseId > Number(current.id) &&
+      (leaseId > newestLeaseId || (leaseId === newestLeaseId && version))
+    ) {
+      newestLeaseId = leaseId;
+      url = comment.html_url;
+    }
+  }
+  return url;
 }
 
 function fetchExactStatusComment(
@@ -535,6 +569,7 @@ export function commandReviewLeaseHeadSha(input: {
 export function mergeCommandProgressSection(
   body: string,
   options: Pick<Options, "state" | "detail" | "runUrl"> & {
+    newerReviewUrl?: string;
     verifyTerminalStatusReceipt?: boolean;
     queueLease?: {
       itemNumber: number;
@@ -669,13 +704,16 @@ function syntheticLegacyCommandCommentId(
   return completionCommentId;
 }
 
-function renderCommandProgressSection(options: Pick<Options, "state" | "detail" | "runUrl">) {
+function renderCommandProgressSection(
+  options: Pick<Options, "state" | "detail" | "runUrl"> & { newerReviewUrl?: string },
+) {
   const lines = [
     PROGRESS_START,
     "Re-review progress:",
     `- State: ${options.state === "Waiting for publication" ? "Waiting" : options.state}`,
     `- Detail: ${options.detail}`,
   ];
+  if (options.newerReviewUrl) lines.push(`- [View the newer review](${options.newerReviewUrl})`);
   if (options.runUrl) lines.push(`- Run: ${options.runUrl}`);
   lines.push(`- Updated: ${new Date().toISOString()}`, PROGRESS_END);
   return lines.join("\n");

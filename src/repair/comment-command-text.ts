@@ -115,6 +115,8 @@ export function directReReviewAdditionalPrompt(options: {
   ].join("\n");
 }
 
+export const REPLACED_REVIEW_DETAIL = "A newer review replaced this one.";
+
 export function renderClawSweeperQueuedAcknowledgement(
   sourceCommentId: number,
   statusMarker?: string,
