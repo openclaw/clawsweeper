@@ -26,7 +26,7 @@ import {
 import { buildPullRequestReviewEvidence, readReviewGit } from "../dist/pr-review-evidence.js";
 import { createLocalRangeReviewer } from "../dist/clawsweeper-local-review.js";
 import { resolveSpawnCommand, runText, SWEEPER_COMMAND_MAX_BUFFER_BYTES } from "../dist/command.js";
-import { changelogReviewDecision, reviewFinding } from "./helpers.ts";
+import { changelogReviewDecision, closeDecision, reviewFinding } from "./helpers.ts";
 import { reviewPromptSections } from "../dist/review-prompt-sections.js";
 import { markdownFor } from "../dist/clawsweeper-report-document.js";
 import { reviewDecisionParser } from "../dist/clawsweeper-decision-parser.js";
@@ -1429,9 +1429,11 @@ test("--local-range preserves native history and exports current preflight summa
     JSON.stringify(
       changelogReviewDecision({
         summary: "The deterministic local review found one history-sensitive defect.",
+        nextStep: { kind: "none", text: "" },
         bestSolution: "Preserve earlier local review context on the next iteration.",
         reviewFindings: [
           reviewFinding({
+            priority: 2,
             title: priorFindingTitle,
             body: "A follow-up local review must see this earlier finding.",
             file: "feature.txt",
@@ -1493,7 +1495,10 @@ test("--local-range preserves native history and exports current preflight summa
     assert.equal(preflight.base, git(dir, "merge-base", base, "HEAD"));
     assert.equal(preflight.head, git(dir, "rev-parse", "HEAD"));
     assert.equal(preflight.completion, shouldFail ? "failed" : "complete");
-    if (!shouldFail) assert.match(preflight.summary, /1 reported finding/);
+    if (!shouldFail) {
+      const count = reportReviewDecision(output.reports[0].report).reviewFindings.length;
+      assert.ok(preflight.summary.includes(`${count} reported finding`));
+    }
     assert.match(preflight.summary, /not a clean verdict/);
   }
 
@@ -1514,6 +1519,17 @@ test("--local-range preserves native history and exports current preflight summa
     git(dir, "commit", "-q", "-m", "fix: follow up on local review");
     const failedHead = git(dir, "rev-parse", "HEAD");
     runReview(join(harness, "run-2-failed"), "base-ref", true);
+    writeFileSync(
+      decisionPath,
+      JSON.stringify(
+        closeDecision({
+          decision: "keep_open",
+          closeReason: "none",
+          overallCorrectness: "patch is correct",
+          nextStep: { kind: "none", text: "" },
+        }),
+      ),
+    );
     runReview(join(harness, "run-3"));
 
     const historyPath = resolve(
@@ -1522,6 +1538,9 @@ test("--local-range preserves native history and exports current preflight summa
       `local-range-review-history-openclaw-clawsweeper-${baseSha}.md`,
     );
     const relatedHistory = readFileSync(historyPath, "utf8");
+    assert.match(relatedHistory, /^Codex review: passed\./);
+    assert.doesNotMatch(relatedHistory, /Bind the durable review identity|hold=review_identity/);
+    assert.ok(relatedHistory.includes(`needs changes before merge. :: [P2] ${priorFindingTitle}`));
     assert.match(relatedHistory, /Review history \(1 earlier review cycle\)/);
     assert.match(relatedHistory, new RegExp(firstHead));
 

@@ -14,6 +14,7 @@ import type {
   LikelyOwner,
   MergeRiskOption,
   PublicBeforeMergeItem,
+  ReviewCommentRenderOptions,
   PullRequestReviewReadiness,
   RegressionAssessment,
   ReviewFinding,
@@ -319,7 +320,10 @@ function typedBlockerDetail(detail: string, fallback: string): string {
   return !text || /^(?:none|n\/a|not applicable)[.!]?$/i.test(text) ? fallback : detail;
 }
 
-export function pullRequestReviewReadinessFromReport(markdown: string): PullRequestReviewReadiness {
+export function pullRequestReviewReadinessFromReport(
+  markdown: string,
+  destination: ReviewCommentRenderOptions["destination"] = "publication",
+): PullRequestReviewReadiness {
   let headSha: string | null = null;
   try {
     const candidate = pullHeadShaFromReport(markdown);
@@ -386,14 +390,15 @@ export function pullRequestReviewReadinessFromReport(markdown: string): PullRequ
     }
     const number = frontMatterValue(markdown, "number") ?? "";
     block(
-      !/^[1-9]\d*$/.test(number) ||
-        !Number.isSafeInteger(Number(number)) ||
-        !headSha ||
+      !headSha ||
         parseIsoMs(frontMatterValue(markdown, "reviewed_at")) === null ||
-        !validReviewLeaseIdentity(
-          frontMatterValue(markdown, "review_lease_owner"),
-          frontMatterValue(markdown, "review_lease_comment_id"),
-        ),
+        (destination !== "local-history" &&
+          (!/^[1-9]\d*$/.test(number) ||
+            !Number.isSafeInteger(Number(number)) ||
+            !validReviewLeaseIdentity(
+              frontMatterValue(markdown, "review_lease_owner"),
+              frontMatterValue(markdown, "review_lease_comment_id"),
+            ))),
       "Bind the durable review identity",
       "Record the exact pull request, head, review time, and owned lease before publishing readiness.",
     );

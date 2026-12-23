@@ -53,6 +53,7 @@ import {
   reviewWorkflowSummaryLine,
 } from "./clawsweeper-report-comment-helpers.js";
 import { frontMatterValue } from "./report-front-matter.js";
+import { markerAttributeValue } from "./clawsweeper-review-comment-identity.js";
 import {
   agentsPolicyStatusLine,
   collapsedDetailsBlock,
@@ -622,7 +623,7 @@ export function renderReviewCommentFromReport(
   const decision = reviewDecision.decision;
   const reviewReadiness =
     frontMatterValue(markdown, "type") === "pull_request"
-      ? pullRequestReviewReadinessFromReport(markdown)
+      ? pullRequestReviewReadinessFromReport(markdown, options.destination)
       : undefined;
   if (reviewReadiness?.normalizationFailed) {
     const reviewedHead = reviewReadiness.headSha
@@ -661,6 +662,11 @@ export function renderReviewCommentFromReport(
           proposeDuplicateClose: true,
         })
       : renderKeepOpenCommentFromReport(markdown, options, reviewReadiness);
+  if (options.destination === "local-history" && reviewReadiness) {
+    // History needs the reviewed revision and time, without a hosted automation verdict.
+    const reviewedAt = markerAttributeValue(frontMatterValue(markdown, "reviewed_at") ?? "");
+    return `${body.trimEnd()}\n\n<!-- clawsweeper-verdict:local sha=${reviewReadiness.headSha ?? "unknown"} reviewed_at=${reviewedAt} -->`;
+  }
   const markers = options.suppressAutomationMarkers
     ? ""
     : reviewAutomationMarkersFromReport(markdown, reviewReadiness);

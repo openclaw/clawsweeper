@@ -112,7 +112,7 @@ export function withRunnerPreflightProvenance(markdown: string): string {
 export function localExactBootstrapReviewCommentBody(
   markdown: string,
   item: Pick<Item, "repo" | "number">,
-  renderReviewCommentFromReport: (markdown: string, reason: "none") => string,
+  renderReviewCommentFromReport: CreateReviewCommandWorkflowDependencies["renderReviewCommentFromReport"],
 ): string {
   if (
     frontMatterValue(markdown, "repository")?.toLowerCase() !== item.repo.toLowerCase() ||
@@ -120,7 +120,7 @@ export function localExactBootstrapReviewCommentBody(
   ) {
     return "";
   }
-  return renderReviewCommentFromReport(markdown, "none");
+  return renderReviewCommentFromReport(markdown, "none", { destination: "local-history" });
 }
 
 export function restoreVerifiedMaintainerAuthorAssociation(
