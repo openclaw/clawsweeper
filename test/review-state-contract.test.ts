@@ -332,9 +332,41 @@ test("a pending approval gate is listed even when the reviewer omits it", () => 
       report("pending", "PR #1: A maintainer must approve the current PR revision"),
       "blocked",
     ),
-    /- \[ \] \*\*Await maintainer action\*\* - A maintainer must approve the current PR revision \(openclaw\/security-sensitive-review\)/,
+    /- \[ \] \*\*Await maintainer action\*\* - PR #1: A maintainer must approve the current PR revision \(openclaw\/security-sensitive-review\)/,
   );
   assertReadiness(report("success", "PR #1: Sensitive changes have maintainer authority"), "ready");
+  const running = report("pending", "PR #1: Security review has not completed");
+  assert.match(
+    assertReadiness(running, "blocked"),
+    /\*\*Resolve approval check\*\* - PR #1: Security/,
+  );
+  assert.equal(prStatusLabelKindFromReport(running, { comments: [], timeline: [] }, []), null);
+});
+
+test("a security concern that names a finding holds that finding only", () => {
+  const first = finding();
+  const second = { ...first.record, lineStart: 90, lineEnd: 90 };
+  const concern = {
+    title: second.title,
+    body: second.body,
+    severity: "high",
+    confidenceScore: 0.99,
+    file: second.file,
+    line: second.lineStart,
+  };
+  const items = (line: number) =>
+    pullRequestReviewReadinessFromReport(
+      reviewReport({}, "", first, {
+        reviewFindings: [first.record, second],
+        securityReview: {
+          status: "needs_attention",
+          summary: "Cleanup can cross owners.",
+          concerns: [{ ...concern, line }],
+        },
+      }),
+    ).items.map((item) => item.state);
+  assert.deepEqual(items(90), ["needs-changes", "blocked"]);
+  assert.deepEqual(items(91), ["needs-changes", "needs-changes", "blocked"]);
 });
 
 test("a re-review raises the outstanding decision once, in place", () => {

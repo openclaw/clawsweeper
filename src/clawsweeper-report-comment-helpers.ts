@@ -157,8 +157,9 @@ function publicBeforeMergeItems(options: {
     );
   }
   // P3 findings are advice: they stay in the Findings section but never gate merge.
+  const findings = options.findings.filter((candidate) => candidate.priority < 3);
   const findingItems: (PublicBeforeMergeItem | undefined)[] = [];
-  for (const finding of options.findings.filter((candidate) => candidate.priority < 3)) {
+  for (const finding of findings) {
     const title = unprefixedFindingTitle(finding.title);
     const item = add(
       `${title} (${priorityLabel(finding.priority)})`,
@@ -171,6 +172,19 @@ function publicBeforeMergeItems(options: {
     findingItems.push(item);
   }
   for (const concern of options.securityReview.concerns) {
+    const covering =
+      findingItems[
+        findings.findIndex(
+          (finding) =>
+            finding.title === concern.title &&
+            finding.file === concern.file &&
+            finding.lineStart === concern.line,
+        )
+      ];
+    if (covering) {
+      covering.state = "blocked";
+      continue;
+    }
     add(
       `Resolve security concern: ${concern.title.trim()} (${concern.severity})`,
       typedBlockerDetail(concern.body, `Resolve ${concern.title.trim()} before merge.`),
@@ -200,7 +214,14 @@ function publicBeforeMergeItems(options: {
     add("Resolve merge risk", risk, undefined, "blocked");
   }
   for (const approval of options.requiredApprovals) {
-    add("Await maintainer action", approval, undefined, "blocked", "maintainer");
+    const signoff = approval.includes(" must approve ");
+    add(
+      signoff ? "Await maintainer action" : "Resolve approval check",
+      approval,
+      undefined,
+      "blocked",
+      signoff ? "maintainer" : undefined,
+    );
   }
   // The model owns next-step intent. A report without a typed next step fails closed.
   if (
@@ -1026,7 +1047,7 @@ export function publicMergeRiskLine(
   bestSolutionLine: string,
   options: readonly MergeRiskOption[],
 ): string {
-  if (isReportNoneList(risks)) return "";
+  if (!options.length && isReportNoneList(risks)) return "";
   if (publicReviewTextIsSame(risks, nextStepLine)) return "";
   if (bestSolutionLine && publicReviewTextIsSame(risks, bestSolutionLine)) return "";
   const choices = options.length

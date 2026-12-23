@@ -95,10 +95,10 @@ export function requiredApprovals(pullChecks: unknown): string[] {
     .filter(
       ({ context, state }) => APPROVAL_CONTEXTS.has(stringOrEmpty(context)) && state !== "success",
     )
-    .map(({ context, description }) => {
-      const reason = stringOrEmpty(description).replace(/^PR #\d+: /, "");
-      return `${reason || "Approval is pending"} (${stringOrEmpty(context)})`;
-    });
+    .map(
+      ({ context, description }) =>
+        `${stringOrEmpty(description) || "Approval is pending"} (${stringOrEmpty(context)})`,
+    );
 }
 
 export interface RequiredCheckAttempt {

@@ -742,7 +742,7 @@ function mergeRiskReviewComment({
         pull_head_sha: "abc123def456abc123def456abc123def456abcd",
         merge_risk_options: JSON.stringify(options),
       },
-      { risks: [risk], bestSolution },
+      { risks: risk ? [risk] : [], bestSolution },
     )}
 
 ## Summary
@@ -817,6 +817,19 @@ test("pull request keep-open review comments retain merge-risk options without r
   assert.match(comment, /3\. \*\*Do not merge as-is\*\*/);
   assert.doesNotMatch(comment, /Copy recommended|@clawsweeper (?:automerge|autofix)/);
   assert.doesNotMatch(comment, /Remaining risk \/ open question:/);
+  const coveredByFinding = mergeRiskReviewComment({
+    risk: "",
+    bestSolution: "Keep fallback behavior as the default.",
+    options: [
+      {
+        title: "Accept the change",
+        body: "Own the compatibility break.",
+        category: "accept_risk",
+        recommended: false,
+      },
+    ],
+  });
+  assert.match(coveredByFinding, /\*\*Maintainer options:\*\*\n1\. \*\*Accept the change\*\*/);
 });
 
 test("pull request keep-open review comments retain both fallback options for empty options", () => {
