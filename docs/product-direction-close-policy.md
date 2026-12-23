@@ -24,6 +24,11 @@ Apply always preserves the proposal and keeps the PR open. Neither
 `CLAWSWEEPER_UNCONFIRMED_PRODUCT_DIRECTION_CLOSE_ENABLED=true` nor an `all`
 close-reason allowlist authorizes an automated product rejection.
 
+When the PR is too new or recently updated, exact publication still posts the
+completed review with its maintainer question if the reviewed head, source and
+activity match. It leaves the PR and its labels alone. Missing evidence or a
+changed revision cannot authorize that edit.
+
 A maintainer evaluates the specific item and uses the ordinary manual GitHub
 close workflow if they reject the direction. A model's `required: false`,
 passing tests, or a repository-wide flag cannot make that decision. The same

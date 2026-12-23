@@ -1,0 +1,1 @@
+- ClawSweeper now shows the current PR review and the decision a maintainer needs to make when recent activity or the age of the PR prevents closure.

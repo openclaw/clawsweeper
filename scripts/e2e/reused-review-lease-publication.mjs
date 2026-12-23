@@ -277,6 +277,7 @@ for (const kind of productHoldProof ? ["pull_request"] : ["issue", "pull_request
       proofReport({
         ...fields,
         reviewed_at: liveAt,
+        ...(productHoldProof ? { pull_head_sha: "c".repeat(40) } : {}),
         review_lease_owner: "github-run-previous-1",
       }),
       number,
@@ -692,18 +693,28 @@ for (const kind of productHoldProof ? ["pull_request"] : ["issue", "pull_request
         assert.equal(batchOutcome?.reasonCode, "unknown_failure");
       }
     } else if (holdProof) {
-      assert.equal(patches.length, 0);
+      const publishReview = productHoldProof && (variant === "candidate" || variant === "young-pr");
+      assert.equal(patches.length, publishReview ? 1 : 0, JSON.stringify(result));
       assert.ok(
         trace.every(
           (entry) =>
             entry.method === "GET" ||
             (entry.method === "POST" && entry.path.endsWith("graphql")) ||
-            // A finished publication may release only its own review lease.
+            (publishReview && patches.includes(entry)) ||
             (entry.method === "DELETE" && entry.path.endsWith("/issues/comments/" + leaseId)),
         ),
         JSON.stringify(trace),
       );
-      if (variant === "candidate" || variant === "young-pr") {
+      if (publishReview) {
+        assert.equal(code, 0, stderr + stdout);
+        assert.equal(actions[0]?.action, "kept_open");
+        assert.equal(batchOutcome?.disposition.guardedOpenAction, null);
+        assert.equal(batchOutcome?.disposition.routableSyncExpected, true);
+        assert.ok(
+          resultingBody.includes(`clawsweeper-verdict:needs-human item=${number} sha=${head}`),
+        );
+        assert.match(resultingBody, /Should a maintainer close this scope/);
+      } else if (variant === "candidate" || (productHoldProof && variant === "baseline")) {
         assert.equal(code, 0, stderr + stdout);
         assert.equal(actions[0]?.action, "kept_open");
         assert.equal(actions[0]?.guardedOpenStateVerified, true);
