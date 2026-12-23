@@ -103,7 +103,7 @@ if (command === "apply-artifacts") {
   }
 }
 
-test("guarded and closed publications release the producer's review banner", (t) => {
+test("guarded, closed and drifted publications release the producer's review banner", (t) => {
   const root = mkdtempSync(join(tmpdir(), "guarded-publication-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const artifacts = join(root, "artifacts/event");
@@ -150,25 +150,27 @@ if (command === "apply-artifacts") {
 } else if (command === "apply-decisions") {
   const item = path.join(value("--items-dir"), report);
   const closed = process.env.ITEM_CLOSED === "true";
-  const action = closed ? "skipped_already_closed" : "skipped_protected_label";
+  const drifted = process.env.SOURCE_DRIFTED === "true";
+  const action = drifted ? "skipped_changed_since_review" : closed ? "skipped_already_closed" : "skipped_protected_label";
   fs.writeFileSync(item, fs.readFileSync(item, "utf8").replace("action_taken: proposed_close", "action_taken: " + action));
   if (closed) {
     fs.mkdirSync(value("--closed-dir"), { recursive: true });
     fs.renameSync(item, path.join(value("--closed-dir"), report));
   }
   fs.mkdirSync(path.dirname(value("--report-path")), { recursive: true });
-  fs.writeFileSync(value("--report-path"), JSON.stringify([{ number: ${number}, action, guardedOpenStateVerified: !closed, terminalStateVerified: closed }]));
+  fs.writeFileSync(value("--report-path"), JSON.stringify([{ number: ${number}, action, guardedOpenStateVerified: !closed && !drifted, terminalStateVerified: closed, sourceDriftVerified: drifted, reason: drifted ? "PR body changed since context capture" : "" }]));
 } else if (command === "expire-review-lease") {
   fs.writeFileSync("released.json", JSON.stringify(args));
   if (process.env.CLEANUP_ERROR) throw new Error(process.env.CLEANUP_ERROR);
 } else throw new Error("unexpected command: " + command);
 `,
   );
-  const publish = (cleanupError = "", closed = false) => {
+  const publish = (cleanupError = "", closed = false, drifted = false) => {
     rmSync(join(root, "records"), { recursive: true, force: true });
     return spawnSync(process.execPath, [resolve("dist/repair/publish-event-result.js")], {
       env: {
         ITEM_CLOSED: String(closed),
+        SOURCE_DRIFTED: String(drifted),
         CLEANUP_ERROR: cleanupError,
         PATH: process.env.PATH,
         TARGET_REPO: repo,
@@ -208,6 +210,28 @@ if (command === "apply-artifacts") {
   const closed = publish("", true);
   assert.equal(closed.status, 0, closed.stderr);
   assert.ok(existsSync(join(root, "released.json")), "closed PR kept its review lease");
+  rmSync(join(root, "released.json"));
+  // The requeued review must not wait for this finished run's lease to expire.
+  const drifted = publish("", false, true);
+  assert.equal(drifted.status, 0, drifted.stdout + drifted.stderr);
+  assert.equal(
+    JSON.parse(readFileSync(join(root, "outcome.json"), "utf8")).disposition.requeueLatestExpected,
+    true,
+  );
+  assert.ok(
+    existsSync(join(root, "released.json")),
+    "the drifted publication kept the lease that blocks its replacement review",
+  );
+  assert.deepEqual(JSON.parse(readFileSync(join(root, "released.json"), "utf8")), [
+    "--repo",
+    repo,
+    "--item-number",
+    number,
+    "--comment-id",
+    commentId,
+    "--release-owner",
+    owner,
+  ]);
   for (const terminalSkip of ["GitHub API HTTP 404;", "HTTP 403: conversation is locked"]) {
     const skipped = publish(terminalSkip);
     assert.equal(skipped.status, 0, skipped.stderr);

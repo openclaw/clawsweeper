@@ -122,7 +122,9 @@ review untouched and falls back to a separate placeholder.
 Apply publication retains the adopted in-place marker on the completed review
 until all label and close mutations finish. This also applies to a bounded
 publication-failure notice. Owned cleanup removes only the status and marker,
-never the previous or newly published review. Normalized comment comparisons
+never the previous or newly published review. A publication that withholds its
+verdict because the source changed also releases its own lease, so the requeued
+review does not wait for that lease to expire. Normalized comment comparisons
 ignore that temporary status; durable report hashes describe the completed body.
 Command-triggered exact reviews rewrite their
 existing command acknowledgement and use the durable queue claim directly, without

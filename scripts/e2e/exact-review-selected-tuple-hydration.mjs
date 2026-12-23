@@ -357,6 +357,26 @@ export function fixtureGh() {
   throw new Error(`unexpected synthetic GitHub operation: ${JSON.stringify(args)}`);
 }
 
+// Lossless comment reads bypass gh. The producer's lease is already gone here, so
+// release finishes on the 404 without mutating GitHub.
+export function fixtureCurl() {
+  const config = json(process.env.CSW_HYDRATION_PROOF_CONFIG);
+  const args = process.argv.slice(2);
+  const url = new URL(args[args.indexOf("--url") + 1]);
+  const match = /^\/repos\/([^/]+\/[^/]+)\/issues\/comments\/700042$/.exec(url.pathname);
+  if (args[args.indexOf("--request") + 1] !== "GET" || !match) {
+    throw new Error(`unexpected synthetic GitHub read: ${url.pathname}`);
+  }
+  fs.appendFileSync(
+    config.trace,
+    `${JSON.stringify({ kind: "lease-read", repo: match[1] })}\n`,
+    "utf8",
+  );
+  process.stdout.write(
+    'HTTP/2 404\r\ncontent-type: application/json\r\n\r\n{"message":"Not Found"}',
+  );
+}
+
 export function runHydrationProof({
   unrelatedRecords = 128,
   bytesPerRecord = 3582,
@@ -396,6 +416,11 @@ export function runHydrationProof({
       `#!/usr/bin/env node\nimport(${JSON.stringify(pathToFileURL(self).href)}).then((m) => m.fixtureGh());\n`,
     );
     fs.chmodSync(join(root, "bin/gh"), 0o755);
+    write(
+      join(root, "bin/curl"),
+      `#!/usr/bin/env node\nimport(${JSON.stringify(pathToFileURL(self).href)}).then((m) => m.fixtureCurl());\n`,
+    );
+    fs.chmodSync(join(root, "bin/curl"), 0o755);
     if (mode === "file-source") {
       write(join(workspace, "records"), "not a hydrated records directory\n");
     }
@@ -571,6 +596,11 @@ export function runHydrationProof({
       }
       if (mode === "publication" || mode === "file-source") {
         assert.equal(publishers.length, items.length, diagnostics);
+        assert.equal(
+          events.filter((event) => event.kind === "lease-read").length,
+          items.filter((item) => item.decision.itemNumber < 44).length,
+          "each drifted publication must release its own review lease",
+        );
         for (const [index, publisher] of publishers.entries()) {
           const item = items[index];
           const selected = tuplePaths(item.decision.targetRepo, item.decision.itemNumber);
