@@ -16,7 +16,6 @@ import type {
   CanonicalPullRequestCommentSyncBlock,
   CloseReason,
   Decision,
-  ExactReviewQueueAuthority,
   FeatureShowcase,
   ImpactLabelName,
   IssueAdvisoryLabelState,
@@ -35,7 +34,6 @@ import type {
   RealBehaviorProof,
   ReportEntry,
   ReviewCommentRenderOptions,
-  ReviewStartStatusCommentResult,
   SecurityReview,
   StalePullRequestReviewHead,
   TriagePriority,
@@ -43,6 +41,7 @@ import type {
 import { type PrCloseCoverageProofRuntime } from "./pr-close-coverage-proof.js";
 import { type RepositoryProfile } from "./repository-profiles.js";
 import type { LiveReadGeneration, LiveReadOptions } from "./live-read-generation.js";
+import type { postReviewStartStatusComment } from "./clawsweeper-review-comment-leases.js";
 import type { CloseAppliedCommentResult } from "./clawsweeper-review-comment-publication.js";
 
 export interface CreateApplyDecisionWorkflowDependencies {
@@ -273,18 +272,9 @@ export interface CreateApplyDecisionWorkflowDependencies {
   ) => number[];
   pairCloseKey: (repo: string, number: number) => string;
   PATCHABLE_REVIEW_COMMENT_AUTHORS: Set<string>;
-  postReviewStartStatusComment: (options: {
-    item: Item;
-    headSha?: string;
-    reviewTimeoutMs: number;
-    position: number;
-    total: number;
-    shardIndex: number;
-    shardCount: number;
-    purpose?: "review" | "apply";
-    queueAuthority?: ExactReviewQueueAuthority | null;
-    allowSupersededLeaseCleanup?: boolean;
-  }) => ReviewStartStatusCommentResult;
+  postReviewStartStatusComment: (
+    options: Parameters<typeof postReviewStartStatusComment>[0],
+  ) => ReturnType<typeof postReviewStartStatusComment>;
   PR_CLOSE_COVERAGE_PROOF_SCHEMA_PATH: string;
   prCloseCoverageProofGateResult: (options: {
     markdown: string;

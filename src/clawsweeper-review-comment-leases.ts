@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type {
   AcquiredReviewStartLease,
   ExactReviewQueueAuthority,
+  GitHubRuntimeBudget,
   Item,
   ReviewStartStatusCommentOptions,
   ReviewStartStatusCommentResult,
@@ -13,6 +14,7 @@ import {
   freshExactHeadReviewStartLease,
   supersededReviewStartStatusLeases,
 } from "./repair/comment-router/admission.js";
+import { GitHubRuntimeBudgetError, withGitHubRuntimeBudget } from "./clawsweeper-github-runtime.js";
 import { ghObservedMutationCommand } from "./clawsweeper-github-execution.js";
 import { heldReviewStartStatusCommentResult } from "./clawsweeper-review-lease.js";
 import {
@@ -215,6 +217,7 @@ export function postReviewStartStatusComment(
     shardIndex: number;
     shardCount: number;
     purpose?: "review" | "apply";
+    leaseCleanupBudget?: GitHubRuntimeBudget;
     queueAuthority?: ExactReviewQueueAuthority | null;
     allowSupersededLeaseCleanup?: boolean;
     backgroundReview?: boolean;
@@ -330,13 +333,34 @@ export function postReviewStartStatusComment(
       "--input",
       writeCommentPayload(options.item.number, body),
     ];
-    created = reviewCommentFromMutationResponse(
-      ghObservedMutationCommand({
-        identity: `review_lease_post:${options.item.number}:${leaseOwner}`,
-        args: createArgs,
-      }),
-      createArgs,
-    );
+    try {
+      created = reviewCommentFromMutationResponse(
+        ghObservedMutationCommand({
+          identity: `review_lease_post:${options.item.number}:${leaseOwner}`,
+          args: createArgs,
+        }),
+        createArgs,
+      );
+    } catch (error) {
+      if (error instanceof GitHubRuntimeBudgetError && options.leaseCleanupBudget) {
+        const number = options.item.number;
+        try {
+          withGitHubRuntimeBudget(options.leaseCleanupBudget, () => {
+            const matching = issueReviewCommentState(number).dedicatedLeaseComments.find(
+              (comment) => commentBody(comment) === body,
+            );
+            const id = commentId(matching);
+            if (matching && id !== null) {
+              const lease = { owner: leaseOwner, commentId: id };
+              deleteOwnedReviewStartPlaceholder(number, lease, matching);
+            }
+          });
+        } catch (cleanupError) {
+          console.error(`[apply] lease cleanup failed for #${number}: ${String(cleanupError)}`);
+        }
+      }
+      throw error;
+    }
   }
   const createdCommentId = commentId(created);
   if (createdCommentId === null) {

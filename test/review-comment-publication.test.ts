@@ -76,7 +76,7 @@ interface GitHubFixtureState {
   calls: string[][];
   reads: number;
   payloads: string[];
-  response?: Record<string, unknown> | "empty";
+  response?: Record<string, unknown> | "empty" | "lost";
   preserveComments?: boolean;
   updatedAt?: string;
   nextId?: number;
@@ -127,7 +127,8 @@ if (args.includes("--method") && args[args.indexOf("--method") + 1] === "DELETE"
   const previous = state.comments.find(comment => comment.id === id);
   const comment = { ...previous, id, user: { login: "clawsweeper[bot]" }, body, updated_at: state.updatedAt ?? "2026-08-08T00:01:00Z" };
   if (!state.preserveComments) state.comments = [...state.comments.filter(entry => entry.id !== id), comment];
-  if (state.response !== "empty") output(state.response ?? comment);
+  if (state.response === "lost") process.exitCode = 1;
+  else if (state.response !== "empty") output(state.response ?? comment);
 } else {
   if (args[0] !== "api" || !args[1].includes("/comments")) throw new Error("unexpected gh args: " + JSON.stringify(args));
   state.reads++;
@@ -533,6 +534,26 @@ test("apply can release the new comment even when the next read runs out of time
       deleteOwnedDedicatedReviewStartLease(itemNumber, posted.lease),
     );
     assert.deepEqual(fixture.read().comments, []);
+  });
+});
+
+test("apply releases its temporary comment when the POST response is lost at cutoff", (t) => {
+  withPublicationFixture([previousReview()], (fixture) => {
+    fixture.update({ response: "lost" });
+    const startedAtMs = Date.now();
+    const budget = { startedAtMs, maxRuntimeMs: 30_000 };
+    t.mock.method(Date, "now", () => startedAtMs + (fixture.read().calls.length ? 27_000 : 0));
+    assert.throws(
+      () =>
+        withGitHubRuntimeBudget({ ...budget, leaseCleanupReserveMs: 3_000 }, () =>
+          postReviewStartStatusComment(
+            { ...startOptions(), purpose: "apply", leaseCleanupBudget: budget },
+            () => headSha,
+          ),
+        ),
+      /max runtime 30000ms reached/,
+    );
+    assert.deepEqual(fixture.read().comments, [previousReview()]);
   });
 });
 
