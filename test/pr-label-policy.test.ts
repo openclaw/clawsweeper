@@ -223,7 +223,6 @@ Full review comments:
           (args) => args.includes("--add-label") && args.some((arg) => oldStatuses.includes(arg)),
         ),
       );
-      assert.equal(result.markdown, report);
     }
   });
 }

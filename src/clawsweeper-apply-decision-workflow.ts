@@ -606,7 +606,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         collectItemContext: collectApplyItemContext,
         postReviewStartStatusComment: (options) => {
           runtimeBudget.leaseCleanupReserveMs = leaseCleanupReserveMs;
-          return dependencies.postReviewStartStatusComment(options);
+          return dependencies.postReviewStartStatusComment({ ...options, leaseCleanupBudget });
         },
       };
       activeApplyItem = { repo, number, mutationOccurred: false };
@@ -619,6 +619,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       let currentCloseMutationPolicyGuard: ((mutationNumber: number) => string | null) | null = null;
       let recordApplyMutationGuardReason: ((reason: string) => boolean) | null = null;
       let issueLabelBatchActive = false;
+      let pendingStaleHead: string | undefined;
       let preserveGuardReadCacheAfterMutation = false;
       let mutationGuardBoundaryCached = false;
       let mutationGuardBoundaryReason: string | null = null;
@@ -677,10 +678,16 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
             rememberSelfMutationUpdatedAt();
             deferredSelfMutationReceipt = false;
           }
+          if (pendingStaleHead) {
+            markdown = replaceFrontMatterValue(markdown, "current_pull_head_sha", pendingStaleHead);
+          }
           return result.itemMutationPublished;
         } catch (error) {
-          if (error instanceof ApplyMutationReviewGuardError) {
+          if (error instanceof ApplyMutationReviewGuardError || pendingStaleHead) {
             restoreDiscardedIssueLabelState();
+          }
+          if (pendingStaleHead && isGitHubRequiresAuthenticationError(error)) {
+            throw new ApplyMutationReviewGuardError("GitHub rejected stale review label sync with Requires authentication");
           }
           throw error;
         } finally {
@@ -1993,10 +2000,13 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           continue;
         }
       }
-      if (!restrictedPublication && !publishHeldReview && state === "open" && exactEventPublication && !dryRun) {
+      if (stalePrReviewHead && !isCloseProposal && decision === "keep_open" && !dryRun) {
+        pendingStaleHead = stalePrReviewHead.liveHeadSha;
+      }
+      if (!restrictedPublication && !publishHeldReview && state === "open" && (exactEventPublication || pendingStaleHead) && !dryRun) {
         beginIssueLabelMutationBatch(number);
         issueLabelBatchActive = true;
-        preserveGuardReadCacheAfterMutation = true;
+        preserveGuardReadCacheAfterMutation = exactEventPublication;
         resetMutationGuardBoundary();
       }
       const allowReviewLabels = !oversizedMetadataDecision && !restrictedPublication && !publishHeldReview;
@@ -2027,7 +2037,9 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           staleReviewHead: stalePrReviewHead,
         });
         item.labels = pullRequestLabels.labels;
-        markdown = pullRequestLabels.markdown;
+        if (stalePrReviewHead && !pendingStaleHead) {
+          markdown = replaceFrontMatterValue(markdown, "current_pull_head_sha", stalePrReviewHead.liveHeadSha);
+        }
         currentPrStatusKind = pullRequestLabels.currentPrStatusKind;
         clawSweeperLabelsChanged ||= pullRequestLabels.changed;
       }
@@ -2588,7 +2600,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
                 resetMutationGuardBoundary();
               }
             };
-            if (!delayIssueLabelBatchForRecoveryCleanup) {
+            if (!pendingStaleHead && !delayIssueLabelBatchForRecoveryCleanup) {
               flushIssueLabelBatchForDurableComment();
             }
             try {
@@ -2665,10 +2677,10 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
               const reason = staleCanonicalCommentSyncPending
                 ? `${fallbackReason}; stale canonical comment correction remains pending`
                 : fallbackReason;
-              if (
-                markApplySkipped(actionTaken, reason, actionTaken === "skipped_locked_conversation")
-              )
-                break;
+              const skip = pendingStaleHead && actionTaken === "skipped_comment_auth"
+                ? recordApplySkipped
+                : markApplySkipped;
+              if (skip(actionTaken, reason, actionTaken === "skipped_locked_conversation")) break;
               continue;
             }
           }

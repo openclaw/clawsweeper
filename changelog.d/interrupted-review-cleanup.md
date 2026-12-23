@@ -1,0 +1,1 @@
+- Mark an outdated PR review stale before removing its labels together, and clean up the temporary status when GitHub accepts it but the reply times out.
