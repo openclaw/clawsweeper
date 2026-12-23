@@ -1,4 +1,4 @@
-import { asRecord } from "./value-coerce.js";
+import { asRecord, stringOrEmpty } from "./value-coerce.js";
 
 // GitHub returns at most 100 check runs or statuses per page. openclaw/openclaw
 // PR heads routinely carry 100-250 check runs, so a single page is partial data.
@@ -82,6 +82,23 @@ export function readCommitChecks({
       checkRuns.length === checks.total &&
       statusEntries.length === statuses.total,
   };
+}
+
+const APPROVAL_CONTEXTS = new Set([
+  "openclaw/security-sensitive-review",
+  "openclaw/dependency-review",
+]);
+
+export function requiredApprovals(pullChecks: unknown): string[] {
+  const { statuses } = asRecord(pullChecks);
+  return (Array.isArray(statuses) ? statuses.map(asRecord) : [])
+    .filter(
+      ({ context, state }) => APPROVAL_CONTEXTS.has(stringOrEmpty(context)) && state !== "success",
+    )
+    .map(({ context, description }) => {
+      const reason = stringOrEmpty(description).replace(/^PR #\d+: /, "");
+      return `${reason || "Approval is pending"} (${stringOrEmpty(context)})`;
+    });
 }
 
 export interface RequiredCheckAttempt {

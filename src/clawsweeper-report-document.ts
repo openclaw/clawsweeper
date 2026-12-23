@@ -1,5 +1,6 @@
 import type { RequiredDocsSources } from "./issue-docs-close-evidence.js";
 import { sha256 } from "./content-hash.js";
+import { requiredApprovals } from "./github-commit-checks.js";
 import { parseOversizedPullRequestEvidence } from "./clawsweeper-oversized-pr-policy.js";
 import { closeReasonText } from "./clawsweeper-close-reasons.js";
 import { REVIEW_SECTIONS } from "./clawsweeper-policy.js";
@@ -709,6 +710,7 @@ root_cause_cluster: ${JSON.stringify(options.decision.rootCauseCluster)}
 work_validation: ${jsonFrontMatterValue(options.decision.workValidation)}
 work_likely_files: ${jsonFrontMatterValue(options.decision.workLikelyFiles)}
 maintainer_decision: ${JSON.stringify(options.decision.maintainerDecision)}
+required_approvals: ${jsonFrontMatterValue(requiredApprovals(options.context.pullChecks))}
 triage_priority: ${options.decision.triagePriority}
 impact_labels: ${jsonFrontMatterValue(options.decision.impactLabels)}
 merge_risk_labels: ${jsonFrontMatterValue(options.decision.mergeRiskLabels)}

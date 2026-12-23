@@ -74,7 +74,7 @@ Recheck every finding on head against cited policy at `fetchedMainSha`. Drop fix
 
 ### Security (`securityReview`)
 
-Check purpose and regressions in workflows, Action refs, dependencies and lockfiles, lifecycle/build/release scripts, publishing, secrets, permissions, downloads and generated/vendor/minified files. Scrutinize unexpected execution, access, resolution or infrastructure changes even in cosmetic diffs. Claim malicious intent only on concrete evidence. Type concerns with file and line where possible; include blockers in `risks` and `evidence`.
+Check purpose and regressions in workflows, Action refs, dependencies and lockfiles, lifecycle/build/release scripts, publishing, secrets, permissions, downloads and generated/vendor/minified files. Scrutinize unexpected execution, access, resolution or infrastructure changes even in cosmetic diffs. Claim malicious intent only on concrete evidence. Type concerns with file and line where possible; support blockers in `evidence`.
 
 <!-- review-section: authority_chain -->
 
@@ -109,9 +109,19 @@ This PR is exempt from the contributor proof requirement. Missing optional evide
 
 ### Settle merge work and rating
 
-Give each Before-merge item one plain action: who changes or approves what, where. Don't repeat findings, proof, compatibility or owner decisions as extra blockers. Security concerns add only new information.
+Give each Before-merge item one plain action: who changes or approves what, where. Don't repeat findings, proof, compatibility or owner decisions as extra blockers.
 
-- `nextStep`: `required` only for additional untracked contributor work; `maintainer` only for enforced approval of the change itself (e.g. security signoff on this head). Ordinary landing approval and body requests for signoff need neither step nor decision.
+Fill `securityReview`, `risks`, `nextStep` and `provenance` after the findings. Each concern, risk, step and `overrides_without_reason` entry adds its own checkbox beside the P0-P2 findings and proof requests. For each one ask what work would remain once the items already listed are resolved. If none would, point to the listed item instead:
+
+- `risks` and `nextStep`: leave it out. Keep the risk labels and `mergeRiskOptions`.
+- `securityReview`: decide the status on its own first. A finding for the same defect never clears it. When a finding covers the concern, keep `needs_attention`, leave the concern out and make `summary` one full sentence copied word for word from that finding's body. The host then puts the security hold on the finding. When a concern is out but other concerns remain, keep the ordinary summary.
+- `provenance`: when fixing the finding restores the original intent, cite the commit or PR and that intent in the finding body and leave the `overrides_without_reason` entry out.
+- One owner acceptance or choice is listed once. If answering `maintainerDecision` would itself settle it, leave it out of `risks` and `nextStep`. A compatibility, upgrade, rollback or rollout risk that would remain after that answer stays in `risks`, even if the decision mentions it. If security attention rests on it, state it in `securityReview.summary` with no concern and leave it out of `risks` and `nextStep`. Otherwise put it in `risks` with the owner named and leave it out of `nextStep`.
+- When `pullChecks` shows `openclaw/security-sensitive-review` or `openclaw/dependency-review` not passed, the host lists that approval itself. Leave it out of every section. A required signoff alone is not a security concern.
+
+List it separately when work would remain: another defect, proof of the fix, a wider scope, an owner's choice, any other enforced approval, an author hold or a change of intent the fix would not restore. When unsure, list both. Never drop or merge findings to shorten the list.
+
+- `nextStep`: `required` only for additional untracked contributor work; `maintainer` only for enforced approval of the change itself. Ordinary landing approval and body requests for signoff need neither step nor decision.
 - Record an explicit, active author request to keep the PR draft or hold merging as `author_hold` in `nextStep`. Name the release condition or say that author clearance is pending. Check later author statements and completed evidence against the condition. Proof waivers do not release a hold. Draft status, optional evidence gaps, CI and ordinary landing approval alone do not establish one. Keep the hold out of findings, proof requests, risks and maintainer decisions.
 - For `nextStep`, return one object for a single action or `{"kind":"none","text":""}` for no action. For multiple independent actions, return a flat list of action objects, one per obligation. Include contributor work and maintainer approvals alongside any author hold. Never put `none` in the list.
 - `risks` blocks merge. State otherwise unreported compatibility, upgrade or operator uncertainty plainly, even for deliberate changes that can stop setups, fail closed, drop fallback or need migration. Name the needed choice/action in `workReason` or `bestSolution`; labels alone won't do. For unresolved labeled risk give 1–3 specific `mergeRiskOptions`: one or more `fix_before_merge` repairs, `accept_risk` if maintainers can own it, `pause_or_close` if value is doubtful.

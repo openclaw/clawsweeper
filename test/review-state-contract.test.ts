@@ -4,6 +4,7 @@ import { readReviewRecord, updateReviewRecordDecision } from "../dist/review-rec
 import { frontMatterValue } from "../dist/report-front-matter.js";
 import { renderReviewCommentFromReport } from "../dist/clawsweeper-report-comment-presentation.js";
 import { pullRequestReviewReadinessFromReport } from "../dist/clawsweeper-report-comment-helpers.js";
+import { requiredApprovals } from "../dist/github-commit-checks.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -315,6 +316,25 @@ test("a maintainer decision beside remaining work keeps the PR blocked, as befor
     reviewAutomationMarkersFromReport(withApproval),
     /clawsweeper-verdict:needs-human [^>]* hold=blocked findings=0 -->/,
   );
+});
+
+test("a pending approval gate is listed even when the reviewer omits it", () => {
+  const report = (state: string, description: string) =>
+    reviewReport({
+      required_approvals: JSON.stringify(
+        requiredApprovals({
+          statuses: [{ context: "openclaw/security-sensitive-review", state, description }],
+        }),
+      ),
+    });
+  assert.match(
+    assertReadiness(
+      report("pending", "PR #1: A maintainer must approve the current PR revision"),
+      "blocked",
+    ),
+    /- \[ \] \*\*Await maintainer action\*\* - A maintainer must approve the current PR revision \(openclaw\/security-sensitive-review\)/,
+  );
+  assertReadiness(report("success", "PR #1: Sensitive changes have maintainer authority"), "ready");
 });
 
 test("a re-review raises the outstanding decision once, in place", () => {
@@ -883,6 +903,11 @@ test("a duplicate human blocker promotes the visible finding to blocked", () => 
   assert.equal(
     (comment.match(/- \[ \] \*\*Preserve cleanup ownership \(P1\)\*\*/g) ?? []).length,
     1,
+  );
+  assert.doesNotMatch(comment, /Correct the reviewed patch|Complete the queued repair/);
+  assert.equal(
+    prStatusLabelKindFromReport(report, { comments: [], timeline: [] }, []),
+    "waiting_on_author",
   );
   assert.doesNotMatch(reviewAutomationMarkersFromReport(report), /clawsweeper-action:fix-required/);
 });

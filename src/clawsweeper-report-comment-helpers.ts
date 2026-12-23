@@ -65,7 +65,7 @@ import {
   closeReviewLineFromReport,
 } from "./clawsweeper-report-context.js";
 import { parseIsoMs } from "./iso-time.js";
-import { frontMatterValue } from "./report-front-matter.js";
+import { frontMatterStringArray, frontMatterValue } from "./report-front-matter.js";
 import {
   agentsPolicyStatusLine,
   collapsedDetailsBlock,
@@ -89,6 +89,7 @@ function publicBeforeMergeItems(options: {
   findings: readonly ReviewFinding[];
   securityReview: SecurityReview;
   risks: string;
+  requiredApprovals: readonly string[];
   nextStepAssessment: Decision["nextStep"];
   patchQualityBlocked: boolean;
   requiredRatingSteps: readonly string[];
@@ -156,9 +157,10 @@ function publicBeforeMergeItems(options: {
     );
   }
   // P3 findings are advice: they stay in the Findings section but never gate merge.
+  const findingItems: (PublicBeforeMergeItem | undefined)[] = [];
   for (const finding of options.findings.filter((candidate) => candidate.priority < 3)) {
     const title = unprefixedFindingTitle(finding.title);
-    add(
+    const item = add(
       `${title} (${priorityLabel(finding.priority)})`,
       typedBlockerDetail(finding.body, `Resolve ${title} before merge.`),
       {
@@ -166,6 +168,7 @@ function publicBeforeMergeItems(options: {
         location: reviewFindingLocation(finding),
       },
     );
+    findingItems.push(item);
   }
   for (const concern of options.securityReview.concerns) {
     add(
@@ -195,6 +198,9 @@ function publicBeforeMergeItems(options: {
   // Each `risks` entry is unresolved merge work; the prompt keeps settled points out.
   for (const risk of reportRiskEntries(options.risks)) {
     add("Resolve merge risk", risk, undefined, "blocked");
+  }
+  for (const approval of options.requiredApprovals) {
+    add("Await maintainer action", approval, undefined, "blocked", "maintainer");
   }
   // The model owns next-step intent. A report without a typed next step fails closed.
   if (
@@ -312,6 +318,8 @@ function publicBeforeMergeItems(options: {
       }
     }
   }
+  // A finding stays the author's work when a repeated concern or risk blocks it.
+  for (const item of findingItems) if (item?.state === "blocked") item.owner = "author";
   return { items, upgradeProof };
 }
 
@@ -345,6 +353,7 @@ export function pullRequestReviewReadinessFromReport(
       findings: decision.reviewFindings,
       securityReview: decision.securityReview,
       risks: decision.risks,
+      requiredApprovals: frontMatterStringArray(markdown, "required_approvals"),
       nextStepAssessment: decision.nextStep,
       patchQualityBlocked,
       requiredRatingSteps: patchQualityBlocked ? rating.nextSteps : [],

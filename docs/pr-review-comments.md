@@ -509,8 +509,12 @@ none and retain their existing next-action guidance in `workReason`. The canonic
 `next_step` JSON field: `{"kind":"none","text":""}` means
 no additional required next step; `{"kind":"required","text":"..."}` carries
 nonempty trimmed contributor action text. `{"kind":"maintainer","text":"..."}`
-carries an enforced maintainer-only action, such as current-head security approval.
+carries an enforced maintainer-only action.
 Both action kinds remain Before-merge blockers; neither approves a merge.
+When `openclaw/security-sensitive-review` or `openclaw/dependency-review` has not
+passed on the reviewed head, the host lists that approval from the commit status
+itself, so it does not depend on `nextStep`. If GitHub's statuses could not be
+read, only the reviewer can report it.
 Explanatory routing prose stays in `workReason`.
 One PR readiness calculation supplies the visible checklist, its count, the
 readiness state, and repair-loop pass eligibility. Explicit none suppresses only
