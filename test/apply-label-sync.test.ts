@@ -2205,7 +2205,7 @@ Full review comments:
       "reviewed_at=2026-05-20T00:00:00.000Z",
     );
 
-    const ghMock = `
+    const ghMock = (rejectPatch: boolean) => `
 const { appendFileSync, readFileSync } = require("fs");
 const logPath = ${JSON.stringify(logPath)};
 const comment = ${JSON.stringify(newerStaleHeadComment)};
@@ -2262,6 +2262,10 @@ if (args[0] === "api" && /\\/issues\\/74481$/.test(path)) {
     }
   ]]));
 } else if (args[0] === "api" && /\\/issues\\/comments\\/987481$/.test(path)) {
+  if (${JSON.stringify(rejectPatch)}) {
+    console.error("HTTP 401: Requires authentication");
+    process.exit(1);
+  }
   const input = args[args.indexOf("--input") + 1];
   const body = JSON.parse(readFileSync(input, "utf8")).body;
   appendFileSync(logPath, JSON.stringify(["patched-review-body", body]) + "\\n");
@@ -2281,7 +2285,7 @@ if (args[0] === "api" && /\\/issues\\/74481$/.test(path)) {
   process.exit(1);
 }
 `;
-    withMockGh(root, ghMock, () => {
+    const sync = () =>
       runApplyDecisionsForTest({
         targetRepo: "openclaw/openclaw",
         itemsDir,
@@ -2290,18 +2294,24 @@ if (args[0] === "api" && /\\/issues\\/74481$/.test(path)) {
         reportPath,
         extraArgs: ["--sync-comments-only", "--item-numbers", "74481"],
       });
-    });
+    withMockGh(root, ghMock(true), sync);
+    assert.match(readFileSync(reportPath, "utf8"), /skipped_comment_auth/);
+    const pending = readFileSync(itemPath, "utf8");
+    assert.match(pending, /^action_taken: kept_open$/m);
+    assert.doesNotMatch(pending, /^current_pull_head_sha: new-head$/m);
+    assert.ok(pending.includes(`labels: ${JSON.stringify(staleLabels)}`));
+    withMockGh(root, ghMock(false), sync);
 
     const calls = readFileSync(logPath, "utf8")
       .trim()
       .split("\n")
       .filter(Boolean)
       .map((line) => JSON.parse(line) as string[]);
-    const removedLabels = calls
-      .filter((args) => args[0] === "issue" && args[1] === "edit")
-      .map((args) => args[args.indexOf("--remove-label") + 1])
-      .filter(Boolean)
-      .sort();
+    const edits = calls.filter((args) => args[0] === "issue" && args[1] === "edit");
+    assert.equal(edits.length, 1);
+    const edit = edits[0]!;
+    assert.ok(calls.findIndex((args) => args[0] === "patched-review-body") < calls.indexOf(edit));
+    const removedLabels = edit[edit.indexOf("--remove-label") + 1]!.split(",").sort();
     assert.deepEqual(removedLabels, [
       "merge-risk: 🚨 session-state",
       "proof: sufficient",

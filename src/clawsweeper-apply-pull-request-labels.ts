@@ -5,7 +5,7 @@ import type {
   PrStatusLabelKind,
   StalePullRequestReviewHead,
 } from "./clawsweeper-types.js";
-import { frontMatterValue, replaceFrontMatterValue } from "./report-front-matter.js";
+import { frontMatterValue } from "./report-front-matter.js";
 import { reportReviewDecision } from "./report-review-decision.js";
 import { prStatusLabelKindFromReport } from "./clawsweeper-label-policy.js";
 
@@ -37,7 +37,6 @@ export function syncApplyPullRequestLabels(
   changed: boolean;
   currentPrStatusKind: PrStatusLabelKind | null;
   labels: string[];
-  markdown: string;
 } {
   const {
     syncFeatureShowcaseLabel,
@@ -52,11 +51,11 @@ export function syncApplyPullRequestLabels(
     dryRun,
     item,
     labelSyncFreshEnough,
+    markdown,
     number,
     onMutation,
     staleReviewHead,
   } = options;
-  let { markdown } = options;
   let labels = item.labels;
   let changed = false;
   let currentPrStatusKind: PrStatusLabelKind | null = null;
@@ -68,15 +67,10 @@ export function syncApplyPullRequestLabels(
 
   if (staleReviewHead) {
     applyLabels(syncStalePullRequestReviewLabels({ number, labels, dryRun, onMutation }));
-    markdown = replaceFrontMatterValue(
-      markdown,
-      "current_pull_head_sha",
-      staleReviewHead.liveHeadSha,
-    );
-    return { changed, currentPrStatusKind, labels, markdown };
+    return { changed, currentPrStatusKind, labels };
   }
   if (!labelSyncFreshEnough()) {
-    return { changed, currentPrStatusKind, labels, markdown };
+    return { changed, currentPrStatusKind, labels };
   }
 
   const decision = reportReviewDecision(markdown);
@@ -116,5 +110,5 @@ export function syncApplyPullRequestLabels(
     syncPrStatusLabel({ number, labels, statusKind: currentPrStatusKind, dryRun, onMutation }),
   );
 
-  return { changed, currentPrStatusKind, labels, markdown };
+  return { changed, currentPrStatusKind, labels };
 }
