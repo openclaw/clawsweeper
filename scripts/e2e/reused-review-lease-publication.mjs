@@ -481,6 +481,9 @@ for (const kind of productHoldProof ? ["pull_request"] : ["issue", "pull_request
       if (match) {
         const index = comments.findIndex((comment) => comment.id === Number(match[1]));
         if (index >= 0 && req.method === "GET") return send(comments[index]);
+        // The stale replay's producer lease is already gone; owned cleanup ends here.
+        if (staleProof && index < 0 && Number(match[1]) === leaseId && req.method === "GET")
+          return send({ message: "Not Found" }, 404);
         if (index >= 0 && req.method === "PATCH") {
           const payload = JSON.parse(text);
           if (Number(match[1]) === 6161755396) {
@@ -693,7 +696,10 @@ for (const kind of productHoldProof ? ["pull_request"] : ["issue", "pull_request
       assert.ok(
         trace.every(
           (entry) =>
-            entry.method === "GET" || (entry.method === "POST" && entry.path.endsWith("graphql")),
+            entry.method === "GET" ||
+            (entry.method === "POST" && entry.path.endsWith("graphql")) ||
+            // A finished publication may release only its own review lease.
+            (entry.method === "DELETE" && entry.path.endsWith("/issues/comments/" + leaseId)),
         ),
         JSON.stringify(trace),
       );
@@ -710,6 +716,10 @@ for (const kind of productHoldProof ? ["pull_request"] : ["issue", "pull_request
         assert.equal(actions[0]?.action, "skipped_changed_since_review");
         assert.equal(actions[0]?.closePolicyHoldVerified, undefined);
         assert.equal(batchOutcome?.disposition.requeueLatestExpected, true);
+        assert.ok(
+          comments.every((comment) => comment.id !== leaseId),
+          "the drifted publication must release its active review lease",
+        );
         if (variant === "changed-during-apply") {
           const mutationIndex = trace.findIndex((entry) => entry.sourceEditedDuringPolicy);
           assert.ok(mutationIndex >= 0);
