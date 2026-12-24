@@ -1,0 +1,1 @@
+- Stop reviewing a pull request a second time when ClawSweeper's own review removes the security-boundary merge-risk label.

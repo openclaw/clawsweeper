@@ -1164,6 +1164,39 @@ test("webhook requeues unlocked and close-guard removal events", () => {
   }
 });
 
+test("webhook ignores ClawSweeper removing its own merge-risk label", () => {
+  const classify = (event: string, login: string, name: string) =>
+    classifyItemWebhook({
+      event,
+      payload: {
+        action: "unlabeled",
+        repository: {
+          full_name: "openclaw/fs-safe",
+          private: false,
+          archived: false,
+          fork: false,
+          has_issues: true,
+        },
+        ...(event === "issues" ? { issue: { number: 640 } } : { pull_request: { number: 640 } }),
+        label: { name },
+        sender: { login },
+        installation: { id: 123 },
+      },
+    });
+  const mergeRisk = "merge-risk: 🚨 security-boundary";
+  for (const event of ["issues", "pull_request"]) {
+    for (const login of ["clawsweeper[bot]", "openclaw-clawsweeper[bot]"]) {
+      assert.deepEqual(classify(event, login, mergeRisk), {
+        accepted: false,
+        reason: "unsupported action",
+      });
+      assert.equal(classify(event, login, "clawsweeper:automerge").accepted, true);
+    }
+    assert.equal(classify(event, "maintainer", mergeRisk).accepted, true);
+    assert.equal(classify(event, "clawsweeper", mergeRisk).accepted, true);
+  }
+});
+
 test("webhook rejects label additions and unrelated removals from exact-review intake", () => {
   for (const [event, payload] of [
     [

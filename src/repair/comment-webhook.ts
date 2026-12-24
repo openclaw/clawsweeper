@@ -20,7 +20,7 @@ import {
 import { staleClosedItemCommandReason } from "./comment-router-core.js";
 import { adaptiveReviewBudgetForPullRequest } from "./adaptive-review-budget.js";
 import {
-  isExactReviewCloseGuardLabel,
+  closeGuardRemovalRequestsReview,
   reviewSourceRevisionLabels,
 } from "./exact-review-guard-labels.js";
 import { commentBodySha256 } from "./comment-router-utils.js";
@@ -387,7 +387,7 @@ export function classifyItemWebhook({ event, payload }: { event: string; payload
 
   if (event === "issues") {
     if (!ISSUE_ITEM_ACTIONS.has(action)) return { accepted: false, reason: "unsupported action" };
-    if (action === "unlabeled" && !isCloseGuardLabel(payload.label)) {
+    if (action === "unlabeled" && !isReviewRequestingLabelRemoval(payload)) {
       return { accepted: false, reason: "unsupported action" };
     }
     const issue = asJsonObject(payload.issue);
@@ -418,7 +418,7 @@ export function classifyItemWebhook({ event, payload }: { event: string; payload
 
   if (event === "pull_request") {
     if (!PULL_ITEM_ACTIONS.has(action)) return { accepted: false, reason: "unsupported action" };
-    if (action === "unlabeled" && !isCloseGuardLabel(payload.label)) {
+    if (action === "unlabeled" && !isReviewRequestingLabelRemoval(payload)) {
       return { accepted: false, reason: "unsupported action" };
     }
     const pull = asJsonObject(payload.pull_request);
@@ -494,11 +494,11 @@ function sourceRevisionMaterial(source: LooseRecord) {
   };
 }
 
-function isCloseGuardLabel(value: JsonValue) {
-  const label = String(asJsonObject(value).name ?? "")
-    .trim()
-    .toLowerCase();
-  return isExactReviewCloseGuardLabel(label);
+function isReviewRequestingLabelRemoval(payload: LooseRecord) {
+  return closeGuardRemovalRequestsReview(
+    asJsonObject(payload.label).name,
+    isClawsweeperWebhookSender(asJsonObject(payload.sender)),
+  );
 }
 
 export function adaptiveCodexTimeoutMsForTest(pull: LooseRecord) {
