@@ -725,6 +725,7 @@ export function emitReviewOutput(
   status: "completed" | "failed",
   results: readonly ReviewOutputResult[],
   preflight?: ReviewPreflight,
+  localHistory?: ReadonlyMap<number, string>,
 ): void {
   if (selection.resultFormat === "json") {
     console.log(
@@ -733,6 +734,9 @@ export function emitReviewOutput(
         retention: selection.retention,
         reports: results.map((result) => ({
           ...(result.itemNumber === undefined ? {} : { item_number: result.itemNumber }),
+          ...(result.itemNumber !== undefined && localHistory?.has(result.itemNumber)
+            ? { local_history: localHistory.get(result.itemNumber) }
+            : {}),
           artifact_path: result.path,
           report: result.markdown,
         })),

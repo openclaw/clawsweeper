@@ -20,6 +20,7 @@ import { serializeReviewContext } from "./agent-input-scan-classifier.js";
 
 import type { Args } from "./clawsweeper-args.js";
 import { boolArg } from "./clawsweeper-args.js";
+import { localHistoryDisabled } from "./local-review-history.js";
 
 import { isMaintainerAuthorAssociation, labelNames } from "./clawsweeper-item-policy.js";
 import { hostedCodexProfile, LOCAL_CODEX_PROFILE } from "./codex-item-profile.js";
@@ -115,6 +116,7 @@ export function localExactBootstrapReviewCommentBody(
   renderReviewCommentFromReport: CreateReviewCommandWorkflowDependencies["renderReviewCommentFromReport"],
 ): string {
   if (
+    frontMatterValue(markdown, "review_status") !== "complete" ||
     frontMatterValue(markdown, "repository")?.toLowerCase() !== item.repo.toLowerCase() ||
     frontMatterValue(markdown, "number") !== String(item.number)
   ) {
@@ -270,6 +272,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
       outputSelection,
       outputBudget,
       retainedReviewOutput,
+      localHistory,
       cleanupReviewOutput,
     } = preparation;
     const {
@@ -284,7 +287,13 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
     const emitLocalOutput = (status: "completed" | "failed"): void => {
       if (!localOnly || outputEmitted) return;
       if (!localReviewOutputHasPayload(status, localOutputResults.length)) return;
-      emitReviewOutput(outputSelection, status, localOutputResults);
+      emitReviewOutput(
+        outputSelection,
+        status,
+        localOutputResults,
+        undefined,
+        localHistory?.statuses,
+      );
       outputEmitted = true;
     };
     let { git } = preparation;
@@ -638,28 +647,6 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
         } else {
           console.error(
             `[review] ${new Date().toISOString()} shard=${shardIndex}/${shardCount} start #${item.number} (${completed + 1}/${candidates.length})`,
-          );
-        }
-        const itemLocalReviewHistoryPath = localOnly && outputSelection.retention === "debug"
-            ? localExactReviewHistoryPath(artifactDir, item.repo, item.number)
-            : null;
-        let previousLocalReviewCommentBody =
-          itemLocalReviewHistoryPath && existsSync(itemLocalReviewHistoryPath)
-            ? readFileSync(itemLocalReviewHistoryPath, "utf8")
-            : "";
-        if (
-          !previousLocalReviewCommentBody &&
-          localOnly &&
-          existsSync(join(artifactDir, reportFileName(item.repo, item.number)))
-        ) {
-          const bootstrapReport = readFileSync(
-            join(artifactDir, reportFileName(item.repo, item.number)),
-            "utf8",
-          );
-          previousLocalReviewCommentBody = localExactBootstrapReviewCommentBody(
-            bootstrapReport,
-            item,
-            renderReviewCommentFromReport,
           );
         }
         const existingPriorReview = existingReview(item, itemsDir);
@@ -1080,19 +1067,21 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
             );
           }
         }
-        if (previousLocalReviewCommentBody) {
-          const previousLocalReview = extractClawSweeperReviewCommentBody(
-            previousLocalReviewCommentBody,
-          );
-          const hasCompletedLocalReview =
-            previousLocalReview.completedReviewCycles > 0 &&
-            /^[0-9a-f]{40}$/iu.test(previousLocalReview.reviewedSha ?? "");
-          if (hasCompletedLocalReview) {
-            context.previousClawSweeperReview = previousLocalReview;
-          } else {
-            previousLocalReviewCommentBody = "";
-          }
-        }
+        const itemLocalReviewHistoryPath = localOnly && !localHistoryDisabled(args) && outputSelection.retention === "debug"
+          ? localExactReviewHistoryPath(artifactDir, item.repo, item.number)
+          : null;
+        const history = localHistory?.load({
+          item,
+          context,
+          extract: extractClawSweeperReviewCommentBody,
+          debugBody: itemLocalReviewHistoryPath ? () => {
+            if (existsSync(itemLocalReviewHistoryPath)) return readFileSync(itemLocalReviewHistoryPath, "utf8");
+            const report = join(artifactDir, reportFileName(item.repo, item.number));
+            return existsSync(report)
+              ? localExactBootstrapReviewCommentBody(readFileSync(report, "utf8"), item, renderReviewCommentFromReport)
+              : "";
+          } : undefined,
+        });
         if (bulkFilerDetection.context) context.bulkFiler = bulkFilerDetection.context;
         const contextElapsedMs = Date.now() - contextStartedAt;
         const contextItemUpdatedAt = nonBlankStringOrUndefined(asRecord(context.issue).updatedAt);
@@ -1426,7 +1415,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
           targetDir: reviewOpenclawDir,
           item, context, decision, git, runtime, artifactDir, snapshotHash, contentDigest,
           reviewPolicy, structuralRecord, acquiredReviewLease,
-          itemLocalReviewHistoryPath, previousLocalReviewCommentBody,
+          itemLocalReviewHistoryPath, previousLocalReviewCommentBody: history?.body ?? "", stageHistory: history?.stage,
           localRange: false, metadataBytes: itemOutputBudget.metadataBytes,
           writeOutputReport, writeOutputMetadata,
           onReport: () => {
@@ -1651,7 +1640,10 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
       });
     }
     if (finalizationError !== undefined) throw finalizationError;
-    if (reviewCompleted) emitLocalOutput("completed");
+    if (reviewCompleted) {
+      localHistory?.save();
+      emitLocalOutput("completed");
+    }
   }
 
   return { reviewCommand };

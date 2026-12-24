@@ -245,6 +245,7 @@ export function writePreparedReviewReport(
     acquiredReviewLease?: { owner: string; commentId: number } | null;
     itemLocalReviewHistoryPath: string | null;
     previousLocalReviewCommentBody: string;
+    stageHistory?: ((comment: string, report: string) => void) | undefined;
     localRange: boolean;
     metadataBytes: number;
     writeOutputReport: (item: Item, path: string, markdown: string) => void;
@@ -308,16 +309,17 @@ export function writePreparedReviewReport(
   const reportMarkdown = transformReport ? transformReport(markdown) : markdown;
   writeOutputReport(item, reportPath, reportMarkdown);
   onReport?.();
-  if (itemLocalReviewHistoryPath) {
-    const nextLocalReviewCommentBody =
-      reviewStatusForDecision(decision) === "complete"
-        ? renderReviewCommentFromReport(reportMarkdown, "none", {
-            destination: "local-history",
-            pullChecks: context.pullChecks,
-            previousReviewCommentBody: previousLocalReviewCommentBody,
-          })
-        : previousLocalReviewCommentBody;
-    if (nextLocalReviewCommentBody) {
+  if (
+    (itemLocalReviewHistoryPath || options.stageHistory) &&
+    reviewStatusForDecision(decision) === "complete"
+  ) {
+    const nextLocalReviewCommentBody = renderReviewCommentFromReport(reportMarkdown, "none", {
+      destination: "local-history",
+      pullChecks: context.pullChecks,
+      previousReviewCommentBody: previousLocalReviewCommentBody,
+    });
+    options.stageHistory?.(nextLocalReviewCommentBody, reportMarkdown);
+    if (itemLocalReviewHistoryPath && nextLocalReviewCommentBody) {
       if (localRange) {
         // Cross-run history belongs to the checkout, not this output run.
         if (Buffer.byteLength(nextLocalReviewCommentBody) > metadataBytes) {
