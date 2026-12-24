@@ -595,7 +595,9 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
         // the annotation stays outside model context and review/cache decisions.
         const historyDisabled = localOnly && localHistoryDisabled(args);
         const hostReport = (markdown: string): string => (localOnly ? withLocalPreflightSource : withHostedPreflightSource)(
-          publicationReport(historyDisabled ? replaceFrontMatterValue(markdown, "local_history", "disabled") : markdown),
+          publicationReport(historyDisabled && outputSelection.retention !== "none"
+            ? replaceFrontMatterValue(markdown, "local_history", "disabled")
+            : markdown),
           item.kind === "pull_request"
             ? { repo: item.repo, number: item.number, pull: pullRequestPayload,
                 targetDir: openclawDir }
