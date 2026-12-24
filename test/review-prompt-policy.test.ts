@@ -246,7 +246,10 @@ test("runtime prompt renders only the applicable PR review instructions", () => 
   assert.match(followUp, /This PR is maintainer-authored/);
   assert.match(followUp, /exempt from the contributor proof requirement/);
   assert.match(followUp, /Re-review: when the context/);
-  assert.match(followUp, /Limit test setup advice .*`previousClawSweeperReview\.reviewedSha`/);
+  assert.match(
+    followUp,
+    /Limit test setup advice .*`previousClawSweeperReview\.coverage\.completedCycle\.sha`/,
+  );
   assert.doesNotMatch(followUp, /For this external PR, real-behavior proof gates merge/);
   assert.doesNotMatch(followUp, /<!-- \/?review-section/);
 
