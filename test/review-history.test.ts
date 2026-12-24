@@ -1211,8 +1211,12 @@ test("only completed review evidence can point to an earlier observation, never 
     { ref, source: "previousClawSweeperReview.findingEvidence", claim: "resolved" },
   ]);
   assert.equal(next.findingReconciliation.disposition, "unknown");
-  const section = "\nWhat I checked:\n\n- " + (ref + " disputed ").repeat(20);
+  const list = "\nWhat I checked:\n\n- " + (ref + " disputed ").repeat(20);
+  const section = "\n### Evidence\n" + list;
   const completed = "Codex review: passed.";
+  for (const outside of ["", "\n### Evidence\n### Labels", "\n### Evidence\n</details>"]) {
+    assert.equal(projectReview(completed + outside + list).findingEvidence, undefined);
+  }
   assert.deepEqual(projectReview(completed + section).findingEvidence, {
     mentions: Array(16).fill(ref + " disputed"),
     omitted: 4,
@@ -1224,6 +1228,50 @@ test("only completed review evidence can point to an earlier observation, never 
     undefined,
   );
   assert.equal(projectReview(completed + "\n~~~" + section + "\n~~~").findingEvidence, undefined);
+});
+
+test("hosted and debug follow-ups keep a late recheck over quoted reproduction text", () => {
+  for (const destination of [undefined, "local-history"] as const) {
+    const first = renderReviewCommentFromReport(
+      keepOpenPullReport({}, { reviewFindings: [reviewFinding({ priority: 1 })] }),
+      "none",
+      { destination },
+    );
+    const ref = followUp(first).findingReconciliation.latest[0];
+    const evidence = [
+      ...Array.from({ length: 6 }, (_, i) => "Check " + i),
+      ref + " resolved: Guard restored",
+    ].map((detail) => ({
+      label: "Trace",
+      detail,
+      repo: null,
+      file: null,
+      line: null,
+      command: null,
+      sha: null,
+    }));
+    const second = renderReviewCommentFromReport(
+      keepOpenPullReport(
+        { reviewed_at: "2026-07-12T00:00:00Z", pull_head_sha: LATER_REVIEW_HEAD_SHA },
+        { reproductionAssessment: "Reproduced.\nWhat I checked:\nA paragraph.", evidence },
+      ),
+      "none",
+      { destination, previousReviewCommentBody: first },
+    );
+    assert.match(second, /What I checked&#58;\nA paragraph/);
+    assert.deepEqual(second.match(/^- \*\*Trace:\*\* .+$/gm), [
+      "- **Trace:** " + ref + " resolved: Guard restored.",
+      ...Array.from({ length: 5 }, (_, i) => "- **Trace:** Check " + i + "."),
+    ]);
+    const legacy = second.replace("What I checked&#58;", "What I checked:");
+    for (const body of [second, legacy, legacy.replace("A paragraph.", "- " + ref + " disputed")]) {
+      const next = followUp(body);
+      assert.deepEqual(next.findingReconciliation.mentions, [
+        { ref, source: "previousClawSweeperReview.findingEvidence", claim: "resolved" },
+      ]);
+      assert.equal(next.findingReconciliation.disposition, "unknown");
+    }
+  }
 });
 
 test("priority selection survives rollover and retains known loss without upgrading a legacy ledger", () => {

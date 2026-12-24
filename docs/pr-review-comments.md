@@ -992,8 +992,12 @@ as separate observations. Rank-ups retain up to six items of 600 characters each
 When a cycle loses titles or shortens text, the v1 marker adds an optional
 `loss=2:1,-` attribute (example: two omitted and one shortened in the first
 cycle, no recorded counts for the second). Entries follow visible cycle order.
-Older readers can ignore the attribute. Cycle identity, lifetime count, ledger
-lines and digest rules remain unchanged. Missing original counts are unknown,
+Older standalone v1 parsers can ignore the attribute. The previous compact CLI
+instead checks that re-rendering reproduces the stored ledger exactly. It reports
+the store as invalid if any cycle contains more than six titles or the marker
+includes `loss`. Before rolling back, back up and move the private store aside
+or use `--no-local-history`. The new CLI can read older stores. Cycle identity,
+lifetime count, ledger lines and digest rules remain unchanged. Missing original counts are unknown,
 including older six-title cycles, not proof that every finding survived. A
 history-only fallback does not recover finding bodies, risks or rank-ups.
 
@@ -1008,8 +1012,12 @@ inline discussion and additional prompt (including `--body-file`), with an
 omitted count. A reference followed by `resolved`,
 `disputed`, `superseded`, `unresolved`, `regression` or `evidence` labels a
 claim only. The current completed hosted or debug comment can also supply up
-to 16 reference mentions from `What I checked` (`findingEvidence`); only the
-reference and outcome label are projected, not the evidence prose. Compact-only
+to 16 reference mentions from the `What I checked:` list inside `### Evidence`
+(`findingEvidence`). Only the reference and outcome label are projected, not
+the evidence prose. The six published slots go first to entries with explicit
+reference/outcome pairs, then to other supporting evidence in input order. Group
+related rechecks within six entries; later entries beyond the cap do not publish.
+The list label is reserved so quoted prose cannot supply the list. Compact-only
 history cannot recover that section. Ordinary prose in the PR and discussion
 still reaches the reviewer without any special syntax.
 No reference, claim, repeated title, shared line, later pass or missing item

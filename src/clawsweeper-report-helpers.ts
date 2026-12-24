@@ -93,10 +93,11 @@ export function publicTableCell(value: string): string {
     .trim();
 }
 
-// "Next rank-up steps:" and "Vision evidence:" are renderer-owned list labels whose
-// first occurrence the report re-parser trusts; the rating summary and vision reason
-// render above those lists, so a quoted label line would otherwise supply the items.
-const OWNED_REPORT_LIST_LABELS = new Set(["next rank-up steps", "vision evidence"]);
+const OWNED_REPORT_LIST_LABELS = new Set([
+  "next rank-up steps",
+  "vision evidence",
+  "what i checked",
+]);
 
 export function neutralizeOwnedSectionSpoofing(value: string): string {
   // GitHub normalizes CRLF and bare CR to line endings, so normalize first or a

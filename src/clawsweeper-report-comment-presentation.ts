@@ -19,7 +19,11 @@ import {
 import { renderDecisionPacketPublicBlock } from "./decision-packets.js";
 import { reportAllowsAutomation } from "./manual-publication-policy.js";
 import { reportReviewDecision } from "./report-review-decision.js";
-import { neutralizeReviewControlMarkers, renderReviewHistorySection } from "./review-history.js";
+import {
+  hasFindingRecheck,
+  neutralizeReviewControlMarkers,
+  renderReviewHistorySection,
+} from "./review-history.js";
 import {
   labelJustificationsFromPublicReport,
   labelJustificationsMarkdown,
@@ -234,14 +238,23 @@ function renderKeepOpenCommentFromReport(
     ? reviewDecision.realBehaviorProof
     : proofPolicy.assessment;
   const proofSummary = isPullRequest ? scoreProof.summary : "";
-  const evidence = reviewDecision.evidence
-    .filter(
-      (entry) =>
-        !proofSummary ||
-        Boolean(entry.file || entry.sha || entry.command) ||
-        /https?:\/\//i.test(entry.detail) ||
-        !publicReviewTextIsSame(entry.detail, proofSummary),
-    )
+  const rechecks = [];
+  const supporting = [];
+  for (const entry of reviewDecision.evidence) {
+    if (isPullRequest && (hasFindingRecheck(entry.detail) || hasFindingRecheck(entry.label))) {
+      rechecks.push(entry);
+    } else if (
+      !proofSummary ||
+      entry.file ||
+      entry.sha ||
+      entry.command ||
+      /https?:\/\//i.test(entry.detail) ||
+      !publicReviewTextIsSame(entry.detail, proofSummary)
+    ) {
+      supporting.push(entry);
+    }
+  }
+  const evidence = [...rechecks, ...supporting]
     .slice(0, 6)
     .map((entry) => closeEvidenceLine(entry, profile));
   const likelyOwners = likelyOwnerLines(reviewDecision.likelyOwners, profile);

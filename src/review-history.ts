@@ -345,17 +345,34 @@ export function reviewHistoryForReviewer(body: string) {
 const FINDING_MENTION =
   /\b(cs-[0-9a-f]{16})\b(?:[ :\t]+(resolved|disputed|superseded|unresolved|regression|evidence)\b)?/g;
 
+export function hasFindingRecheck(text: string): boolean {
+  for (const match of text.matchAll(FINDING_MENTION)) {
+    if (match[2]) return true;
+  }
+  return false;
+}
+
 export function findingEvidence(body: string) {
   const lines = body.split(/\r?\n/);
   const fenced = fencedLineStates(lines);
-  const start = lines.findIndex((line, i) => !fenced[i] && line === "What I checked:");
-  if (start < 0) return undefined;
+  const section = lines.findIndex((line, i) => !fenced[i] && line === "### Evidence");
+  if (section < 0) return undefined;
+  let inList = false;
   const mentions: string[] = [];
   let omitted = 0;
-  for (let i = start + 1; i < lines.length; i++) {
+  for (let i = section + 1; i < lines.length; i++) {
     const line = lines[i]!;
+    if (fenced[i]) {
+      if (inList) break;
+      continue;
+    }
+    if (/^(?:#{1,6}\s|<\/?details>|<!--)/.test(line)) break;
+    if (!inList) {
+      inList = line === "What I checked:";
+      continue;
+    }
     if (!line.trim()) continue;
-    if (fenced[i] || !line.startsWith("- ")) break;
+    if (!line.startsWith("- ")) break;
     for (const [, ref, claim] of line.matchAll(FINDING_MENTION)) {
       if (mentions.length === MAX_CYCLE_FINDINGS) omitted++;
       else mentions.push(claim ? ref + " " + claim : ref!);
