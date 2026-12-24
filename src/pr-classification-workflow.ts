@@ -11,7 +11,11 @@ import {
   type ActionEventAttributes,
   type ActionEventStatus,
 } from "./action-ledger.js";
-import { createLabelMutationOperations, type LabelGh } from "./clawsweeper-label-mutations.js";
+import {
+  createLabelMutationOperations,
+  labelCapacityError,
+  type LabelGh,
+} from "./clawsweeper-label-mutations.js";
 import {
   ghObservedMutationCommand,
   withMutationReceiptRunner,
@@ -289,10 +293,14 @@ async function runPrClassificationAttempt(
               });
               return output;
             } catch (error) {
+              const itemAdd =
+                idempotencyIdentity.startsWith(`issue_labels_sync:${options.number}:add=`) &&
+                idempotencyIdentity.endsWith(":remove=");
+              const capacity = itemAdd && labelCapacityError(error);
               finishWorkflowMutationAttempt(
                 root,
                 attempt,
-                knownNoMutation?.(error) ? "rejected" : "unknown",
+                capacity || knownNoMutation?.(error) ? "rejected" : "unknown",
                 {
                   ...context,
                   subject: { ...context.subject, sourceRevision: request.digest },
@@ -300,6 +308,10 @@ async function runPrClassificationAttempt(
                   phaseSeq: ++sequence,
                 },
               );
+              if (itemAdd)
+                throw new PrClassificationError(
+                  capacity ? "label-capacity" : "label-write-unknown",
+                );
               throw error;
             }
           },
@@ -321,6 +333,37 @@ async function runPrClassificationAttempt(
           outcome: published.itemMutationPublished ? "published" : "unchanged",
           labels: wanted,
         };
+      } catch (error) {
+        if (!(error instanceof PrClassificationError)) throw error;
+        if (error.diagnostic === "label-capacity") {
+          record("skipped", "publication-result", {
+            status_kind: error.diagnostic,
+            action_count: 0,
+          });
+          return { outcome: error.diagnostic, labels: [] };
+        }
+        if (error.diagnostic !== "label-write-unknown") throw error;
+        let current: IntakeSnapshot;
+        try {
+          current = read();
+        } catch {
+          throw error;
+        }
+        if (
+          current.repository !== snapshot.repository ||
+          current.kind !== snapshot.kind ||
+          current.number !== snapshot.number ||
+          current.headSha !== snapshot.headSha ||
+          !wanted.every((name) =>
+            current.labels.some((label) => label.toLowerCase() === name.toLowerCase()),
+          )
+        )
+          throw error;
+        record("completed", "publication-result", {
+          status_kind: error.diagnostic,
+          completion_reason: "labels_verified",
+        });
+        return { outcome: "labels_verified", labels: wanted };
       } finally {
         mutations.discardIssueLabelMutationBatch(options.number);
       }

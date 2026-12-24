@@ -1,0 +1,1 @@
+- Stop retrying PR classification labels when GitHub rejects the batch at capacity, and verify uncertain additions without replaying them.

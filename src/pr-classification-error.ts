@@ -1,4 +1,6 @@
 export type PrClassificationFailure =
+  | "label-capacity"
+  | "label-write-unknown"
   | "source-limit"
   | "source-drift"
   | "snapshot-drift"

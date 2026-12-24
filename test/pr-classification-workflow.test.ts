@@ -14,7 +14,7 @@ import { classifyPullRequest } from "../dist/pr-classification.js";
 import { useFakeScanner } from "./agent-input-scan-helpers.ts";
 import type { IntakeSnapshot } from "../dist/intake-triage-workflow.js";
 
-function fixture(t: TestContext) {
+function fixture(t: TestContext, onEdit?: (live: IntakeSnapshot) => void) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "pr-classification-")));
   const values = {
     CLAWSWEEPER_ACTION_LEDGER_FORCE: "1",
@@ -90,6 +90,7 @@ function fixture(t: TestContext) {
           operation: () => {
             writes.push(mutation.args.join(" "));
             if (mutation.args[0] === "label") afterDefinition();
+            else if (onEdit) onEdit(live);
             else {
               live.labels.push("P1", "impact:crash-loop");
               live.updatedAt = "2026-11-23T00:00:01Z";
@@ -378,6 +379,68 @@ for (const failure of ["source-limit", "receipt-unavailable"] as const) {
     assert.equal(f.calls(), 0);
     const receipts = readAllSpooledActionEvents(f.root);
     assert.equal(receipts.filter((e) => e.attributes.status_kind === failure).length, 1);
+  });
+}
+
+test("classification stops at a confirmed label cap without fallback or removal", async (t) => {
+  const f = fixture(t, () => {
+    throw new Error(
+      "GraphQL: Validation failed: Labels can have a maximum of 100 labels (addLabelsToLabelable)",
+    );
+  });
+  f.live.labels.push(...Array.from({ length: 98 }, (_, i) => `existing-${i}`));
+  const before = [...f.live.labels];
+  assert.deepEqual(await runPrClassificationWorkflow(f.options), {
+    outcome: "label-capacity",
+    labels: [],
+  });
+  assert.deepEqual(f.live.labels, before);
+  assert.deepEqual(
+    f.writes.filter((w) => w.startsWith("issue")),
+    ["issue edit 42 --add-label P1,impact:crash-loop"],
+  );
+  const events = readAllSpooledActionEvents(f.root);
+  assert.equal(
+    events.find((e) => e.attributes.completion_reason === "mutation_rejected")?.action.mutation,
+    false,
+  );
+  assert.ok(events.some((e) => e.attributes.status_kind === "label-capacity"));
+  assert.ok(!events.some((e) => e.attributes.completion_reason === "mutation_outcome_unknown"));
+});
+
+for (const mode of ["complete", "partial", "unavailable", "changed-head"]) {
+  test(`classification reads back ${mode} labels without attributing or retrying an ambiguous edit`, async (t) => {
+    let edited = false;
+    let reads = 0;
+    const f = fixture(t, (live) => {
+      edited = true;
+      live.labels.push("p1");
+      if (mode !== "partial") live.labels.push("impact:crash-loop");
+      if (mode === "changed-head") live.headSha = "c".repeat(40);
+      throw new Error("connection reset");
+    });
+    f.options.readSnapshot = () => {
+      if (edited) {
+        reads++;
+        if (mode === "unavailable") throw new Error("offline");
+      }
+      return structuredClone(f.live);
+    };
+    const result = runPrClassificationWorkflow(f.options);
+    if (mode === "complete")
+      assert.deepEqual(await result, {
+        outcome: "labels_verified",
+        labels: ["P1", "impact:crash-loop"],
+      });
+    else await assert.rejects(result, /label-write-unknown/);
+    assert.equal(reads, 1);
+    assert.equal(f.calls(), 1);
+    assert.equal(f.writes.filter((w) => w.startsWith("issue")).length, 1);
+    assert.ok(
+      readAllSpooledActionEvents(f.root).some(
+        (e) => e.attributes.completion_reason === "mutation_outcome_unknown",
+      ),
+    );
   });
 }
 
