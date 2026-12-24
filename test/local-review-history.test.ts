@@ -234,6 +234,7 @@ test("debug and compact history compete by compatible completion time", privateP
   next.save();
   for (const debug of [
     comment,
+    comment.replace("00:00:00Z", "unknown"),
     newer.replace(b, "c".repeat(40)).replace("00:00:01Z", "00:00:04Z"),
     "invalid",
   ]) {
@@ -327,6 +328,69 @@ test(
     assert.equal(ledger.totalCompletedCycles, 4);
   },
 );
+
+test(
+  "debug follow-ups reunite split cycles and prefer details for the same completion",
+  privatePosixStore,
+  (t) => {
+    const { open } = fixture(t);
+    const options = { item, context: {}, extract };
+    const cycle = (i: number) => comment.replace("00:00:00Z", "00:00:0" + i + "Z");
+    const seed = open("--local-history");
+    seed.load(options).stage(cycle(0), "");
+    seed.save();
+    const shared = open().load(options).body;
+    const debug = cycle(1) + "\n" + shared;
+    const plain = open();
+    plain.load(options).stage(cycle(2), "");
+    plain.save();
+    const follow = open();
+    const loaded = follow.load({ ...options, debugBody: () => debug });
+    assert.equal(options.context.previousClawSweeperReview.reviewedAt, "2026-01-01T00:00:02Z");
+    const times = (body: string) =>
+      parseReviewHistory(body).cycles.map((c) => c.reviewedAt.slice(-2));
+    assert.deepEqual(times(loaded.historyBody), ["0Z", "1Z", "2Z"]);
+    assert.equal(options.context.previousClawSweeperReview.earlierReviewCycles.length, 2);
+    const detailed = cycle(3) + "\n## Summary\n\nDebug detail only\n" + loaded.historyBody;
+    loaded.stage(detailed, "");
+    follow.save();
+    const saved = open().load(options).body;
+    assert.deepEqual(times(saved), ["0Z", "1Z", "2Z", "3Z"]);
+    assert.doesNotMatch(saved, /Debug detail only/);
+    open().load({ ...options, debugBody: () => detailed });
+    assert.equal(options.context.previousClawSweeperReview.summary, "Debug detail only");
+    assert.equal(options.context.previousClawSweeperReview.completedReviewCycles, 4);
+    assert.equal(options.context.previousClawSweeperReview.coverage.history.retainedCycles, 3);
+    const later = cycle(4) + "\n" + shared;
+    const joined = open().load({ ...options, debugBody: () => later });
+    assert.deepEqual(times(joined.historyBody), ["0Z", "1Z", "2Z", "3Z", "4Z"]);
+    assert.equal(options.context.previousClawSweeperReview.earlierReviewCycles.length, 4);
+  },
+);
+
+test("unidentified legacy issue history leaves the GitHub review in context", (t) => {
+  const { open } = fixture(t);
+  const github = extract(comment);
+  const context = { previousClawSweeperReview: github };
+  const issue = { ...item, kind: "issue" };
+  const debugBody = () =>
+    "Codex review: this still needs some work.\n\n<!-- clawsweeper-review-version item=17 sha=na v=1 -->";
+  const state = open();
+  assert.equal(state.load({ item: issue, context, extract, debugBody }).body, "");
+  assert.equal(state.statuses.get(17), "invalid");
+  assert.equal(context.previousClawSweeperReview, github);
+  if (process.platform === "win32") return;
+  const compact = open("--local-history");
+  compact
+    .load({ item: issue, context, extract, debugBody })
+    .stage(debugBody(), "---\nmain_sha: " + sha + "\nreviewed_at: 2026-01-01T00:00:00Z\n---\n");
+  compact.save();
+  const next = open();
+  next.load({ item: issue, context, extract, debugBody });
+  assert.equal(next.statuses.get(17), "loaded");
+  assert.equal(context.previousClawSweeperReview.reviewedSha, sha);
+  assert.notEqual(context.previousClawSweeperReview, github);
+});
 
 test("distinct writers finishing in reverse order retain both reviews", privatePosixStore, (t) => {
   const { open } = fixture(t);

@@ -19,6 +19,7 @@ import {
   parseReviewHistory,
   renderReviewHistorySection,
   reviewHistoryCycleFromCommentBody,
+  reviewHistoryForReviewer,
   type ReviewHistoryCycle,
   type ReviewHistoryLedger,
 } from "./review-history.js";
@@ -83,26 +84,39 @@ type HistoryUpdate = {
   applies?: ((sha: string) => boolean) | undefined;
 };
 
-function updatedBody({ previous, cycle, applies }: HistoryUpdate, stored?: string): string {
-  const current = parseReviewHistory(stored ?? "");
-  const latest = current.cycles.at(-1);
-  if (!latest || (applies && !applies(latest.sha))) {
-    return renderReviewHistorySection(appendReviewHistoryCycle(previous, cycle), "local-history");
-  }
+function completedAt(cycle: ReviewHistoryCycle) {
+  const time = Date.parse(cycle.reviewedAt);
+  return Number.isFinite(time) ? time : -Infinity;
+}
+
+function mergeCycles(
+  current: ReviewHistoryLedger,
+  previous: ReviewHistoryLedger,
+  cycle?: ReviewHistoryCycle,
+): ReviewHistoryLedger {
   const [longer, other] =
     current.totalCompletedCycles >= previous.totalCompletedCycles
       ? [current, previous]
       : [previous, current];
   const omitted = longer.totalCompletedCycles - longer.cycles.length;
-  const oldest = Date.parse(longer.cycles[0]!.reviewedAt);
-  const additional = other.cycles.filter((c) => !omitted || Date.parse(c.reviewedAt) >= oldest);
-  const ordered = [...longer.cycles, ...additional, cycle].sort(
-    (a, b) => Date.parse(a.reviewedAt) - Date.parse(b.reviewedAt),
+  const oldest = completedAt(longer.cycles[0]!);
+  const additional = other.cycles.filter((c) => !omitted || completedAt(c) >= oldest);
+  const ordered = [...longer.cycles, ...additional, ...(cycle ? [cycle] : [])].sort(
+    (a, b) => completedAt(a) - completedAt(b),
   );
-  const ledger = ordered.reduce<ReviewHistoryLedger>(appendReviewHistoryCycle, {
+  return ordered.reduce<ReviewHistoryLedger>(appendReviewHistoryCycle, {
     cycles: [],
     totalCompletedCycles: omitted,
   });
+}
+
+function updatedBody({ previous, cycle, applies }: HistoryUpdate, stored?: string): string {
+  const current = parseReviewHistory(stored ?? "");
+  const latest = current.cycles.at(-1);
+  const ledger =
+    latest && (!applies || applies(latest.sha))
+      ? mergeCycles(current, previous, cycle)
+      : appendReviewHistoryCycle(previous, cycle);
   return renderReviewHistorySection(ledger, "local-history");
 }
 
@@ -181,7 +195,8 @@ export function openLocalHistory(args: Args, checkout: string) {
       );
       let reason: HistoryStatus = status;
       let body = "";
-      let newest = -Infinity;
+      let previous: ReviewHistoryLedger = { cycles: [], totalCompletedCycles: 0 };
+      let mergedBody = "";
       const compact = entries.get(key);
       for (const read of [() => compact, debugBody]) {
         if (status === "disabled") break;
@@ -189,10 +204,7 @@ export function openLocalHistory(args: Args, checkout: string) {
         if (!candidate) continue;
         const prior = extract(candidate);
         const sha = prior.reviewedSha ?? "";
-        if (
-          !prior.completedReviewCycles ||
-          (item.kind === "pull_request" && !/^[a-f0-9]{40}$/i.test(sha))
-        ) {
+        if (!prior.completedReviewCycles || !/^[a-f0-9]{40}$/i.test(sha)) {
           if (!body) reason = "invalid";
           continue;
         }
@@ -200,16 +212,37 @@ export function openLocalHistory(args: Args, checkout: string) {
           if (!body) reason = "unrelated";
           continue;
         }
-        const time = Date.parse(
-          prior.coverage.completedCycle?.reviewedAt ?? prior.reviewedAt ?? "",
+        const ledger = appendReviewHistoryCycle(
+          parseReviewHistory(candidate),
+          reviewHistoryCycleFromCommentBody(candidate),
         );
-        const completed = Number.isFinite(time) ? time : -Infinity;
-        if (body && completed <= newest) continue;
-        newest = completed;
-        body = candidate;
-        const latest = parseReviewHistory(body).cycles.at(-1);
-        if (latest && !prior.status) prior.status = latest.verdict;
-        context.previousClawSweeperReview = prior;
+        let selected = prior;
+        if (body) {
+          previous = mergeCycles(previous, ledger);
+          mergedBody = renderReviewHistorySection(previous, "local-history");
+          const latest = previous.cycles.at(-1)!;
+          if (
+            latest.sha === sha &&
+            latest.reviewedAt === prior.coverage.completedCycle?.reviewedAt
+          ) {
+            body = candidate;
+            const earlier = {
+              cycles: previous.cycles.slice(0, -1),
+              totalCompletedCycles: previous.totalCompletedCycles - 1,
+            };
+            const projection = reviewHistoryForReviewer(
+              renderReviewHistorySection(earlier, "local-history"),
+            );
+            prior.earlierReviewCycles = projection.ledger.cycles;
+            prior.completedReviewCycles = previous.totalCompletedCycles;
+            prior.coverage.history = projection.coverage;
+          } else selected = extract(mergedBody);
+        } else {
+          previous = ledger;
+          body = candidate;
+        }
+        if (!selected.status) selected.status = previous.cycles.at(-1)!.verdict;
+        context.previousClawSweeperReview = selected;
         reason = "loaded";
       }
       if (debugBody && reason === "not_enabled") reason = "no_match";
@@ -219,6 +252,7 @@ export function openLocalHistory(args: Args, checkout: string) {
       );
       return {
         body,
+        historyBody: mergedBody || body,
         stage: path
           ? (comment: string, report: string) => {
               const cycle = reviewHistoryCycleFromCommentBody(comment);
@@ -228,10 +262,6 @@ export function openLocalHistory(args: Args, checkout: string) {
                 cycle.reviewedAt = frontMatterValue(report, "reviewed_at") ?? "unknown";
               }
               if (!/^[a-f0-9]{40}$/i.test(cycle.sha)) return;
-              const previous = appendReviewHistoryCycle(
-                parseReviewHistory(body),
-                reviewHistoryCycleFromCommentBody(body),
-              );
               const update = { key, previous, cycle, applies: range?.applies };
               entries.set(key, updatedBody(update));
               changes.push(update);

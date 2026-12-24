@@ -200,7 +200,7 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
         reviewPolicy,
         structuralRecord: null,
         itemLocalReviewHistoryPath: localReviewHistoryPath,
-        previousLocalReviewCommentBody: history.body,
+        previousLocalReviewCommentBody: history.historyBody,
         stageHistory: history.stage,
         localRange: true,
         metadataBytes: itemOutputBudget.metadataBytes,

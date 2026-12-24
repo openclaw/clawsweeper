@@ -733,7 +733,10 @@ reports, prompts or logs are saved there. Delete that file to clear history and
 disable automatic reuse. Ranges match by repository, resolved merge base and
 ancestry. Exact reviews match repository, item type and number; managed temporary
 PR checkouts use the invocation worktree for storage. Outside a Git worktree this
-store is unavailable. Failed runs do not advance it.
+store is unavailable. Failed runs do not advance it. Debug follow-ups combine
+compatible cycles from both stores and prefer the detailed debug review for
+the same completion. A legacy issue comment without a reviewed SHA cannot
+replace the previous GitHub review.
 
 On Windows, compact history is unavailable: the CLI cannot verify owner-only
 access from POSIX file modes. It does not read or update a previous compact file
