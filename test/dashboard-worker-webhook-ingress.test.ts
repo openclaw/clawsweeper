@@ -2528,6 +2528,76 @@ test("hosted webhook requeues unlocked and close-guard removal events", async ()
   }
 });
 
+test("hosted webhook does not requeue a review when ClawSweeper removes its own merge-risk label", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => jsonResponse({ head: { sha: "e".repeat(40) } });
+  const storage = new MemoryDurableStorage();
+  const queue = new ExactReviewQueue(
+    { storage },
+    { hostedPublicTargetProbe: publicHostedTargetProbe },
+  );
+  const send = async (login: string, label: string, updatedAt: string) => {
+    const response = await worker.fetch(
+      signedGithubWebhookRequest({
+        event: "pull_request",
+        secret: "test-secret",
+        deliveryId: `unlabeled-${login}-${updatedAt}`,
+        payload: {
+          action: "unlabeled",
+          repository: {
+            full_name: "openclaw/fs-safe",
+            default_branch: "trunk",
+            private: false,
+            archived: false,
+            fork: false,
+            has_issues: true,
+          },
+          pull_request: { number: 640, head: { sha: "e".repeat(40) }, updated_at: updatedAt },
+          label: { name: label },
+          sender: { login },
+          installation: { id: 123 },
+        },
+      }),
+      {
+        CLAWSWEEPER_WEBHOOK_SECRET: "test-secret",
+        GITHUB_TOKEN: "test-token",
+        hostedPublicTargetProbe: publicHostedTargetProbe,
+        EXACT_REVIEW_QUEUE: new MemoryDurableNamespace(queue),
+      },
+    );
+    assert.equal(response.status, 202);
+    return (await response.json()) as { queued?: boolean };
+  };
+  const revision = async () => {
+    const stored = (await storage.get("exact-review-queue")) as
+      | { items: Record<string, { revision: number }> }
+      | undefined;
+    return stored?.items["openclaw/fs-safe#640"]?.revision ?? 0;
+  };
+  const mergeRisk = "merge-risk: 🚨 security-boundary";
+  try {
+    // A maintainer's removal is new input, so it starts a review.
+    assert.equal((await send("maintainer", mergeRisk, "2026-12-24T01:10:00Z")).queued, true);
+    assert.equal(await revision(), 1);
+
+    // The review's own label sync must not supersede the review that wrote it.
+    for (const [index, login] of ["clawsweeper[bot]", "openclaw-clawsweeper[bot]"].entries()) {
+      assert.notEqual((await send(login, mergeRisk, `2026-12-24T01:2${index}:00Z`)).queued, true);
+      assert.equal(await revision(), 1);
+    }
+
+    // Guards that the review does not derive still request a review, and a user
+    // account named "clawsweeper" is not the App.
+    assert.equal(
+      (await send("clawsweeper[bot]", "clawsweeper:automerge", "2026-12-24T01:30:00Z")).queued,
+      true,
+    );
+    assert.equal((await send("clawsweeper", mergeRisk, "2026-12-24T01:31:00Z")).queued, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("hosted webhook materializes removal of non-close-guard labels", async () => {
   const response = await worker.fetch(
     signedGithubWebhookRequest({

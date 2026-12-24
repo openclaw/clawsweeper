@@ -419,6 +419,14 @@ keyless item workflow no longer creates or recovers them. Comment concurrency
 still uses the source comment ID, and ignored bot label events use their own
 actor-specific suffix, so neither can cancel an unrelated item admission.
 
+The App-webhook path queues a review when a close-guard label is removed. It
+makes one exception: when ClawSweeper itself removes `merge-risk: 🚨
+security-boundary`, the removal is the current review publishing its verdict, so
+the event only updates the read model. Queueing it would supersede the review
+that is still publishing and run the same command again on an unchanged head.
+Any other account removing that label, and ClawSweeper removing any other
+close-guard label, still queues a review.
+
 Comments are a lightweight trigger only when the body contains a ClawSweeper
 command, and generated proof-nudge comments are explicitly ignored before
 command matching. Eligible open-item `review` and `re-review` command versions

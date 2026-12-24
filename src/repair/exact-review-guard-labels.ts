@@ -68,6 +68,25 @@ export function isExactReviewCloseGuardLabel(value: unknown): boolean {
   );
 }
 
+/**
+ * Removing a close guard requests a review, because the guard may have held an
+ * earlier verdict. The merge-risk label is different when ClawSweeper removes
+ * it: the removal publishes the current review's verdict. A request there
+ * supersedes the review that is still publishing and runs its command again.
+ */
+export function closeGuardRemovalRequestsReview(
+  label: unknown,
+  removedByClawSweeper: boolean,
+): boolean {
+  if (!isExactReviewCloseGuardLabel(label)) return false;
+  return !(
+    removedByClawSweeper &&
+    String(label ?? "")
+      .trim()
+      .toLowerCase() === SECURITY_BOUNDARY_MERGE_RISK_LABEL
+  );
+}
+
 const REVIEW_SOURCE_LABEL_EXCEPTIONS = new Set<string>([
   HUMAN_REVIEW_LABEL,
   MANUAL_ONLY_LABEL,
