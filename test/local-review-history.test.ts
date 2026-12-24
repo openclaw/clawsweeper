@@ -286,6 +286,75 @@ test(
   },
 );
 
+test(
+  "late ancestor saves retain descendant cycles without exposing them to older heads",
+  privatePosixStore,
+  (t) => {
+    const { checkout, open, path } = fixture(t);
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: checkout, encoding: "utf8" }).trim();
+    git("config", "user.name", "Range Tester");
+    git("config", "user.email", "test@example.test");
+    git("config", "commit.gpgsign", "false");
+    const commit = (name: string) => {
+      git("commit", "--allow-empty", "-qm", name);
+      return git("rev-parse", "HEAD");
+    };
+    const baseSha = commit("base");
+    const a = commit("ancestor");
+    const b = commit("child");
+    git("checkout", "--detach", "-q", a);
+    const sibling = commit("sibling");
+    const options = (head: string) => ({
+      item: { ...item, number: 0 },
+      context: {},
+      extract,
+      range: {
+        baseSha,
+        applies: (value: string) =>
+          spawnSync("git", ["merge-base", "--is-ancestor", value, head], { cwd: checkout })
+            .status === 0,
+      },
+    });
+    const cycle = (head: string, n: number) =>
+      comment
+        .replace(sha, head)
+        .replace("this title", "finding " + n)
+        .replace("00:00:00Z", "00:00:0" + n + "Z");
+    const seed = open("--local-history");
+    seed.load(options(a)).stage(cycle(a, 0), "");
+    seed.save();
+    const initial = readFileSync(path);
+    for (const [first, last] of [
+      [b, a],
+      [a, b],
+      [b, b],
+    ]) {
+      writeFileSync(path, initial);
+      const left = open(),
+        right = open();
+      const early = left.load(options(first)),
+        late = right.load(options(last));
+      early.stage(cycle(first, 1), "");
+      left.save();
+      late.stage(cycle(last, 2), "");
+      right.save();
+      const loaded = open().load(options(b));
+      assert.deepEqual(
+        parseReviewHistory(loaded.body).cycles.map((c) => c.sha),
+        [a, first, last],
+      );
+      for (const head of [a, sibling]) {
+        const visible = parseReviewHistory(open().load(options(head)).body);
+        assert.deepEqual(
+          visible.cycles.map((c) => c.sha),
+          [a, first, last].filter((s) => s === a),
+        );
+      }
+    }
+  },
+);
+
 test("locked range updates never append a concurrently saved sibling", privatePosixStore, (t) => {
   const { open } = fixture(t);
   const range = (head: string) => ({

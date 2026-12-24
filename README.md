@@ -731,7 +731,9 @@ with at most eight cycles each: reviewed SHA, time, verdict, cycle count and up 
 six finding titles per cycle. Titles can contain sensitive text. No finding bodies,
 reports, prompts or logs are saved there. Delete that file to clear history and
 disable automatic reuse. Ranges match by repository, resolved merge base and
-ancestry. Exact reviews match repository, item type and number; managed temporary
+ancestry. Overlapping compact saves keep both ancestor and descendant reviews
+even when the ancestor finishes last. Each range prompt sees only cycles at
+its pinned head or its ancestors. Exact reviews match repository, item type and number; managed temporary
 PR checkouts use the invocation worktree for storage. Outside a Git worktree this
 store is unavailable. Failed runs do not advance it. Debug follow-ups combine
 compatible cycles from both stores and prefer the detailed debug review for

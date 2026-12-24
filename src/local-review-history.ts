@@ -10,7 +10,7 @@ import {
 import os from "node:os";
 import { join } from "node:path";
 import { boolArg, stringArg, type Args } from "./clawsweeper-args.js";
-import { run } from "./clawsweeper-review-io.js";
+import { isRangeAncestor, run } from "./clawsweeper-review-io.js";
 import type { Item, ItemContext, PreviousClawSweeperReview } from "./clawsweeper-types.js";
 import { sha256 } from "./content-hash.js";
 import { frontMatterValue } from "./report-front-matter.js";
@@ -81,7 +81,7 @@ type HistoryUpdate = {
   key: string;
   previous: ReviewHistoryLedger;
   cycle: ReviewHistoryCycle;
-  applies?: ((sha: string) => boolean) | undefined;
+  related?: ((sha: string) => boolean) | undefined;
 };
 
 function completedAt(cycle: ReviewHistoryCycle) {
@@ -110,13 +110,22 @@ function mergeCycles(
   });
 }
 
-function updatedBody({ previous, cycle, applies }: HistoryUpdate, stored?: string): string {
-  const current = parseReviewHistory(stored ?? "");
-  const latest = current.cycles.at(-1);
-  const ledger =
-    latest && (!applies || applies(latest.sha))
-      ? mergeCycles(current, previous, cycle)
-      : appendReviewHistoryCycle(previous, cycle);
+function matchingCycles(
+  ledger: ReviewHistoryLedger,
+  matches: (sha: string) => boolean,
+): ReviewHistoryLedger {
+  const cycles = ledger.cycles.filter((cycle) => matches(cycle.sha));
+  return cycles.length === ledger.cycles.length
+    ? ledger
+    : { cycles, totalCompletedCycles: cycles.length };
+}
+
+function updatedBody({ previous, cycle, related }: HistoryUpdate, stored?: string): string {
+  const saved = parseReviewHistory(stored ?? "");
+  const current = related ? matchingCycles(saved, related) : saved;
+  const ledger = current.cycles.length
+    ? mergeCycles(current, previous, cycle)
+    : appendReviewHistoryCycle(previous, cycle);
   return renderReviewHistorySection(ledger, "local-history");
 }
 
@@ -202,7 +211,18 @@ export function openLocalHistory(args: Args, checkout: string) {
       let previous: ReviewHistoryLedger = { cycles: [], totalCompletedCycles: 0 };
       let mergedBody = "";
       let acceptedDebugBody: string | undefined;
-      const compact = entries.get(key);
+      const ancestry = new Map<string, boolean>();
+      const applies = (sha: string) => {
+        if (!range) return true;
+        if (!ancestry.has(sha)) ancestry.set(sha, range.applies(sha));
+        return ancestry.get(sha)!;
+      };
+      let compact = entries.get(key);
+      if (compact && range) {
+        const visible = matchingCycles(parseReviewHistory(compact), applies);
+        compact = renderReviewHistorySection(visible, "local-history");
+        if (!compact) reason = "unrelated";
+      }
       for (const read of [() => compact, debugBody]) {
         if (status === "disabled") break;
         const candidate = read?.();
@@ -213,7 +233,7 @@ export function openLocalHistory(args: Args, checkout: string) {
           if (!body) reason = "invalid";
           continue;
         }
-        if (range && !range.applies(sha)) {
+        if (!applies(sha)) {
           if (!body) reason = "unrelated";
           continue;
         }
@@ -269,7 +289,10 @@ export function openLocalHistory(args: Args, checkout: string) {
                 cycle.reviewedAt = frontMatterValue(report, "reviewed_at") ?? "unknown";
               }
               if (!/^[a-f0-9]{40}$/i.test(cycle.sha)) return;
-              const update = { key, previous, cycle, applies: range?.applies };
+              const related = range
+                ? (sha: string) => applies(sha) || isRangeAncestor(checkout, cycle.sha, sha)
+                : undefined;
+              const update = { key, previous, cycle, related };
               entries.set(key, updatedBody(update));
               changes.push(update);
             }

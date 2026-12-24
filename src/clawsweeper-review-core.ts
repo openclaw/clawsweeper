@@ -9,6 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join, relative, resolve } from "node:path";
+import { isRangeAncestor } from "./clawsweeper-review-io.js";
 import {
   agentRunner,
   reviewNetworkCapability,
@@ -194,13 +195,7 @@ export function createReviewCoreRuntime({
     reviewedSha: string | null,
     headSha: string,
   ): boolean {
-    if (!reviewedSha || !/^[0-9a-f]{40}$/i.test(reviewedSha)) return false;
-    try {
-      run("git", ["merge-base", "--is-ancestor", reviewedSha, headSha], { cwd: targetDir });
-      return true;
-    } catch {
-      return false;
-    }
+    return isRangeAncestor(targetDir, reviewedSha, headSha, run);
   }
 
   function displayPath(path: string): string {
