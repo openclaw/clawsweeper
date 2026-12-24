@@ -1,5 +1,13 @@
-import { randomUUID } from "node:crypto";
-import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  lstatSync,
+  openSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import os from "node:os";
 import { join } from "node:path";
 import { boolArg, stringArg, type Args } from "./clawsweeper-args.js";
 import { run } from "./clawsweeper-review-io.js";
@@ -31,6 +39,10 @@ export function localHistoryDisabled(args: Args): boolean {
 }
 
 function readEntries(path: string): Map<string, string> {
+  const file = lstatSync(path);
+  if (file.uid !== process.getuid?.() || (file.mode & 0o077) !== 0 || file.nlink !== 1) {
+    throw new Error("Local history is not owner-only");
+  }
   const entries = JSON.parse(readBoundedReviewResult(path, MAX_BYTES));
   if (
     !Array.isArray(entries) ||
@@ -43,37 +55,84 @@ function readEntries(path: string): Map<string, string> {
         /^[a-f0-9]{64}$/.test(entry[0]) &&
         typeof entry[1] === "string" &&
         entry[1] &&
-        renderReviewHistorySection(parseReviewHistory(entry[1])) === entry[1],
+        renderReviewHistorySection(parseReviewHistory(entry[1]), "local-history") === entry[1],
     )
   )
     throw new Error("Invalid local review history");
   return new Map(entries);
 }
 
+function acquireHistoryLock(lock: string): number {
+  const wait = new Int32Array(new SharedArrayBuffer(4));
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return openSync(lock, "wx", 0o600);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST" || attempt >= 50) throw error;
+      Atomics.wait(wait, 0, 0, 10);
+    }
+  }
+}
+
+function saveEntries(path: string, changes: Map<string, string>, optedIn: boolean) {
+  const lock = path + ".lock";
+  const fd = acquireHistoryLock(lock);
+  let committed = false;
+  try {
+    try {
+      const present = existsSync(path);
+      if (!optedIn && !present) return;
+      const current = present ? readEntries(path) : new Map<string, string>();
+      for (const [key, body] of changes) {
+        current.delete(key);
+        current.set(key, body);
+      }
+      const data = JSON.stringify([...current].slice(-MAX_SCOPES));
+      if (Buffer.byteLength(data) > MAX_BYTES)
+        throw new Error("Local history exceeded its byte limit");
+      writeFileSync(fd, data);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(lock, path);
+    committed = true;
+  } finally {
+    if (!committed) rmSync(lock, { force: true });
+  }
+}
+
 export function openLocalHistory(args: Args, checkout: string) {
   let path: string | undefined;
   let status: HistoryStatus = "disabled";
   let entries = new Map<string, string>();
+  const optedIn = boolArg(args.local_history);
   if (!localHistoryDisabled(args)) {
     try {
       const file = join(
         run("git", ["rev-parse", "--absolute-git-dir"], { cwd: checkout }),
         "clawsweeper-local-history.json",
       );
-      if (existsSync(file)) {
-        status = "invalid";
-        entries = readEntries(file);
+      const present = existsSync(file);
+      if (!present && !optedIn) status = "not_enabled";
+      else if (os.platform() === "win32") {
+        console.error(
+          "[review] Compact history unavailable on Windows: owner-only access cannot be verified. Use a private POSIX checkout or --no-local-history. Secure or remove any previously saved history.",
+        );
+        status = "unavailable";
+      } else {
+        if (present) {
+          status = "invalid";
+          entries = readEntries(file);
+        }
         path = file;
-      } else if (boolArg(args.local_history)) {
-        path = file;
+        status = "no_match";
       }
-      status = path ? "no_match" : "not_enabled";
     } catch {
       if (status !== "invalid") status = "unavailable";
     }
   }
   const statuses = new Map<number, HistoryStatus>();
-  let changed = false;
+  const changes = new Map<string, string>();
   return {
     statuses,
     load(options: {
@@ -88,30 +147,32 @@ export function openLocalHistory(args: Args, checkout: string) {
         JSON.stringify([item.repo.toLowerCase(), item.kind, item.number, range?.baseSha]),
       );
       let reason: HistoryStatus = status;
-      let body = entries.get(key) ?? "";
-      if (!body && debugBody && status !== "disabled") {
-        body = debugBody();
-        if (!body && status === "not_enabled") reason = "no_match";
-      }
-      if (body) {
-        const prior = extract(body);
+      let body = "";
+      for (const read of [() => entries.get(key), debugBody]) {
+        if (status === "disabled") break;
+        const candidate = read?.();
+        if (!candidate) continue;
+        const prior = extract(candidate);
         const sha = prior.reviewedSha ?? "";
         if (
           !prior.completedReviewCycles ||
           (item.kind === "pull_request" && !/^[a-f0-9]{40}$/i.test(sha))
         ) {
           reason = "invalid";
-          body = "";
-        } else if (range && !range.applies(sha)) {
-          reason = "unrelated";
-          body = "";
-        } else {
-          const latest = parseReviewHistory(body).cycles.at(-1);
-          if (latest && !prior.status) prior.status = latest.verdict;
-          context.previousClawSweeperReview = prior;
-          reason = "loaded";
+          continue;
         }
+        if (range && !range.applies(sha)) {
+          reason = "unrelated";
+          continue;
+        }
+        body = candidate;
+        const latest = parseReviewHistory(body).cycles.at(-1);
+        if (latest && !prior.status) prior.status = latest.verdict;
+        context.previousClawSweeperReview = prior;
+        reason = "loaded";
+        break;
       }
+      if (debugBody && reason === "not_enabled") reason = "no_match";
       statuses.set(item.number, reason);
       console.error(
         `[review] #${item.number} local-history=${reason}${reason === "not_enabled" ? " (enable with --local-history)" : ""}`,
@@ -127,27 +188,37 @@ export function openLocalHistory(args: Args, checkout: string) {
                 cycle.reviewedAt = frontMatterValue(report, "reviewed_at") ?? "unknown";
               }
               if (!/^[a-f0-9]{40}$/i.test(cycle.sha)) return;
-              const previous = parseReviewHistory(body);
-              const ledger = appendReviewHistoryCycle(previous, cycle);
-              entries.delete(key);
-              entries.set(key, renderReviewHistorySection(ledger));
-              changed = true;
+              const previous = appendReviewHistoryCycle(
+                parseReviewHistory(body),
+                reviewHistoryCycleFromCommentBody(body),
+              );
+              const next = renderReviewHistorySection(
+                appendReviewHistoryCycle(previous, cycle),
+                "local-history",
+              );
+              entries.set(key, next);
+              changes.set(key, next);
             }
           : undefined,
       };
     },
     save() {
-      if (!path || !changed) return;
-      const temp = `${path}.${randomUUID()}.tmp`;
+      if (!path || !changes.size) return;
       try {
-        const data = JSON.stringify([...entries].slice(-MAX_SCOPES));
-        if (Buffer.byteLength(data) > MAX_BYTES)
-          throw new Error("Local history exceeded its byte limit");
-        writeFileSync(temp, data, { mode: 0o600, flag: "wx" });
-        renameSync(temp, path);
-      } catch {
-        rmSync(temp, { force: true });
-        console.error("[review] Local review history could not be saved.");
+        saveEntries(path, changes, optedIn);
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code ?? "";
+        const reason =
+          code === "EEXIST"
+            ? "history is locked"
+            : ["EACCES", "EPERM", "EROFS"].includes(code)
+              ? "permission denied or read-only storage"
+              : ["ENOSPC", "EDQUOT"].includes(code)
+                ? "storage is full"
+                : "storage unavailable or invalid";
+        console.error(
+          `[review] The review result is available, but local history could not be saved (${reason}). Retry --local-history from a writable private checkout.`,
+        );
       }
     },
   };

@@ -13,14 +13,19 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import os, { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { parseArgs } from "../dist/clawsweeper-args.js";
+import { prepareReviewCommand } from "../dist/clawsweeper-review-preparation.js";
+import { repositoryProfileFor } from "../dist/repository-profiles.js";
 import { extractClawSweeperReviewCommentBody as extract } from "../dist/clawsweeper-context-hydration.js";
 import { openLocalHistory } from "../dist/local-review-history.js";
 import { parseReviewHistory } from "../dist/review-history.js";
 
+const privatePosixStore = {
+  skip: process.platform === "win32" ? "Compact storage requires POSIX owner permissions" : false,
+};
 const sha = "a".repeat(40);
 const item = { repo: "example/private-tool", number: 17, kind: "pull_request" };
 const comment = [
@@ -120,6 +125,11 @@ test("local history follows clean descendants without keeping reports or debug f
 
   review([], "not_enabled");
   assert.equal(existsSync(path), false);
+  if (process.platform === "win32") {
+    review(["--local-history"], "unavailable");
+    assert.equal(existsSync(path), false);
+    return;
+  }
   review(["--local-history"], "no_match");
   const saved = readFileSync(path, "utf8");
   assert.ok(saved.includes(title));
@@ -142,63 +152,232 @@ test("local history follows clean descendants without keeping reports or debug f
   assert.equal(git("status", "--porcelain"), "");
 });
 
-test("exact history is isolated by repository, item and kind and uses a bounded private ledger", (t) => {
-  const { path, open } = fixture(t);
-  const first = open("--local-history");
-  first.load({ item, context: {}, extract }).stage(comment, "");
-  first.save();
-  const next = open();
-  const context = {};
-  next.load({ item, context, extract });
-  assert.equal(context.previousClawSweeperReview.reviewedSha, sha);
-  assert.equal(context.previousClawSweeperReview.status, "needs changes before merge.");
-  assert.deepEqual(context.previousClawSweeperReview.findings, [
-    { priority: "P2", title: "Preserve this title" },
-  ]);
-  for (const change of [{ repo: "example/other" }, { number: 18 }, { kind: "issue" }]) {
-    assert.equal(next.load({ item: { ...item, ...change }, context: {}, extract }).body, "");
-  }
-  const issue = { ...item, kind: "issue" };
-  next
-    .load({ item: issue, context: {}, extract })
-    .stage(
-      "Codex review: this still needs some work.",
-      "---\nmain_sha: " + sha + "\nreviewed_at: 2026-01-01T00:00:00Z\n---\n",
-    );
-  next.save();
-  assert.ok(open().load({ item: issue, context: {}, extract }).body.includes(sha));
-  const batch = open();
-  for (let number = 20; number < 30; number++) {
-    batch.load({ item: { ...item, number }, context: {}, extract }).stage(comment, "");
-  }
-  batch.save();
-  assert.equal(JSON.parse(readFileSync(path, "utf8")).length, 8);
-  assert.equal(open().load({ item, context: {}, extract }).body, "");
+test(
+  "an unrelated compact head does not mask compatible legacy debug history",
+  privatePosixStore,
+  (t) => {
+    const { open } = fixture(t);
+    const b = "b".repeat(40);
+    const range = { baseSha: "c".repeat(40), applies: (value: string) => value === b };
+    const options = { item: { ...item, number: 0 }, context: {}, extract, range };
+    const first = open("--local-history");
+    first.load(options).stage(comment, "");
+    first.save();
+    const next = open();
+    const legacy = comment.replace(sha, b).replace("this title", "branch B");
+    const loaded = next.load({ ...options, debugBody: () => legacy });
+    assert.equal(loaded.body, legacy);
+    assert.equal(options.context.previousClawSweeperReview.reviewedSha, b);
+    loaded.stage(comment.replace(sha, "d".repeat(40)), "");
+    next.save();
+    const saved = open().load({ ...options, range: { ...range, applies: () => true } }).body;
+    assert.match(saved, /Preserve branch B/);
+    assert.ok(!saved.includes(sha));
+    const disabled = open("--no-local-history").load({
+      ...options,
+      debugBody: () => assert.fail("must not read debug"),
+    });
+    assert.equal(disabled.stage, undefined);
+    assert.equal(disabled.body, "");
+  },
+);
+
+test(
+  "overlapping exact reviews merge only their changed scopes and preserve old titles",
+  privatePosixStore,
+  (t) => {
+    const { open, path } = fixture(t);
+    const options = (number: number) => ({ item: { ...item, number }, context: {}, extract });
+    const original = open("--local-history");
+    original.load(options(1)).stage(comment, "");
+    original.save();
+    const old = readFileSync(path, "utf8").replace("Preserve this title", "Preserve ::tip blocks");
+    writeFileSync(path, old);
+    assert.ok(open().load(options(1)).body.includes("Preserve ::tip blocks"));
+    const a = open(),
+      b = open();
+    a.load(options(2)).stage(comment.replace("this title", ":::tip blocks"), "");
+    b.load(options(3)).stage(comment, "");
+    a.save();
+    b.save();
+    const after = open();
+    assert.ok(after.load(options(1)).body.includes("Preserve ::tip blocks"));
+    assert.ok(after.load(options(2)).body.includes("Preserve :::tip blocks"));
+    assert.ok(after.load(options(3)).body.includes("Preserve this title"));
+    const bad = old.replace("<details>", "untrusted<details>");
+    writeFileSync(path, bad);
+    assert.equal(open().load(options(1)).stage, undefined);
+  },
+);
+
+test("distinct writers finishing in reverse order retain both reviews", privatePosixStore, (t) => {
+  const { open } = fixture(t);
+  const a = open("--local-history"),
+    b = open("--local-history");
+  const first = { item, context: {}, extract };
+  const second = { ...first, item: { ...item, number: 18 } };
+  a.load(first).stage(comment, "");
+  b.load(second).stage(comment, "");
+  b.save();
+  a.save();
+  const after = open();
+  assert.ok(after.load(first).body);
+  assert.ok(after.load(second).body);
 });
 
-test("range history checks ancestry and ignores invalid or oversized state without replacing it", (t) => {
-  const { path, open } = fixture(t);
-  const range = { baseSha: "b".repeat(40), applies: (value: string) => value === sha };
-  const options = { item: { ...item, number: 0 }, context: {}, extract, range };
-  const history = open("--local-history");
-  for (let i = 0; i < 10; i++) {
-    history.load(options).stage(comment.replace("00:00:00Z", "00:00:0" + i + "Z"), "");
-  }
-  history.save();
-  const loaded = open();
-  const ledger = parseReviewHistory(loaded.load(options).body);
-  assert.equal(ledger.totalCompletedCycles, 10);
-  assert.equal(ledger.cycles.length, 8);
-  assert.equal(loaded.load({ ...options, range: { ...range, applies: () => false } }).body, "");
-  assert.equal(loaded.statuses.get(0), "unrelated");
-  assert.equal(loaded.load({ ...options, range: { ...range, baseSha: sha } }).body, "");
-  assert.equal(loaded.statuses.get(0), "no_match");
-  for (const contents of ["not JSON", "x".repeat(512 * 1024 + 1)]) {
-    writeFileSync(path, contents);
-    const invalid = open();
-    assert.equal(invalid.load(options).stage, undefined);
-    assert.equal(invalid.statuses.get(0), "invalid");
-    invalid.save();
-    assert.equal(readFileSync(path, "utf8"), contents);
-  }
+test(
+  "failed saves preserve another writer's lock and explain recovery without paths",
+  privatePosixStore,
+  (t) => {
+    const { open, path } = fixture(t);
+    const state = open("--local-history");
+    state.load({ item, context: {}, extract }).stage(comment, "");
+    writeFileSync(path + ".lock", "private contents");
+    const errors = t.mock.method(console, "error", () => {});
+    state.save();
+    assert.equal(readFileSync(path + ".lock", "utf8"), "private contents");
+    assert.equal(existsSync(path), false);
+    const diagnostic = errors.mock.calls.flatMap((call) => call.arguments).join(" ");
+    assert.match(diagnostic, /review result is available.*locked.*writable private checkout/);
+    assert.ok(!diagnostic.includes(path) && !diagnostic.includes("private contents"));
+  },
+);
+
+test("managed exact review checks the invocation worktree, not the temporary PR checkout", (t) => {
+  const invocation = fixture(t);
+  const target = fixture(t);
+  t.mock.method(process, "cwd", () => invocation.checkout);
+  const repo = "openclaw/clawsweeper";
+  const prepare = (...flags: string[]) => {
+    const prepared = prepareReviewCommand(
+      parseArgs(["--local-only", "--item-number", "17", "--verbose", ...flags]),
+      {
+        DEFAULT_PLAN_BATCH_SIZE: 3,
+        repoFromArgs: () => repositoryProfileFor(repo),
+        targetRepo: () => repo,
+        localExactReviewItem: () => true,
+        defaultReviewArtifactDir: () => target.checkout,
+        defaultItemsDir: () => target.checkout,
+        resolveReviewCheckout: () => ({ mode: "managed", openclawDir: target.checkout }),
+        ensureDir: () => {},
+        suppliedReviewStartLeaseFromArgs: () => null,
+        reviewCodexForcedLoginMethod: () => "chatgpt",
+        gitInfo: () => ({ mainSha: sha, latestRelease: null }),
+        reviewPolicyHash: () => "fixture-policy",
+      } as unknown as Parameters<typeof prepareReviewCommand>[1],
+    );
+    t.after(() => prepared.cleanupReviewOutput());
+    return prepared.localHistory!;
+  };
+  const options = { item: { ...item, repo }, context: {}, extract };
+  if (process.platform !== "win32") {
+    const first = prepare("--local-history");
+    first.load(options).stage(comment, "");
+    first.save();
+    assert.ok(existsSync(invocation.path));
+    assert.ok(prepare().load(options).body.includes(sha));
+  } else writeFileSync(invocation.path, "prior compact history");
+  t.mock.method(os, "platform", () => "win32");
+  const unavailable = prepare();
+  assert.equal(unavailable.load({ ...options, context: {} }).stage, undefined);
+  assert.equal(unavailable.statuses.get(item.number), "unavailable");
+  assert.equal(existsSync(target.path), false);
 });
+
+test("Windows declines compact history for new and previously enabled worktrees", (t) => {
+  const { open, path } = fixture(t);
+  t.mock.method(os, "platform", () => "win32");
+  const errors = t.mock.method(console, "error", () => {});
+  for (const existing of [false, true]) {
+    if (existing) writeFileSync(path, "private title");
+    const state = existing ? open() : open("--local-history");
+    const entry = state.load({ item, context: {}, extract });
+    assert.equal(entry.stage, undefined);
+    assert.equal(entry.body, "");
+    assert.equal(state.statuses.get(item.number), "unavailable");
+    state.save();
+    if (existing) assert.equal(readFileSync(path, "utf8"), "private title");
+    else assert.equal(existsSync(path), false);
+  }
+  const disabled = open("--output-retention", "none", "--local-history");
+  const entry = disabled.load({
+    item,
+    context: {},
+    extract,
+    debugBody: () => assert.fail("disabled history read"),
+  });
+  assert.equal(entry.stage, undefined);
+  assert.equal(disabled.statuses.get(item.number), "disabled");
+  const output = errors.mock.calls.flatMap((call) => call.arguments).join(" ");
+  assert.match(output, /Windows.*owner-only/);
+  assert.ok(!output.includes(path) && !output.includes("private title"));
+});
+
+test(
+  "exact history is isolated by repository, item and kind and uses a bounded private ledger",
+  privatePosixStore,
+  (t) => {
+    const { path, open } = fixture(t);
+    const first = open("--local-history");
+    first.load({ item, context: {}, extract }).stage(comment, "");
+    first.save();
+    const next = open();
+    const context = {};
+    next.load({ item, context, extract });
+    assert.equal(context.previousClawSweeperReview.reviewedSha, sha);
+    assert.equal(context.previousClawSweeperReview.status, "needs changes before merge.");
+    assert.deepEqual(context.previousClawSweeperReview.findings, [
+      { priority: "P2", title: "Preserve this title" },
+    ]);
+    for (const change of [{ repo: "example/other" }, { number: 18 }, { kind: "issue" }]) {
+      assert.equal(next.load({ item: { ...item, ...change }, context: {}, extract }).body, "");
+    }
+    const issue = { ...item, kind: "issue" };
+    next
+      .load({ item: issue, context: {}, extract })
+      .stage(
+        "Codex review: this still needs some work.",
+        "---\nmain_sha: " + sha + "\nreviewed_at: 2026-01-01T00:00:00Z\n---\n",
+      );
+    next.save();
+    assert.ok(open().load({ item: issue, context: {}, extract }).body.includes(sha));
+    const batch = open();
+    for (let number = 20; number < 30; number++) {
+      batch.load({ item: { ...item, number }, context: {}, extract }).stage(comment, "");
+    }
+    batch.save();
+    assert.equal(JSON.parse(readFileSync(path, "utf8")).length, 8);
+    assert.equal(open().load({ item, context: {}, extract }).body, "");
+  },
+);
+
+test(
+  "range history checks ancestry and ignores invalid or oversized state without replacing it",
+  privatePosixStore,
+  (t) => {
+    const { path, open } = fixture(t);
+    const range = { baseSha: "b".repeat(40), applies: (value: string) => value === sha };
+    const options = { item: { ...item, number: 0 }, context: {}, extract, range };
+    const history = open("--local-history");
+    for (let i = 0; i < 10; i++) {
+      history.load(options).stage(comment.replace("00:00:00Z", "00:00:0" + i + "Z"), "");
+    }
+    history.save();
+    const loaded = open();
+    const ledger = parseReviewHistory(loaded.load(options).body);
+    assert.equal(ledger.totalCompletedCycles, 10);
+    assert.equal(ledger.cycles.length, 8);
+    assert.equal(loaded.load({ ...options, range: { ...range, applies: () => false } }).body, "");
+    assert.equal(loaded.statuses.get(0), "unrelated");
+    assert.equal(loaded.load({ ...options, range: { ...range, baseSha: sha } }).body, "");
+    assert.equal(loaded.statuses.get(0), "no_match");
+    for (const contents of ["not JSON", "x".repeat(512 * 1024 + 1)]) {
+      writeFileSync(path, contents);
+      const invalid = open();
+      assert.equal(invalid.load(options).stage, undefined);
+      assert.equal(invalid.statuses.get(0), "invalid");
+      invalid.save();
+      assert.equal(readFileSync(path, "utf8"), contents);
+    }
+  },
+);

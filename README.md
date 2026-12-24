@@ -735,11 +735,23 @@ ancestry. Exact reviews match repository, item type and number; managed temporar
 PR checkouts use the invocation worktree for storage. Outside a Git worktree this
 store is unavailable. Failed runs do not advance it.
 
+On Windows, compact history is unavailable: the CLI cannot verify owner-only
+access from POSIX file modes. It does not read or update a previous compact file
+there. Secure or remove any existing copy, or use a private POSIX checkout.
+Explicit debug output remains separate and can contain sensitive information.
+On POSIX, the ledger must be an owner-only regular file. A short exclusive lock
+protects updates to different scopes. If saving fails, the current review result
+is still available. Retry from a writable private checkout. If a lock persists
+after an interrupted save, confirm no reviews are running before removing the
+adjacent `clawsweeper-local-history.json.lock` file.
+
 Look for `local-history=` on stderr or `reports[].local_history` in JSON:
 `loaded`, `not_enabled`, `disabled`, `no_match`, `unrelated`, `invalid` or
 `unavailable`. Loading history does not establish that a finding was resolved.
 Summary output still keeps only the current reports in the destination.
-Debug retains its detailed history separately unless opted out. Exact-item
+Debug retains its detailed history separately unless opted out. A debug run
+checks the existing debug record if the compact record is missing or incompatible,
+so returning to a sibling branch can recover that branch's earlier findings. Exact-item
 debug history stays in the selected artifact directory.
 Committed-range debug history stays under `.git/clawsweeper/reviews/` and is reused
 only for the same target repository and resolved base when its reviewed commit

@@ -446,7 +446,7 @@ function renderKeepOpenCommentFromReport(
   }
   const reviewLine = closeReviewLineFromReport(markdown, profile);
   if (reviewLine) reviewDetails.push(...(reviewDetails.length ? [""] : []), reviewLine);
-  const reviewHistoryBlock = renderReviewHistorySection(reviewHistory);
+  const reviewHistoryBlock = renderReviewHistorySection(reviewHistory, options.destination);
 
   if (isPullRequest) {
     if (!reviewReadiness) {
