@@ -89,6 +89,7 @@ function publicBeforeMergeItems(options: {
   findings: readonly ReviewFinding[];
   securityReview: SecurityReview;
   risks: string;
+  number: string | undefined;
   requiredApprovals: readonly string[];
   nextStepAssessment: Decision["nextStep"];
   patchQualityBlocked: boolean;
@@ -200,9 +201,10 @@ function publicBeforeMergeItems(options: {
     add("Resolve merge risk", risk, undefined, "blocked");
   }
   for (const approval of options.requiredApprovals) {
-    const signoff = approval.includes(" must approve ");
+    const signoff =
+      approval.startsWith(`PR #${options.number}: `) && approval.includes(" must approve ");
     add(
-      signoff ? "Await maintainer action" : "Resolve approval check",
+      signoff ? "Await maintainer action" : "Approval check not passed",
       approval,
       undefined,
       "blocked",
@@ -360,6 +362,7 @@ export function pullRequestReviewReadinessFromReport(
       findings: decision.reviewFindings,
       securityReview: decision.securityReview,
       risks: decision.risks,
+      number: frontMatterValue(markdown, "number"),
       requiredApprovals: frontMatterStringArray(markdown, "required_approvals"),
       nextStepAssessment: decision.nextStep,
       patchQualityBlocked,

@@ -329,18 +329,27 @@ test("a pending approval gate is listed even when the reviewer omits it", () => 
     });
   assert.match(
     assertReadiness(
-      report("pending", "PR #1: A maintainer must approve the current PR revision"),
+      report("pending", `PR #${fixture.item}: A maintainer must approve the current PR revision`),
       "blocked",
     ),
-    /- \[ \] \*\*Await maintainer action\*\* - PR #1: A maintainer must approve the current PR revision \(openclaw\/security-sensitive-review\)/,
+    /- \[ \] \*\*Await maintainer action\*\* - PR #120232: A maintainer must approve the current PR revision \(openclaw\/security-sensitive-review\)/,
   );
-  assertReadiness(report("success", "PR #1: Sensitive changes have maintainer authority"), "ready");
-  const running = report("pending", "PR #1: Security review has not completed");
-  assert.match(
-    assertReadiness(running, "blocked"),
-    /\*\*Resolve approval check\*\* - PR #1: Security/,
+  assertReadiness(
+    report("success", `PR #${fixture.item}: Sensitive changes have maintainer authority`),
+    "ready",
   );
-  assert.equal(prStatusLabelKindFromReport(running, { comments: [], timeline: [] }, []), null);
+  for (const description of [
+    `PR #${fixture.item}: Security review has not completed`,
+    "PR #1: A maintainer must approve the current PR revision",
+  ]) {
+    const unowned = report("pending", description);
+    assert.ok(
+      assertReadiness(unowned, "blocked").includes(
+        `**Approval check not passed** - ${description}`,
+      ),
+    );
+    assert.equal(prStatusLabelKindFromReport(unowned, { comments: [], timeline: [] }, []), null);
+  }
 });
 
 test("a re-review raises the outstanding decision once, in place", () => {
@@ -446,7 +455,7 @@ test("stored next-step lists preserve every obligation through report rendering 
         dataModelCompatibility: "not_applicable",
       },
     });
-  const reportFor = (nextStep: unknown) =>
+  const reportFor = (nextStep: unknown, pullChecks?: unknown) =>
     markdownFor({
       item: subject,
       decision: {
@@ -458,6 +467,7 @@ test("stored next-step lists preserve every obligation through report rendering 
         comments: [],
         timeline: [],
         pullRequest: { head: { sha: reviewedHead } },
+        pullChecks,
       },
       git: { mainSha: "b".repeat(40), latestRelease: null, releaseStateComplete: true },
       action: { actionTaken: "kept_open" },
@@ -478,6 +488,19 @@ test("stored next-step lists preserve every obligation through report rendering 
     );
     if (nextStep) assert.deepEqual(JSON.parse(frontMatterValue(report, "next_step")!), nextStep);
   }
+  const gated = reportFor(
+    { kind: "none", text: "" },
+    {
+      statuses: [
+        {
+          context: "openclaw/dependency-review",
+          state: "pending",
+          description: `PR #${subject.number}: An admin or SecOps member must approve the current PR revision`,
+        },
+      ],
+    },
+  );
+  assert.equal(pullRequestReviewReadinessFromReport(gated).items[0]?.owner, "maintainer");
   const placeholder = reportFor([{ ...maintainer, text: "- - None." }]);
   assert.equal(pullRequestReviewReadinessFromReport(placeholder).items[0]?.owner, "maintainer");
   const steps = [
