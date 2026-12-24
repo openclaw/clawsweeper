@@ -1,0 +1,1 @@
+- Stop asking maintainers and bots for waived proof in the merge readiness summary.

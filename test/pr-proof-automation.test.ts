@@ -725,6 +725,7 @@ test("maintainer and bot proof exemptions keep readiness, ratings, and security 
     const report = pullRequestProofReport({
       ...scenario,
       decision: {
+        summary: "The fix works. Runtime proof is still required before merge.",
         nextStep: { kind: "none", text: "" },
         realBehaviorProof: {
           status: scenario.status,
@@ -756,6 +757,7 @@ test("maintainer and bot proof exemptions keep readiness, ratings, and security 
     const published = reportReviewDecision(report);
     assert.deepEqual(published.realBehaviorProof, recorded.realBehaviorProof);
     assert.deepEqual(published.prRating, recorded.prRating);
+    assert.doesNotMatch(comment, /Runtime proof is still required/, scenario.author);
     assert.doesNotMatch(comment, /Provide terminal output|Required behavior proof is incomplete/i);
     const proofRow = comment
       .split("\n")
