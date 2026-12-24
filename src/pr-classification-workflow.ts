@@ -397,7 +397,11 @@ async function runPrClassificationAttempt(
     } catch (error) {
       const diagnostic =
         error instanceof PrClassificationError ? error.diagnostic : "workflow-error";
-      record("failed", "workflow-failure", { status_kind: diagnostic });
+      try {
+        record("failed", "workflow-failure", { status_kind: diagnostic });
+      } catch {
+        throw new PrClassificationError("receipt-unavailable", false, [], phase);
+      }
       const changedFields = error instanceof PrClassificationError ? error.changedFields : [];
       if (changedFields.length)
         console.warn(JSON.stringify({ attempt, diagnostic, phase, changedFields }));
@@ -423,7 +427,7 @@ export async function prClassificationWorkflowMain(): Promise<void> {
     model: process.env.CLAWSWEEPER_CLASSIFICATION_MODEL ?? "",
   });
   const { outcome: classification, labels, diagnostic, reason } = result;
-  const terminal = [
+  let terminal = [
     "disabled",
     "not_open",
     "already_classified",
@@ -434,6 +438,7 @@ export async function prClassificationWorkflowMain(): Promise<void> {
   ].includes(classification)
     ? "expected_skip"
     : classification;
+  if (diagnostic === "input-scan" && reason !== "findings") terminal = "classification_failure";
   console.log(JSON.stringify({ classification, labels, terminal, diagnostic, reason }));
   if (["unavailable", "timeout"].includes(result.outcome)) process.exitCode = 1;
 }

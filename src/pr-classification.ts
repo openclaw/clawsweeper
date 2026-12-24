@@ -3,7 +3,7 @@ import {
   PrClassificationToolInputError,
 } from "./pr-classification-error.js";
 import { createHash } from "node:crypto";
-import { scanAgentInput } from "./agent-input-scan.js";
+import { AgentInputScanError, scanAgentInput } from "./agent-input-scan.js";
 import { CLASSIFICATION_RUBRIC, IMPACT_LABELS, PRIORITY_LABELS } from "./clawsweeper-policy.js";
 import type { PrClassificationSource } from "./pr-classification-source.js";
 import { intakeUsage } from "./intake-triage-api.js";
@@ -104,6 +104,7 @@ export type PrClassificationResult = {
   usage: IntakeUsage;
   retryable?: boolean;
   reason?:
+    | AgentInputScanError["reason"]
     | "response-empty"
     | "response-size"
     | "response-json"
@@ -274,8 +275,11 @@ export async function classifyPullRequest(
         ],
         timeoutMs: Math.max(1, PR_CLASSIFICATION_TIMEOUT_MS - (Date.now() - started)),
       });
-    } catch {
-      return abstain("refused", usage, "input-scan");
+    } catch (error) {
+      return {
+        ...abstain("refused", usage, "input-scan"),
+        reason: error instanceof AgentInputScanError ? error.reason : "scanner_failed",
+      };
     }
     if (Date.now() - started >= PR_CLASSIFICATION_TIMEOUT_MS) return abstain("timeout", usage);
     try {

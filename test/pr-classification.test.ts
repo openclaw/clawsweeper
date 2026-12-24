@@ -342,6 +342,7 @@ test("scanner refusal never dispatches", async (t) => {
   });
   assert.equal(result.outcome, "refused");
   assert.equal(result.diagnostic, "input-scan");
+  assert.equal(result.reason, "scanner_failed");
   assert.equal(result.usage, null);
   assert.equal(attempts, 0);
 });

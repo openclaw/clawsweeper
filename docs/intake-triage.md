@@ -179,14 +179,19 @@ Worker dispatch change, and the existing App's Actions-write permission on
 
 ### Classification monitor contract
 
-Read one JSON line from the classification step per completed CLI invocation, not
-one per attempt. `classification` and `labels` retain their existing meanings;
+Select the JSON object with `terminal` from the classification step, once per
+completed CLI invocation. Ignore JSON warnings without `terminal`. `classification` and `labels` retain their existing meanings;
 `terminal` is `published`, `labels_verified` (labels present after an ambiguous
 write, without attributing publication), `expected_skip` (disabled, not open,
-already classified, label capacity reached, unchanged, unclear or refused), `invalid`, `unavailable`, `timeout`, `drift`,
+already classified, label capacity reached, unchanged, unclear, model refusal or
+scanner findings), `invalid`, `unavailable`, `timeout`, `drift`,
 `setup_failure`, `classification_failure` or `publication_failure`. Use `classification`
-for the specific skip. A failed invocation reports `classification: "failed"` and
-no confirmed labels; publication failure does not prove no mutation occurred.
+for the specific skip. Scanner errors other than findings report `classification_failure`
+with `classification: "refused"`, `diagnostic: "input-scan"` and a bounded `reason`
+(exit 0, no further dispatch). Thrown workflow errors report `classification: "failed"`
+and no confirmed labels; publication failure does not prove no mutation occurred.
+Unavailable and timeout outcomes exit 1 but retain `classification: "unavailable"`
+and `classification: "timeout"` respectively.
 Optional `diagnostic` and `reason` are bounded codes, not provider text. Drift
 warnings identify the attempt, phase (source acquisition, inference or publication)
 and changed field names only. A recovered warning is not a terminal outcome.
