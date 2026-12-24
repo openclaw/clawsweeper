@@ -258,6 +258,7 @@ function testScheduledCacheScenario(
   preflightCase?: {
     local: boolean;
     noLocalHistory?: boolean;
+    fallback?: "missing" | "empty" | "existing" | "opted-out";
     missing?: boolean;
     metadata?: boolean;
     stale?: boolean;
@@ -553,6 +554,21 @@ else {
       mkdirSync(itemsDir);
       writeFileSync(join(itemsDir, `${ITEM_NUMBER}.md`), priorMarkdown);
     }
+    const fallback = preflightCase?.fallback;
+    const recovered =
+      "Codex review: needs changes before merge.\n## Findings\n- [P2] Earlier finding\n<!-- clawsweeper-verdict:local sha=" +
+      baseSha +
+      " reviewed_at=2026-01-01T00:00:00Z -->";
+    if (fallback) {
+      mkdirSync(artifactDir);
+      const prior = priorMarkdown.replace(headSha, baseSha);
+      writeFileSync(
+        join(artifactDir, String(ITEM_NUMBER) + ".md"),
+        fallback === "opted-out" ? prior.replace("---", "---\nlocal_history: disabled") : prior,
+      );
+      if (fallback === "empty") writeFileSync(historyPath, "");
+      if (fallback === "existing") writeFileSync(historyPath, recovered + "\nExisting detail");
+    }
     let hydrationCalls = 0;
     let generationCalls = 0;
     let startCommentCalls = 0;
@@ -801,9 +817,11 @@ process.exitCode = 1;
       },
       previousClawSweeperReviewDigestFromReport: () => digest("previous"),
       renderReviewCommentFromReport: () =>
-        outputCase?.surface === "history"
-          ? "x".repeat(4 * 1024 * 1024 + 1)
-          : "rendered review history",
+        fallback
+          ? recovered
+          : outputCase?.surface === "history"
+            ? "x".repeat(4 * 1024 * 1024 + 1)
+            : "rendered review history",
       repoFromArgs: () => ({ owner: "openclaw", repo: "openclaw" }),
       reportFileName: (_repo, number) => `${number}.md`,
       reportReviewFindings: () => [],
@@ -1321,6 +1339,23 @@ process.exitCode = 1;
       }
       if (codexFailure || preparationFailure) {
         await assert.rejects(execute, /Codex failed/);
+        if (fallback) {
+          const prior = readLocalExactReviewHistory(
+            historyPath,
+            join(artifactDir, String(ITEM_NUMBER) + ".md"),
+            item,
+            () => assert.fail("failed report must not seed history"),
+          );
+          assert.equal(
+            prior,
+            fallback === "opted-out"
+              ? ""
+              : fallback === "existing"
+                ? recovered + "\nExisting detail"
+                : recovered,
+          );
+          assert.ok(!prior.includes(headSha));
+        }
         assert.equal(generationCalls, 1);
         assert.equal(reviewTreeCleanupCalls, 1);
         assert.equal(existsSync(providerCalls), false);
@@ -1593,6 +1628,12 @@ for (const scenario of ["changed-pr-clean", "structural-clean", "content-clean"]
     hostedPrior: true,
   });
   testScheduledCacheScenario(scenario, undefined, undefined, { local: true, hostedPrior: true });
+}
+for (const fallback of ["missing", "empty", "existing", "opted-out"] as const) {
+  testScheduledCacheScenario("changed-pr-codex-failure", undefined, undefined, {
+    local: true,
+    fallback,
+  });
 }
 testScheduledCacheScenario("changed-pr-clean", undefined, undefined, {
   local: true,

@@ -201,6 +201,7 @@ export function openLocalHistory(args: Args, checkout: string) {
       let body = "";
       let previous: ReviewHistoryLedger = { cycles: [], totalCompletedCycles: 0 };
       let mergedBody = "";
+      let acceptedDebugBody: string | undefined;
       const compact = entries.get(key);
       for (const read of [() => compact, debugBody]) {
         if (status === "disabled") break;
@@ -216,6 +217,7 @@ export function openLocalHistory(args: Args, checkout: string) {
           if (!body) reason = "unrelated";
           continue;
         }
+        if (read === debugBody) acceptedDebugBody = candidate;
         const ledger = appendReviewHistoryCycle(
           parseReviewHistory(candidate),
           reviewHistoryCycleFromCommentBody(candidate),
@@ -257,6 +259,7 @@ export function openLocalHistory(args: Args, checkout: string) {
       return {
         body,
         historyBody: mergedBody || body,
+        acceptedDebugBody,
         stage: path
           ? (comment: string, report: string) => {
               const cycle = reviewHistoryCycleFromCommentBody(comment);

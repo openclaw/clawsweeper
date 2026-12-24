@@ -738,7 +738,9 @@ compatible cycles from both stores and prefer the detailed debug review for
 the same completion. A legacy issue comment without a reviewed SHA cannot
 replace the previous GitHub review. New issue debug comments identify the
 reviewed main commit and time. When exact-item debug history is missing or
-empty, a matching completed report can supply context. Reports saved with
+empty, a matching completed report can supply context. Before a failed retry
+replaces that report, its completed review is preserved in debug history.
+The failed attempt does not become a review cycle. Reports saved with
 `--no-local-history` are marked `local_history: disabled` and cannot seed a
 later review. Older reports have no opt-out marker; move any that should not
 be reused out of the debug directory.

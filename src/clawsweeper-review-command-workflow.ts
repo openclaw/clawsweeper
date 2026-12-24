@@ -1432,6 +1432,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
           item, context, decision, git, runtime, artifactDir, snapshotHash, contentDigest,
           reviewPolicy, structuralRecord, acquiredReviewLease,
           itemLocalReviewHistoryPath, previousLocalReviewCommentBody: history?.historyBody ?? "", stageHistory: history?.stage,
+          recoveredReview: history?.acceptedDebugBody,
           localRange: false, metadataBytes: itemOutputBudget.metadataBytes,
           writeOutputReport, writeOutputMetadata,
           onReport: () => {
