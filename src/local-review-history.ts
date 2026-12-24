@@ -19,6 +19,8 @@ import {
   parseReviewHistory,
   renderReviewHistorySection,
   reviewHistoryCycleFromCommentBody,
+  type ReviewHistoryCycle,
+  type ReviewHistoryLedger,
 } from "./review-history.js";
 import { readBoundedReviewResult } from "./review-output-policy.js";
 
@@ -74,7 +76,35 @@ function acquireHistoryLock(lock: string): number {
   }
 }
 
-type HistoryUpdate = { key: string; append: (stored?: string) => string };
+type HistoryUpdate = {
+  key: string;
+  previous: ReviewHistoryLedger;
+  cycle: ReviewHistoryCycle;
+  applies?: ((sha: string) => boolean) | undefined;
+};
+
+function updatedBody({ previous, cycle, applies }: HistoryUpdate, stored?: string): string {
+  const current = parseReviewHistory(stored ?? "");
+  const latest = current.cycles.at(-1);
+  if (!latest || (applies && !applies(latest.sha))) {
+    return renderReviewHistorySection(appendReviewHistoryCycle(previous, cycle), "local-history");
+  }
+  const [longer, other] =
+    current.totalCompletedCycles >= previous.totalCompletedCycles
+      ? [current, previous]
+      : [previous, current];
+  const omitted = longer.totalCompletedCycles - longer.cycles.length;
+  const oldest = Date.parse(longer.cycles[0]!.reviewedAt);
+  const additional = other.cycles.filter((c) => !omitted || Date.parse(c.reviewedAt) >= oldest);
+  const ordered = [...longer.cycles, ...additional, cycle].sort(
+    (a, b) => Date.parse(a.reviewedAt) - Date.parse(b.reviewedAt),
+  );
+  const ledger = ordered.reduce<ReviewHistoryLedger>(appendReviewHistoryCycle, {
+    cycles: [],
+    totalCompletedCycles: omitted,
+  });
+  return renderReviewHistorySection(ledger, "local-history");
+}
 
 function saveEntries(path: string, changes: HistoryUpdate[], optedIn: boolean) {
   const lock = path + ".lock";
@@ -85,10 +115,10 @@ function saveEntries(path: string, changes: HistoryUpdate[], optedIn: boolean) {
       const present = existsSync(path);
       if (!optedIn && !present) return;
       const current = present ? readEntries(path) : new Map<string, string>();
-      for (const { key, append } of changes) {
-        const body = append(current.get(key));
-        current.delete(key);
-        current.set(key, body);
+      for (const update of changes) {
+        const body = updatedBody(update, current.get(update.key));
+        current.delete(update.key);
+        current.set(update.key, body);
       }
       const data = JSON.stringify([...current].slice(-MAX_SCOPES));
       if (Buffer.byteLength(data) > MAX_BYTES)
@@ -202,20 +232,9 @@ export function openLocalHistory(args: Args, checkout: string) {
                 parseReviewHistory(body),
                 reviewHistoryCycleFromCommentBody(body),
               );
-              const append = (stored?: string) => {
-                let ledger = previous;
-                if (stored && stored !== compact) {
-                  const current = parseReviewHistory(stored);
-                  const latest = current.cycles.at(-1);
-                  if (latest && (!range || range.applies(latest.sha))) ledger = current;
-                }
-                return renderReviewHistorySection(
-                  appendReviewHistoryCycle(ledger, cycle),
-                  "local-history",
-                );
-              };
-              entries.set(key, append(compact));
-              changes.push({ key, append });
+              const update = { key, previous, cycle, applies: range?.applies };
+              entries.set(key, updatedBody(update));
+              changes.push(update);
             }
           : undefined,
       };

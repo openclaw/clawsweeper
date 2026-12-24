@@ -255,10 +255,14 @@ test(
       extract,
       range: { baseSha: "f".repeat(40), applies: (head: string) => head === sha },
     };
-    const writers = Array.from({ length: 10 }, () => open("--local-history"));
+    const seed = open("--local-history");
+    seed.load(options).stage(comment, "");
+    seed.save();
+    const writers = Array.from({ length: 9 }, () => open());
     const pending = writers.map((w) => w.load(options));
     for (const [i, w] of writers.entries()) {
-      pending[i].stage(comment.replace("00:00:00Z", "00:00:0" + i + "Z"), "");
+      const second = [2, 1, 3, 4, 5, 6, 7, 8, 9][i];
+      pending[i].stage(comment.replace("00:00:00Z", "00:00:0" + second + "Z"), "");
       w.save();
     }
     const after = open();
@@ -296,6 +300,33 @@ test("locked range updates never append a concurrently saved sibling", privatePo
     [sibling],
   );
 });
+
+test(
+  "an overlapping plain save does not erase a newer debug-only cycle",
+  privatePosixStore,
+  (t) => {
+    const { open } = fixture(t);
+    const options = { item, context: {}, extract };
+    const cycle = (i: number) => comment.replace("00:00:00Z", "00:00:0" + i + "Z");
+    const first = open("--local-history");
+    first.load(options).stage(cycle(0), "");
+    first.save();
+    const plain = open();
+    const debug = open();
+    const record = debug.load({ ...options, debugBody: () => cycle(1) });
+    assert.equal(record.body, cycle(1));
+    plain.load(options).stage(cycle(2), "");
+    plain.save();
+    record.stage(cycle(3), "");
+    debug.save();
+    const ledger = parseReviewHistory(open().load(options).body);
+    assert.deepEqual(
+      ledger.cycles.map((c) => c.reviewedAt.slice(-2)),
+      ["0Z", "1Z", "2Z", "3Z"],
+    );
+    assert.equal(ledger.totalCompletedCycles, 4);
+  },
+);
 
 test("distinct writers finishing in reverse order retain both reviews", privatePosixStore, (t) => {
   const { open } = fixture(t);
