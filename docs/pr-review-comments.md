@@ -1003,8 +1003,9 @@ Each reference scopes one observation to the repository, item (or range base),
 reviewed SHA, time, normalized priority/title and duplicate occurrence. Missing
 revision identity yields null. These are navigation aids, not cross-revision
 defect IDs. They are derived at prompt time, not written to compact storage.
-The index points to up to 16 explicit mentions in the visible PR body, comments
-and inline discussion, with an omitted count. A reference followed by `resolved`,
+The index points to up to 16 explicit mentions in the visible PR body, comments,
+inline discussion and additional prompt (including `--body-file`), with an
+omitted count. A reference followed by `resolved`,
 `disputed`, `superseded`, `unresolved`, `regression` or `evidence` labels a
 claim only. The current completed hosted or debug comment can also supply up
 to 16 reference mentions from `What I checked` (`findingEvidence`); only the

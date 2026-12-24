@@ -1087,12 +1087,13 @@ test("stale durable comments expose the latest completed cycle from preserved hi
   );
 });
 
-function followUp(body: string, input = {}, number = 101) {
+function followUp(body: string, input = {}, number = 101, additionalPrompt = "") {
   const previous = projectReview(body);
   const prompt = reviewPromptForTest(
     item({ kind: "pull_request", number }),
     { ...input, previousClawSweeperReview: previous },
     git,
+    additionalPrompt,
   );
   const json = prompt.split("## GitHub Context\n")[1]!.split("```json\n")[1]!.split("\n```")[0]!;
   return { prompt, ...JSON.parse(json) };
@@ -1126,6 +1127,16 @@ test("reconciliation follows observations, not equal titles, line numbers or lat
   assert.notEqual(read, write);
   assert.deepEqual(followUp(first).findingReconciliation.latest, [read, write]);
   assert.notEqual(followUp(first, {}, 102).findingReconciliation.latest[0], read);
+  const supplied = followUp(
+    first,
+    {},
+    101,
+    "Earlier response: " + read + " resolved: covered by retry tests.",
+  );
+  assert.deepEqual(supplied.findingReconciliation.mentions, [
+    { ref: read, source: "Maintainer Request", claim: "resolved" },
+  ]);
+  assert.equal(supplied.findingReconciliation.disposition, "unknown");
   const second = render(["Invalidate deleted cache entries"], 2, first);
   const follow = followUp(second, {
     issue: { body: read + ": resolved by invalidation" },

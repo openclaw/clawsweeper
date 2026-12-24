@@ -56,7 +56,7 @@ function checksOutline(value: unknown): unknown {
  */
 export function reviewPromptContext(
   context: ItemContext,
-  options: { agentCanReadGitHub: boolean; item?: Item },
+  options: { agentCanReadGitHub: boolean; item?: Item; additionalPrompt?: string },
 ) {
   const { pullCommitsRevision: _, pullFilesRaw: __, ...view } = context;
   const pullRequest = asRecord(context.pullRequest);
@@ -73,7 +73,7 @@ export function reviewPromptContext(
     }
   }
   if (options.item?.kind === "pull_request" && view.previousClawSweeperReview) {
-    const reconciliation = findingReconciliation(options.item, view);
+    const reconciliation = findingReconciliation(options.item, view, options.additionalPrompt);
     if (reconciliation) return { ...view, findingReconciliation: reconciliation };
   }
   return view;

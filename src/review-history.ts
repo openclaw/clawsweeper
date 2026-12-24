@@ -364,7 +364,11 @@ export function findingEvidence(body: string) {
   return mentions.length ? { mentions, omitted } : undefined;
 }
 
-export function findingReconciliation(item: Item, context: Partial<ItemContext>) {
+export function findingReconciliation(
+  item: Item,
+  context: Partial<ItemContext>,
+  additionalPrompt = "",
+) {
   const previous = asRecord(context.previousClawSweeperReview);
   const completed = asRecord(previous.coverage).completedCycle;
   const base = item.number === 0 ? asRecord(asRecord(context.pullRequest).base).sha : undefined;
@@ -417,6 +421,7 @@ export function findingReconciliation(item: Item, context: Partial<ItemContext>)
       }
     }
   }
+  index({ body: additionalPrompt }, "Maintainer Request");
   index(context.issue, "issue");
   index(context.pullRequest, "pullRequest");
   for (const key of ["comments", "pullReviewComments"] as const) {
