@@ -1105,8 +1105,9 @@ export const REVIEW_HISTORY_RENDER_SLOT = "CLAWSWEEPER_REVIEW_HISTORY_RENDER_SLO
 export function reviewHistoryForRender(
   markdown: string,
   previousReviewCommentBody: string | undefined,
+  destination: ReviewCommentRenderOptions["destination"] = "publication",
 ): ReviewHistoryLedger {
-  if (frontMatterValue(markdown, "type") !== "pull_request") {
+  if (destination !== "local-history" && frontMatterValue(markdown, "type") !== "pull_request") {
     return { cycles: [], totalCompletedCycles: 0 };
   }
   const body = previousReviewCommentBody ?? "";

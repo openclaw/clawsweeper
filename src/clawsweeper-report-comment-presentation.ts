@@ -337,7 +337,11 @@ function renderKeepOpenCommentFromReport(
               : isPullRequest
                 ? "Codex review: needs maintainer review before merge."
                 : "Codex review: this still needs some work.";
-  const reviewHistory = reviewHistoryForRender(markdown, options.previousReviewCommentBody);
+  const reviewHistory = reviewHistoryForRender(
+    markdown,
+    options.previousReviewCommentBody,
+    options.destination,
+  );
   const revision = reviewHistory.totalCompletedCycles + 1;
   const lines = [verdictLine, ""];
   const prSurface = renderOpenClawPrSurfaceFromReport(markdown);
@@ -576,6 +580,7 @@ function renderKeepOpenCommentFromReport(
     const evidenceDetailsBlock = collapsedDetailsBlock("Evidence reviewed", evidenceDetails);
     if (evidenceDetailsBlock) lines.push("", evidenceDetailsBlock);
     lines.push("", ...reviewWorkflowCallout());
+    if (reviewHistoryBlock) lines.push("", REVIEW_HISTORY_RENDER_SLOT);
   }
   const freshness = reviewFreshnessText(markdown, revision);
   if (freshness) lines.push("", freshness);

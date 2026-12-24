@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { useFakeScanner } from "./agent-input-scan-helpers.ts";
-import { changelogReviewDecision, reviewFinding } from "./helpers.ts";
+import {
+  changelogReviewDecision,
+  reviewFinding,
+  reviewReportFrontMatter,
+  withReviewRecord,
+} from "./helpers.ts";
 import { writeLocalReviewCodex } from "./helpers/local-review-codex.ts";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
@@ -22,6 +27,7 @@ import { repositoryProfileFor } from "../dist/repository-profiles.js";
 import { extractClawSweeperReviewCommentBody as extract } from "../dist/clawsweeper-context-hydration.js";
 import { openLocalHistory } from "../dist/local-review-history.js";
 import { parseReviewHistory } from "../dist/review-history.js";
+import { renderReviewCommentFromReport } from "../dist/clawsweeper-report-comment-presentation.js";
 
 const privatePosixStore = {
   skip: process.platform === "win32" ? "Compact storage requires POSIX owner permissions" : false,
@@ -391,6 +397,58 @@ test("unidentified legacy issue history leaves the GitHub review in context", (t
   assert.equal(context.previousClawSweeperReview.reviewedSha, sha);
   assert.notEqual(context.previousClawSweeperReview, github);
 });
+
+test(
+  "exact issue debug history carries merged cycles across a blocked compact save",
+  privatePosixStore,
+  (t) => {
+    const { open, path } = fixture(t);
+    const issue = { ...item, kind: "issue" };
+    const report = (n: number) =>
+      withReviewRecord(
+        reviewReportFrontMatter({
+          type: "issue",
+          number: String(issue.number),
+          review_status: "complete",
+          main_sha: sha,
+          reviewed_at: "2026-01-01T00:00:0" + n + "Z",
+        }),
+        { decision: "keep_open", closeReason: "none", summary: "Issue detail " + n + "." },
+      );
+    const render = (n: number, previousReviewCommentBody = "") =>
+      renderReviewCommentFromReport(report(n), "none", {
+        destination: "local-history",
+        previousReviewCommentBody,
+      });
+    const seed = open("--local-history");
+    seed.load({ item: issue, context: {}, extract }).stage(render(1), report(1));
+    seed.save();
+    const compact = readFileSync(path, "utf8");
+    const state = open();
+    const loaded = state.load({ item: issue, context: {}, extract, debugBody: () => render(2) });
+    const debug = render(3, loaded.historyBody);
+    writeFileSync(path + ".lock", "held");
+    loaded.stage(debug, report(3));
+    state.save();
+    assert.equal(readFileSync(path, "utf8"), compact);
+    const context = {};
+    open().load({ item: issue, context, extract, debugBody: () => debug });
+    const prior = context.previousClawSweeperReview;
+    assert.deepEqual(
+      prior.earlierReviewCycles.map((c) => c.reviewedAt.slice(-2)),
+      ["1Z", "2Z"],
+    );
+    assert.equal(prior.completedReviewCycles, 3);
+    assert.equal(prior.reviewedSha, sha);
+    assert.equal(prior.reviewedAt, "2026-01-01T00:00:03Z");
+    assert.equal(prior.summary, "Issue detail 3.");
+    assert.deepEqual(parseReviewHistory(render(3, debug)), parseReviewHistory(debug));
+    assert.equal(
+      renderReviewCommentFromReport(report(3), "none", { previousReviewCommentBody: debug }),
+      renderReviewCommentFromReport(report(3), "none"),
+    );
+  },
+);
 
 test("distinct writers finishing in reverse order retain both reviews", privatePosixStore, (t) => {
   const { open } = fixture(t);
