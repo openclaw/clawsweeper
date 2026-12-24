@@ -210,6 +210,93 @@ test(
   },
 );
 
+test("debug and compact history compete by compatible completion time", privatePosixStore, (t) => {
+  const { open } = fixture(t);
+  const b = "b".repeat(40);
+  const options = {
+    item: { ...item, number: 0 },
+    context: {},
+    extract,
+    range: { baseSha: "f".repeat(40), applies: (head: string) => head === sha || head === b },
+  };
+  const seed = open("--local-history");
+  seed.load(options).stage(comment, "");
+  seed.save();
+  const newer = comment
+    .replace(sha, b)
+    .replace("00:00:00Z", "00:00:01Z")
+    .replace("this title", "newer debug");
+  const next = open();
+  const chosen = next.load({ ...options, debugBody: () => newer });
+  assert.equal(chosen.body, newer);
+  assert.equal(options.context.previousClawSweeperReview.reviewedSha, b);
+  chosen.stage(newer.replace("00:00:01Z", "00:00:02Z"), "");
+  next.save();
+  for (const debug of [
+    comment,
+    newer.replace(b, "c".repeat(40)).replace("00:00:01Z", "00:00:04Z"),
+    "invalid",
+  ]) {
+    const state = open();
+    const saved = state.load({ ...options, debugBody: () => debug });
+    assert.equal(state.statuses.get(0), "loaded");
+    assert.equal(parseReviewHistory(saved.body).cycles.at(-1)?.reviewedAt, "2026-01-01T00:00:02Z");
+  }
+});
+
+test(
+  "same-scope writers append to the locked ledger without reviving evicted cycles",
+  privatePosixStore,
+  (t) => {
+    const { open } = fixture(t);
+    const options = {
+      item: { ...item, number: 0 },
+      context: {},
+      extract,
+      range: { baseSha: "f".repeat(40), applies: (head: string) => head === sha },
+    };
+    const writers = Array.from({ length: 10 }, () => open("--local-history"));
+    const pending = writers.map((w) => w.load(options));
+    for (const [i, w] of writers.entries()) {
+      pending[i].stage(comment.replace("00:00:00Z", "00:00:0" + i + "Z"), "");
+      w.save();
+    }
+    const after = open();
+    const saved = after.load(options);
+    const ledger = parseReviewHistory(saved.body);
+    assert.equal(ledger.totalCompletedCycles, 10);
+    assert.deepEqual(
+      ledger.cycles.map((c) => c.reviewedAt.slice(-2)),
+      ["2Z", "3Z", "4Z", "5Z", "6Z", "7Z", "8Z", "9Z"],
+    );
+    saved.stage(comment.replace("00:00:00Z", "00:00:09Z"), "");
+    after.save();
+    assert.equal(open().load(options).body, saved.body);
+  },
+);
+
+test("locked range updates never append a concurrently saved sibling", privatePosixStore, (t) => {
+  const { open } = fixture(t);
+  const range = (head: string) => ({
+    item: { ...item, number: 0 },
+    context: {},
+    extract,
+    range: { baseSha: "c".repeat(40), applies: (value: string) => value === head },
+  });
+  const left = open("--local-history");
+  const right = open("--local-history");
+  const sibling = "b".repeat(40);
+  left.load(range(sha)).stage(comment, "");
+  right.load(range(sibling)).stage(comment.replace(sha, sibling), "");
+  left.save();
+  right.save();
+  const latest = parseReviewHistory(open().load(range(sibling)).body);
+  assert.deepEqual(
+    latest.cycles.map((c) => c.sha),
+    [sibling],
+  );
+});
+
 test("distinct writers finishing in reverse order retain both reviews", privatePosixStore, (t) => {
   const { open } = fixture(t);
   const a = open("--local-history"),

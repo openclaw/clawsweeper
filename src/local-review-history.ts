@@ -74,7 +74,9 @@ function acquireHistoryLock(lock: string): number {
   }
 }
 
-function saveEntries(path: string, changes: Map<string, string>, optedIn: boolean) {
+type HistoryUpdate = { key: string; append: (stored?: string) => string };
+
+function saveEntries(path: string, changes: HistoryUpdate[], optedIn: boolean) {
   const lock = path + ".lock";
   const fd = acquireHistoryLock(lock);
   let committed = false;
@@ -83,7 +85,8 @@ function saveEntries(path: string, changes: Map<string, string>, optedIn: boolea
       const present = existsSync(path);
       if (!optedIn && !present) return;
       const current = present ? readEntries(path) : new Map<string, string>();
-      for (const [key, body] of changes) {
+      for (const { key, append } of changes) {
+        const body = append(current.get(key));
         current.delete(key);
         current.set(key, body);
       }
@@ -132,7 +135,7 @@ export function openLocalHistory(args: Args, checkout: string) {
     }
   }
   const statuses = new Map<number, HistoryStatus>();
-  const changes = new Map<string, string>();
+  const changes: HistoryUpdate[] = [];
   return {
     statuses,
     load(options: {
@@ -148,7 +151,9 @@ export function openLocalHistory(args: Args, checkout: string) {
       );
       let reason: HistoryStatus = status;
       let body = "";
-      for (const read of [() => entries.get(key), debugBody]) {
+      let newest = -Infinity;
+      const compact = entries.get(key);
+      for (const read of [() => compact, debugBody]) {
         if (status === "disabled") break;
         const candidate = read?.();
         if (!candidate) continue;
@@ -158,19 +163,24 @@ export function openLocalHistory(args: Args, checkout: string) {
           !prior.completedReviewCycles ||
           (item.kind === "pull_request" && !/^[a-f0-9]{40}$/i.test(sha))
         ) {
-          reason = "invalid";
+          if (!body) reason = "invalid";
           continue;
         }
         if (range && !range.applies(sha)) {
-          reason = "unrelated";
+          if (!body) reason = "unrelated";
           continue;
         }
+        const time = Date.parse(
+          prior.coverage.completedCycle?.reviewedAt ?? prior.reviewedAt ?? "",
+        );
+        const completed = Number.isFinite(time) ? time : -Infinity;
+        if (body && completed <= newest) continue;
+        newest = completed;
         body = candidate;
         const latest = parseReviewHistory(body).cycles.at(-1);
         if (latest && !prior.status) prior.status = latest.verdict;
         context.previousClawSweeperReview = prior;
         reason = "loaded";
-        break;
       }
       if (debugBody && reason === "not_enabled") reason = "no_match";
       statuses.set(item.number, reason);
@@ -192,18 +202,26 @@ export function openLocalHistory(args: Args, checkout: string) {
                 parseReviewHistory(body),
                 reviewHistoryCycleFromCommentBody(body),
               );
-              const next = renderReviewHistorySection(
-                appendReviewHistoryCycle(previous, cycle),
-                "local-history",
-              );
-              entries.set(key, next);
-              changes.set(key, next);
+              const append = (stored?: string) => {
+                let ledger = previous;
+                if (stored && stored !== compact) {
+                  const current = parseReviewHistory(stored);
+                  const latest = current.cycles.at(-1);
+                  if (latest && (!range || range.applies(latest.sha))) ledger = current;
+                }
+                return renderReviewHistorySection(
+                  appendReviewHistoryCycle(ledger, cycle),
+                  "local-history",
+                );
+              };
+              entries.set(key, append(compact));
+              changes.push({ key, append });
             }
           : undefined,
       };
     },
     save() {
-      if (!path || !changes.size) return;
+      if (!path || !changes.length) return;
       try {
         saveEntries(path, changes, optedIn);
       } catch (error) {

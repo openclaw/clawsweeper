@@ -740,7 +740,8 @@ access from POSIX file modes. It does not read or update a previous compact file
 there. Secure or remove any existing copy, or use a private POSIX checkout.
 Explicit debug output remains separate and can contain sensitive information.
 On POSIX, the ledger must be an owner-only regular file. A short exclusive lock
-protects updates to different scopes. If saving fails, the current review result
+lets overlapping reviews append to the latest compatible history without losing
+another writer's cycle or replacing other scopes. If saving fails, the current review result
 is still available. Retry from a writable private checkout. If a lock persists
 after an interrupted save, confirm no reviews are running before removing the
 adjacent `clawsweeper-local-history.json.lock` file.
@@ -750,8 +751,8 @@ Look for `local-history=` on stderr or `reports[].local_history` in JSON:
 `unavailable`. Loading history does not establish that a finding was resolved.
 Summary output still keeps only the current reports in the destination.
 Debug retains its detailed history separately unless opted out. A debug run
-checks the existing debug record if the compact record is missing or incompatible,
-so returning to a sibling branch can recover that branch's earlier findings. Exact-item
+selects the newest compatible completed review across both stores. This lets a
+branch recover its earlier findings after a sibling review or a failed compact save. Exact-item
 debug history stays in the selected artifact directory.
 Committed-range debug history stays under `.git/clawsweeper/reviews/` and is reused
 only for the same target repository and resolved base when its reviewed commit
