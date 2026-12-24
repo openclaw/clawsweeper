@@ -48,6 +48,7 @@ import { parseArgs } from "../dist/clawsweeper-args.js";
 import {
   createReviewCommandWorkflow,
   localExactBootstrapReviewCommentBody,
+  readLocalExactReviewHistory,
   withRunnerPreflightProvenance,
 } from "../dist/clawsweeper-review-command-workflow.js";
 import {
@@ -163,6 +164,32 @@ test("exact local bootstrap rejects a same-number report from another repository
   assert.equal(renderCalls, 1);
 });
 
+test("exact debug history falls back to matching reports but never to opted-out results", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "exact-history-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const item = { repo: "example/tool", number: 17, kind: "pull_request" };
+  const history = join(root, "history.md");
+  const report = join(root, "17.md");
+  const load = () => readLocalExactReviewHistory(history, report, item, () => "from report");
+  const legacy =
+    "---\nrepository: example/tool\nnumber: 17\ntype: pull_request\nreview_status: complete\n---\n";
+  assert.equal(load(), "");
+  writeFileSync(report, legacy);
+  assert.equal(load(), "from report");
+  writeFileSync(history, "");
+  assert.equal(load(), "from report");
+  for (const rejected of [
+    legacy.replace("complete", "failed"),
+    legacy.replace("pull_request", "issue"),
+    legacy.replace("number:", "local_history: disabled\nnumber:"),
+  ]) {
+    writeFileSync(report, rejected);
+    assert.equal(load(), "");
+  }
+  writeFileSync(history, "earlier allowed review");
+  assert.equal(load(), "earlier allowed review");
+});
+
 test("cache preflight promotes legacy carried reports to runner-owned provenance", () => {
   const legacy = "---\nreview_status: complete\nlocal_checkout_access: unverified\n---\nLegacy";
 
@@ -230,6 +257,7 @@ function testScheduledCacheScenario(
   outputCase?: OutputBudgetCase,
   preflightCase?: {
     local: boolean;
+    noLocalHistory?: boolean;
     missing?: boolean;
     metadata?: boolean;
     stale?: boolean;
@@ -998,6 +1026,7 @@ process.exitCode = 1;
                   "--artifact-dir",
                   artifactDir,
                   "--skip-start-comment",
+                  ...(preflightCase.noLocalHistory ? ["--no-local-history"] : []),
                   ...(preflightCase.local
                     ? ["--local-only"]
                     : [
@@ -1340,6 +1369,16 @@ process.exitCode = 1;
       if (preflightCase) {
         const report = readFileSync(join(artifactDir, `${ITEM_NUMBER}.md`), "utf8");
         if (preflightCase.local) {
+          if (preflightCase.noLocalHistory) {
+            assert.match(report, /^local_history: disabled$/m);
+            assert.equal(existsSync(historyPath), false);
+            assert.equal(
+              localExactBootstrapReviewCommentBody(report, item, () =>
+                assert.fail("opted-out report rendered"),
+              ),
+              "",
+            );
+          }
           assert.match(report, preflightCase.missing ? /Source unknown\./ : /Source matches\./);
           assert.equal(report.match(/## Local preflight source/g)?.length, 1);
           assert.doesNotMatch(report, /## Preflight source/);
@@ -1555,6 +1594,10 @@ for (const scenario of ["changed-pr-clean", "structural-clean", "content-clean"]
   });
   testScheduledCacheScenario(scenario, undefined, undefined, { local: true, hostedPrior: true });
 }
+testScheduledCacheScenario("changed-pr-clean", undefined, undefined, {
+  local: true,
+  noLocalHistory: true,
+});
 testScheduledCacheScenario("changed-pr-clean", undefined, undefined, {
   local: true,
   metadata: true,

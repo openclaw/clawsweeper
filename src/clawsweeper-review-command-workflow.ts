@@ -79,7 +79,11 @@ import {
   writeReviewOutput,
 } from "./review-output-policy.js";
 import { asRecord, nonBlankStringOrUndefined } from "./value-coerce.js";
-import { frontMatterValue, replaceFrontMatterValue } from "./report-front-matter.js";
+import {
+  frontMatterField,
+  frontMatterValue,
+  replaceFrontMatterValue,
+} from "./report-front-matter.js";
 
 import type { CodexFailureLogKind } from "./clawsweeper-review-runtime.js";
 
@@ -112,10 +116,12 @@ export function withRunnerPreflightProvenance(markdown: string): string {
 
 export function localExactBootstrapReviewCommentBody(
   markdown: string,
-  item: Pick<Item, "repo" | "number">,
+  item: Pick<Item, "repo" | "number"> & Partial<Pick<Item, "kind">>,
   renderReviewCommentFromReport: CreateReviewCommandWorkflowDependencies["renderReviewCommentFromReport"],
 ): string {
   if (
+    frontMatterField(markdown, "local_history").status !== "absent" ||
+    (item.kind && frontMatterValue(markdown, "type") !== item.kind) ||
     frontMatterValue(markdown, "review_status") !== "complete" ||
     frontMatterValue(markdown, "repository")?.toLowerCase() !== item.repo.toLowerCase() ||
     frontMatterValue(markdown, "number") !== String(item.number)
@@ -123,6 +129,17 @@ export function localExactBootstrapReviewCommentBody(
     return "";
   }
   return renderReviewCommentFromReport(markdown, "none", { destination: "local-history" });
+}
+
+export function readLocalExactReviewHistory(
+  historyPath: string,
+  reportPath: string,
+  item: Pick<Item, "repo" | "number" | "kind">,
+  render: CreateReviewCommandWorkflowDependencies["renderReviewCommentFromReport"],
+): string {
+  const history = existsSync(historyPath) ? readFileSync(historyPath, "utf8") : "";
+  if (history.trim() || !existsSync(reportPath)) return history;
+  return localExactBootstrapReviewCommentBody(readFileSync(reportPath, "utf8"), item, render);
 }
 
 export function restoreVerifiedMaintainerAuthorAssociation(
@@ -576,8 +593,9 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
           : undefined;
         // Recompute display from this observed raw pull on fresh and cached reports;
         // the annotation stays outside model context and review/cache decisions.
+        const historyDisabled = localOnly && localHistoryDisabled(args);
         const hostReport = (markdown: string): string => (localOnly ? withLocalPreflightSource : withHostedPreflightSource)(
-          publicationReport(markdown),
+          publicationReport(historyDisabled ? replaceFrontMatterValue(markdown, "local_history", "disabled") : markdown),
           item.kind === "pull_request"
             ? { repo: item.repo, number: item.number, pull: pullRequestPayload,
                 targetDir: openclawDir }
@@ -1067,20 +1085,16 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
             );
           }
         }
-        const itemLocalReviewHistoryPath = localOnly && !localHistoryDisabled(args) && outputSelection.retention === "debug"
+        const itemLocalReviewHistoryPath = localOnly && !historyDisabled && outputSelection.retention === "debug"
           ? localExactReviewHistoryPath(artifactDir, item.repo, item.number)
           : null;
         const history = localHistory?.load({
           item,
           context,
           extract: extractClawSweeperReviewCommentBody,
-          debugBody: itemLocalReviewHistoryPath ? () => {
-            if (existsSync(itemLocalReviewHistoryPath)) return readFileSync(itemLocalReviewHistoryPath, "utf8");
-            const report = join(artifactDir, reportFileName(item.repo, item.number));
-            return existsSync(report)
-              ? localExactBootstrapReviewCommentBody(readFileSync(report, "utf8"), item, renderReviewCommentFromReport)
-              : "";
-          } : undefined,
+          debugBody: itemLocalReviewHistoryPath ? () => readLocalExactReviewHistory(
+            itemLocalReviewHistoryPath, join(artifactDir, reportFileName(item.repo, item.number)), item, renderReviewCommentFromReport,
+          ) : undefined,
         });
         if (bulkFilerDetection.context) context.bulkFiler = bulkFilerDetection.context;
         const contextElapsedMs = Date.now() - contextStartedAt;

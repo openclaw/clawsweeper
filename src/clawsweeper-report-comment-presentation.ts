@@ -662,10 +662,11 @@ export function renderReviewCommentFromReport(
           proposeDuplicateClose: true,
         })
       : renderKeepOpenCommentFromReport(markdown, options, reviewReadiness);
-  if (options.destination === "local-history" && reviewReadiness) {
+  if (options.destination === "local-history") {
     // History needs the reviewed revision and time, without a hosted automation verdict.
+    const sha = reviewReadiness ? reviewReadiness.headSha : frontMatterValue(markdown, "main_sha");
     const reviewedAt = markerAttributeValue(frontMatterValue(markdown, "reviewed_at") ?? "");
-    return `${body.trimEnd()}\n\n<!-- clawsweeper-verdict:local sha=${reviewReadiness.headSha ?? "unknown"} reviewed_at=${reviewedAt} -->`;
+    return `${body.trimEnd()}\n\n<!-- clawsweeper-verdict:local sha=${markerAttributeValue(sha ?? "unknown")} reviewed_at=${reviewedAt} -->`;
   }
   const markers = options.suppressAutomationMarkers
     ? ""

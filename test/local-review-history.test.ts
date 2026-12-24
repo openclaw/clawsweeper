@@ -466,6 +466,23 @@ test("managed exact review checks the invocation worktree, not the temporary PR 
   assert.equal(existsSync(target.path), false);
 });
 
+test(
+  "invalid compact history explains recovery without exposing the file or replacing it",
+  privatePosixStore,
+  (t) => {
+    const { open, path } = fixture(t);
+    writeFileSync(path, "sensitive contents", { mode: 0o600 });
+    const errors = t.mock.method(console, "error", () => {});
+    const state = open("--local-history");
+    assert.equal(state.load({ item, context: {}, extract }).stage, undefined);
+    state.save();
+    const output = errors.mock.calls.flatMap((call) => call.arguments).join(" ");
+    assert.match(output, /back up.*--local-history/i);
+    assert.ok(!output.includes(path) && !output.includes("sensitive contents"));
+    assert.equal(readFileSync(path, "utf8"), "sensitive contents");
+  },
+);
+
 test("Windows declines compact history for new and previously enabled worktrees", (t) => {
   const { open, path } = fixture(t);
   t.mock.method(os, "platform", () => "win32");

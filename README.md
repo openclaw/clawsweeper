@@ -736,13 +736,20 @@ PR checkouts use the invocation worktree for storage. Outside a Git worktree thi
 store is unavailable. Failed runs do not advance it. Debug follow-ups combine
 compatible cycles from both stores and prefer the detailed debug review for
 the same completion. A legacy issue comment without a reviewed SHA cannot
-replace the previous GitHub review.
+replace the previous GitHub review. New issue debug comments identify the
+reviewed main commit and time. When exact-item debug history is missing or
+empty, a matching completed report can supply context. Reports saved with
+`--no-local-history` are marked `local_history: disabled` and cannot seed a
+later review. Older reports have no opt-out marker; move any that should not
+be reused out of the debug directory.
 
 On Windows, compact history is unavailable: the CLI cannot verify owner-only
 access from POSIX file modes. It does not read or update a previous compact file
 there. Secure or remove any existing copy, or use a private POSIX checkout.
 Explicit debug output remains separate and can contain sensitive information.
-On POSIX, the ledger must be an owner-only regular file. A short exclusive lock
+On POSIX, the ledger must be an owner-only regular file. For an invalid ledger,
+restore private permissions or back it up securely and move it aside before
+retrying with `--local-history`. A short exclusive lock
 lets overlapping reviews append to the latest compatible history without losing
 another writer's cycle or replacing other scopes. If saving fails, the current review result
 is still available. Retry from a writable private checkout. If a lock persists

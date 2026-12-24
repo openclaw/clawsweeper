@@ -175,7 +175,11 @@ export function openLocalHistory(args: Args, checkout: string) {
         status = "no_match";
       }
     } catch {
-      if (status !== "invalid") status = "unavailable";
+      if (status === "invalid") {
+        console.error(
+          "[review] Compact history is invalid or not private. Restore owner-only access or back up and move the ledger aside, then retry --local-history.",
+        );
+      } else status = "unavailable";
     }
   }
   const statuses = new Map<number, HistoryStatus>();
