@@ -151,6 +151,50 @@ test("target dispatch OIDC binds repository, event, branch, workflow, and run", 
   );
 });
 
+test("PR dispatch requires the trusted reusable workflow and binds the PR number", async () => {
+  const ref = "refs/pull/42/merge";
+  const claims = {
+    event_name: "pull_request",
+    ref,
+    workflow_ref: `openclaw/openclaw/.github/workflows/clawsweeper-dispatch.yml@${ref}`,
+    job_workflow_ref:
+      "openclaw/clawsweeper/.github/workflows/target-dispatch.yml@6beabd4206de89974b08c4082947aade9ee34683",
+  };
+  const result = await authenticateTargetDispatchToken(oidcToken(claims), {
+    now: nowMs,
+    fetch: jwksFetch,
+  });
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.equal(
+    targetDispatchQueueIntake(
+      { ...pullRequestPayload, item_number: 42, source_event: "pull_request" },
+      result.identity,
+    ).ok,
+    true,
+  );
+  assert.equal(
+    targetDispatchQueueIntake(
+      { ...pullRequestPayload, item_number: 43, source_event: "pull_request" },
+      result.identity,
+    ).ok,
+    false,
+  );
+  for (const job_workflow_ref of [
+    undefined,
+    claims.workflow_ref,
+    "openclaw/clawsweeper/.github/workflows/target-dispatch.yml@refs/heads/unsafe",
+  ]) {
+    assert.deepEqual(
+      await authenticateTargetDispatchToken(oidcToken({ ...claims, job_workflow_ref }), {
+        now: nowMs,
+        fetch: jwksFetch,
+      }),
+      { ok: false, reason: "rejected" },
+    );
+  }
+});
+
 test("target dispatch intake matches the legacy relay decision for dispatcher payloads", () => {
   const legacyOpenclawPayload = {
     target_repo: "openclaw/openclaw",
