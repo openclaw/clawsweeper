@@ -181,7 +181,7 @@ test("at most three tool calls and four model requests, final turn disables tool
 for (const [name, output] of [
   ["arbitrary tool", [{ ...tool, name: "shell" }]],
   ["parallel calls", [tool, tool]],
-  ["invalid arguments", [{ ...tool, arguments: "not json" }]],
+  ["array tool name", [{ ...tool, name: ["read_file"] }]],
 ] as const) {
   test(name + " abstains without executing", async (t) => {
     useFakeScanner(t);
@@ -196,6 +196,25 @@ for (const [name, output] of [
     });
     assert.equal(tools, 0);
     assert.notEqual(result.outcome, "classified");
+    if (name === "array tool name") assert.equal(result.reason, "tool-call");
+  });
+}
+for (const args of ["not json", "null", "[]", "false", "42", '"text"']) {
+  test(`tool arguments ${args} stop before dispatch`, async (t) => {
+    useFakeScanner(t);
+    let tools = 0;
+    const result = await classifyPullRequest({
+      ...defaults(),
+      readTool() {
+        tools++;
+        return "";
+      },
+      fetch: async () => response([{ ...tool, arguments: args }]),
+    });
+    assert.equal(tools, 0);
+    assert.equal(result.outcome, "unavailable");
+    assert.equal(result.reason, "tool-arguments");
+    assert.deepEqual(result.usage, { inputTokens: 100, outputTokens: 20 });
   });
 }
 test("tool errors fail closed and retain spend", async (t) => {
@@ -209,6 +228,7 @@ test("tool errors fail closed and retain spend", async (t) => {
   });
   assert.equal(result.outcome, "unavailable");
   assert.equal(result.diagnostic, "source-tool");
+  assert.equal(result.reason, "read-file");
   assert.deepEqual(result.usage, { inputTokens: 100, outputTokens: 20 });
 });
 test("a refused tool argument goes back to the model and classification continues", async (t) => {
@@ -248,6 +268,7 @@ test("oversized tool output is not sent", async (t) => {
     },
   });
   assert.equal(result.outcome, "invalid");
+  assert.equal(result.reason, "tool-output");
   assert.equal(calls, 1);
 });
 for (const [name, body, outcome] of [
@@ -339,6 +360,7 @@ test("scanner refusal never dispatches", async (t) => {
   });
   assert.equal(result.outcome, "refused");
   assert.equal(result.diagnostic, "input-scan");
+  assert.equal(result.reason, "scanner_failed");
   assert.equal(result.usage, null);
   assert.equal(attempts, 0);
 });
@@ -374,5 +396,6 @@ test("oversized response abstains without retry", async (t) => {
     },
   });
   assert.equal(result.outcome, "invalid");
+  assert.equal(result.reason, "response-size");
   assert.equal(calls, 1);
 });

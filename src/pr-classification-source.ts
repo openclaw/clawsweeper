@@ -77,7 +77,8 @@ export function readPrClassificationSource(
     if (baseRepository.toLowerCase() !== repository.toLowerCase()) {
       throw new Error("PR base repository scope mismatch");
     }
-    if (sha(head.sha) !== headSha) throw new PrClassificationError("source-drift", true);
+    if (sha(head.sha) !== headSha)
+      throw new PrClassificationError("source-drift", true, ["headSha"]);
     const changedFiles = pull.changed_files;
     if (
       typeof changedFiles !== "number" ||
@@ -192,14 +193,10 @@ export function readPrClassificationSource(
   if (encodedBytes(diff) > maxDiffBytes) throw new Error("PR classification diff exceeds budget");
   const assertCurrent = () => {
     const final = metadata();
-    if (
-      final.baseSha !== initial.baseSha ||
-      final.baseRepository !== initial.baseRepository ||
-      final.headRepository !== initial.headRepository ||
-      final.changedFiles !== initial.changedFiles
-    ) {
-      throw new PrClassificationError("source-drift", true);
-    }
+    const changed = (
+      ["baseSha", "baseRepository", "headRepository", "changedFiles"] as const
+    ).filter((key) => final[key] !== initial[key]);
+    if (changed.length) throw new PrClassificationError("source-drift", true, changed);
   };
   assertCurrent();
   const trees = new Map<string, Record<string, unknown>[]>();

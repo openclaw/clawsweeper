@@ -1,6 +1,6 @@
 import { PrClassificationError } from "../dist/pr-classification-error.js";
 import assert from "node:assert/strict";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -174,7 +174,11 @@ test("drift before paid intent prevents inference", async (t) => {
     if (++reads > 1) f.live.body += " edited";
     return structuredClone(f.live);
   };
-  await assert.rejects(runPrClassificationWorkflow(f.options), /snapshot-drift|source changed/);
+  await assert.rejects(runPrClassificationWorkflow(f.options), {
+    diagnostic: "snapshot-drift",
+    phase: "inference",
+    changedFields: ["body"],
+  });
   assert.equal(f.calls(), 0);
   assert.deepEqual(f.writes, []);
 });
@@ -237,10 +241,14 @@ test("source/base drift blocks paid intent and writes", async (t) => {
     diff: "private-patch",
     readTool: () => "context",
     assertCurrent() {
-      throw Error("source changed");
+      throw new PrClassificationError("source-drift", true, ["baseSha"]);
     },
   });
-  await assert.rejects(runPrClassificationWorkflow(f.options), /snapshot-drift|source changed/);
+  await assert.rejects(runPrClassificationWorkflow(f.options), {
+    diagnostic: "source-drift",
+    phase: "inference",
+    changedFields: ["baseSha"],
+  });
   assert.equal(f.calls(), 0);
   assert.deepEqual(f.writes, []);
 });
@@ -345,7 +353,11 @@ test("repeated drift stops after exactly two attempts", async (t) => {
     f.live.body += " edited";
     return result;
   };
-  await assert.rejects(runPrClassificationWorkflow(f.options), /snapshot-drift/);
+  await assert.rejects(runPrClassificationWorkflow(f.options), {
+    diagnostic: "snapshot-drift",
+    phase: "publication",
+    changedFields: ["body"],
+  });
   assert.equal(f.calls(), 2);
   assert.deepEqual(f.writes, []);
 });
@@ -381,6 +393,21 @@ for (const failure of ["source-limit", "receipt-unavailable"] as const) {
     assert.equal(receipts.filter((e) => e.attributes.status_kind === failure).length, 1);
   });
 }
+
+test("receipt loss after the item edit retains publication phase without retry", async (t) => {
+  const f = fixture(t, (live) => {
+    live.labels.push("P1", "impact:crash-loop");
+    const spool = join(f.root, ".clawsweeper-repair", "action-events");
+    rmSync(spool, { recursive: true });
+    writeFileSync(spool, "blocked");
+  });
+  await assert.rejects(runPrClassificationWorkflow(f.options), {
+    diagnostic: "receipt-unavailable",
+    phase: "publication",
+    retryable: false,
+  });
+  assert.equal(f.writes.filter((write) => write.startsWith("issue")).length, 1);
+});
 
 test("classification stops at a confirmed label cap without fallback or removal", async (t) => {
   const f = fixture(t, () => {

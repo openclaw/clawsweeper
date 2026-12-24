@@ -1,0 +1,1 @@
+- Report terminal PR classification outcomes, sanitized failure reasons and drift fields without exposing pull request content.
