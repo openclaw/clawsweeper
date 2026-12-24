@@ -70,7 +70,7 @@ This replaces filtered self-comments. `findings` and `rankUpMoves` preserve item
 
 Recheck every finding on head against cited policy at `fetchedMainSha`. Drop fixed or superseded items, repeat unresolved blockers, apply applicable rank-ups or justify exceptions per policy; optional stays optional. Mark `lateFinding: true` and acknowledge late discovery in the body only for a new concern equally visible on unchanged code at an earlier reviewed SHA. Verify `git diff <earlier-sha>..HEAD -- <file>` plus targeted blame or log. Similar titles don't count; unknown comparison, new commits, changed base or new evidence leave it false. One previously visible finding per cycle is reviewer error, not author churn.
 
-Verify fixes, regressions and missed blockers. Limit test setup advice to work introduced or made costlier since the last completed review (`previousClawSweeperReview.coverage.completedCycle.sha`), not a failed attempt. If the setup is unchanged or you cannot verify the difference, omit that advice everywhere, including rank-ups.
+Verify fixes, regressions and missed blockers. A retry with `completedReviewCycles: 0` and `coverage.history.status: "absent"` is still the first review: assess all new or expanded test setup. Otherwise limit test setup advice to work introduced or made costlier since the last completed review (`previousClawSweeperReview.coverage.completedCycle.sha`), not a failed attempt. Omit advice on unchanged or unverifiable differences everywhere, including rank-ups.
 
 <!-- /review-section -->
 

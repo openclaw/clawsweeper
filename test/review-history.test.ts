@@ -935,6 +935,21 @@ test("reviewer history diagnostics preserve v1 behavior while exposing loss and 
   });
 });
 
+test("comment-only reviews retain the completed revision from the matching version marker", () => {
+  const body = renderReviewCommentFromReport(keepOpenPullReport(), "none", {
+    suppressAutomationMarkers: true,
+  });
+  assert.deepEqual(projectReview(body).coverage.completedCycle, {
+    reviewedAt: "2026-06-24T12:00:00.000Z",
+    sha: CURRENT_REVIEW_HEAD_SHA,
+  });
+  const other = body.replace(
+    "clawsweeper-review-version item=101",
+    "clawsweeper-review-version item=102",
+  );
+  assert.equal(projectReview(other).coverage.completedCycle?.sha, "unknown");
+});
+
 test("failed and stale wrappers distinguish history-only findings from unavailable rank-ups", () => {
   const history = renderReviewHistorySection({
     cycles: [

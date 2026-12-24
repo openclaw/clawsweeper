@@ -232,7 +232,7 @@ test("runtime prompt renders only the applicable PR review instructions", () => 
   assert.match(firstReview, /For this external PR, real-behavior proof gates merge/);
   assert.doesNotMatch(firstReview, /This PR is maintainer-authored|Re-review: when the context/);
   assert.match(firstReview, /Trace new or expanded test setup through helpers/);
-  assert.doesNotMatch(firstReview, /Limit test setup advice/);
+  assert.doesNotMatch(firstReview, /Otherwise limit test setup advice/);
   assert.match(firstReview, /Authority chain, inside the existing outputs/);
   assert.match(firstReview, /Keep repository-managed locale PRs open/);
   assert.doesNotMatch(firstReview, /<!-- \/?review-section/);
@@ -248,7 +248,7 @@ test("runtime prompt renders only the applicable PR review instructions", () => 
   assert.match(followUp, /Re-review: when the context/);
   assert.match(
     followUp,
-    /Limit test setup advice .*`previousClawSweeperReview\.coverage\.completedCycle\.sha`/,
+    /`completedReviewCycles: 0` and `coverage\.history\.status: "absent"` is still the first review.*Otherwise limit test setup advice .*`previousClawSweeperReview\.coverage\.completedCycle\.sha`/,
   );
   assert.doesNotMatch(followUp, /For this external PR, real-behavior proof gates merge/);
   assert.doesNotMatch(followUp, /<!-- \/?review-section/);
