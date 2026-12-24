@@ -12,7 +12,7 @@ import {
   reviewHistoryCycleFromCommentBody,
   reviewHistoryForReviewer,
 } from "../dist/review-history.js";
-import { parseDecision } from "../dist/clawsweeper.js";
+import { parseDecision, reviewPromptForTest } from "../dist/clawsweeper.js";
 import { renderReviewCommentFromReport } from "../dist/clawsweeper-report-comment-presentation.js";
 import {
   extractLatestClawSweeperReview,
@@ -22,6 +22,8 @@ import { previousClawSweeperReviewDigest } from "../dist/clawsweeper-review-comm
 import { withQuietReviewStartStatusLease } from "../dist/clawsweeper-review-comment-state.js";
 import {
   changelogReviewDecision,
+  git,
+  item,
   markedReviewCommentForTest,
   realBehaviorProofReportSection,
   reviewReportFrontMatter as reportFrontMatter,
@@ -1082,6 +1084,178 @@ test("stale durable comments expose the latest completed cycle from preserved hi
   assert.deepEqual(
     review?.earlierReviewCycles.map((cycle) => cycle.sha),
     ["aaa111"],
+  );
+});
+
+function followUp(body: string, input = {}, number = 101) {
+  const previous = projectReview(body);
+  const prompt = reviewPromptForTest(
+    item({ kind: "pull_request", number }),
+    { ...input, previousClawSweeperReview: previous },
+    git,
+  );
+  const json = prompt.split("## GitHub Context\n")[1]!.split("```json\n")[1]!.split("\n```")[0]!;
+  return { prompt, ...JSON.parse(json) };
+}
+
+test("reconciliation follows observations, not equal titles, line numbers or later verdicts", () => {
+  const render = (titles: string[], day: number, previousReviewCommentBody = "") =>
+    renderReviewCommentFromReport(
+      keepOpenPullReport(
+        {
+          reviewed_at: "2026-07-0" + day + "T00:00:00Z",
+          pull_head_sha: String(day).repeat(40),
+        },
+        {
+          reviewFindings: titles.map((title, index) =>
+            reviewFinding({
+              priority: 1,
+              title,
+              body: index ? "A new write loses data." : "A stale read returns deleted data.",
+            }),
+          ),
+        },
+      ),
+      "none",
+      { previousReviewCommentBody },
+    );
+  const first = render(["Check ::: cache", "Check ::: cache"], 1);
+  const initial = followUp(first);
+  const [read, write] = initial.findingReconciliation.latest;
+  assert.match(read, /^cs-[a-f0-9]{16}$/);
+  assert.notEqual(read, write);
+  assert.deepEqual(followUp(first).findingReconciliation.latest, [read, write]);
+  assert.notEqual(followUp(first, {}, 102).findingReconciliation.latest[0], read);
+  const second = render(["Invalidate deleted cache entries"], 2, first);
+  const follow = followUp(second, {
+    issue: { body: read + ": resolved by invalidation" },
+    comments: [
+      { body: read + " disputed: still reproducible" },
+      { body: "cs-ffffffffffffffff resolved" },
+    ],
+    pullReviewComments: [{ body: write + " evidence: retry trace" }],
+  });
+  assert.equal(follow.previousClawSweeperReview.earlierReviewCycles[0].sha, "1".repeat(12));
+  assert.equal(follow.previousClawSweeperReview.coverage.completedCycle.sha, "2".repeat(12));
+  assert.deepEqual(follow.findingReconciliation.earlier, [[read, write]]);
+  assert.notEqual(follow.findingReconciliation.latest[0], read);
+  assert.deepEqual(follow.findingReconciliation.mentions, [
+    { ref: read, source: "issue", claim: "resolved" },
+    { ref: read, source: "comments[0]", claim: "disputed" },
+    { ref: write, source: "pullReviewComments[0]", claim: "evidence" },
+  ]);
+  assert.equal(follow.findingReconciliation.disposition, "unknown");
+  assert.match(follow.prompt, /Neither matching titles or lines nor absence/);
+  assert.match(follow.prompt, /report a new regression or distinct defect/);
+  const clean = render([], 3, second);
+  const after = followUp(clean);
+  assert.deepEqual(after.findingReconciliation.latest, []);
+  assert.equal(after.findingReconciliation.disposition, "unknown");
+  assert.deepEqual(after.previousClawSweeperReview.findings, []);
+  const regression = followUp(render(["Check ::: cache"], 4, clean), {
+    issue: { body: (read + " resolved\n").repeat(19) },
+  });
+  assert.notEqual(regression.findingReconciliation.latest[0], read);
+  assert.deepEqual(regression.previousClawSweeperReview.findings, [
+    { priority: "P1", title: "Check ::: cache" },
+  ]);
+  assert.equal(regression.findingReconciliation.mentions.length, 16);
+  assert.equal(regression.findingReconciliation.omittedMentions, 3);
+  assert.deepEqual(followUp(previousDurableComment()).findingReconciliation.latest, [null]);
+});
+
+test("only completed review evidence can point to an earlier observation, never decide it", () => {
+  const first = renderReviewCommentFromReport(
+    keepOpenPullReport(
+      {},
+      { reviewFindings: [reviewFinding({ priority: 1, title: "Retry failed writes" })] },
+    ),
+    "none",
+  );
+  const ref = followUp(first).findingReconciliation.latest[0];
+  const second = renderReviewCommentFromReport(
+    keepOpenPullReport(
+      { reviewed_at: "2026-07-12T00:00:00Z", pull_head_sha: LATER_REVIEW_HEAD_SHA },
+      {
+        evidence: [
+          {
+            label: "Recheck",
+            detail: ref + " resolved: EVIDENCE_PROSE",
+            repo: null,
+            file: null,
+            line: null,
+            command: null,
+            sha: null,
+          },
+        ],
+      },
+    ),
+    "none",
+    { previousReviewCommentBody: first },
+  );
+  assert.match(second, /EVIDENCE_PROSE/);
+  const next = followUp(second);
+  assert.doesNotMatch(next.prompt, /EVIDENCE_PROSE/);
+  assert.deepEqual(next.findingReconciliation.mentions, [
+    { ref, source: "previousClawSweeperReview.findingEvidence", claim: "resolved" },
+  ]);
+  assert.equal(next.findingReconciliation.disposition, "unknown");
+  const section = "\nWhat I checked:\n\n- " + (ref + " disputed ").repeat(20);
+  const completed = "Codex review: passed.";
+  assert.deepEqual(projectReview(completed + section).findingEvidence, {
+    mentions: Array(16).fill(ref + " disputed"),
+    omitted: 4,
+  });
+  assert.equal(projectReview(staleDurableComment() + section).findingEvidence, undefined);
+  assert.equal(
+    projectReview("Codex review: did not complete due to Codex infrastructure failure." + section)
+      .findingEvidence,
+    undefined,
+  );
+  assert.equal(projectReview(completed + "\n~~~" + section + "\n~~~").findingEvidence, undefined);
+});
+
+test("priority selection survives rollover and retains known loss without upgrading a legacy ledger", () => {
+  const titles = Array.from({ length: 17 }, (_, i) =>
+    reviewFinding({ priority: i === 16 ? 0 : 3, title: "Item " + i }),
+  );
+  const comment = renderReviewCommentFromReport(
+    keepOpenPullReport({}, { reviewFindings: titles }),
+    "none",
+  );
+  const initial = followUp(comment);
+  assert.equal(initial.previousClawSweeperReview.coverage.findings.omittedItems, 1);
+  assert.equal(initial.previousClawSweeperReview.findings.at(-1).priority, "P0");
+  const next = renderReviewCommentFromReport(
+    keepOpenPullReport({ reviewed_at: "2026-07-11T00:00:00Z" }),
+    "none",
+    { previousReviewCommentBody: comment },
+  );
+  const ledger = parseReviewHistory(next);
+  assert.deepEqual(ledger.cycles[0]?.findingLoss, { omitted: 1, shortened: 0 });
+  const fallback = followUp(staleDurableComment() + "\n" + renderReviewHistorySection(ledger));
+  assert.deepEqual(fallback.findingReconciliation.latest, initial.findingReconciliation.latest);
+  assert.equal(fallback.previousClawSweeperReview.coverage.findings.status, "truncated");
+  assert.equal(fallback.previousClawSweeperReview.coverage.findings.recognizedItems, 17);
+  const legacy = renderReviewHistorySection({
+    cycles: [
+      {
+        reviewedAt: "2026-07-01T00:00:00Z",
+        sha: CURRENT_REVIEW_HEAD_SHA,
+        verdict: "needs changes",
+        findings: Array.from({ length: 6 }, (_, i) => "[P2] Fix " + i),
+      },
+    ],
+    totalCompletedCycles: 1,
+  });
+  assert.match(legacy, /v=1 total=1 -->/);
+  const prior = projectReview(legacy);
+  assert.equal(prior.coverage.findings.originalCounts, "unknown");
+  assert.equal(prior.coverage.history.atFindingCap, true);
+  assert.equal(prior.coverage.history.itemAndTextCompleteness, "unknown");
+  assert.deepEqual(
+    parseReviewHistory(next.replace("loss=1:0", "loss=bogus")).cycles[0]?.findingLoss,
+    undefined,
   );
 });
 

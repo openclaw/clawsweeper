@@ -1,6 +1,7 @@
 import { asRecord } from "./value-coerce.js";
 import { primaryBodySourceSha256 } from "./clawsweeper-primary-body.js";
-import type { ItemContext } from "./clawsweeper-types.js";
+import type { Item, ItemContext } from "./clawsweeper-types.js";
+import { findingReconciliation } from "./review-history.js";
 
 const PASSED_CHECK_OUTCOMES = new Set(["success", "neutral", "skipped"]);
 // Items other than the one under review. The agent reads their full records on demand.
@@ -55,8 +56,8 @@ function checksOutline(value: unknown): unknown {
  */
 export function reviewPromptContext(
   context: ItemContext,
-  options: { agentCanReadGitHub: boolean },
-): Omit<ItemContext, "pullCommitsRevision" | "pullFilesRaw"> {
+  options: { agentCanReadGitHub: boolean; item?: Item },
+) {
   const { pullCommitsRevision: _, pullFilesRaw: __, ...view } = context;
   const pullRequest = asRecord(context.pullRequest);
   // `body` is only a prefix for long bodies; compare full-source identities, not prefixes.
@@ -70,6 +71,10 @@ export function reviewPromptContext(
     for (const key of LINKED_ITEM_KEYS) {
       if (context[key]) view[key] = withoutBodies(context[key]) as unknown[];
     }
+  }
+  if (options.item?.kind === "pull_request" && view.previousClawSweeperReview) {
+    const reconciliation = findingReconciliation(options.item, view);
+    if (reconciliation) return { ...view, findingReconciliation: reconciliation };
   }
   return view;
 }

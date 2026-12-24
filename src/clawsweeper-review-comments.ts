@@ -14,7 +14,9 @@ import {
 import { REVIEW_COMMENT_MARKER_PREFIX } from "./clawsweeper-policy.js";
 import type { ContextHydration, PreviousClawSweeperReview } from "./clawsweeper-types.js";
 import {
+  boundedFindings,
   boundedReviewItems,
+  findingEvidence,
   reviewFindingsForReviewer,
   reviewHistoryForReviewer,
   reviewHistoryCycleFromCommentBody,
@@ -141,16 +143,22 @@ export function previousClawSweeperReviewFromComment(
   const earlierReviewCycles = currentCycle ? history.cycles : history.cycles.slice(0, -1);
   const findings = currentCycle
     ? reviewFindingsForReviewer(body)
-    : boundedReviewItems(
+    : boundedFindings(
         latestCompletedCycle?.findings ?? [],
         latestCompletedCycle
           ? latestCompletedCycle.findings.length
             ? "items"
             : "empty"
           : "unavailable",
-        6,
-        160,
       );
+  const loss = latestCompletedCycle?.findingLoss;
+  if (!currentCycle && !loss) findings.coverage.originalCounts = "unknown";
+  if (!currentCycle && loss) {
+    findings.coverage.status = "truncated";
+    findings.coverage.recognizedItems += loss.omitted;
+    findings.coverage.omittedItems += loss.omitted;
+    findings.coverage.truncatedItems += loss.shortened;
+  }
   if (
     currentCycle &&
     findings.coverage.status === "not_published" &&
@@ -161,6 +169,7 @@ export function previousClawSweeperReviewFromComment(
   const rankUpMoves = currentCycle
     ? reviewRankUpMovesForReviewer(body)
     : boundedReviewItems([], "unavailable", 6, 600);
+  const evidence = currentCycle ? findingEvidence(body) : undefined;
   const findingTitles = reviewHistoryFindings(
     latestCompletedCycle ? { ...latestCompletedCycle, findings: findings.items } : undefined,
   );
@@ -186,6 +195,7 @@ export function previousClawSweeperReviewFromComment(
       : firstNonEmptyLine(markdownSection(body, "Next step before merge")) ||
         firstNonEmptyLine(markdownSection(body, "Next step")),
     findings: findingTitles,
+    ...(evidence ? { findingEvidence: evidence } : {}),
     rankUpMoves: rankUpMoves.items,
     coverage: {
       discussion: "raw_self_comment_intentionally_omitted_replaced_by_this_projection",

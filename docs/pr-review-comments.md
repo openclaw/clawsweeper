@@ -983,16 +983,37 @@ URL, and digest. Coverage distinguishes a completed comment from a history-only
 fallback or unavailable completed context. Section states distinguish recognized
 items, explicit empty content, no published section, unrecognized content, and
 truncation. An unpublished or legacy field is not evidence that no advice existed.
-Finding titles keep the six-item cap and a 160-character input limit; rank-ups
-retain up to six items of 600 characters each. Coverage records recognized,
-retained, omitted, and shortened item counts. It does not claim full finding bodies.
+Current, debug and compact reviews share one title budget: up to 16 entries,
+160 UTF-16 units each including priority, 975 units per cycle including separators
+(the previous six full-length titles). Fill in priority order, skipping titles
+that no longer fit, then present in original order. Identical titles still count
+as separate observations. Rank-ups retain up to six items of 600 characters each.
 
-The persisted public v1 ledger, append/deduplication, hashing, and publisher
-contracts are unchanged. Reviewer history coverage separates retained from
-lifetime cycle counts and absent, malformed, or cycle-capped history. Its bounded
-finding titles do not retain full risks or rank-ups; original item/text counts
-are unknown, and observed item/text caps are flagged. A history-only fallback
-therefore supplies known finding titles with unavailable rank-up context.
+When a cycle loses titles or shortens text, the v1 marker adds an optional
+`loss=2:1,-` attribute (example: two omitted and one shortened in the first
+cycle, no recorded counts for the second). Entries follow visible cycle order.
+Older readers can ignore the attribute. Cycle identity, lifetime count, ledger
+lines and digest rules remain unchanged. Missing original counts are unknown,
+including older six-title cycles, not proof that every finding survived. A
+history-only fallback does not recover finding bodies, risks or rank-ups.
+
+The follow-up PR prompt adds `findingReconciliation` beside the prior review.
+Its `latest` and `earlier` arrays align with the completed and earlier titles.
+Each reference scopes one observation to the repository, item (or range base),
+reviewed SHA, time, normalized priority/title and duplicate occurrence. Missing
+revision identity yields null. These are navigation aids, not cross-revision
+defect IDs. They are derived at prompt time, not written to compact storage.
+The index points to up to 16 explicit mentions in the visible PR body, comments
+and inline discussion, with an omitted count. A reference followed by `resolved`,
+`disputed`, `superseded`, `unresolved`, `regression` or `evidence` labels a
+claim only. The current completed hosted or debug comment can also supply up
+to 16 reference mentions from `What I checked` (`findingEvidence`); only the
+reference and outcome label are projected, not the evidence prose. Compact-only
+history cannot recover that section. Ordinary prose in the PR and discussion
+still reaches the reviewer without any special syntax.
+No reference, claim, repeated title, shared line, later pass or missing item
+settles a finding. Check the underlying behavior and evidence on the current
+revision before repeating a blocker, accepting a fix or reporting a regression.
 
 Continuity instructions require checking concrete prior items against current
 evidence and recorded dispositions. Historical next steps, including old

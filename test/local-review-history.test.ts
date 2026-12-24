@@ -3,6 +3,8 @@ import { fileURLToPath } from "node:url";
 import { useFakeScanner } from "./agent-input-scan-helpers.ts";
 import {
   changelogReviewDecision,
+  item as reviewItem,
+  git as reviewGit,
   reviewFinding,
   reviewReportFrontMatter,
   withReviewRecord,
@@ -21,6 +23,7 @@ import {
 import os, { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { reviewPromptForTest } from "../dist/clawsweeper.js";
 import { parseArgs } from "../dist/clawsweeper-args.js";
 import { prepareReviewCommand } from "../dist/clawsweeper-review-preparation.js";
 import { repositoryProfileFor } from "../dist/repository-profiles.js";
@@ -220,6 +223,120 @@ test(
     const bad = old.replace("<details>", "untrusted<details>");
     writeFileSync(path, bad);
     assert.equal(open().load(options(1)).stage, undefined);
+  },
+);
+
+test(
+  "compact and debug prompts carry a seventh blocker, not private bullet text",
+  privatePosixStore,
+  (t) => {
+    const { open, path } = fixture(t);
+    const subject = reviewItem({ kind: "pull_request", number: 0 });
+    const report = withReviewRecord(
+      reviewReportFrontMatter({
+        type: "pull_request",
+        number: "17",
+        review_status: "complete",
+        pull_head_sha: sha,
+        reviewed_at: "2026-01-02T00:00:00Z",
+        decision: "keep_open",
+        close_reason: "none",
+      }),
+      {
+        decision: "keep_open",
+        closeReason: "none",
+        overallCorrectness: "patch is incorrect",
+        reviewFindings: Array.from({ length: 7 }, (_, index) =>
+          reviewFinding({
+            priority: index === 6 ? 1 : 2,
+            title: index === 6 ? "Retry - preserve queued work" : "Check item " + index,
+            body: "- [P1] BODY_ONLY",
+            file: "private/path.ts",
+          }),
+        ),
+      },
+    );
+    const detailed = renderReviewCommentFromReport(report, "none", {
+      destination: "local-history",
+    });
+    const baseSha = "e".repeat(40);
+    const options = {
+      item: subject,
+      range: { baseSha, applies: (head: string) => head === sha },
+      extract,
+    };
+    const first = open("--local-history");
+    first.load({ ...options, context: {} }).stage(detailed, report);
+    first.save();
+    const stored = readFileSync(path, "utf8");
+    assert.doesNotMatch(stored, /BODY_ONLY|private\/path|Confidence:|cs-[0-9a-f]{16}/);
+    assert.equal(statSync(path).mode & 0o777, 0o600);
+    function read(debugBody?: () => string) {
+      const context = { pullRequest: { base: { sha: baseSha } }, comments: [] };
+      open().load({ ...options, context, debugBody });
+      const prompt = reviewPromptForTest(subject, context, reviewGit, "", { localRange: true });
+      return JSON.parse(
+        prompt.split("## GitHub Context\n")[1]!.split("```json\n")[1]!.split("\n```")[0]!,
+      );
+    }
+    const compact = read(),
+      debug = read(() => detailed);
+    assert.deepEqual(compact.findingReconciliation.latest, debug.findingReconciliation.latest);
+    assert.equal(compact.findingReconciliation.latest.length, 7);
+    assert.match(compact.findingReconciliation.latest[6], /^cs-[0-9a-f]{16}$/);
+    assert.equal(compact.previousClawSweeperReview.coverage.completedContext, "history_only");
+    assert.equal(
+      debug.previousClawSweeperReview.coverage.completedContext,
+      "current_completed_comment",
+    );
+    for (const input of [compact, debug]) {
+      assert.equal(input.previousClawSweeperReview.findings.length, 7);
+      assert.deepEqual(input.previousClawSweeperReview.findings[6], {
+        priority: "P1",
+        title: "Retry - preserve queued work",
+      });
+    }
+    const wrongBase = open().load({
+      ...options,
+      context: {},
+      range: { ...options.range, baseSha: "f".repeat(40) },
+    });
+    assert.equal(wrongBase.body, "");
+    const failed = open();
+    failed
+      .load({ ...options, context: {} })
+      .stage("Codex review: did not complete due to Codex infrastructure failure.", "");
+    failed.save();
+    assert.equal(readFileSync(path, "utf8"), stored);
+  },
+);
+
+test(
+  "long titles share the old text budget and preserve loss across a private save",
+  privatePosixStore,
+  (t) => {
+    const { open, path } = fixture(t);
+    const long = comment.replace(
+      "- [P2] Preserve this title",
+      Array.from(
+        { length: 8 },
+        (_, i) => "- [P" + (i === 7 ? 1 : 3) + "] Guard " + i + " " + "界".repeat(180),
+      ).join("\n"),
+    );
+    const first = open("--local-history");
+    first.load({ item, context: {}, extract }).stage(long, "");
+    first.save();
+    const context = {};
+    const reloaded = open().load({ item, context, extract });
+    const cycle = parseReviewHistory(reloaded.body).cycles[0]!;
+    assert.deepEqual(cycle.findingLoss, { omitted: 2, shortened: 6 });
+    assert.ok(cycle.findings.join(" | ").length <= 975);
+    assert.match(cycle.findings.at(-1)!, /^\[P1\] Guard 7/);
+    assert.deepEqual(
+      context.previousClawSweeperReview.coverage.findings,
+      extract(long).coverage.findings,
+    );
+    assert.ok(statSync(path).size <= 512 * 1024);
   },
 );
 

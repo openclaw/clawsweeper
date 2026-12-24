@@ -1,3 +1,6 @@
+import type { Item, ItemContext } from "./clawsweeper-types.js";
+import { asRecord } from "./value-coerce.js";
+import { sha256 } from "./content-hash.js";
 import { CODE_PASS_WITH_FAILED_CHECKS } from "./clawsweeper-markdown.js";
 import { clearInPlaceReviewStartStatus } from "./review-comment-markers.js";
 
@@ -6,6 +9,7 @@ export interface ReviewHistoryCycle {
   sha: string;
   verdict: string;
   findings: string[];
+  findingLoss?: { omitted: number; shortened: number };
 }
 
 export interface ReviewHistoryLedger {
@@ -19,6 +23,7 @@ export interface ReviewItemCoverage {
   retainedItems: number;
   omittedItems: number;
   truncatedItems: number;
+  originalCounts?: "unknown";
   itemLimit: number;
   textLimit: number;
 }
@@ -58,7 +63,8 @@ interface ParsedReviewHistory {
 }
 
 export const MAX_REVIEW_HISTORY_CYCLES = 8;
-const MAX_CYCLE_FINDINGS = 6;
+const LEGACY_FINDING_LIMIT = 6;
+const MAX_CYCLE_FINDINGS = 16;
 const MAX_HISTORY_FIELD_CHARS = 160;
 const REVIEW_CONTROL_MARKER_PREFIX = "<!-- clawsweeper-";
 const REVIEW_CONTROL_MARKER_PATTERN = /<!--(?=\s*clawsweeper-)/gi;
@@ -66,6 +72,8 @@ const REVIEW_HISTORY_MARKER_PREFIX = `${REVIEW_CONTROL_MARKER_PREFIX}review-hist
 const HISTORY_LINE_PREFIX = "- reviewed ";
 const HISTORY_FIELD_SEPARATOR = " :: ";
 const HISTORY_FINDING_SEPARATOR = " | ";
+const FINDING_BUDGET =
+  LEGACY_FINDING_LIMIT * (MAX_HISTORY_FIELD_CHARS + HISTORY_FINDING_SEPARATOR.length);
 const REVIEW_START_PLACEHOLDER = "ClawSweeper status: review started.";
 const FAILED_REVIEW_VERDICT = "did not complete due to Codex infrastructure failure.";
 const VERDICT_LINE_PATTERN = /^(?:Codex|ClawSweeper) review: (.+)$/;
@@ -76,7 +84,7 @@ const HISTORY_HEAD_PATTERN = /^(.+) sha (\S+)$/;
 function sanitizeHistoryField(value: string, local = false): string {
   const collapsed = value
     .replace(/\s+/g, " ")
-    .replace(local ? /(?<=\s)::(?=\s|$)/g : /::/g, ":")
+    .replace(local ? /(?<=\s)::(?=\s|$)/g : /:{2,}/g, ":")
     .replaceAll("|", "/")
     .replaceAll("<", "‹")
     .replaceAll(">", "›")
@@ -86,10 +94,45 @@ function sanitizeHistoryField(value: string, local = false): string {
     : collapsed;
 }
 
+export function boundedFindings(items: string[], status: ReviewItemCoverage["status"]) {
+  const candidates = items.map((text, index) => ({
+    text,
+    index,
+    priority: Number(text.match(/^\[P([0-3])\]/)?.[1] ?? 4),
+  }));
+  let remaining = FINDING_BUDGET;
+  const selected = [];
+  for (const candidate of candidates.sort((a, b) => a.priority - b.priority)) {
+    if (selected.length === MAX_CYCLE_FINDINGS) break;
+    const size =
+      Math.min(candidate.text.length, MAX_HISTORY_FIELD_CHARS) + HISTORY_FINDING_SEPARATOR.length;
+    if (size > remaining) continue;
+    remaining -= size;
+    selected.push(candidate);
+  }
+  const result = boundedReviewItems(
+    selected.sort((a, b) => a.index - b.index).map((entry) => entry.text),
+    status,
+    MAX_CYCLE_FINDINGS,
+    MAX_HISTORY_FIELD_CHARS,
+  );
+  result.coverage.recognizedItems = items.length;
+  result.coverage.omittedItems = items.length - selected.length;
+  if (result.coverage.omittedItems && status !== "unrecognized")
+    result.coverage.status = "truncated";
+  return result;
+}
+
+function historyFindings(items: string[]) {
+  const { items: findings, coverage } = boundedFindings(items, "items");
+  const omitted = coverage.omittedItems;
+  const shortened = coverage.truncatedItems;
+  return { findings, ...(omitted || shortened ? { findingLoss: { omitted, shortened } } : {}) };
+}
+
 function reviewHistoryLine(cycle: ReviewHistoryCycle, local: boolean): string {
   const findings = cycle.findings.length
     ? cycle.findings
-        .slice(0, MAX_CYCLE_FINDINGS)
         .map((finding) => sanitizeHistoryField(finding, local))
         .filter(Boolean)
         .join(HISTORY_FINDING_SEPARATOR)
@@ -107,7 +150,17 @@ export function renderReviewHistorySection(
   destination?: "local-history" | "publication",
 ): string {
   if (!ledger.cycles.length) return "";
-  const cycles = ledger.cycles.slice(-MAX_REVIEW_HISTORY_CYCLES);
+  const cycles = ledger.cycles
+    .slice(-MAX_REVIEW_HISTORY_CYCLES)
+    .map((cycle) => ({ ...cycle, ...historyFindings(cycle.findings) }));
+  const loss = cycles.some((cycle) => cycle.findingLoss)
+    ? " loss=" +
+      cycles
+        .map(({ findingLoss }) =>
+          findingLoss ? [findingLoss.omitted, findingLoss.shortened].join(":") : "-",
+        )
+        .join(",")
+    : "";
   const totalCompletedCycles = Math.max(ledger.totalCompletedCycles, cycles.length);
   const noun = totalCompletedCycles === 1 ? "cycle" : "cycles";
   const retainedSuffix =
@@ -116,7 +169,7 @@ export function renderReviewHistorySection(
     "<details>",
     `<summary>Review history (${totalCompletedCycles} earlier review ${noun}${retainedSuffix})</summary>`,
     "",
-    `${REVIEW_HISTORY_MARKER_PREFIX}v=1 total=${totalCompletedCycles} -->`,
+    `${REVIEW_HISTORY_MARKER_PREFIX}v=1 total=${totalCompletedCycles}${loss} -->`,
     ...cycles.map((cycle) => reviewHistoryLine(cycle, destination === "local-history")),
     "",
     "</details>",
@@ -182,6 +235,15 @@ function parseReviewHistoryAt(body: string, markerIndex: number): ParsedReviewHi
     if (!cycle) return null;
     cycles.push(cycle);
   }
+  const loss = attributes.get("loss")?.split(",");
+  if (loss?.length === cycles.length) {
+    for (const [index, cycle] of cycles.entries()) {
+      const counts = loss[index]?.match(/^(\d{1,9}):(\d{1,2})$/);
+      if (counts && Number(counts[2]) <= cycle.findings.length) {
+        cycle.findingLoss = { omitted: Number(counts[1]), shortened: Number(counts[2]) };
+      }
+    }
+  }
   if (parsedTotal < cycles.length) return null;
   const noun = parsedTotal === 1 ? "cycle" : "cycles";
   const retainedSuffix = parsedTotal > cycles.length ? `; latest ${cycles.length} shown` : "";
@@ -220,7 +282,6 @@ export function parseReviewHistory(body: string): ReviewHistoryLedger {
   return { cycles: [], totalCompletedCycles: 0 };
 }
 
-// Reviewer-only diagnostics: the public v1 parser, writer, and digest stay unchanged.
 export function reviewHistoryForReviewer(body: string) {
   const lines = body.split(/\r?\n/);
   const fenced = fencedLineStates(lines);
@@ -235,7 +296,12 @@ export function reviewHistoryForReviewer(body: string) {
   const ledger = parsed?.ledger ?? { cycles: [], totalCompletedCycles: 0 };
   const omittedCycles =
     parsed && !malformed ? ledger.totalCompletedCycles - ledger.cycles.length : null;
-  const cappedFindings = ledger.cycles.some((cycle) => cycle.findings.length >= MAX_CYCLE_FINDINGS);
+  const cappedFindings = ledger.cycles.some(
+    (cycle) =>
+      cycle.findings.length === LEGACY_FINDING_LIMIT ||
+      cycle.findings.length >= MAX_CYCLE_FINDINGS ||
+      cycle.findingLoss?.omitted,
+  );
   const cappedText = ledger.cycles.some((cycle) =>
     [cycle.reviewedAt, cycle.sha, cycle.verdict, ...cycle.findings].some(
       (text) => text.length >= MAX_HISTORY_FIELD_CHARS || text.endsWith("..."),
@@ -248,9 +314,8 @@ export function reviewHistoryForReviewer(body: string) {
         reviewedAt: truncateReviewText(cycle.reviewedAt, MAX_HISTORY_FIELD_CHARS),
         sha: truncateReviewText(cycle.sha, MAX_HISTORY_FIELD_CHARS),
         verdict: truncateReviewText(cycle.verdict, MAX_HISTORY_FIELD_CHARS),
-        findings: cycle.findings
-          .slice(0, MAX_CYCLE_FINDINGS)
-          .map((finding) => truncateReviewText(finding, MAX_HISTORY_FIELD_CHARS)),
+        ...(cycle.findingLoss ? { findingLoss: cycle.findingLoss } : {}),
+        ...historyFindings(cycle.findings),
       })),
     },
     coverage: {
@@ -269,12 +334,100 @@ export function reviewHistoryForReviewer(body: string) {
       risks: "not_retained",
       findingLimit: MAX_CYCLE_FINDINGS,
       fieldLimit: MAX_HISTORY_FIELD_CHARS,
-      // v1 never recorded original item/text counts, even when below these caps.
+      legacyFindingLimit: LEGACY_FINDING_LIMIT,
       itemAndTextCompleteness: "unknown",
       atFindingCap: cappedFindings,
       textMayBeTruncated: cappedText,
     },
   };
+}
+
+const FINDING_MENTION =
+  /\b(cs-[0-9a-f]{16})\b(?:[ :\t]+(resolved|disputed|superseded|unresolved|regression|evidence)\b)?/g;
+
+export function findingEvidence(body: string) {
+  const lines = body.split(/\r?\n/);
+  const fenced = fencedLineStates(lines);
+  const start = lines.findIndex((line, i) => !fenced[i] && line === "What I checked:");
+  if (start < 0) return undefined;
+  const mentions: string[] = [];
+  let omitted = 0;
+  for (let i = start + 1; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (!line.trim()) continue;
+    if (fenced[i] || !line.startsWith("- ")) break;
+    for (const [, ref, claim] of line.matchAll(FINDING_MENTION)) {
+      if (mentions.length === MAX_CYCLE_FINDINGS) omitted++;
+      else mentions.push(claim ? ref + " " + claim : ref!);
+    }
+  }
+  return mentions.length ? { mentions, omitted } : undefined;
+}
+
+export function findingReconciliation(item: Item, context: Partial<ItemContext>) {
+  const previous = asRecord(context.previousClawSweeperReview);
+  const completed = asRecord(previous.coverage).completedCycle;
+  const base = item.number === 0 ? asRecord(asRecord(context.pullRequest).base).sha : undefined;
+  const scope = [item.repo.toLowerCase(), item.kind, item.number, base];
+  const refs = new Set<string>();
+  function references(cycle: unknown, findings: unknown) {
+    const { sha, reviewedAt } = asRecord(cycle);
+    const occurrences = new Map<string, number>();
+    if (!Array.isArray(findings)) return [];
+    return findings.slice(0, MAX_CYCLE_FINDINGS).map((finding) => {
+      const { priority, title } = asRecord(finding);
+      const text = typeof finding === "string" ? finding : "[" + priority + "] " + title;
+      if (
+        typeof sha !== "string" ||
+        !/^[a-f0-9]{40}$/i.test(sha) ||
+        typeof reviewedAt !== "string" ||
+        !Number.isFinite(Date.parse(reviewedAt)) ||
+        !/^\[P[0-3]\] .+/.test(text)
+      )
+        return null;
+      const key = sanitizeHistoryField(text);
+      const occurrence = (occurrences.get(key) ?? 0) + 1;
+      occurrences.set(key, occurrence);
+      const ref =
+        "cs-" + sha256(JSON.stringify([...scope, sha, reviewedAt, key, occurrence])).slice(0, 16);
+      refs.add(ref);
+      return ref;
+    });
+  }
+  const latest = references(completed, previous.findings);
+  const earlier = Array.isArray(previous.earlierReviewCycles)
+    ? previous.earlierReviewCycles
+        .slice(-MAX_REVIEW_HISTORY_CYCLES)
+        .map((cycle) => references(cycle, asRecord(cycle).findings))
+    : [];
+  if (!latest.length && !earlier.some((row) => row.length)) return undefined;
+  const mentions: { ref: string; source: string; claim: string }[] = [];
+  let omittedMentions = 0;
+  function index(value: unknown, source: string) {
+    const { body, bodyCoverage } = asRecord(value);
+    const excerpts = asRecord(bodyCoverage).excerpts;
+    const parts = [body, ...(Array.isArray(excerpts) ? excerpts.map((e) => asRecord(e).text) : [])];
+    for (const part of parts) {
+      if (typeof part !== "string") continue;
+      for (const match of part.matchAll(FINDING_MENTION)) {
+        const ref = match[1]!;
+        if (!refs.has(ref)) continue;
+        if (mentions.length === MAX_CYCLE_FINDINGS) omittedMentions++;
+        else mentions.push({ ref, source, claim: match[2] ?? "unknown" });
+      }
+    }
+  }
+  index(context.issue, "issue");
+  index(context.pullRequest, "pullRequest");
+  for (const key of ["comments", "pullReviewComments"] as const) {
+    context[key]?.forEach((comment, i) => index(comment, key + "[" + i + "]"));
+  }
+  const evidence = asRecord(previous.findingEvidence);
+  if (Array.isArray(evidence.mentions)) {
+    for (const body of evidence.mentions)
+      index({ body }, "previousClawSweeperReview.findingEvidence");
+  }
+  return { latest, earlier, disposition: "unknown", mentions, omittedMentions };
 }
 
 function reviewHistoryCycleKey(cycle: ReviewHistoryCycle): string {
@@ -433,9 +586,8 @@ function reviewFindingLines(lines: readonly string[]): readonly string[] | null 
 function parsedFindingTitles(lines: readonly string[]): string[] {
   const detailed: string[] = [];
   const summary: string[] = [];
-  for (const raw of lines) {
-    const line = raw.trim();
-    if (line.startsWith(HISTORY_LINE_PREFIX)) continue;
+  for (const line of lines) {
+    if (!line.startsWith("- ") || line.startsWith(HISTORY_LINE_PREFIX)) continue;
     const detailedMatch = line.match(DETAILED_FINDING_PATTERN);
     if (detailedMatch?.[1] && detailedMatch[2]) {
       detailed.push(`[${detailedMatch[1]}] ${detailedMatch[2].trim()}`);
@@ -444,15 +596,18 @@ function parsedFindingTitles(lines: readonly string[]): string[] {
     const summaryMatch = line.match(SUMMARY_FINDING_PATTERN);
     if (summaryMatch?.[1] && summaryMatch[2]) {
       const rest = summaryMatch[2];
-      const cut = [rest.indexOf(" - "), rest.indexOf(" — ")]
-        .filter((index) => index >= 0)
-        .sort((left, right) => left - right)[0];
+      const location = rest.lastIndexOf(" — `");
+      const cut =
+        location >= 0
+          ? location
+          : [rest.indexOf(" - "), rest.indexOf(" — ")]
+              .filter((index) => index >= 0)
+              .sort((left, right) => left - right)[0];
       const title = (cut === undefined ? rest : rest.slice(0, cut)).trim();
       if (title) summary.push(`[${summaryMatch[1]}] ${title}`);
     }
   }
-  const findings = detailed.length ? detailed : summary;
-  return [...new Set(findings)];
+  return detailed.length ? detailed : summary;
 }
 
 export function reviewFindingsForReviewer(body: string) {
@@ -466,7 +621,7 @@ export function reviewFindingsForReviewer(body: string) {
       !SUMMARY_FINDING_PATTERN.test(line) &&
       !/^- none[.!]?$/i.test(line),
   );
-  return boundedReviewItems(
+  return boundedFindings(
     findings,
     malformed
       ? "unrecognized"
@@ -477,8 +632,6 @@ export function reviewFindingsForReviewer(body: string) {
           : lines
             ? "unrecognized"
             : "not_published",
-    MAX_CYCLE_FINDINGS,
-    MAX_HISTORY_FIELD_CHARS,
   );
 }
 
@@ -547,6 +700,6 @@ export function reviewHistoryCycleFromCommentBody(body: string): ReviewHistoryCy
     reviewedAt,
     sha,
     verdict,
-    findings: parsedFindingTitles(reviewFindingLines(lines) ?? []).slice(0, MAX_CYCLE_FINDINGS),
+    ...historyFindings(parsedFindingTitles(reviewFindingLines(lines) ?? [])),
   };
 }

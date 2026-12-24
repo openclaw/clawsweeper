@@ -355,6 +355,7 @@ export function createReviewCoreRuntime({
     }
     const contextJson = serializeReviewContext(
       reviewPromptContext(context, {
+        item,
         agentCanReadGitHub:
           runtimeHints.networkCapability !== undefined && runtimeHints.networkCapability !== "none",
       }),
