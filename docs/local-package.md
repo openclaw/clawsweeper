@@ -58,6 +58,11 @@ clawsweeper review --base origin/main --target-repo owner/repo --target-dir /pat
 ```
 
 That command runs a real model review. `--help` and `--version` do not.
+If the installed `--help` lists `--local-history` and you want to retain
+compact findings, add `--local-history --result-format json` to that first
+command in each private POSIX worktree. Check `reports[].local_history` on
+the next needed review; see [local history and opt-outs](../README.md#local-run).
+
 Provider-free diagnostics remain deferred; `--diagnostics` currently fails
 with an explanatory message. The source checkout's `codex:local:check` command
 is a model smoke test, not a free diagnostic.

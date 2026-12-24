@@ -675,12 +675,21 @@ pnpm run review -- --local-only \
 
 Pre-submission committed-range review uses the same full proof-aware review
 without requiring an open GitHub item. From the clean checkout containing the
-branch to review:
+branch to review, run the following for a standard review:
 
 ```bash
 pnpm run review -- --local-range \
   --target-repo openclaw/clawsweeper \
   --base origin/main
+```
+
+To save compact history (including finding titles) from the first review in
+a private POSIX worktree, use this command **instead**:
+
+```bash
+pnpm run review -- --local-range \
+  --target-repo openclaw/clawsweeper \
+  --base origin/main --local-history --result-format json
 ```
 
 The built source checkout also provides a local-only entrypoint:
@@ -718,7 +727,8 @@ air-gapped: the Codex model invocation still uses its configured network
 service.
 
 To keep local follow-up context without retaining reports or debug artifacts,
-pass `--local-history` once on a local review. After a completed review, later
+pass `--local-history` on the first `--local-range` or `--local-only` review
+in each new worktree. After a completed review and successful save, later
 local reviews in that worktree automatically load and update compatible history,
 including ordinary text, `--result-format json`, summary and debug runs. Explicit
 `--output-retention none` or `--no-local-history` skips all local history reads
@@ -760,9 +770,17 @@ is still available. Retry from a writable private checkout. If a lock persists
 after an interrupted save, confirm no reviews are running before removing the
 adjacent `clawsweeper-local-history.json.lock` file.
 
-Look for `local-history=` on stderr or `reports[].local_history` in JSON:
-`loaded`, `not_enabled`, `disabled`, `no_match`, `unrelated`, `invalid` or
-`unavailable`. Loading history does not establish that a finding was resolved.
+Check `local-history=` on stderr or `reports[].local_history` in JSON. This
+describes lookup, not whether the subsequent save succeeded:
+
+- `not_enabled`: compact history is off. If wanted, opt in on the next needed
+  review; don't repeat a completed review just to populate history.
+- `no_match`: no compatible review was found. This is normal on first use.
+- `loaded`: prior context was used, as expected on a compatible follow-up.
+  This doesn't establish that a finding was resolved.
+- `disabled`: this run opted out. `unrelated`, `invalid` or `unavailable` mean
+  the prior context couldn't be used; check the scope and diagnostics.
+
 Summary output still keeps only the current reports in the destination.
 Debug retains its detailed history separately unless opted out. A debug run
 selects the newest compatible completed review across both stores. This lets a

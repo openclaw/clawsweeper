@@ -13,6 +13,13 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     console.log(
       "Review a clean committed range with the full ClawSweeper review engine. Diagnostics integration is deferred.",
     );
+    console.log(
+      [
+        "To save compact history (including finding titles), pass --local-history on the first review in each private POSIX worktree. Later reviews reuse it automatically.",
+        "--no-local-history or explicit --output-retention none skips history reads and writes for this run.",
+        "Check reports[].local_history in JSON: not_enabled (off), no_match (no compatible review yet), loaded (prior context used).",
+      ].join("\n"),
+    );
     return;
   }
   if (boolArg(args.version)) {

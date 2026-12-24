@@ -273,9 +273,11 @@ export function openLocalHistory(args: Args, checkout: string) {
       }
       if (debugBody && reason === "not_enabled") reason = "no_match";
       statuses.set(item.number, reason);
-      console.error(
-        `[review] #${item.number} local-history=${reason}${reason === "not_enabled" ? " (enable with --local-history)" : ""}`,
-      );
+      const hint =
+        reason === "not_enabled" && os.platform() !== "win32"
+          ? " (to save finding titles, use --local-history on your next review)"
+          : "";
+      console.error(`[review] #${item.number} local-history=${reason}${hint}`);
       return {
         body,
         historyBody: mergedBody || body,
