@@ -96,7 +96,7 @@ export function requiredApprovals(pullChecks: unknown): string[] {
       ({ context, state, description }) =>
         APPROVAL_CONTEXTS.has(stringOrEmpty(context)) &&
         state !== "success" &&
-        (state !== "pending" || stringOrEmpty(description).includes(" must approve ")),
+        !stringOrEmpty(description).endsWith(": Security review has not completed"),
     )
     .map(
       ({ context, description }) =>
