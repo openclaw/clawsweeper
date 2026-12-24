@@ -1,7 +1,8 @@
-import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { dirname, join } from "node:path";
 import { requiredDocsSources } from "./issue-docs-close-evidence.js";
 import { applyHiddenPayloadSecurityReview } from "./repair/security-signals.js";
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { UserFacingCommandError } from "./command.js";
 import { reviewStatusForDecision } from "./clawsweeper-report-document.js";
 import { AgentInputScanError } from "./agent-input-scan.js";
@@ -36,6 +37,17 @@ export type PreparedReviewDependencies = Pick<
   | "displayPath"
   | "displayDurationMs"
 >;
+
+function writeRangeHistory(path: string, body: string) {
+  if (process.platform === "win32") return writeFileSync(path, body, "utf8");
+  const temporary = join(dirname(path), `.history-${randomUUID()}.tmp`);
+  try {
+    writeFileSync(temporary, body, { flag: "wx", mode: 0o600 });
+    renameSync(temporary, path);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
 
 export function runPreparedReviewItem(
   options: {
@@ -245,6 +257,8 @@ export function writePreparedReviewReport(
     acquiredReviewLease?: { owner: string; commentId: number } | null;
     itemLocalReviewHistoryPath: string | null;
     previousLocalReviewCommentBody: string;
+    recoveredReview?: string | undefined;
+    stageHistory?: ((comment: string, report: string) => void) | undefined;
     localRange: boolean;
     metadataBytes: number;
     writeOutputReport: (item: Item, path: string, markdown: string) => void;
@@ -306,24 +320,32 @@ export function writePreparedReviewReport(
       : {}),
   });
   const reportMarkdown = transformReport ? transformReport(markdown) : markdown;
+  const completed = reviewStatusForDecision(decision) === "complete";
+  if (
+    !completed &&
+    itemLocalReviewHistoryPath &&
+    options.recoveredReview &&
+    (!existsSync(itemLocalReviewHistoryPath) ||
+      !readFileSync(itemLocalReviewHistoryPath, "utf8").trim())
+  ) {
+    writeOutputMetadata(itemLocalReviewHistoryPath, options.recoveredReview);
+  }
   writeOutputReport(item, reportPath, reportMarkdown);
   onReport?.();
-  if (itemLocalReviewHistoryPath) {
-    const nextLocalReviewCommentBody =
-      reviewStatusForDecision(decision) === "complete"
-        ? renderReviewCommentFromReport(reportMarkdown, "none", {
-            destination: "local-history",
-            pullChecks: context.pullChecks,
-            previousReviewCommentBody: previousLocalReviewCommentBody,
-          })
-        : previousLocalReviewCommentBody;
-    if (nextLocalReviewCommentBody) {
+  if (completed && (itemLocalReviewHistoryPath || options.stageHistory)) {
+    const nextLocalReviewCommentBody = renderReviewCommentFromReport(reportMarkdown, "none", {
+      destination: "local-history",
+      pullChecks: context.pullChecks,
+      previousReviewCommentBody: previousLocalReviewCommentBody,
+    });
+    options.stageHistory?.(nextLocalReviewCommentBody, reportMarkdown);
+    if (itemLocalReviewHistoryPath && nextLocalReviewCommentBody) {
       if (localRange) {
         // Cross-run history belongs to the checkout, not this output run.
         if (Buffer.byteLength(nextLocalReviewCommentBody) > metadataBytes) {
           throw new UserFacingCommandError("Local review history exceeded its byte limit.");
         }
-        writeFileSync(itemLocalReviewHistoryPath, nextLocalReviewCommentBody, "utf8");
+        writeRangeHistory(itemLocalReviewHistoryPath, nextLocalReviewCommentBody);
       } else {
         writeOutputMetadata(itemLocalReviewHistoryPath, nextLocalReviewCommentBody);
       }

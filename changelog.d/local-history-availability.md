@@ -1,0 +1,1 @@
+- Enable local review history once with `--local-history` to reuse compatible findings without debug artifacts and see whether each follow-up loaded them. Thanks @brokemac79.

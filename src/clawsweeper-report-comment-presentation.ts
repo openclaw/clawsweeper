@@ -342,7 +342,11 @@ function renderKeepOpenCommentFromReport(
               : isPullRequest
                 ? "Codex review: needs maintainer review before merge."
                 : "Codex review: this still needs some work.";
-  const reviewHistory = reviewHistoryForRender(markdown, options.previousReviewCommentBody);
+  const reviewHistory = reviewHistoryForRender(
+    markdown,
+    options.previousReviewCommentBody,
+    options.destination,
+  );
   const revision = reviewHistory.totalCompletedCycles + 1;
   const lines = [verdictLine, ""];
   const prSurface = renderOpenClawPrSurfaceFromReport(markdown);
@@ -451,7 +455,7 @@ function renderKeepOpenCommentFromReport(
   }
   const reviewLine = closeReviewLineFromReport(markdown, profile);
   if (reviewLine) reviewDetails.push(...(reviewDetails.length ? [""] : []), reviewLine);
-  const reviewHistoryBlock = renderReviewHistorySection(reviewHistory);
+  const reviewHistoryBlock = renderReviewHistorySection(reviewHistory, options.destination);
 
   if (isPullRequest) {
     if (!reviewReadiness) {
@@ -581,6 +585,7 @@ function renderKeepOpenCommentFromReport(
     const evidenceDetailsBlock = collapsedDetailsBlock("Evidence reviewed", evidenceDetails);
     if (evidenceDetailsBlock) lines.push("", evidenceDetailsBlock);
     lines.push("", ...reviewWorkflowCallout());
+    if (reviewHistoryBlock) lines.push("", REVIEW_HISTORY_RENDER_SLOT);
   }
   const freshness = reviewFreshnessText(markdown, revision);
   if (freshness) lines.push("", freshness);
@@ -667,10 +672,11 @@ export function renderReviewCommentFromReport(
           proposeDuplicateClose: true,
         })
       : renderKeepOpenCommentFromReport(markdown, options, reviewReadiness);
-  if (options.destination === "local-history" && reviewReadiness) {
+  if (options.destination === "local-history") {
     // History needs the reviewed revision and time, without a hosted automation verdict.
+    const sha = reviewReadiness ? reviewReadiness.headSha : frontMatterValue(markdown, "main_sha");
     const reviewedAt = markerAttributeValue(frontMatterValue(markdown, "reviewed_at") ?? "");
-    return `${body.trimEnd()}\n\n<!-- clawsweeper-verdict:local sha=${reviewReadiness.headSha ?? "unknown"} reviewed_at=${reviewedAt} -->`;
+    return `${body.trimEnd()}\n\n<!-- clawsweeper-verdict:local sha=${markerAttributeValue(sha ?? "unknown")} reviewed_at=${reviewedAt} -->`;
   }
   const markers = options.suppressAutomationMarkers
     ? ""

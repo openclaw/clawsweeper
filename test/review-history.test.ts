@@ -793,6 +793,26 @@ test("freshness revision uses the lifetime count beyond the visible history cap"
   assert.match(comment, /\(Revision 52\)/);
 });
 
+test("local issue comments carry the reviewed main SHA and time without changing hosted output", () => {
+  const reviewedAt = "2026-10-15T00:00:00Z";
+  const report = withReviewRecord(
+    reportFrontMatter({
+      type: "issue",
+      number: "55",
+      review_status: "complete",
+      main_sha: CURRENT_REVIEW_HEAD_SHA,
+      reviewed_at: reviewedAt,
+    }),
+    { decision: "keep_open", closeReason: "none", summary: "Issue context for the next review." },
+  );
+  const local = renderReviewCommentFromReport(report, "none", { destination: "local-history" });
+  const review = projectReview(local);
+  assert.equal(review.reviewedSha, CURRENT_REVIEW_HEAD_SHA);
+  assert.equal(review.reviewedAt, reviewedAt);
+  assert.match(review.summary, /Issue context for the next review/);
+  assert.doesNotMatch(renderReviewCommentFromReport(report, "none"), /clawsweeper-verdict:local/);
+});
+
 test("issue comments never carry a review history ledger", () => {
   const report = withReviewRecord(
     `${reportFrontMatter({

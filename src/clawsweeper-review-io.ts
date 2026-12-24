@@ -22,6 +22,21 @@ export function run(
   return runText(command, args, { ...runTextOptions(options), timeoutMs: options.timeoutMs });
 }
 
+export function isRangeAncestor(
+  targetDir: string,
+  ancestor: string | null,
+  head: string,
+  execute: (command: string, args: string[], options: { cwd: string }) => string = run,
+): boolean {
+  if (!ancestor || !/^[0-9a-f]{40}$/i.test(ancestor) || !/^[0-9a-f]{40}$/i.test(head)) return false;
+  try {
+    execute("git", ["merge-base", "--is-ancestor", ancestor, head], { cwd: targetDir });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function ensureDir(path: string): void {
   mkdirSync(path, { recursive: true });
 }

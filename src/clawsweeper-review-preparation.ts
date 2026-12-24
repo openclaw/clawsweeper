@@ -1,3 +1,4 @@
+import { localHistoryDisabled, openLocalHistory } from "./local-review-history.js";
 import { agentRunner } from "./agent-runner.js";
 import { reviewBodyWithoutPreflight } from "./review-preflight-body.js";
 import { readPrAdmissionInput } from "./clawsweeper-pr-admission-input.js";
@@ -249,7 +250,7 @@ export function prepareReviewCommand(args: Args, dependencies: PrepareReviewDepe
     ensureDir(artifactDir);
     const outputBudget = createReviewOutputBudget(artifactDir, outputSelection.retention);
     const localReviewHistoryPath =
-      outputSelection.retention !== "none" && localRangeData
+      outputSelection.retention === "debug" && !localHistoryDisabled(args) && localRangeData
         ? defaultLocalRangeHistoryPath(openclawDir, targetRepo(), localRangeData.baseSha)
         : null;
     if (localReviewHistoryPath) ensureDir(dirname(localReviewHistoryPath));
@@ -396,6 +397,12 @@ export function prepareReviewCommand(args: Args, dependencies: PrepareReviewDepe
       allowClosed,
       localRangeData,
       localReviewHistoryPath,
+      localHistory: localOnly
+        ? openLocalHistory(
+            args,
+            "mode" in checkout && checkout.mode === "managed" ? process.cwd() : openclawDir,
+          )
+        : null,
       coordinationHeldPath,
       shardIndex,
       shardCount,
