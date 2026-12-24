@@ -67,8 +67,15 @@ workerd 1.20260701.1, gh 2.101.0, curl 8.7.1, GNU bash 5.3.
 | App webhook first, then dispatcher | 1 / 1 (relay: `cross_route` dedupe) | 202 `deduped`, `cross_route` | 0 / 0 |
 | Forced enqueue failure (visibility probe 500) | 1 / 1 | 503 `target_visibility_unverified` | 1 / 1, relay `queued` |
 | Worker unreachable | 1 / 1 | connection refused | 1 / 1, relay `queued` |
-| PR to non-default base branch | 1 / 1 | 403 `target_dispatch_identity_mismatch` | 1 / 1, relay `queued` |
+| Synthetic token ref differs from the repository default branch | 1 / 1 | 403 `target_dispatch_identity_mismatch` | 1 / 1, relay `queued` |
 | Total | 7 / 7 | | 3 / 3 |
+
+The recorded `non_default_base_falls_back` fixture sets both the PR base and
+the synthetic token ref to `release`. GitHub Actions uses the default branch
+for the execution ref of `pull_request_target`, including PRs targeting other
+branches. A live fs-safe PR targeting `f24/flush-locks` reached direct OIDC
+intake and received a cross-route deduplication. The recorded fixture demonstrates
+rejection of a mismatched token ref. [GitHub execution-ref change](https://github.blog/changelog/2025-11-07-actions-pull_request_target-and-environment-branch-protections-changes/) [Live dispatch result](https://github.com/openclaw/fs-safe/actions/runs/51487351723/job/159114377733)
 
 Both variants end with the same six queue items. The baseline's relay after the
 App webhook only produced a `cross_route` dedupe, which is the redundancy the
