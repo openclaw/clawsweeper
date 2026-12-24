@@ -267,7 +267,12 @@ function renderKeepOpenCommentFromReport(
     .join("\n\n");
   // Budget promotion replaces the summary and solution with closure instructions.
   const budgetReview = reviewDecision.closeReason === "author_pr_budget_exceeded";
-  const summary = budgetReview ? "" : reviewDecision.summary;
+  const omitSummary =
+    budgetReview ||
+    (proofPolicy.assessment.status === "not_applicable" &&
+      frontMatterValue(markdown, "author_association") &&
+      (scoreProof.status !== "not_applicable" || scoreProof.needsContributorAction));
+  const summary = omitSummary ? "" : reviewDecision.summary;
   const changeSummary = reviewDecision.changeSummary;
   const systemContext = neutralizeOwnedSectionSpoofing(reviewDecision.systemContext);
   const architectureDiagram = sanitizeArchitectureDiagram(reviewDecision.architectureDiagram);
@@ -465,7 +470,7 @@ function renderKeepOpenCommentFromReport(
         ? publicFailedReviewReadinessBlock(markdown)
         : publicMergeReadinessBlock(
             reviewReadiness.state,
-            budgetReview ? "" : summaryLine,
+            omitSummary ? "" : summaryLine,
             beforeMergeItems.length,
             Boolean(decisionPacketBlock),
             pullHeadShaFromReport(markdown) ?? "",

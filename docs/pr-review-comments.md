@@ -328,7 +328,9 @@ merge, and why not yet" in this order:
    and after, an `Example:` block shows that concrete case under the summary.
 3. `## Merge readiness` leads with one dynamic plain-language outcome, the
    number of real items remaining, a short bottom line, priority, the reviewed
-   head, and an owner-decision pointer only when a decision packet exists. A PR
+   head, and an owner-decision pointer only when a decision packet exists.
+   When author policy waives a proof gap, the comment omits the reviewer's
+   bottom line because it can still ask for that proof. A PR
    whose only open hold is that decision reads
    `⏳ Ready, awaiting maintainer decision` with no remaining items: the
    decision is the owner's work, not a defect in the PR.
