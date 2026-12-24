@@ -514,9 +514,9 @@ Both action kinds remain Before-merge blockers; neither approves a merge.
 When `openclaw/security-sensitive-review` or `openclaw/dependency-review` has not
 passed on the reviewed head, the host lists that approval from the commit status
 itself, so it does not depend on `nextStep`. A status that asks for signoff on
-this PR is maintainer work. One that is still running, has failed or names another
-PR on the same commit is listed without an owner. If GitHub's statuses could not
-be read, only the reviewer can report it.
+this PR is maintainer work. One that has failed or names another PR on the same
+commit is listed without an owner. One that is still running is not listed. If
+GitHub's statuses could not be read, only the reviewer can report it.
 Explanatory routing prose stays in `workReason`.
 One PR readiness calculation supplies the visible checklist, its count, the
 readiness state, and repair-loop pass eligibility. Explicit none suppresses only

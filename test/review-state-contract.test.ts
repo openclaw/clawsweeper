@@ -338,11 +338,15 @@ test("a pending approval gate is listed even when the reviewer omits it", () => 
     report("success", `PR #${fixture.item}: Sensitive changes have maintainer authority`),
     "ready",
   );
-  for (const description of [
-    `PR #${fixture.item}: Security review has not completed`,
-    "PR #1: A maintainer must approve the current PR revision",
-  ]) {
-    const unowned = report("pending", description);
+  assertReadiness(
+    report("pending", `PR #${fixture.item}: Security review has not completed`),
+    "ready",
+  );
+  for (const [state, description] of [
+    ["failure", `PR #${fixture.item}: Security review failed; see workflow details`],
+    ["pending", "PR #1: A maintainer must approve the current PR revision"],
+  ] as const) {
+    const unowned = report(state, description);
     assert.ok(
       assertReadiness(unowned, "blocked").includes(
         `**Approval check not passed** - ${description}`,

@@ -93,7 +93,10 @@ export function requiredApprovals(pullChecks: unknown): string[] {
   const { statuses } = asRecord(pullChecks);
   return (Array.isArray(statuses) ? statuses.map(asRecord) : [])
     .filter(
-      ({ context, state }) => APPROVAL_CONTEXTS.has(stringOrEmpty(context)) && state !== "success",
+      ({ context, state, description }) =>
+        APPROVAL_CONTEXTS.has(stringOrEmpty(context)) &&
+        state !== "success" &&
+        (state !== "pending" || stringOrEmpty(description).includes(" must approve ")),
     )
     .map(
       ({ context, description }) =>
