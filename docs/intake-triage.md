@@ -186,7 +186,9 @@ write, without attributing publication), `expected_skip` (disabled, not open,
 already classified, label capacity reached, unchanged, unclear, model refusal or
 scanner findings), `invalid`, `unavailable`, `timeout`, `drift`,
 `setup_failure`, `classification_failure` or `publication_failure`. Use `classification`
-for the specific skip. Scanner errors other than findings report `classification_failure`
+for the specific skip. With the model enabled, a missing API key reports `setup_failure`
+with `diagnostic: "missing-key"`. Explicit `off` remains `expected_skip` even without
+a key. Both retain `classification: "disabled"` and exit 0. Scanner errors other than findings report `classification_failure`
 with `classification: "refused"`, `diagnostic: "input-scan"` and a bounded `reason`
 (exit 0, no further dispatch). Thrown workflow errors report `classification: "failed"`
 and no confirmed labels; publication failure does not prove no mutation occurred.

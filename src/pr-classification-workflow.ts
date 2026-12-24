@@ -79,7 +79,8 @@ async function runPrClassificationAttempt(
   attempt: number,
 ): Promise<WorkflowResult & { retryable?: boolean }> {
   const model = options.model?.trim() || PR_CLASSIFICATION_MODEL;
-  if (!options.apiKey.trim() || model === "off") return { outcome: "disabled", labels: [] };
+  if (model === "off") return { outcome: "disabled", labels: [] };
+  if (!options.apiKey.trim()) return { outcome: "disabled", labels: [], diagnostic: "missing-key" };
   return withGitHubRun(async () => {
     const root = options.root ?? repoRoot();
     let digest: string | undefined;
@@ -438,6 +439,7 @@ export async function prClassificationWorkflowMain(): Promise<void> {
   ].includes(classification)
     ? "expected_skip"
     : classification;
+  if (diagnostic === "missing-key") terminal = "setup_failure";
   if (diagnostic === "input-scan" && reason !== "findings") terminal = "classification_failure";
   console.log(JSON.stringify({ classification, labels, terminal, diagnostic, reason }));
   if (["unavailable", "timeout"].includes(result.outcome)) process.exitCode = 1;

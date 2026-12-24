@@ -205,6 +205,10 @@ async function run(name) {
     GITHUB_RUN_ATTEMPT: String(invocation),
     GITHUB_SHA: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
   });
+  if (name === "missing-key" || name === "off") {
+    delete env.OPENAI_API_KEY;
+    env.CLAWSWEEPER_CLASSIFICATION_MODEL = name === "off" ? "off" : "";
+  }
   const before = calls;
   scenarioStart = calls;
   const previousEvents = new Set(
@@ -299,6 +303,18 @@ async function run(name) {
 }
 try {
   saveState(source());
+  for (const name of ["missing-key", "off"]) {
+    const result = await run(name);
+    assert.equal(result.code, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), {
+      classification: "disabled",
+      labels: [],
+      terminal: name === "off" ? "expected_skip" : "setup_failure",
+      ...(name === "off" ? {} : { diagnostic: "missing-key" }),
+    });
+    assert.equal(calls, 0);
+    assert.deepEqual(readState().writes, []);
+  }
   const first = await run("maintainer-missing-priority");
   assert.equal(first.code, 0, first.stderr);
   assert.ok(readState().labels.some((label) => label.name === "P1"));
