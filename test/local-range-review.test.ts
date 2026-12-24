@@ -6,6 +6,7 @@ import test from "node:test";
 import { useFakeScanner } from "./agent-input-scan-helpers.ts";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -13,6 +14,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
@@ -1463,11 +1465,24 @@ test("--local-range preserves native history and exports current preflight summa
     const firstHead = git(dir, "rev-parse", "HEAD");
 
     runReview(join(harness, "run-1"));
+    const historyPath = resolve(
+      dir,
+      git(dir, "rev-parse", "--git-path", "clawsweeper/reviews"),
+      `local-range-review-history-openclaw-clawsweeper-${baseSha}.md`,
+    );
+    const original = statSync(historyPath);
+    const firstHistory = readFileSync(historyPath, "utf8");
+    if (process.platform !== "win32") {
+      assert.equal(original.mode & 0o777, 0o600);
+      chmodSync(historyPath, 0o644);
+    }
     writeFileSync(join(dir, "feature.txt"), "first\nsecond\n");
     git(dir, "add", "feature.txt");
     git(dir, "commit", "-q", "-m", "fix: follow up on local review");
     const failedHead = git(dir, "rev-parse", "HEAD");
     runReview(join(harness, "run-2-failed"), "base-ref", true);
+    assert.equal(readFileSync(historyPath, "utf8"), firstHistory);
+    if (process.platform !== "win32") assert.equal(statSync(historyPath).mode & 0o777, 0o644);
     writeFileSync(
       decisionPath,
       JSON.stringify(
@@ -1481,11 +1496,11 @@ test("--local-range preserves native history and exports current preflight summa
     );
     runReview(join(harness, "run-3"));
 
-    const historyPath = resolve(
-      dir,
-      git(dir, "rev-parse", "--git-path", "clawsweeper/reviews"),
-      `local-range-review-history-openclaw-clawsweeper-${baseSha}.md`,
-    );
+    if (process.platform !== "win32") {
+      const replacement = statSync(historyPath);
+      assert.equal(replacement.mode & 0o777, 0o600);
+      assert.notEqual(replacement.ino, original.ino);
+    }
     const relatedHistory = readFileSync(historyPath, "utf8");
     assert.match(relatedHistory, /^Codex review: passed\./);
     assert.doesNotMatch(relatedHistory, /Bind the durable review identity|hold=review_identity/);

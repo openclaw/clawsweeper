@@ -1,7 +1,8 @@
-import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { dirname, join } from "node:path";
 import { requiredDocsSources } from "./issue-docs-close-evidence.js";
 import { applyHiddenPayloadSecurityReview } from "./repair/security-signals.js";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { UserFacingCommandError } from "./command.js";
 import { reviewStatusForDecision } from "./clawsweeper-report-document.js";
 import { AgentInputScanError } from "./agent-input-scan.js";
@@ -36,6 +37,17 @@ export type PreparedReviewDependencies = Pick<
   | "displayPath"
   | "displayDurationMs"
 >;
+
+function writeRangeHistory(path: string, body: string) {
+  if (process.platform === "win32") return writeFileSync(path, body, "utf8");
+  const temporary = join(dirname(path), `.history-${randomUUID()}.tmp`);
+  try {
+    writeFileSync(temporary, body, { flag: "wx", mode: 0o600 });
+    renameSync(temporary, path);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
 
 export function runPreparedReviewItem(
   options: {
@@ -333,7 +345,7 @@ export function writePreparedReviewReport(
         if (Buffer.byteLength(nextLocalReviewCommentBody) > metadataBytes) {
           throw new UserFacingCommandError("Local review history exceeded its byte limit.");
         }
-        writeFileSync(itemLocalReviewHistoryPath, nextLocalReviewCommentBody, "utf8");
+        writeRangeHistory(itemLocalReviewHistoryPath, nextLocalReviewCommentBody);
       } else {
         writeOutputMetadata(itemLocalReviewHistoryPath, nextLocalReviewCommentBody);
       }
