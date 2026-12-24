@@ -1,0 +1,1 @@
+- Stop tagging the author in PR budget comments so ClawSweeper can finish closing eligible PRs without mistaking its own mention for new activity.
