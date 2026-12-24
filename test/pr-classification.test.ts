@@ -181,7 +181,7 @@ test("at most three tool calls and four model requests, final turn disables tool
 for (const [name, output] of [
   ["arbitrary tool", [{ ...tool, name: "shell" }]],
   ["parallel calls", [tool, tool]],
-  ["invalid arguments", [{ ...tool, arguments: "not json" }]],
+  ["array tool name", [{ ...tool, name: ["read_file"] }]],
 ] as const) {
   test(name + " abstains without executing", async (t) => {
     useFakeScanner(t);
@@ -196,7 +196,25 @@ for (const [name, output] of [
     });
     assert.equal(tools, 0);
     assert.notEqual(result.outcome, "classified");
-    if (name === "invalid arguments") assert.equal(result.reason, "tool-arguments");
+    if (name === "array tool name") assert.equal(result.reason, "tool-call");
+  });
+}
+for (const args of ["not json", "null", "[]", "false", "42", '"text"']) {
+  test(`tool arguments ${args} stop before dispatch`, async (t) => {
+    useFakeScanner(t);
+    let tools = 0;
+    const result = await classifyPullRequest({
+      ...defaults(),
+      readTool() {
+        tools++;
+        return "";
+      },
+      fetch: async () => response([{ ...tool, arguments: args }]),
+    });
+    assert.equal(tools, 0);
+    assert.equal(result.outcome, "unavailable");
+    assert.equal(result.reason, "tool-arguments");
+    assert.deepEqual(result.usage, { inputTokens: 100, outputTokens: 20 });
   });
 }
 test("tool errors fail closed and retain spend", async (t) => {

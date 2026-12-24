@@ -347,7 +347,7 @@ export async function classifyPullRequest(
         const call = calls[0];
         if (
           !isRecord(call) ||
-          !["read_file", "search_file"].includes(String(call.name)) ||
+          (call.name !== "read_file" && call.name !== "search_file") ||
           typeof call.call_id !== "string" ||
           typeof call.arguments !== "string"
         )
@@ -356,11 +356,12 @@ export async function classifyPullRequest(
         try {
           args = JSON.parse(call.arguments);
         } catch {
-          return { ...abstain("unavailable", usage), reason: "tool-arguments" };
+          args = null;
         }
+        if (!isRecord(args)) return { ...abstain("unavailable", usage), reason: "tool-arguments" };
         let output: string;
         try {
-          output = options.readTool(String(call.name), args);
+          output = options.readTool(call.name, args);
         } catch (error) {
           if (!(error instanceof PrClassificationToolInputError))
             return {

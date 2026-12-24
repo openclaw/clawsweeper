@@ -19,6 +19,11 @@ const ghPath = join(scratch, "gh.cjs");
 const preloadPath = join(scratch, "preload.mjs");
 const output = resolve(process.argv[2] || ".artifacts/pr-classification-proof.json");
 let calls = 0;
+const malformedArguments = new Map([
+  ["tool-arguments", "not json"],
+  ["tool-null", "null"],
+  ["tool-array", "[]"],
+]);
 let mode = "classified";
 let largeDiff;
 let refusedToolOutput;
@@ -104,13 +109,12 @@ const server = createServer((request, response) => {
                 call_id: "context_1",
                 name: "read_file",
                 arguments:
-                  mode === "tool-arguments"
-                    ? "not json"
-                    : JSON.stringify({
-                        path: mode === "tool-refused" ? "src/caller.ts" : "src/start.ts",
-                        revision: "head",
-                        start_line: 1,
-                      }),
+                  malformedArguments.get(mode) ??
+                  JSON.stringify({
+                    path: mode === "tool-refused" ? "src/caller.ts" : "src/start.ts",
+                    revision: "head",
+                    start_line: 1,
+                  }),
               },
             ],
             usage: { input_tokens: 250, output_tokens: 30 },
@@ -318,16 +322,18 @@ try {
     assert.equal(calls, 0);
     assert.deepEqual(readState().writes, []);
   }
-  mode = "tool-arguments";
-  const malformed = await run(mode);
-  assert.equal(malformed.code, 1, malformed.stderr);
-  const summary = JSON.parse(malformed.stdout);
-  assert.equal(summary.classification, "unavailable");
-  assert.equal(summary.terminal, "invalid");
-  assert.equal(summary.reason, "tool-arguments");
-  assert.equal(summary.diagnostic, undefined);
-  assert.equal(traces.at(-1).modelCalls, 1);
-  assert.deepEqual(readState().writes, []);
+  for (const name of malformedArguments.keys()) {
+    mode = name;
+    const malformed = await run(mode);
+    assert.equal(malformed.code, 1, malformed.stderr);
+    const summary = JSON.parse(malformed.stdout);
+    assert.equal(summary.classification, "unavailable");
+    assert.equal(summary.terminal, "invalid");
+    assert.equal(summary.reason, "tool-arguments");
+    assert.equal(summary.diagnostic, undefined);
+    assert.equal(traces.at(-1).modelCalls, 1);
+    assert.deepEqual(readState().writes, []);
+  }
   mode = "classified";
   const first = await run("maintainer-missing-priority");
   assert.equal(first.code, 0, first.stderr);
