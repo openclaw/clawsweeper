@@ -1,0 +1,1 @@
+- Suggest one useful clarification for unclear PR descriptions without grading their format or asking authors to repeat routine test results.

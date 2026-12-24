@@ -336,7 +336,7 @@ test("sufficient real behavior proof allows automerge pass markers", () => {
       pull_head_sha: REVIEW_HEAD_SHA,
     },
     {
-      summary: "Keep this focused PR open for automerge.",
+      summary: "The fix works. Optional: explain which status users see after reconnecting.",
       changeSummary: "Fixes the gateway status output.",
       bestSolution: "Merge after required checks are green.",
       prRating: { ...normalRating, overallTier: "A", patchTier: "A" },
@@ -345,7 +345,7 @@ test("sufficient real behavior proof allows automerge pass markers", () => {
 
 ## Summary
 
-Keep this focused PR open for automerge.
+The fix works. Optional: explain which status users see after reconnecting.
 
 ## What This Changes
 
@@ -380,6 +380,8 @@ Full review comments:
   assert.match(comment, /\| \*\*Proof confidence\*\* \| 🦞 diamond lobster \*\*\(5\/6\)\*\* \|/);
   assert.match(comment, /\| \*\*Patch quality\*\* \| 🦞 diamond lobster \*\*\(5\/6\)\*\* \|/);
   assert.match(comment, /✅ \*\*Ready for maintainer review\*\*/);
+  assert.match(comment, /Optional: explain which status users see after reconnecting/);
+  assert.match(comment, /## Before merge\s+None\./);
   assert.doesNotMatch(comment, /\*\*PR rating\*\*/);
   assert.doesNotMatch(comment, /\*\*Real behavior proof\*\*/);
   assert.match(comment, /<summary><strong>Agent review details<\/strong><\/summary>/);
@@ -473,7 +475,7 @@ Full review comments:
     comment,
     /- \[ \] \*\*Add real behavior proof\*\* - The PR has no real ingestion-run proof yet\./,
   );
-  assert.match(comment, /After adding proof, update the PR body/);
+  assert.doesNotMatch(comment, /update the PR body/i);
   assert.match(comment, /@clawsweeper re-review/);
   assert.match(
     labelDetails,

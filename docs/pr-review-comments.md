@@ -329,6 +329,11 @@ merge, and why not yet" in this order:
 3. `## Merge readiness` leads with one dynamic plain-language outcome, the
    number of real items remaining, a short bottom line, priority, the reviewed
    head, and an owner-decision pointer only when a decision packet exists.
+   If the description leaves a reader guessing, the reviewer can suggest one
+   clarification in the summary. A missing heading or list of test commands
+   has no effect on readiness or scores. Reviewers check claims against the
+   patch and assess required behavior proof separately, including evidence
+   in the discussion and linked artifacts where repository policy allows.
    When author policy waives a proof gap, the comment omits the reviewer's
    bottom line because it can still ask for that proof. A PR
    whose only open hold is that decision reads

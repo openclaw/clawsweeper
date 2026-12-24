@@ -117,16 +117,22 @@ export function reviewFindingLocation(
 }
 
 function realBehaviorProofReReviewGuidance(): string {
-  return "After adding proof, update the PR body, then request a new review with `@clawsweeper re-review`. The PR author or someone with repository write access can request it.";
+  return "Share the requested evidence, then ask for a new review with `@clawsweeper re-review`. The PR author or someone with repository write access can request it.";
 }
 
 function realBehaviorProofBlockerSummary(summary: string, fallback: string): string {
   // Stored proof summaries may still contain the retired automatic-review promise.
   const body =
-    sentence(summary).replace(
-      /ClawSweeper should re-review automatically/gi,
-      "request a new review with `@clawsweeper re-review`",
-    ) || fallback;
+    sentence(summary)
+      .replace(
+        /After adding proof, update the PR body(?:; ClawSweeper should re-review automatically)?\.$/i,
+        "",
+      )
+      .trim()
+      .replace(
+        /ClawSweeper should re-review automatically/gi,
+        "request a new review with `@clawsweeper re-review`",
+      ) || fallback;
   if (/@clawsweeper re-review/i.test(body)) {
     return body;
   }
@@ -147,13 +153,13 @@ export function publicRealBehaviorProofLine(policy: RealBehaviorProofPolicy): st
   const proof = policy.assessment;
   const summary = sentence(proof.summary);
   if (proof.status === "not_applicable") {
-    return `Required by policy: the recorded not-applicable assessment does not satisfy the current PR proof policy. Put relevant after-change evidence in the main PR body, then request a fresh review with \`@clawsweeper re-review\`.${summary ? ` Recorded reviewer context: ${summary}` : ""}`;
+    return `Required by policy: the recorded not-applicable assessment does not satisfy the current PR proof policy. ${realBehaviorProofReReviewGuidance()}${summary ? ` Recorded reviewer context: ${summary}` : ""}`;
   }
   return realBehaviorProofBlockerSummary(
     summary,
     proof.status === "mock_only"
       ? "Tests, mocks, snapshots, lint, typechecks, and CI are supplemental only. Screenshots or videos are preferred when they can show the behavior; terminal screenshots, console output, copied live output, linked artifacts, and redacted logs count. Redact private information like IP addresses, API keys, phone numbers, non-public endpoints, and other private details before posting evidence."
-      : "The PR must include after-fix evidence from a real setup. Screenshots or videos are preferred when they can show the behavior; terminal screenshots, console output, copied live output, linked artifacts, and redacted logs count. Redact private information like IP addresses, API keys, phone numbers, non-public endpoints, and other private details before posting evidence.",
+      : "Show the changed behavior in a real setup. Screenshots or videos are preferred when they can show the behavior; terminal screenshots, console output, copied live output, linked artifacts, and redacted logs count. Redact private information like IP addresses, API keys, phone numbers, non-public endpoints, and other private details before posting evidence.",
   );
 }
 
