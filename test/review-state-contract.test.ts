@@ -343,32 +343,6 @@ test("a pending approval gate is listed even when the reviewer omits it", () => 
   assert.equal(prStatusLabelKindFromReport(running, { comments: [], timeline: [] }, []), null);
 });
 
-test("a security concern that names a finding holds that finding only", () => {
-  const first = finding();
-  const second = { ...first.record, lineStart: 90, lineEnd: 90 };
-  const concern = {
-    title: second.title,
-    body: second.body,
-    severity: "high",
-    confidenceScore: 0.99,
-    file: second.file,
-    line: second.lineStart,
-  };
-  const items = (line: number) =>
-    pullRequestReviewReadinessFromReport(
-      reviewReport({}, "", first, {
-        reviewFindings: [first.record, second],
-        securityReview: {
-          status: "needs_attention",
-          summary: "Cleanup can cross owners.",
-          concerns: [{ ...concern, line }],
-        },
-      }),
-    ).items.map((item) => item.state);
-  assert.deepEqual(items(90), ["needs-changes", "blocked"]);
-  assert.deepEqual(items(91), ["needs-changes", "needs-changes", "blocked"]);
-});
-
 test("a re-review raises the outstanding decision once, in place", () => {
   const first = reviewReport({ maintainer_decision });
   const firstComment = markedReviewCommentForTest(

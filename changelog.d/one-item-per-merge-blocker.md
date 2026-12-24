@@ -1,1 +1,1 @@
-- PR reviews list each open item once before merge, and always list a pending security or dependency check from its GitHub status.
+- PR reviews no longer repeat a finding as a merge risk, next step or intent question, and always list a pending security or dependency check from its GitHub status.

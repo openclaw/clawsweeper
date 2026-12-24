@@ -157,9 +157,8 @@ function publicBeforeMergeItems(options: {
     );
   }
   // P3 findings are advice: they stay in the Findings section but never gate merge.
-  const findings = options.findings.filter((candidate) => candidate.priority < 3);
   const findingItems: (PublicBeforeMergeItem | undefined)[] = [];
-  for (const finding of findings) {
+  for (const finding of options.findings.filter((candidate) => candidate.priority < 3)) {
     const title = unprefixedFindingTitle(finding.title);
     const item = add(
       `${title} (${priorityLabel(finding.priority)})`,
@@ -172,19 +171,6 @@ function publicBeforeMergeItems(options: {
     findingItems.push(item);
   }
   for (const concern of options.securityReview.concerns) {
-    const covering =
-      findingItems[
-        findings.findIndex(
-          (finding) =>
-            finding.title === concern.title &&
-            finding.file === concern.file &&
-            finding.lineStart === concern.line,
-        )
-      ];
-    if (covering) {
-      covering.state = "blocked";
-      continue;
-    }
     add(
       `Resolve security concern: ${concern.title.trim()} (${concern.severity})`,
       typedBlockerDetail(concern.body, `Resolve ${concern.title.trim()} before merge.`),
