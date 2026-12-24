@@ -103,11 +103,14 @@ const server = createServer((request, response) => {
                 type: "function_call",
                 call_id: "context_1",
                 name: "read_file",
-                arguments: JSON.stringify({
-                  path: mode === "tool-refused" ? "src/caller.ts" : "src/start.ts",
-                  revision: "head",
-                  start_line: 1,
-                }),
+                arguments:
+                  mode === "tool-arguments"
+                    ? "not json"
+                    : JSON.stringify({
+                        path: mode === "tool-refused" ? "src/caller.ts" : "src/start.ts",
+                        revision: "head",
+                        start_line: 1,
+                      }),
               },
             ],
             usage: { input_tokens: 250, output_tokens: 30 },
@@ -315,6 +318,17 @@ try {
     assert.equal(calls, 0);
     assert.deepEqual(readState().writes, []);
   }
+  mode = "tool-arguments";
+  const malformed = await run(mode);
+  assert.equal(malformed.code, 1, malformed.stderr);
+  const summary = JSON.parse(malformed.stdout);
+  assert.equal(summary.classification, "unavailable");
+  assert.equal(summary.terminal, "invalid");
+  assert.equal(summary.reason, "tool-arguments");
+  assert.equal(summary.diagnostic, undefined);
+  assert.equal(traces.at(-1).modelCalls, 1);
+  assert.deepEqual(readState().writes, []);
+  mode = "classified";
   const first = await run("maintainer-missing-priority");
   assert.equal(first.code, 0, first.stderr);
   assert.ok(readState().labels.some((label) => label.name === "P1"));

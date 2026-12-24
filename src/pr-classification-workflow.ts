@@ -439,6 +439,7 @@ export async function prClassificationWorkflowMain(): Promise<void> {
   ].includes(classification)
     ? "expected_skip"
     : classification;
+  if (reason === "tool-arguments") terminal = "invalid";
   if (diagnostic === "missing-key") terminal = "setup_failure";
   if (diagnostic === "input-scan" && reason !== "findings") terminal = "classification_failure";
   console.log(JSON.stringify({ classification, labels, terminal, diagnostic, reason }));

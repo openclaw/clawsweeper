@@ -193,7 +193,9 @@ with `classification: "refused"`, `diagnostic: "input-scan"` and a bounded `reas
 (exit 0, no further dispatch). Thrown workflow errors report `classification: "failed"`
 and no confirmed labels; publication failure does not prove no mutation occurred.
 Unavailable and timeout outcomes exit 1 but retain `classification: "unavailable"`
-and `classification: "timeout"` respectively.
+and `classification: "timeout"` respectively. Malformed model tool arguments report
+`terminal: "invalid"` and `reason: "tool-arguments"` but retain the legacy
+`classification: "unavailable"` and exit 1 without invoking the tool.
 Optional `diagnostic` and `reason` are bounded codes, not provider text. Drift
 warnings identify the attempt, phase (source acquisition, inference or publication)
 and changed field names only. A recovered warning is not a terminal outcome.

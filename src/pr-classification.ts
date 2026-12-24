@@ -356,7 +356,7 @@ export async function classifyPullRequest(
         try {
           args = JSON.parse(call.arguments);
         } catch {
-          return { ...abstain("unavailable", usage, "source-tool"), reason: "tool-arguments" };
+          return { ...abstain("unavailable", usage), reason: "tool-arguments" };
         }
         let output: string;
         try {
