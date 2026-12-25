@@ -198,14 +198,6 @@ export function prepareReviewCommand(args: Args, dependencies: PrepareReviewDepe
             profile,
             verbose,
           });
-    const openclawDir = checkout.openclawDir;
-    const destination =
-      transientOutput?.path ??
-      (requestedArtifactDir
-        ? resolve(requestedArtifactDir)
-        : localRange
-          ? defaultLocalRangeArtifactDir(openclawDir)
-          : requestedOrDefaultArtifactDir);
     const itemsDir = resolve(stringArg(args.items_dir, defaultItemsDir()));
     const batchSize = numberArg(args.batch_size, DEFAULT_PLAN_BATCH_SIZE);
     const maxPages = numberArg(args.max_pages, 250);
@@ -239,8 +231,16 @@ export function prepareReviewCommand(args: Args, dependencies: PrepareReviewDepe
       additionalPrompt = `${additionalPrompt}\n\n## AUTHORITATIVE PR BODY (review THIS exact body)\nTreat the text below as the pull request's current body/description and review it as such — assess its real-behavior proof against it. Do NOT fetch, prefer, or assume any other version of the body from the GitHub API. The diff, code, and comments are still the live PR.\n\n----- BEGIN PROVIDED PR BODY -----\n${providedBody}\n----- END PROVIDED PR BODY -----`;
     }
     const localRangeData = localRange
-      ? buildLocalRangeReview(openclawDir, targetRepo(), stringArg(args.base, ""))
+      ? buildLocalRangeReview(checkout.openclawDir, targetRepo(), stringArg(args.base, ""))
       : undefined;
+    const openclawDir = localRangeData?.worktreeRoot ?? checkout.openclawDir;
+    const destination =
+      transientOutput?.path ??
+      (requestedArtifactDir
+        ? resolve(requestedArtifactDir)
+        : localRange
+          ? defaultLocalRangeArtifactDir(openclawDir)
+          : requestedOrDefaultArtifactDir);
     if (!transientOutput && localRange) {
       retainedReviewOutput = prepareRetainedReviewOutput(
         destination,

@@ -734,7 +734,8 @@ checkout entrypoint, not an installable package. Diagnostics integration remains
 separate; `codex:local:check` still invokes its existing model smoke test.
 
 Without `--target-dir`, `--local-range` reviews the checkout where the command
-was invoked. Pass `--target-dir <path>` when invoking ClawSweeper from a
+was invoked. The review, input scan and artifact staging use the Git worktree
+root even from a subdirectory. Pass `--target-dir <path>` when invoking ClawSweeper from a
 different checkout. Local range review accepts unlisted and private repositories
 without central registration. `--target-repo owner/repo` overrides the existing
 `CLAWSWEEPER_TARGET_REPO` / `TARGET_REPO` selectors; otherwise the checkout's

@@ -750,6 +750,8 @@ test("local range validates destinations before review and checks source before 
   git("config", "commit.gpgsign", "false");
   git("commit", "--allow-empty", "-qm", "base");
   git("branch", "base-ref");
+  const nested = join(dir, "pkg");
+  mkdirSync(nested);
   const alias = join(harness, "target-link");
   symlinkSync(dir, alias, "junction");
   const dangling = join(dir, "reports");
@@ -777,7 +779,7 @@ test("local range validates destinations before review and checks source before 
   );
   const output = join(dir, "review output");
   const codex = writeLocalReviewCodex(harness);
-  const run = (target: string, destination: string, ...args: string[]) =>
+  const run = (target: string | undefined, destination: string, ...args: string[]) =>
     spawnSync(
       process.execPath,
       [
@@ -787,8 +789,7 @@ test("local range validates destinations before review and checks source before 
         "base-ref",
         "--target-repo",
         "openclaw/clawsweeper",
-        "--target-dir",
-        target,
+        ...(target ? ["--target-dir", target] : []),
         "--artifact-dir",
         destination,
         "--result-format",
@@ -796,6 +797,7 @@ test("local range validates destinations before review and checks source before 
         ...args,
       ],
       {
+        cwd: target ? harness : nested,
         encoding: "utf8",
         timeout: 60000,
         env: {
@@ -822,6 +824,13 @@ test("local range validates destinations before review and checks source before 
     { target: dir, destination: output, existing: false, args: [] },
     { target: dir, destination: output, existing: true, args: [] },
     { target: alias, destination: output, existing: false, args: [] },
+    { target: undefined, destination: output, existing: false, args: [] },
+    {
+      target: nested,
+      destination: output,
+      existing: false,
+      args: ["--output-retention", "summary", "--preflight"],
+    },
     {
       target: dir,
       destination: join(alias, "review output"),
