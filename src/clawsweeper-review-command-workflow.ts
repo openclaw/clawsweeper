@@ -376,7 +376,9 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
       const issueOrPreparedTree = (item: Item, preparedTree: string): string => {
         if (!localOnly || item.kind !== "issue") return preparedTree;
         if (!localIssueDir) {
-          localIssueDir = materializeLocalReviewTree(openclawDir, git.mainSha, reviewWorkspace);
+          localIssueDir = materializeLocalReviewTree(openclawDir, git.mainSha, reviewWorkspace, {
+            resolveBlobSizes: dependencies.resolveReviewBlobSizes,
+          });
           if (readonlyOpenclaw) makeTreeReadOnly(localIssueDir, readonlyModeSnapshots);
         }
         return localIssueDir;
@@ -576,8 +578,8 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
                 gitMetadata,
               ),
               scanSource: item.kind === "pull_request"
-                ? { kind: "committed", baseSha: typeof baseSha === "string" ? baseSha : "", headSha: headSha ?? "", gitMetadata }
-                : { kind: "prompt" },
+                ? { kind: "committed", sourceCheckout: openclawDir, baseSha: typeof baseSha === "string" ? baseSha : "", headSha: headSha ?? "", gitMetadata }
+                : { kind: "prompt", sourceCheckout: openclawDir },
               itemNumber: item.number,
               openclawDir: issueOrPreparedTree(item, reviewOpenclawDir),
               preserveCodexAuth: localOnly,
@@ -1426,6 +1428,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
         reviewOpenclawDir = issueOrPreparedTree(item, reviewOpenclawDir);
         const { decision, runtime, codexFailure, codexFailureRetryable, snapshotHash } = runPreparedReviewItem({
           item, context, git, model, sandboxMode, localOnly, localRange: false,
+          sourceCheckout: openclawDir,
           reviewOpenclawDir, reviewTreesDir, additionalPrompt, proofScratchDir,
           preparedMediaProof, resolveProvenancePull, shardIndex, shardCount, timeoutMs,
           humanLocalReview, outputSelection, outputBudget, itemOutputBudget, codexWorkDir,

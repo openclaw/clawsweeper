@@ -60,6 +60,11 @@ jobs:
         with:
           build-script: build:node
 
+      - name: Exercise native policy links and verified local LFS assets
+        run: |
+          git lfs version
+          node --test --test-name-pattern="^(local review resolves a policy chain|local reviews preserve only unchanged)" test/review-blob-hydration.test.ts
+
       - name: Fetch the producer's exact envelope
         uses: actions/download-artifact@v8
         with:

@@ -845,6 +845,7 @@ process.exitCode = 1;
       reviewPolicyHash: () => POLICY,
       runReviewCheckoutInspection: (options) => {
         checkoutInspectionCalls += 1;
+        assert.equal(options.scanSource.sourceCheckout, target);
         if (localIssue) assertIssueCheckout(options.openclawDir);
         if (untimed) assert.ok(Number.isFinite(options.timeoutMs) && options.timeoutMs > 0);
         inspectedPrompt = options.initialPrompt;
@@ -888,6 +889,7 @@ process.exitCode = 1;
       },
       runCodex: ({
         item: reviewItem,
+        sourceCheckout,
         openclawDir,
         reviewTreeRoot,
         reviewEnv,
@@ -901,6 +903,7 @@ process.exitCode = 1;
           "Review the current item.",
           "workflow supplies the runtime prompt; media fallback is unreachable",
         );
+        assert.equal(sourceCheckout, target);
         assert.equal(reviewEnv.GH_TOKEN, "synthetic-inspection-token");
         if (localIssue) assertIssueCheckout(openclawDir);
         // Every author gets one profile: hosted runs default to high reasoning on

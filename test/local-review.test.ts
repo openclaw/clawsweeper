@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
   commitMetadata,
@@ -227,10 +227,24 @@ process.exitCode = Number(process.env.LOCAL_REVIEW_EXIT_STATUS || "0");
       );
       chmodSync(fakeCodex, 0o755);
 
-      for (const [format, exitStatus] of [
+      const cleanupProbe = join(harness, "cleanup-probe.mjs");
+      writeFileSync(
+        cleanupProbe,
+        `import fs from 'node:fs';
+import { basename } from 'node:path';
+import { syncBuiltinESMExports } from 'node:module';
+const rm = fs.rmSync;
+fs.rmSync = (path, options) => {
+  rm(path, options);
+  if (basename(String(path)).startsWith('clawsweeper-commit-workspace-')) throw Error('fixture checkout cleanup failed');
+};
+syncBuiltinESMExports();`,
+      );
+      for (const [format, exitStatus, cleanupFailure] of [
         ["text", 0],
         ["json", 0],
         ["json", 7],
+        ["json", 0, true],
       ] as const) {
         const capture = join(harness, `${format}-${exitStatus}.txt`);
         const result = runLocalReview(
@@ -247,8 +261,17 @@ process.exitCode = Number(process.env.LOCAL_REVIEW_EXIT_STATUS || "0");
             CODEX_BIN: fakeCodex,
             LOCAL_REVIEW_PROOF_CAPTURE: capture,
             LOCAL_REVIEW_EXIT_STATUS: String(exitStatus),
+            ...(cleanupFailure
+              ? { NODE_OPTIONS: "--import=" + pathToFileURL(cleanupProbe).href }
+              : {}),
           },
         );
+        if (cleanupFailure) {
+          assert.equal(result.status, 1, result.out);
+          assert.equal(JSON.parse(result.stdout).status, "failed");
+          assert.equal(existsSync(readFileSync(capture, "utf8")), false);
+          continue;
+        }
         assert.equal(result.status, 0, result.out);
         const ghConfigDir = readFileSync(capture, "utf8");
         assert.equal(existsSync(ghConfigDir), false);

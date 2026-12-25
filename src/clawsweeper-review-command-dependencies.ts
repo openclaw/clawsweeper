@@ -212,6 +212,10 @@ export interface CreateReviewCommandWorkflowDependencies {
   ) => boolean;
   localExactReviewHistoryPath: (artifactDir: string, repo: string, itemNumber: number) => string;
   makeTreeReadOnly: (path: string, snapshots?: FileModeSnapshot[]) => FileModeSnapshot[];
+  resolveReviewBlobSizes: (
+    objectIds: readonly string[],
+    timeoutMs: number,
+  ) => ReadonlyMap<string, number>;
   materializePullRequestReviewTree: (options: {
     targetDir: string;
     worktreeDir: string;
@@ -314,6 +318,7 @@ export interface CreateReviewCommandWorkflowDependencies {
     model: string;
     openclawDir: string;
     reviewTreeRoot?: string;
+    sourceCheckout?: string;
     reasoningEffort: string;
     sandboxMode: string;
     serviceTier: string;

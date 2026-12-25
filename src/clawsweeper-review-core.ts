@@ -1,3 +1,4 @@
+import { offlineLfsConfig } from "./clawsweeper-review-lfs.js";
 import {
   chmodSync,
   existsSync,
@@ -775,8 +776,9 @@ ${extra}
     );
   }
 
-  function openclawDirtyStatus(openclawDir: string): string {
-    return run("git", ["status", "--porcelain=v1", "--untracked-files=all"], {
+  function openclawDirtyStatus(openclawDir: string, sourceCheckout?: string): string {
+    const gitConfig = sourceCheckout && sourceCheckout !== openclawDir ? offlineLfsConfig : [];
+    return run("git", [...gitConfig, "status", "--porcelain=v1", "--untracked-files=all"], {
       cwd: openclawDir,
       env: { GIT_OPTIONAL_LOCKS: "0" },
     });
@@ -839,7 +841,7 @@ ${extra}
     scanSource: AgentScanSource;
     initialPrompt: string;
   }): CodexProcessResult {
-    const dirtyBefore = openclawDirtyStatus(options.openclawDir);
+    const dirtyBefore = openclawDirtyStatus(options.openclawDir, options.scanSource.sourceCheckout);
     if (dirtyBefore) {
       return {
         status: 1,
@@ -884,6 +886,7 @@ ${extra}
     model: string;
     openclawDir: string;
     reviewTreeRoot?: string;
+    sourceCheckout?: string;
     reasoningEffort: string;
     sandboxMode: string;
     serviceTier: string;
@@ -954,13 +957,14 @@ ${extra}
       options.item.kind === "pull_request"
         ? {
             kind: "committed",
+            sourceCheckout: options.sourceCheckout,
             ...(typeof built !== "string" && built.gitMetadata
               ? { gitMetadata: built.gitMetadata }
               : {}),
             baseSha: nonBlankStringOrUndefined(asRecord(pull.base).sha) ?? "",
             headSha: nonBlankStringOrUndefined(asRecord(pull.head).sha) ?? "",
           }
-        : { kind: "prompt" };
+        : { kind: "prompt", sourceCheckout: options.sourceCheckout };
     const checkoutInspection = runReviewCheckoutInspection({
       schemaPath,
       scanSource,
@@ -1069,7 +1073,7 @@ ${extra}
       finishedAt: processFinishedAt,
     });
     options.onUsage?.(usage);
-    const dirtyAfter = openclawDirtyStatus(options.openclawDir);
+    const dirtyAfter = openclawDirtyStatus(options.openclawDir, options.sourceCheckout);
     if (dirtyAfter) {
       throw new Error(
         `Codex dirtied the OpenClaw checkout while reviewing #${options.item.number}:\n${dirtyAfter}`,

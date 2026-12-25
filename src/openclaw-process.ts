@@ -1,3 +1,4 @@
+import { offlineLfsEnvironment } from "./clawsweeper-review-lfs.js";
 import { isRecord } from "./value-coerce.js";
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -37,6 +38,7 @@ export interface OpenClawProcessOptions {
   outputFileBytes?: number;
   stdoutPath?: string;
   stderrPath?: string;
+  detached?: boolean;
   checkoutInspection?: { expectedText: string; expectedPath: string };
 }
 
@@ -86,6 +88,7 @@ export function runOpenclawProcess(options: OpenClawProcessOptions): CodexProces
     // subprocesses via its proxy auth mode.
     const childEnv: NodeJS.ProcessEnv = {
       ...pickEnv(options.env, OPENCLAW_CHILD_ENV_ALLOWLIST),
+      ...(options.detached ? offlineLfsEnvironment : {}),
       OPENCLAW_STATE_DIR: stateDir,
       OPENCLAW_CONFIG_PATH: configPath,
       OPENCLAW_WORKSPACE_DIR: options.cwd,

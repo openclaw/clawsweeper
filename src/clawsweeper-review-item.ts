@@ -1,3 +1,4 @@
+import { localLfsEvidencePrompt } from "./clawsweeper-review-lfs.js";
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { requiredDocsSources } from "./issue-docs-close-evidence.js";
@@ -61,6 +62,7 @@ export function runPreparedReviewItem(
     sandboxMode: string;
     localOnly: boolean;
     localRange: boolean;
+    sourceCheckout: string;
     reviewOpenclawDir: string;
     reviewTreesDir: string;
     additionalPrompt: string;
@@ -146,14 +148,22 @@ export function runPreparedReviewItem(
           resolvePull: resolveProvenancePull,
         })
       : undefined;
-  const prompt = buildReviewPrompt(item, context, git, additionalPrompt, {
-    localRange,
-    ...mediaProofRuntimeHints(proofScratchDir, preparedMediaProof),
-    targetDir: reviewOpenclawDir,
-    ...reviewNetworkCapability(sandboxMode, reviewEnv),
-    ...(provenanceEvidence ? { provenanceEvidence } : {}),
-    ...(historyCoverage ? { historyCoverage } : {}),
-  });
+  const prompt = buildReviewPrompt(
+    item,
+    context,
+    git,
+    localOnly && options.sourceCheckout !== reviewOpenclawDir
+      ? localLfsEvidencePrompt(additionalPrompt, reviewOpenclawDir)
+      : additionalPrompt,
+    {
+      localRange,
+      ...mediaProofRuntimeHints(proofScratchDir, preparedMediaProof),
+      targetDir: reviewOpenclawDir,
+      ...reviewNetworkCapability(sandboxMode, reviewEnv),
+      ...(provenanceEvidence ? { provenanceEvidence } : {}),
+      ...(historyCoverage ? { historyCoverage } : {}),
+    },
+  );
   onPrompt?.(prompt.text);
   const snapshotHash = itemSnapshotHash(item, context);
   let decision: Decision;
@@ -196,6 +206,7 @@ export function runPreparedReviewItem(
           git,
           model,
           openclawDir: reviewOpenclawDir,
+          sourceCheckout: options.sourceCheckout,
           reviewTreeRoot: reviewTreesDir,
           reasoningEffort: itemCodexProfile.reasoningEffort,
           sandboxMode,

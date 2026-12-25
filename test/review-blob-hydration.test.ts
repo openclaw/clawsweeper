@@ -28,6 +28,7 @@ import {
   removePullRequestReviewTree,
   ReviewGitError,
 } from "../dist/clawsweeper-review-blobs.js";
+import { copyVerifiedLocalLfsAssets } from "../dist/clawsweeper-review-lfs.js";
 import { createTransientReviewOutput } from "../dist/review-output-policy.js";
 import {
   AgentInputScanError,
@@ -95,6 +96,177 @@ test(
     }
   },
 );
+
+test("local review resolves a policy chain with core.symlinks=false", () => {
+  const owner = createTransientReviewOutput("review-emulated-policy-");
+  const repo = join(owner.path, "source");
+  try {
+    mkdirSync(repo);
+    git(repo, "init", "--template=");
+    git(repo, "config", "core.symlinks", "false");
+    writeFileSync(join(repo, "policy.md"), "committed policy");
+    git(repo, "add", "policy.md");
+    for (const [path, target] of [
+      ["AGENTS.md", "link.md"],
+      ["link.md", "policy.md"],
+    ]) {
+      const oid = execFileSync("git", ["hash-object", "-w", "--stdin"], {
+        cwd: repo,
+        input: target,
+        encoding: "utf8",
+      }).trim();
+      git(repo, "update-index", "--add", "--cacheinfo", "120000," + oid + "," + path);
+    }
+    git(
+      repo,
+      "-c",
+      "user.name=Reviewer",
+      "-c",
+      "user.email=review@example.invalid",
+      "-c",
+      "commit.gpgSign=false",
+      "commit",
+      "-qm",
+      "select policy",
+    );
+    const checkout = materializeLocalReviewTree(
+      repo,
+      git(repo, "rev-parse", "HEAD"),
+      createTransientReviewOutput("local-policy-", owner),
+    );
+    assert.equal(readFileSync(join(checkout, "AGENTS.md"), "utf8"), "link.md");
+    const policy = execFileSync("git", ["cat-file", "--batch", "--follow-symlinks"], {
+      cwd: checkout,
+      encoding: "utf8",
+      input: "HEAD:AGENTS.md\n",
+    });
+    assert.match(policy, / blob 16\ncommitted policy\n$/);
+    assert.equal(git(checkout, "status", "--porcelain"), "");
+  } finally {
+    owner.cleanup();
+  }
+});
+
+test("online issue preparation admits missing blob sizes before acquisition at the pinned revision", () => {
+  const f = partialCloneFixture();
+  const owner = createTransientReviewOutput("review-partial-issue-");
+  try {
+    assert.throws(
+      () =>
+        materializeLocalReviewTree(
+          f.target,
+          f.headSha,
+          createTransientReviewOutput("offline-tree-", owner),
+        ),
+      /remote blob size metadata is unavailable/,
+    );
+    assert.throws(
+      () =>
+        materializeLocalReviewTree(
+          f.target,
+          f.headSha,
+          createTransientReviewOutput("oversized-tree-", owner),
+          { resolveBlobSizes: (ids) => new Map(ids.map((id) => [id, 2 ** 31])) },
+        ),
+      /exceed/,
+    );
+    assert.equal(objectExistsOffline(f.target, f.addedBlobSha), false);
+    const checkout = materializeLocalReviewTree(
+      f.target,
+      f.headSha,
+      createTransientReviewOutput("issue-tree-", owner),
+      { resolveBlobSizes: resolveFixtureBlobSizes(f.source) },
+    );
+    assert.equal(git(checkout, "rev-parse", "HEAD"), f.headSha);
+    assert.equal(readFileSync(join(checkout, "added.txt"), "utf8"), "new implementation\n");
+  } finally {
+    owner.cleanup();
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test("local LFS evidence respects file capacity and allocation rounding", () => {
+  const owner = createTransientReviewOutput("local-lfs-budget-");
+  try {
+    const source = join(owner.path, "source");
+    const checkout = join(owner.path, "tree");
+    mkdirSync(source);
+    mkdirSync(checkout);
+    const content = Buffer.from("x");
+    const oid = createHash("sha256").update(content).digest("hex");
+    writeFileSync(join(source, "small.asset"), content);
+    writeFileSync(
+      join(checkout, "small.asset"),
+      `version https://git-lfs.github.com/spec/v1\noid sha256:${oid}\nsize 1\n`,
+    );
+    const media = join(owner.path, "lfs-objects", oid);
+    for (const budget of [
+      { bytes: 8191, files: 1 },
+      { bytes: 8192, files: 0 },
+      { bytes: 8192, files: 1 },
+    ]) {
+      copyVerifiedLocalLfsAssets(source, checkout, ["small.asset"], { ...budget, blockSize: 4096 });
+      assert.equal(existsSync(media), budget.bytes === 8192 && budget.files === 1);
+    }
+    assert.deepEqual(readFileSync(media), content);
+  } finally {
+    owner.cleanup();
+  }
+});
+
+test("local reviews preserve only unchanged verified Git LFS assets", (t) => {
+  if (spawnSync("git", ["lfs", "version"]).status !== 0) return t.skip("Git LFS is unavailable");
+  const owner = createTransientReviewOutput("review-local-lfs-");
+  const repo = join(owner.path, "source");
+  try {
+    mkdirSync(repo);
+    git(repo, "init", "--template=");
+    git(repo, "config", "user.name", "Reviewer");
+    git(repo, "config", "user.email", "review@example.invalid");
+    git(repo, "config", "commit.gpgSign", "false");
+    git(repo, "lfs", "install", "--local", "--skip-repo");
+    git(repo, "lfs", "track", "*.asset");
+    writeFileSync(join(repo, "image.asset"), "selected asset");
+    git(repo, "add", ".");
+    git(repo, "commit", "-qm", "store asset");
+    const baseSha = git(repo, "rev-parse", "HEAD");
+    writeFileSync(join(repo, "docs.md"), "docs-only change");
+    git(repo, "add", "docs.md");
+    git(repo, "commit", "-qm", "edit docs");
+    const headSha = git(repo, "rev-parse", "HEAD");
+    const readAsset = (base: string) => {
+      const ws = createTransientReviewOutput("local-lfs-", owner);
+      try {
+        const checkout = materializeLocalReviewTree(repo, headSha, ws, { baseSha: base });
+        assert.equal(git(checkout, "status", "--porcelain"), "");
+        assert.equal(readFileSync(join(checkout, "image.asset"), "utf8"), pointer);
+        const media = join(
+          checkout,
+          "..",
+          "lfs-objects",
+          pointer.match(/oid sha256:([a-f0-9]{64})/)![1]!,
+        );
+        return existsSync(media) ? readFileSync(media, "utf8") : null;
+      } finally {
+        ws.cleanup();
+      }
+    };
+    const pointer = git(repo, "show", headSha + ":image.asset") + "\n";
+    assert.match(pointer, /oid sha256:/);
+    assert.equal(readAsset(baseSha), "selected asset");
+    git(repo, "lfs", "install", "--local", "--skip-repo", "--force", "--skip-smudge");
+    assert.equal(readAsset(baseSha), "selected asset");
+    writeFileSync(join(repo, "image.asset"), "different data");
+    assert.equal(readAsset(baseSha), null);
+    rmSync(join(repo, "image.asset"));
+    assert.equal(readAsset(baseSha), null);
+    writeFileSync(join(repo, "image.asset"), "selected asset");
+    const emptyTree = git(repo, "hash-object", "-t", "tree", "--stdin");
+    assert.equal(readAsset(emptyTree), null);
+  } finally {
+    owner.cleanup();
+  }
+});
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();

@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { argNumber, argString, parseArgs, type Args } from "./clawsweeper-args.js";
 import { safeOutputTail } from "./clawsweeper-text.js";
 import { runAgentProcess } from "./agent-runner.js";
+import { localLfsEvidencePrompt } from "./clawsweeper-review-lfs.js";
 import { materializeLocalReviewTree } from "./clawsweeper-review-blobs.js";
 import { codexEnv, codexLoginConfig, PUBLIC_CODEX_MODEL } from "./codex-env.js";
 import { codexProcessErrorCode } from "./codex-process.js";
@@ -270,6 +271,7 @@ function ensureCommitReportTimestamps(markdown: string, metadata: CommitMetadata
 
 function runCodex(options: {
   targetDir: string;
+  sourceCheckout: string;
   targetRepo: string;
   sha: string;
   baseSha: string;
@@ -298,9 +300,14 @@ function runCodex(options: {
   ];
   if (options.serviceTier) codexConfig.unshift(`service_tier="${options.serviceTier}"`);
   const result = runAgentProcess({
-    scanSource: { kind: "committed", baseSha: options.baseSha, headSha: options.sha },
+    scanSource: {
+      kind: "committed",
+      baseSha: options.baseSha,
+      headSha: options.sha,
+      sourceCheckout: options.sourceCheckout,
+    },
     label: `commit-review-${options.sha}`,
-    prompt: promptForCommit(options),
+    prompt: localLfsEvidencePrompt(promptForCommit(options), options.targetDir),
     model: options.model,
     reasoningEffort: options.reasoningEffort,
     codexExtraArgs: [
@@ -438,6 +445,7 @@ function localReviewCommand(args: Args): void {
   let retainedReviewOutput: ReturnType<typeof prepareRetainedReviewOutput> | null = null;
   let retainedOutputFinalized = false;
   let commandError: unknown;
+  let output: Parameters<typeof emitReviewOutput> | undefined;
   let reviewWorkspace: ReturnType<typeof createTransientReviewOutput> | undefined;
 
   try {
@@ -467,7 +475,7 @@ function localReviewCommand(args: Args): void {
 
     const metadata = commitMetadata(targetDir, targetRepo, headSha, true);
     reviewWorkspace = createTransientReviewOutput("clawsweeper-commit-workspace-");
-    const reviewDir = materializeLocalReviewTree(targetDir, headSha, reviewWorkspace);
+    const reviewDir = materializeLocalReviewTree(targetDir, headSha, reviewWorkspace, { baseSha });
 
     // Spec: unique per-run dir so concurrent retained runs never collide.
     const runDir =
@@ -502,6 +510,7 @@ function localReviewCommand(args: Args): void {
         () =>
           runCodex({
             targetDir: reviewDir,
+            sourceCheckout: targetDir,
             targetRepo,
             sha: headSha,
             baseSha,
@@ -540,7 +549,7 @@ function localReviewCommand(args: Args): void {
     if (outputSelection.retention !== "none") {
       console.error(`[local-review] report written to ${outputPath}`);
     }
-    emitReviewOutput(
+    output = [
       outputSelection,
       /^result:\s*failed$/m.test(markdown) ? "failed" : "completed",
       [
@@ -549,29 +558,33 @@ function localReviewCommand(args: Args): void {
           markdown,
         },
       ],
-    );
+    ];
   } catch (error) {
     commandError = error;
   }
-  try {
-    reviewWorkspace?.cleanup();
-  } catch (error) {
-    if (commandError === undefined) commandError = error;
-    else
-      console.error(
-        `[local-review] checkout cleanup failed after review failure: ${String(error)}`,
-      );
-  } finally {
-    transientOutput?.cleanup();
-    if (
-      retainedReviewOutput?.retention === "summary" &&
-      !retainedOutputFinalized &&
-      existsSync(retainedReviewOutput.path)
-    ) {
-      discardOwnedSummaryOutput(retainedReviewOutput);
+  // Release every owned output and preserve the first error for the single
+  // terminal response, even if another cleanup also fails.
+  for (const cleanup of [
+    () => reviewWorkspace?.cleanup(),
+    () => transientOutput?.cleanup(),
+    () => {
+      if (
+        retainedReviewOutput?.retention === "summary" &&
+        !retainedOutputFinalized &&
+        existsSync(retainedReviewOutput.path)
+      )
+        discardOwnedSummaryOutput(retainedReviewOutput);
+    },
+  ]) {
+    try {
+      cleanup();
+    } catch (error) {
+      if (commandError === undefined) commandError = error;
+      else console.error(`[local-review] cleanup failed after an earlier error: ${String(error)}`);
     }
   }
   if (commandError !== undefined) throw commandError;
+  if (output) emitReviewOutput(...output);
 }
 
 export function main(argv = process.argv.slice(2)): void {

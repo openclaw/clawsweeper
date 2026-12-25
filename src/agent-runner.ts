@@ -1,3 +1,4 @@
+import { offlineLfsEnvironment } from "./clawsweeper-review-lfs.js";
 import { DEFAULT_REVIEW_CODEX_TIMEOUT_MS } from "./clawsweeper-policy.js";
 import { randomInt } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -65,6 +66,9 @@ export function reviewNetworkCapability(
 export function runAgentProcess(options: RunAgentProcessOptions): CodexProcessResult {
   if (options.diagnosticPromptPath) rmSync(options.diagnosticPromptPath, { force: true });
   const runner = agentRunner(options.env);
+  const detached = Boolean(
+    options.scanSource.sourceCheckout && options.scanSource.sourceCheckout !== options.cwd,
+  );
   if (runner === "openclaw") {
     if (options.timeoutMs === null) throw new Error("An untimed review requires Codex.");
     openclawModel(options.env);
@@ -111,7 +115,7 @@ export function runAgentProcess(options: RunAgentProcessOptions): CodexProcessRe
     return runCodexProcess({
       args: managedOutput ? managedCodexStdoutArgs(args) : args,
       cwd: options.cwd,
-      env: options.env,
+      env: detached ? { ...options.env, ...offlineLfsEnvironment } : options.env,
       input: prompt,
       timeoutMs: options.timeoutMs === null ? null : remainingMs,
       ...(options.tailBytes === undefined ? {} : { tailBytes: options.tailBytes }),
@@ -132,6 +136,7 @@ export function runAgentProcess(options: RunAgentProcessOptions): CodexProcessRe
 
   const model = openclawModel(options.env);
   const rawResult = runOpenclawProcess({
+    detached,
     label: options.label,
     prompt,
     model,

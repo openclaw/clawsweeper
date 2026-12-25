@@ -112,6 +112,7 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
       openclawDir,
       localRangeData.headSha,
       reviewWorkspace,
+      { baseSha: localRangeData.baseSha },
     );
     const reviewTreesDir = dirname(reviewOpenclawDir);
     if (readonlyOpenclaw) dependencies.makeTreeReadOnly(reviewOpenclawDir, readonlyModeSnapshots);
@@ -170,6 +171,7 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
         sandboxMode,
         localOnly: true,
         localRange: true,
+        sourceCheckout: openclawDir,
         reviewOpenclawDir,
         reviewTreesDir,
         additionalPrompt,
