@@ -8,14 +8,22 @@ const policyNames = ["AGENTS.md", "AGENTS.override.md"];
 export function issueReviewPaths(title: string, body: unknown): string[] {
   // Mentions are hints. Only exact paths present in the pinned tree can be admitted.
   const text = title + "\n" + (typeof body === "string" ? body : "");
-  const matches = text.matchAll(
-    /(?:^|[\s(`'"])([\w.@+-]+(?:\/[\w.@+-]+)*\.[\w+-]+)(?=$|[\s:),`'".])/g,
-  );
   const paths = new Set<string>();
-  for (const [, path] of matches) {
-    if (safeReviewPath(path)) paths.add(path!);
-    if (paths.size === 128) break;
+  const add = (value: string) => {
+    const path = value.replace(/(?::\d+(?::\d+)?|#L\d+(?:-L\d+)?)$/, "");
+    if (paths.size < 128 && safeReviewPath(path)) paths.add(path);
+  };
+  // Quoted references preserve spaces and punctuation. The pinned tree resolves
+  // ambiguity in bare names such as Dockerfile before any ancestor policy applies.
+  for (const match of text.matchAll(/`([^`\r\n]+)`|"([^"\r\n]+)"|'([^'\r\n]+)'/g)) {
+    add(match[1] ?? match[2] ?? match[3]!);
   }
+  for (const match of text.matchAll(
+    /(?:^|[\s(])([\w.@+-]+(?:\/[\w.@+-]+)+|[\w@+-]+\.[\w.+-]+)(?=$|[\s:),.])/g,
+  )) {
+    add(match[1]!.replace(/\.$/, ""));
+  }
+  for (const match of text.matchAll(/(?:^|[\s(])([\w@+-]+)(?=$|[\s:),.])/g)) add(match[1]!);
   return [...paths];
 }
 
@@ -74,7 +82,7 @@ export function reviewCheckoutScope(
       paths.add(ancestor + name);
     }
   }
-  return { changed, policies, paths };
+  return { changed, policies, paths, hasPinnedHints: Boolean(mentions) };
 }
 
 function readPathBatches(
@@ -155,6 +163,7 @@ export function includeCheckoutWitness(
   head: string,
   paths: Set<string>,
   listing: string,
+  eligible: (paths: string[]) => ReadonlySet<string>,
 ) {
   const isReadable = (oid: string) => {
     const size = readReviewGit(cwd, ["cat-file", "-s", oid])?.toString().trim();
@@ -170,34 +179,42 @@ export function includeCheckoutWitness(
       return false;
     }
   };
-  let attempts = 0;
-  const find = (rows: string, prefix: string, dirs?: string[]) => {
-    for (const row of rows.split("\0")) {
-      const match = /^(100644|100755|040000) (?:blob|tree) ([0-9a-f]+)\t([\s\S]+)$/.exec(row);
-      if (!match) continue;
-      const path = prefix + match[3];
-      if (!safeReviewPath(path)) continue;
-      if (match[1] === "040000") {
-        if (dirs && dirs.length < 32) dirs.push(path);
-      } else if (
-        (!dirs || /\.(?:md|txt|[cm]?[jt]sx?|rs|go|py|toml|json)$/i.test(path)) &&
-        attempts++ < 64 &&
-        isReadable(match[2]!)
-      ) {
-        paths.add(path);
-        return true;
-      }
-    }
-    return false;
-  };
-  if (find(listing, "")) return;
+  const entries = (rows: string) =>
+    rows
+      .split("\0")
+      .map((row) => /^(100644|100755|040000) (?:blob|tree) ([0-9a-f]+)\t([\s\S]+)$/.exec(row));
+  for (const entry of entries(listing).slice(0, 64)) {
+    if (entry && entry[1] !== "040000" && isReadable(entry[2]!)) return;
+  }
+  const candidates = new Map<string, string>();
   const dirs = [""];
-  for (let index = 0; index < dirs.length && attempts < 64; index++) {
-    const dir = dirs[index]!;
+  for (let i = 0; i < dirs.length && candidates.size < 64; i++) {
+    const dir = dirs[i]!;
     const rows = readReviewGit(cwd, ["ls-tree", "-z", dir ? head + ":" + dir : head], {
       maxBytes: 2 * 1024 * 1024,
     });
-    if (rows && find(rows.toString(), dir ? dir + "/" : "", dirs)) return;
+    if (!rows) continue;
+    for (const entry of entries(rows.toString())) {
+      if (!entry) continue;
+      const path = dir ? dir + "/" + entry[3] : entry[3]!;
+      if (!safeReviewPath(path)) continue;
+      if (entry[1] === "040000") {
+        if (dirs.length < 32) dirs.push(path);
+      } else if (
+        !paths.has(path) &&
+        !policyNames.some((name) => name.toLowerCase() === posix.basename(path).toLowerCase()) &&
+        /\.(?:md|txt|[cm]?[jt]sx?|rs|go|py|toml|json)$/i.test(path)
+      ) {
+        candidates.set(path, entry[2]!);
+        if (candidates.size === 64) break;
+      }
+    }
+  }
+  for (const path of eligible([...candidates.keys()])) {
+    if (isReadable(candidates.get(path)!)) {
+      paths.add(path);
+      return;
+    }
   }
 }
 

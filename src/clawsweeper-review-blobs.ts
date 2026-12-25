@@ -54,6 +54,7 @@ interface ReviewTreeMetadata {
   paths: string[];
   policyLinks: string[];
   blobBytes: bigint;
+  indexBytes?: number;
   missingBlobs?: ReadonlyArray<{ objectId: string; bytes: number }>;
 }
 
@@ -478,10 +479,14 @@ function reviewTreeDiskCapacity(path: string, headSha: string): ReviewTreeDiskCa
   }
 }
 
-function reviewTreeObjectStoreCapacity(targetDir: string, headSha: string): ReviewTreeDiskCapacity {
+function reviewGitDirectoryCapacity(
+  targetDir: string,
+  headSha: string,
+  directory: "objects" | "worktrees",
+): ReviewTreeDiskCapacity {
   const result = spawnSync(
     "git",
-    ["rev-parse", "--path-format=absolute", "--git-path", "objects"],
+    ["rev-parse", "--path-format=absolute", "--git-path", directory],
     {
       cwd: targetDir,
       env: localReviewGitEnv(),
@@ -489,11 +494,13 @@ function reviewTreeObjectStoreCapacity(targetDir: string, headSha: string): Revi
       maxBuffer: MAX_GIT_OUTPUT_BYTES,
     },
   );
-  const objectPath = checkedReviewGit(result, "review_git_inspection_failed").trim();
-  if (!objectPath || objectPath.includes("\n") || !isAbsolute(objectPath)) {
-    throw reviewTreeBudgetError(headSha, "Git returned an invalid object-store path");
-  }
-  return reviewTreeDiskCapacity(objectPath, headSha);
+  const path = checkedReviewGit(result, "review_git_inspection_failed").trim();
+  if (!path || path.includes("\n") || !isAbsolute(path))
+    throw reviewTreeBudgetError(headSha, "Git returned an invalid " + directory + " path");
+  return reviewTreeDiskCapacity(
+    directory === "worktrees" && !existsSync(path) ? dirname(path) : path,
+    headSha,
+  );
 }
 
 function assertReviewTreeDiskAdmission(
@@ -705,7 +712,7 @@ function reviewTreeMetadata(
     );
   }
   if (missingAttributeBlobs.length > 0) {
-    const objectStore = reviewTreeObjectStoreCapacity(targetDir, headSha);
+    const objectStore = reviewGitDirectoryCapacity(targetDir, headSha, "objects");
     assertReviewTreeDiskAdmission(
       headSha,
       0n,
@@ -733,7 +740,7 @@ function reviewTreeMetadata(
       REVIEW_TREE_MAX_BYTES
   )
     throw new ProjectLocalCheckout();
-  assertReviewTreeHasBoundedTransforms(
+  const indexBytes = assertReviewTreeHasBoundedTransforms(
     targetDir,
     headSha,
     paths,
@@ -757,6 +764,7 @@ function reviewTreeMetadata(
     paths,
     policyLinks,
     blobBytes,
+    indexBytes,
     missingBlobs: remainingMissing.map((objectId) => ({
       objectId,
       bytes: sizes.get(objectId)!,
@@ -896,7 +904,8 @@ function assertReviewTreeHasBoundedTransforms(
   reviewWorkspaceDir: string,
   localLfsPaths?: string[],
   required?: ReadonlySet<string>,
-): void {
+  optional?: Set<string>,
+): number {
   const workspace = reviewTreeDiskCapacity(reviewWorkspaceDir, headSha);
   assertReviewTreeDiskAdmission(
     headSha,
@@ -1006,6 +1015,10 @@ function assertReviewTreeHasBoundedTransforms(
           continue;
         }
         if (value !== "unspecified" && value !== "unset") {
+          if (optional) {
+            optional.delete(path);
+            continue;
+          }
           if (localLfsPaths && required && !required.has(path)) throw new ProjectLocalCheckout();
           throw reviewTreeBudgetError(
             headSha,
@@ -1014,6 +1027,7 @@ function assertReviewTreeHasBoundedTransforms(
         }
       }
     }
+    return totals.bytes;
   } finally {
     rmSync(indexDir, { recursive: true, force: true });
   }
@@ -1130,7 +1144,7 @@ function materializeReviewTree(
       local ? lfsPaths : undefined,
       undefined,
       local ? scope.paths : undefined,
-      local && Boolean(baseSha || evidencePaths.length),
+      local && Boolean(baseSha || scope.hasPinnedHints),
     );
   } catch (error) {
     if (!(error instanceof ProjectLocalCheckout) || !local) throw error;
@@ -1154,7 +1168,7 @@ function materializeReviewTree(
           "linked policy target metadata is unavailable or exceeds 4096 bytes",
         );
       }
-      const store = reviewTreeObjectStoreCapacity(targetDir, headSha);
+      const store = reviewGitDirectoryCapacity(targetDir, headSha, "objects");
       assertReviewTreeDiskAdmission(
         headSha,
         0n,
@@ -1168,7 +1182,39 @@ function materializeReviewTree(
       );
       fetchMissingReviewTreeBlobs(targetDir, headSha, [{ objectId: oid, bytes }], deadline, [path]);
     });
-    includeCheckoutWitness(targetDir, headSha, scope.paths, listing);
+    includeCheckoutWitness(targetDir, headSha, scope.paths, listing, (candidates) => {
+      // Optional context must never force an attribute fetch. Skip subtrees with missing
+      // pinned attributes before using the same transform rules as checkout admission.
+      const attributes = new Set([".gitattributes"]);
+      for (const path of candidates) {
+        for (let dir = posix.dirname(path); dir !== "."; dir = posix.dirname(dir))
+          attributes.add(dir + "/.gitattributes");
+      }
+      const unavailable: string[] = [];
+      for (const row of scopedTreeListing(targetDir, headSha, attributes).split("\0")) {
+        if (!row) continue;
+        const [entry, path] = row.split("\t");
+        if (
+          entry?.startsWith("100") &&
+          !readReviewGit(targetDir, ["cat-file", "-e", entry.split(" ")[2]!])
+        )
+          unavailable.push(path!.slice(0, -".gitattributes".length));
+      }
+      const allowed = new Set(
+        candidates.filter((path) => !unavailable.some((prefix) => path.startsWith(prefix))),
+      );
+      if (allowed.size)
+        assertReviewTreeHasBoundedTransforms(
+          targetDir,
+          headSha,
+          [...allowed],
+          dirname(worktreeDir),
+          [],
+          undefined,
+          allowed,
+        );
+      return allowed;
+    });
     for (const path of scope.paths) {
       for (let dir = posix.dirname(path); dir !== "."; dir = posix.dirname(dir))
         scope.paths.add(dir + "/.gitattributes");
@@ -1202,11 +1248,35 @@ function materializeReviewTree(
     0n,
   );
   const workspace = reviewTreeDiskCapacity(dirname(worktreeDir), headSha);
-  const objectStore = reviewTreeObjectStoreCapacity(targetDir, headSha);
+  const objectStore =
+    !local || metadata.missingBlobs?.length
+      ? reviewGitDirectoryCapacity(targetDir, headSha, "objects")
+      : undefined;
+  const admin = local ? reviewGitDirectoryCapacity(targetDir, headSha, "worktrees") : undefined;
+  // Git writes the index and registration to the common worktrees directory. Allow
+  // an index lock, escaped sparse patterns and block-rounded administrative files.
+  const patternBytes =
+    projected || metadata.policyLinks.length
+      ? metadata.paths.reduce((n, path) => n + 2 * Buffer.byteLength(path) + 4, 0)
+      : 0;
+  const adminBytes = BigInt(
+    2 * (metadata.indexBytes ?? 0) + patternBytes + 16 * (admin?.blockSize ?? 0),
+  );
+  if (
+    admin &&
+    (admin.availableBytes < adminBytes ||
+      (admin.availableFiles !== null && admin.availableFiles < 16n))
+  )
+    throw reviewTreeBudgetError(headSha, "insufficient worktree administration capacity");
+  const workspaceBytes =
+    workspace.availableBytes - (admin?.device === workspace.device ? adminBytes : 0n);
   const capacities = {
-    workspaceAvailableBytes: workspace.availableBytes,
-    objectStoreAvailableBytes: objectStore.availableBytes,
-    sameFileSystem: workspace.device === objectStore.device,
+    workspaceAvailableBytes: workspaceBytes,
+    objectStoreAvailableBytes: objectStore
+      ? objectStore.availableBytes -
+        (admin && admin.device === objectStore.device ? adminBytes : 0n)
+      : workspaceBytes,
+    sameFileSystem: !objectStore || workspace.device === objectStore.device,
   };
   assertReviewTreeDiskAdmission(
     headSha,
@@ -1274,6 +1344,8 @@ function materializeReviewTree(
       `core.hooksPath=${GIT_NULL_DEVICE}`,
       "-c",
       "core.sparseCheckout=false",
+      "-c",
+      "core.splitIndex=false",
       ...lfsConfig,
       "worktree",
       "add",
@@ -1305,6 +1377,8 @@ function materializeReviewTree(
           "core.sparseCheckout=true",
           "-c",
           "core.sparseCheckoutCone=false",
+          "-c",
+          "core.splitIndex=false",
           ...lfsConfig,
           "read-tree",
           "-mu",

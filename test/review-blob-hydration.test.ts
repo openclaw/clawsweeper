@@ -339,6 +339,128 @@ test("scoped review keeps pinned context and limits policy checks to applicable 
   }
 });
 
+test("scoped review skips encoded witnesses and resolves literal issue paths", () => {
+  const owner = createTransientReviewOutput("review-witness-selection-");
+  const repo = join(owner.path, "repo");
+  try {
+    mkdirSync(repo);
+    git(repo, "init", "--template=");
+    git(repo, "config", "user.name", "Reviewer");
+    git(repo, "config", "user.email", "review@example.invalid");
+    git(repo, "config", "commit.gpgSign", "false");
+    for (const dir of ["archive", "deploy", "src", "zplain"]) mkdirSync(join(repo, dir));
+    writeFileSync(
+      join(repo, "archive", ".gitattributes"),
+      "*.txt working-tree-encoding=UTF-16LE\n",
+    );
+    writeFileSync(
+      join(repo, "archive", "notes.txt"),
+      Buffer.from("encoded historical checkout candidate\n", "utf16le"),
+    );
+    writeFileSync(join(repo, "deploy", "AGENTS.md"), "Policy for deployment files only.\n");
+    writeFileSync(join(repo, "deploy", "Dockerfile"), "FROM scratch\n");
+    writeFileSync(join(repo, "deploy", "config with spaces"), "file named in the issue\n");
+    writeFileSync(join(repo, "src", "options.ts"), "x = 0\n");
+    writeFileSync(join(repo, "zplain", "notes.txt"), "ordinary tracked checkout candidate\n");
+    git(repo, "add", ".");
+    git(repo, "commit", "-qm", "base");
+    const base = git(repo, "rev-parse", "HEAD");
+    writeFileSync(join(repo, "src", "options.ts"), "x = 1\n");
+    git(repo, "add", "src/options.ts");
+    git(repo, "commit", "-qm", "short change");
+    const head = git(repo, "rev-parse", "HEAD");
+    const local = materializeLocalReviewTree(
+      repo,
+      head,
+      createTransientReviewOutput("short-range-", owner),
+      { baseSha: base },
+    );
+    assertPinnedCheckoutText(local, "zplain/notes.txt", "ordinary tracked checkout candidate\n");
+    assert.equal(existsSync(join(local, "archive", "notes.txt")), false);
+    assert.equal(existsSync(join(local, "deploy", "AGENTS.md")), false);
+    assert.equal(git(local, "status", "--porcelain"), "");
+    const hints = issueReviewPaths(
+      "Check deploy/Dockerfile",
+      'Read "deploy/config with spaces" and `missing/AGENTS.md`.',
+    );
+    const issue = materializeLocalReviewTree(
+      repo,
+      head,
+      createTransientReviewOutput("issue-literals-", owner),
+      { evidencePaths: hints },
+    );
+    assertPinnedCheckoutText(issue, "deploy/Dockerfile", "FROM scratch\n");
+    assertPinnedCheckoutText(issue, "deploy/config with spaces", "file named in the issue\n");
+    assertPinnedCheckoutText(issue, "deploy/AGENTS.md", "Policy for deployment files only.\n");
+  } finally {
+    owner.cleanup();
+  }
+});
+
+test("scoped review charges a separate Git volume for the private index when all blobs are present", (t) => {
+  const owner = createTransientReviewOutput("review-admin-budget-");
+  const repo = join(owner.path, "repo");
+  const originalStat = fs.statSync;
+  const originalFs = fs.statfsSync;
+  try {
+    mkdirSync(repo);
+    git(repo, "init", "--template=");
+    writeFileSync(join(repo, "README.md"), "a small local repository\n");
+    git(repo, "add", "README.md");
+    git(
+      repo,
+      "-c",
+      "user.name=Reviewer",
+      "-c",
+      "user.email=review@example.invalid",
+      "-c",
+      "commit.gpgSign=false",
+      "commit",
+      "-qm",
+      "base",
+    );
+    const head = git(repo, "rev-parse", "HEAD");
+    const registration = git(repo, "worktree", "list", "--porcelain");
+    const common = fs.realpathSync(join(repo, ".git"));
+    const isAdmin = (p: fs.PathLike) =>
+      String(p) === common || String(p) === join(common, "worktrees");
+    let available = 2 * 1024 * 1024;
+    t.mock.method(fs, "statSync", (p: fs.PathLike) => {
+      const stat = originalStat(p);
+      stat.dev = isAdmin(p) ? 2 : 1;
+      return stat;
+    });
+    t.mock.method(fs, "statfsSync", (p: fs.PathLike) => {
+      assert.notEqual(
+        String(p),
+        join(common, "objects"),
+        "a read-only object store needs no allocation probe",
+      );
+      return {
+        ...originalFs(p),
+        bsize: 4096,
+        bavail: isAdmin(p) ? Math.floor(available / 4096) : 1024 * 1024,
+      };
+    });
+    syncBuiltinESMExports();
+    const ws = createTransientReviewOutput("admin-only-", owner);
+    const local = materializeLocalReviewTree(repo, head, ws);
+    assertPinnedCheckoutText(local, "README.md", "a small local repository\n");
+    ws.cleanup();
+    available = 4096;
+    assert.throws(
+      () =>
+        materializeLocalReviewTree(repo, head, createTransientReviewOutput("low-admin-", owner)),
+      /worktree administration capacity/,
+    );
+    assert.equal(git(repo, "worktree", "list", "--porcelain"), registration);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    owner.cleanup();
+  }
+});
+
 test("scoped review admits a small change in a tree above both whole-checkout limits", () => {
   const owner = createTransientReviewOutput("large-local-review-");
   const repo = join(owner.path, "repo");
