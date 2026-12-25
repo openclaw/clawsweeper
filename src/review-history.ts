@@ -6,7 +6,8 @@ import {
   htmlMarkerWithPrefix,
   markerAttribute,
 } from "./clawsweeper-markdown.js";
-import { clearInPlaceReviewStartStatus, trailingHtmlComments } from "./review-comment-markers.js";
+import { clearInPlaceReviewStartStatus } from "./review-comment-markers.js";
+import { reviewVersionFromTail } from "./review-version.js";
 
 export interface ReviewHistoryCycle {
   reviewedAt: string;
@@ -356,14 +357,33 @@ export function hasFindingRecheck(text: string): boolean {
   return false;
 }
 
+function findingMentionIndex() {
+  type Mention = { ref: string; source: string; claim: string };
+  const seen = new Set<string>();
+  const outcomes: Mention[] = [];
+  const bare: Mention[] = [];
+  return {
+    add(ref: string, source: string, claim = "unknown") {
+      const key = source + ":" + ref + ":" + claim;
+      if (seen.has(key)) return;
+      seen.add(key);
+      const group = claim === "unknown" ? bare : outcomes;
+      if (group.length < MAX_CYCLE_FINDINGS) group.push({ ref, source, claim });
+    },
+    result() {
+      const mentions = [...outcomes, ...bare].slice(0, MAX_CYCLE_FINDINGS);
+      return { mentions, omittedMentions: seen.size - mentions.length };
+    },
+  };
+}
+
 export function findingEvidence(body: string) {
   const lines = body.split(/\r?\n/);
   const fenced = fencedLineStates(lines);
   const section = lines.findIndex((line, i) => !fenced[i] && line === "### Evidence");
   if (section < 0) return undefined;
   let inList = false;
-  const mentions: string[] = [];
-  let omitted = 0;
+  const index = findingMentionIndex();
   for (let i = section + 1; i < lines.length; i++) {
     const line = lines[i]!;
     if (fenced[i]) {
@@ -378,11 +398,15 @@ export function findingEvidence(body: string) {
     if (!line.trim()) continue;
     if (!line.startsWith("- ")) break;
     for (const [, ref, claim] of line.matchAll(FINDING_MENTION)) {
-      if (mentions.length === MAX_CYCLE_FINDINGS) omitted++;
-      else mentions.push(claim ? ref + " " + claim : ref!);
+      index.add(ref!, "evidence", claim);
     }
   }
-  return mentions.length ? { mentions, omitted } : undefined;
+  const { mentions, omittedMentions } = index.result();
+  if (!mentions.length) return undefined;
+  return {
+    mentions: mentions.map(({ ref, claim }) => (claim === "unknown" ? ref : ref + " " + claim)),
+    omitted: omittedMentions,
+  };
 }
 
 export function findingReconciliation(
@@ -426,8 +450,7 @@ export function findingReconciliation(
         .map((cycle) => references(cycle, asRecord(cycle).findings))
     : [];
   if (!latest.length && !earlier.some((row) => row.length)) return undefined;
-  const mentions: { ref: string; source: string; claim: string }[] = [];
-  let omittedMentions = 0;
+  const mentions = findingMentionIndex();
   function index(value: unknown, source: string) {
     const { body, bodyCoverage } = asRecord(value);
     const excerpts = asRecord(bodyCoverage).excerpts;
@@ -437,8 +460,7 @@ export function findingReconciliation(
       for (const match of part.matchAll(FINDING_MENTION)) {
         const ref = match[1]!;
         if (!refs.has(ref)) continue;
-        if (mentions.length === MAX_CYCLE_FINDINGS) omittedMentions++;
-        else mentions.push({ ref, source, claim: match[2] ?? "unknown" });
+        mentions.add(ref, source, match[2]);
       }
     }
   }
@@ -453,7 +475,7 @@ export function findingReconciliation(
     for (const body of evidence.mentions)
       index({ body }, "previousClawSweeperReview.findingEvidence");
   }
-  return { latest, earlier, disposition: "unknown", mentions, omittedMentions };
+  return { latest, earlier, disposition: "unknown", ...mentions.result() };
 }
 
 function reviewHistoryCycleKey(cycle: ReviewHistoryCycle): string {
@@ -475,24 +497,6 @@ export function appendReviewHistoryCycle(
     cycles: [...ledger.cycles, cycle].slice(-MAX_REVIEW_HISTORY_CYCLES),
     totalCompletedCycles: ledger.totalCompletedCycles + 1,
   };
-}
-
-function reviewHistoryMarker(body: string): string | null {
-  const automation =
-    htmlMarkerWithPrefix(body, "clawsweeper-verdict:") ??
-    htmlMarkerWithPrefix(body, "clawsweeper-action:");
-  if (automation) return automation;
-  const tail = trailingHtmlComments(body);
-  const identity = tail.at(-1)?.match(/^<!--\s*clawsweeper-review\s+item=([1-9]\d*)\s*-->$/);
-  const version = tail.at(identity ? -2 : -1) ?? null;
-  if (!version || !/^<!--\s+clawsweeper-review-version\s/.test(version)) return null;
-  const item = markerAttribute(version, "item");
-  if (!item || !/^[1-9]\d*$/.test(item) || (identity && identity[1] !== item)) return null;
-  return markerAttribute(version, "v") === "1" &&
-    /^[0-9a-f]{40}$/i.test(markerAttribute(version, "sha") ?? "") &&
-    Number.isFinite(Date.parse(markerAttribute(version, "reviewed_at") ?? ""))
-    ? version
-    : null;
 }
 
 function hasNonStartedReviewStatusMarker(body: string): boolean {
@@ -713,9 +717,16 @@ export function reviewHistoryCycleFromCommentBody(body: string): ReviewHistoryCy
   if (freshnessIndex >= 0) verdict = verdict.slice(0, freshnessIndex).trim();
   if (!verdict || verdict === FAILED_REVIEW_VERDICT) return null;
   const inlineReviewedAt = body.match(/_reviewed ([^_]+?)\.?_/i)?.[1]?.trim();
-  const marker = reviewHistoryMarker(body);
-  const reviewedAt = markerAttribute(marker, "reviewed_at") ?? inlineReviewedAt ?? "unknown";
-  const sha = markerAttribute(marker, "sha") ?? "unknown";
+  const marker =
+    htmlMarkerWithPrefix(body, "clawsweeper-verdict:") ??
+    htmlMarkerWithPrefix(body, "clawsweeper-action:");
+  const identity = body.match(/<!--\s*clawsweeper-review\s+item=([1-9]\d*)\s*-->\s*$/);
+  const version = marker
+    ? null
+    : reviewVersionFromTail(body, identity ? Number(identity[1]) : undefined);
+  const reviewedAt =
+    markerAttribute(marker, "reviewed_at") ?? version?.reviewedAt ?? inlineReviewedAt ?? "unknown";
+  const sha = markerAttribute(marker, "sha") ?? version?.headSha ?? "unknown";
   return {
     reviewedAt,
     sha,

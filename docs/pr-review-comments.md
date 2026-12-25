@@ -1009,9 +1009,11 @@ revision identity yields null. When a manual PR review omits automation markers,
 the trailing v1 review version supplies its head and timestamp, including on
 rollover. These are navigation aids, not cross-revision
 defect IDs. They are derived at prompt time, not written to compact storage.
-The index points to up to 16 explicit mentions in the visible PR body, comments,
+The index points to up to 16 mentions in the visible PR body, comments,
 inline discussion and additional prompt (including `--body-file`), with an
-omitted count. A reference followed by `resolved`,
+omitted count. Both the index and the evidence list below count distinct
+reference/outcome pairs per source. Explicit outcomes get space before bare
+references; conflicting claims stay separate. A reference followed by `resolved`,
 `disputed`, `superseded`, `unresolved`, `regression` or `evidence` labels a
 claim only. The current completed hosted or debug comment can also supply up
 to 16 reference mentions from the `What I checked:` list inside `### Evidence`

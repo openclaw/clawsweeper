@@ -1164,7 +1164,7 @@ test("reconciliation follows observations, not equal titles, line numbers or lat
   assert.equal(after.findingReconciliation.disposition, "unknown");
   assert.deepEqual(after.previousClawSweeperReview.findings, []);
   const regression = followUp(render(["Check ::: cache"], 4, clean), {
-    issue: { body: (read + " resolved\n").repeat(19) },
+    comments: Array.from({ length: 19 }, () => ({ body: (read + " resolved\n").repeat(19) })),
   });
   assert.notEqual(regression.findingReconciliation.latest[0], read);
   assert.deepEqual(regression.previousClawSweeperReview.findings, [
@@ -1172,6 +1172,30 @@ test("reconciliation follows observations, not equal titles, line numbers or lat
   ]);
   assert.equal(regression.findingReconciliation.mentions.length, 16);
   assert.equal(regression.findingReconciliation.omittedMentions, 3);
+  assert.equal(regression.findingReconciliation.mentions.at(-1).source, "comments[15]");
+  const crowded = followUp(first, {
+    issue: { body: (read + " ").repeat(16) },
+    comments: [{ body: read + " disputed " + read + " disputed " + read + " resolved" }],
+  });
+  assert.deepEqual(crowded.findingReconciliation.mentions, [
+    { ref: read, source: "comments[0]", claim: "disputed" },
+    { ref: read, source: "comments[0]", claim: "resolved" },
+    { ref: read, source: "issue", claim: "unknown" },
+  ]);
+  assert.equal(crowded.findingReconciliation.omittedMentions, 0);
+  const full = followUp(first, {
+    comments: [
+      ...Array.from({ length: 16 }, () => ({ body: read })),
+      { body: write + " unresolved" },
+    ],
+  });
+  assert.deepEqual(full.findingReconciliation.mentions[0], {
+    ref: write,
+    source: "comments[16]",
+    claim: "unresolved",
+  });
+  assert.equal(full.findingReconciliation.mentions.length, 16);
+  assert.equal(full.findingReconciliation.omittedMentions, 1);
   assert.deepEqual(followUp(previousDurableComment()).findingReconciliation.latest, [null]);
 });
 
@@ -1211,16 +1235,34 @@ test("only completed review evidence can point to an earlier observation, never 
     { ref, source: "previousClawSweeperReview.findingEvidence", claim: "resolved" },
   ]);
   assert.equal(next.findingReconciliation.disposition, "unknown");
-  const list = "\nWhat I checked:\n\n- " + (ref + " disputed ").repeat(20);
+  const claims = Array.from(
+    { length: 20 },
+    (_, i) => "cs-" + i.toString(16).padStart(16, "0") + " disputed",
+  );
+  const list = "\nWhat I checked:\n\n- " + claims.join(" ");
   const section = "\n### Evidence\n" + list;
   const completed = "Codex review: passed.";
   for (const outside of ["", "\n### Evidence\n### Labels", "\n### Evidence\n</details>"]) {
     assert.equal(projectReview(completed + outside + list).findingEvidence, undefined);
   }
   assert.deepEqual(projectReview(completed + section).findingEvidence, {
-    mentions: Array(16).fill(ref + " disputed"),
+    mentions: claims.slice(0, 16),
     omitted: 4,
   });
+  assert.deepEqual(
+    projectReview(
+      completed +
+        "\n### Evidence\nWhat I checked:\n- " +
+        (ref + " ").repeat(20) +
+        "\n- " +
+        ref +
+        " disputed",
+    ).findingEvidence,
+    {
+      mentions: [ref + " disputed", ref],
+      omitted: 0,
+    },
+  );
   assert.equal(projectReview(staleDurableComment() + section).findingEvidence, undefined);
   assert.equal(
     projectReview("Codex review: did not complete due to Codex infrastructure failure." + section)
@@ -1246,6 +1288,12 @@ test("manual reviews retain observation identity and consecutive rechecks throug
   assert.match(manual, /clawsweeper-review-version /);
   const refs = followUp(manual).findingReconciliation.latest;
   assert.deepEqual(refs, followUp(automatic).findingReconciliation.latest);
+  const annotated = manual + "\n<!-- publication-note -->";
+  assert.deepEqual(followUp(annotated).findingReconciliation.latest, refs);
+  assert.deepEqual(
+    reviewHistoryCycleFromCommentBody(annotated + "\n<!-- clawsweeper-review item=101 -->"),
+    reviewHistoryCycleFromCommentBody(manual),
+  );
   assert.equal(refs.length, 2);
   for (const ref of refs) assert.match(ref, /^cs-[a-f0-9]{16}$/);
   for (const invalid of [
