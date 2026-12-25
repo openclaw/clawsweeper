@@ -8,6 +8,7 @@ import {
   MAX_REVIEWED_PR_ACTIVITY,
   REVIEWED_PR_ACTIVITY_THREADS_QUERY,
   createReviewedPrActivityCursor,
+  restoreReviewedPrActivityCommits,
   reviewedPrActivityCursorV2Query,
   reviewedPrActivityCursorsV2FromGraphql,
   reviewedPrActivityThreadsPageFromGraphql,
@@ -160,10 +161,17 @@ export function fetchReviewedPrActivityCursors(
     if (!owner || !name) throw new Error(`invalid target repository: ${targetRepo()}`);
     const query = reviewedPrActivityCursorV2Query(owner, name, v2Numbers);
     try {
-      const batch = reviewedPrActivityCursorsV2FromGraphql(
-        ghJson<unknown>(["api", "graphql", "-f", `query=${query}`]),
-        v2Numbers,
-      );
+      const response = ghJson<unknown>(["api", "graphql", "-f", `query=${query}`]);
+      for (const number of v2Numbers) {
+        const path = `repos/${repo}/pulls/${number}`;
+        restoreReviewedPrActivityCommits(response, number, {
+          reviews: () => ghPagedLimit<unknown>(`${path}/reviews`, MAX_REVIEWED_PR_ACTIVITY),
+          inlineComments: () =>
+            prefetchedInlineComments.get(number) ??
+            ghPagedLimit<unknown>(`${path}/comments`, MAX_REVIEWED_PR_ACTIVITY),
+        });
+      }
+      const batch = reviewedPrActivityCursorsV2FromGraphql(response, v2Numbers);
       for (const number of v2Numbers) {
         const key = String(number);
         const failure = batch.failures[key];

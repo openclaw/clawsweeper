@@ -1,0 +1,1 @@
+- Stop repeating finished PR reviews when GitHub intermittently omits a force-pushed review commit.
