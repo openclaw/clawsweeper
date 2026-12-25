@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { basename, delimiter, join } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 import { issueReviewPaths } from "../dist/review-checkout-scope.js";
@@ -421,9 +421,10 @@ test("scoped review charges a separate Git volume for the private index when all
     );
     const head = git(repo, "rev-parse", "HEAD");
     const registration = git(repo, "worktree", "list", "--porcelain");
-    const common = fs.realpathSync(join(repo, ".git"));
-    const isAdmin = (p: fs.PathLike) =>
-      String(p) === common || String(p) === join(common, "worktrees");
+    // Git for Windows can return a short spelling of an ancestor of the temp directory.
+    const entry = (path: fs.PathLike) => basename(String(path)).toLowerCase();
+    const isAdmin = (path: fs.PathLike) => [".git", "worktrees"].includes(entry(path));
+    let adminChecks = 0;
     let available = 2 * 1024 * 1024;
     t.mock.method(fs, "statSync", (p: fs.PathLike) => {
       const stat = originalStat(p);
@@ -431,11 +432,8 @@ test("scoped review charges a separate Git volume for the private index when all
       return stat;
     });
     t.mock.method(fs, "statfsSync", (p: fs.PathLike) => {
-      assert.notEqual(
-        String(p),
-        join(common, "objects"),
-        "a read-only object store needs no allocation probe",
-      );
+      assert.notEqual(entry(p), "objects", "a read-only object store needs no allocation probe");
+      if (isAdmin(p)) adminChecks++;
       return {
         ...originalFs(p),
         bsize: 4096,
@@ -447,6 +445,7 @@ test("scoped review charges a separate Git volume for the private index when all
     const local = materializeLocalReviewTree(repo, head, ws);
     assertPinnedCheckoutText(local, "README.md", "a small local repository\n");
     ws.cleanup();
+    assert.equal(adminChecks, 1, "checked the volume that owns the linked worktree index");
     available = 4096;
     assert.throws(
       () =>
