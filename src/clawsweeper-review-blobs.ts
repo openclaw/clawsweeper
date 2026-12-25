@@ -12,8 +12,16 @@ import {
   statSync,
 } from "node:fs";
 import { copyVerifiedLocalLfsAssets, offlineLfsConfig } from "./clawsweeper-review-lfs.js";
+import {
+  includeCheckoutWitness,
+  includePolicyTargets,
+  reviewCheckoutScope,
+  scopedBlobAvailability,
+  scopedTreeListing,
+  writeReviewSparsePatterns,
+} from "./review-checkout-scope.js";
 import { devNull } from "node:os";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, posix } from "node:path";
 import { readReviewGit, reviewMergeBase, safeReviewPath } from "./pr-review-evidence.js";
 import { AgentInputScanError, MAX_SCAN_BYTES } from "./agent-input-scan.js";
 import {
@@ -54,6 +62,9 @@ export interface ReviewTreeMaterializationOptions {
   worktreeDir: string;
   itemNumber: number;
   headSha: string;
+  baseSha?: string;
+  localOnly?: boolean;
+  setupPaths?: readonly string[];
   resolveBlobSizes?: (
     objectIds: readonly string[],
     timeoutMs: number,
@@ -526,6 +537,8 @@ function assertReviewTreeDiskAdmission(
   }
 }
 
+class ProjectLocalCheckout extends Error {}
+
 function reviewTreeMetadata(
   targetDir: string,
   headSha: string,
@@ -535,27 +548,33 @@ function reviewTreeMetadata(
     timeoutMs: number,
   ) => ReadonlyMap<string, number>,
   localLfsPaths?: string[],
+  selected?: Set<string>,
+  required?: ReadonlySet<string>,
+  preferScopedHydration = false,
 ): ReviewTreeMetadata {
   const deadlineAt = Date.now() + REVIEW_TREE_METADATA_DEADLINE_MS;
-  const result = spawnSync("git", ["ls-tree", "-r", "-z", "--full-tree", headSha], {
-    cwd: targetDir,
-    env: localReviewGitEnv(),
-    encoding: "utf8",
-    maxBuffer: MAX_REVIEW_TREE_LIST_BYTES,
-  });
-  const output = checkedReviewGit(result, "review_git_inspection_failed");
+  const result = selected
+    ? undefined
+    : spawnSync("git", ["ls-tree", "-r", "-z", "--full-tree", headSha], {
+        cwd: targetDir,
+        env: localReviewGitEnv(),
+        encoding: "utf8",
+        maxBuffer: localLfsPaths ? 2 * 1024 * 1024 : MAX_REVIEW_TREE_LIST_BYTES,
+      });
+  if (localLfsPaths && (result?.error as NodeJS.ErrnoException)?.code === "ENOBUFS")
+    throw new ProjectLocalCheckout();
+  const output = selected
+    ? scopedTreeListing(targetDir, headSha, selected)
+    : checkedReviewGit(result!, "review_git_inspection_failed");
   if (!output) return { paths: [], policyLinks: [], blobBytes: 0n };
   if (output.includes("\uFFFD")) {
     throw reviewTreeBudgetError(headSha, "Git returned non-UTF-8 checkout metadata");
   }
   if (!output.endsWith("\0")) {
-    throw new ReviewGitError("review_git_inspection_failed", {
-      ...result,
-      status: 1,
-      stderr: "git ls-tree returned an incomplete path list",
-    });
+    throw reviewTreeBudgetError(headSha, "Git returned an incomplete path list");
   }
   const entries = output.slice(0, -1).split("\0");
+  if (localLfsPaths && !selected && entries.length > 8192) throw new ProjectLocalCheckout();
   const paths: string[] = [];
   const policyLinks: string[] = [];
   const blobObjectIds: string[] = [];
@@ -586,17 +605,17 @@ function reviewTreeMetadata(
   }
 
   const objectIds = [...new Set(blobObjectIds)];
-  const availability = spawnSync(
-    "git",
-    ["rev-list", "--objects", "--missing=print", `${headSha}^{tree}`],
-    {
-      cwd: targetDir,
-      env: localReviewGitEnv({ GIT_NO_REPLACE_OBJECTS: "1" }),
-      encoding: "utf8",
-      maxBuffer: MAX_REVIEW_TREE_LIST_BYTES,
-    },
-  );
-  const availabilityOutput = checkedReviewGit(availability, "review_git_inspection_failed");
+  const availabilityOutput = selected
+    ? scopedBlobAvailability(targetDir, headSha, paths, deadlineAt)
+    : checkedReviewGit(
+        spawnSync("git", ["rev-list", "--objects", "--missing=print", headSha + "^{tree}"], {
+          cwd: targetDir,
+          env: localReviewGitEnv({ GIT_NO_REPLACE_OBJECTS: "1" }),
+          encoding: "utf8",
+          maxBuffer: MAX_REVIEW_TREE_LIST_BYTES,
+        }),
+        "review_git_inspection_failed",
+      );
   const observed = new Set<string>();
   const missing = new Set<string>();
   const expected = new Set(objectIds);
@@ -610,6 +629,7 @@ function reviewTreeMetadata(
     throw reviewTreeBudgetError(headSha, "Git returned incomplete checkout object metadata");
   }
 
+  if (preferScopedHydration && !selected && missing.size) throw new ProjectLocalCheckout();
   const sizes = new Map<string, number>();
   const localObjectIds = objectIds.filter((objectId) => !missing.has(objectId));
   if (localObjectIds.length > 0) {
@@ -697,14 +717,29 @@ function reviewTreeMetadata(
         sameFileSystem: true,
       },
     );
-    fetchMissingReviewTreeBlobs(targetDir, headSha, missingAttributeBlobs, deadlineAt);
+    fetchMissingReviewTreeBlobs(
+      targetDir,
+      headSha,
+      missingAttributeBlobs,
+      deadlineAt,
+      selected ? paths : undefined,
+    );
   }
+  if (
+    localLfsPaths &&
+    !selected &&
+    blobObjectIds.reduce((total, id) => total + (sizes.get(id) ?? 0), 0) *
+      REVIEW_TREE_WORKING_COPY_EXPANSION_FACTOR >
+      REVIEW_TREE_MAX_BYTES
+  )
+    throw new ProjectLocalCheckout();
   assertReviewTreeHasBoundedTransforms(
     targetDir,
     headSha,
     paths,
     reviewWorkspaceDir,
     localLfsPaths,
+    selected ? undefined : required,
   );
 
   const remainingMissing = [...missing].filter((objectId) => !attributeObjectIds.has(objectId));
@@ -734,6 +769,7 @@ function fetchMissingReviewTreeBlobs(
   headSha: string,
   missingBlobs: ReadonlyArray<{ objectId: string; bytes: number }>,
   deadlineAt?: number,
+  paths?: readonly string[],
 ): void {
   if (missingBlobs.length === 0) return;
   const pending = new Map(missingBlobs.map(({ objectId, bytes }) => [objectId, bytes]));
@@ -745,17 +781,19 @@ function fetchMissingReviewTreeBlobs(
     complete: (remainingMs) => {
       // Enumerate the exact tree before cat-file: older Git can lazily fetch
       // missing objects despite GIT_NO_LAZY_FETCH. Inspect only installed blobs.
-      const availability = checkedReviewGit(
-        spawnSync("git", ["rev-list", "--objects", "--missing=print", `${headSha}^{tree}`], {
-          cwd: targetDir,
-          env: localReviewGitEnv({ GIT_NO_REPLACE_OBJECTS: "1" }),
-          encoding: "utf8",
-          maxBuffer: MAX_REVIEW_TREE_LIST_BYTES,
-          timeout: remainingMs(),
-          killSignal: "SIGKILL",
-        }),
-        "review_git_inspection_failed",
-      );
+      const availability = paths
+        ? scopedBlobAvailability(targetDir, headSha, paths, Date.now() + remainingMs())
+        : checkedReviewGit(
+            spawnSync("git", ["rev-list", "--objects", "--missing=print", `${headSha}^{tree}`], {
+              cwd: targetDir,
+              env: localReviewGitEnv({ GIT_NO_REPLACE_OBJECTS: "1" }),
+              encoding: "utf8",
+              maxBuffer: MAX_REVIEW_TREE_LIST_BYTES,
+              timeout: remainingMs(),
+              killSignal: "SIGKILL",
+            }),
+            "review_git_inspection_failed",
+          );
       const available = new Set<string>();
       const observed = new Set<string>();
       for (const line of availability.split("\n")) {
@@ -857,6 +895,7 @@ function assertReviewTreeHasBoundedTransforms(
   paths: readonly string[],
   reviewWorkspaceDir: string,
   localLfsPaths?: string[],
+  required?: ReadonlySet<string>,
 ): void {
   const workspace = reviewTreeDiskCapacity(reviewWorkspaceDir, headSha);
   assertReviewTreeDiskAdmission(
@@ -967,6 +1006,7 @@ function assertReviewTreeHasBoundedTransforms(
           continue;
         }
         if (value !== "unspecified" && value !== "unset") {
+          if (localLfsPaths && required && !required.has(path)) throw new ProjectLocalCheckout();
           throw reviewTreeBudgetError(
             headSha,
             `${JSON.stringify(path)} enables unbounded ${attribute}=${JSON.stringify(value)} checkout transformation`,
@@ -1013,7 +1053,12 @@ function reviewTreeTotals(
 export function materializePullRequestReviewTree(
   options: ReviewTreeMaterializationOptions,
 ): boolean {
-  return ensurePullRequestReviewHead(options) && materializeReviewTree(options);
+  if (!ensurePullRequestReviewHead(options)) return false;
+  const baseSha = options.baseSha
+    ? reviewMergeBase(options.targetDir, options.baseSha, options.headSha).sha
+    : undefined;
+  if (options.baseSha && !baseSha) throw new AgentInputScanError("incomplete_source");
+  return materializeReviewTree(options, baseSha ?? undefined, options.localOnly);
 }
 
 export function materializeLocalReviewTree(
@@ -1022,6 +1067,8 @@ export function materializeLocalReviewTree(
   workspace: TransientReviewOutput,
   local: {
     baseSha?: string;
+    evidencePaths?: readonly string[];
+    setupPaths?: readonly string[];
     resolveBlobSizes?: NonNullable<ReviewTreeMaterializationOptions["resolveBlobSizes"]>;
   } = {},
 ): string {
@@ -1043,9 +1090,12 @@ export function materializeLocalReviewTree(
         targetDir,
         worktreeDir,
         headSha,
+        ...(local.setupPaths ? { setupPaths: local.setupPaths } : {}),
         ...(local.resolveBlobSizes ? { resolveBlobSizes: local.resolveBlobSizes } : {}),
       },
-      local,
+      local.baseSha,
+      true,
+      local.evidencePaths,
     )
   ) {
     throw new Error("Unable to verify the selected local review checkout.");
@@ -1059,18 +1109,79 @@ function materializeReviewTree(
     worktreeDir,
     headSha,
     resolveBlobSizes,
+    setupPaths = [],
   }: Omit<ReviewTreeMaterializationOptions, "itemNumber">,
-  local?: { baseSha?: string },
+  baseSha?: string,
+  local = false,
+  evidencePaths: readonly string[] = [],
 ): boolean {
   if (existsSync(worktreeDir)) return false;
   const lfsPaths: string[] = [];
-  const metadata = reviewTreeMetadata(
-    targetDir,
-    headSha,
-    dirname(worktreeDir),
-    resolveBlobSizes,
-    local ? lfsPaths : undefined,
-  );
+  const scope = reviewCheckoutScope(targetDir, headSha, baseSha, evidencePaths);
+  for (const path of setupPaths) scope.paths.add(path);
+  let projected = false;
+  let metadata: ReviewTreeMetadata;
+  try {
+    metadata = reviewTreeMetadata(
+      targetDir,
+      headSha,
+      dirname(worktreeDir),
+      resolveBlobSizes,
+      local ? lfsPaths : undefined,
+      undefined,
+      local ? scope.paths : undefined,
+      local && Boolean(baseSha || evidencePaths.length),
+    );
+  } catch (error) {
+    if (!(error instanceof ProjectLocalCheckout) || !local) throw error;
+    projected = true;
+    lfsPaths.length = 0;
+    const listing = scopedTreeListing(targetDir, headSha, scope.paths);
+    const links = listing
+      .split("\0")
+      .filter((row) => row.startsWith("120000 blob "))
+      .map((row) => row.slice(row.indexOf("\t") + 1))
+      .filter((path) => scope.policies.has(path.toLowerCase()));
+    const deadline = Date.now() + REVIEW_TREE_METADATA_DEADLINE_MS;
+    includePolicyTargets(targetDir, headSha, scope.paths, links, (oid, path) => {
+      if (readReviewGit(targetDir, ["cat-file", "-e", oid], { deadlineAt: deadline })) return;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw new AgentInputScanError("deadline");
+      const bytes = resolveBlobSizes?.([oid], remaining).get(oid);
+      if (bytes === undefined || !Number.isSafeInteger(bytes) || bytes < 0 || bytes > 4096) {
+        throw reviewTreeBudgetError(
+          headSha,
+          "linked policy target metadata is unavailable or exceeds 4096 bytes",
+        );
+      }
+      const store = reviewTreeObjectStoreCapacity(targetDir, headSha);
+      assertReviewTreeDiskAdmission(
+        headSha,
+        0n,
+        BigInt(bytes),
+        BigInt(REVIEW_TREE_DISK_RESERVE_BYTES),
+        {
+          workspaceAvailableBytes: store.availableBytes,
+          objectStoreAvailableBytes: store.availableBytes,
+          sameFileSystem: true,
+        },
+      );
+      fetchMissingReviewTreeBlobs(targetDir, headSha, [{ objectId: oid, bytes }], deadline, [path]);
+    });
+    includeCheckoutWitness(targetDir, headSha, scope.paths, listing);
+    for (const path of scope.paths) {
+      for (let dir = posix.dirname(path); dir !== "."; dir = posix.dirname(dir))
+        scope.paths.add(dir + "/.gitattributes");
+    }
+    metadata = reviewTreeMetadata(
+      targetDir,
+      headSha,
+      dirname(worktreeDir),
+      resolveBlobSizes,
+      lfsPaths,
+      scope.paths,
+    );
+  }
   if (metadata.paths.length > REVIEW_TREE_MAX_FILES) {
     throw reviewTreeBudgetError(
       headSha,
@@ -1104,10 +1215,19 @@ function materializeReviewTree(
     BigInt(REVIEW_TREE_DISK_RESERVE_BYTES),
     capacities,
   );
-  fetchMissingReviewTreeBlobs(targetDir, headSha, metadata.missingBlobs ?? []);
+  fetchMissingReviewTreeBlobs(
+    targetDir,
+    headSha,
+    metadata.missingBlobs ?? [],
+    undefined,
+    projected ? metadata.paths : undefined,
+  );
   // Resolve against the selected Git tree, including on Windows where a link
   // can be checked out as a regular file containing its target name.
-  if (metadata.policyLinks.length) {
+  const applicableLinks = metadata.policyLinks.filter((path) =>
+    scope.policies.has(path.toLowerCase()),
+  );
+  if (applicableLinks.length) {
     const records = checkedReviewGit(
       spawnSync(
         "git",
@@ -1120,7 +1240,7 @@ function materializeReviewTree(
         {
           cwd: targetDir,
           env: localReviewGitEnv({ GIT_NO_REPLACE_OBJECTS: "1" }),
-          input: metadata.policyLinks.map((path) => headSha + ":" + path + "\0").join(""),
+          input: applicableLinks.map((path) => headSha + ":" + path + "\0").join(""),
           encoding: "utf8",
           maxBuffer: MAX_REVIEW_TREE_LIST_BYTES,
         },
@@ -1130,7 +1250,7 @@ function materializeReviewTree(
       .trimEnd()
       .split("\n");
     if (
-      records.length !== metadata.policyLinks.length ||
+      records.length !== applicableLinks.length ||
       records.some((line) => !/^[0-9a-f]{40}(?:[0-9a-f]{24})? blob \d+$/.test(line))
     ) {
       throw reviewTreeBudgetError(
@@ -1140,6 +1260,12 @@ function materializeReviewTree(
       );
     }
   }
+  const linkedTargets = new Set<string>();
+  if (!projected && metadata.policyLinks.length > applicableLinks.length)
+    includePolicyTargets(targetDir, headSha, linkedTargets, applicableLinks);
+  const excludedPolicies = metadata.policyLinks.filter(
+    (path) => !scope.policies.has(path.toLowerCase()) && !linkedTargets.has(path),
+  );
   const lfsConfig = lfsPaths.length ? offlineLfsConfig : [];
   const worktree = spawnSync(
     "git",
@@ -1152,6 +1278,7 @@ function materializeReviewTree(
       "worktree",
       "add",
       "--detach",
+      ...(projected || excludedPolicies.length ? ["--no-checkout"] : []),
       "--force",
       worktreeDir,
       headSha,
@@ -1164,41 +1291,43 @@ function materializeReviewTree(
     },
   );
   checkedReviewGit(worktree, "review_checkout_failed");
+  if (projected || excludedPolicies.length) {
+    writeReviewSparsePatterns(worktreeDir, metadata.paths, projected ? [] : excludedPolicies);
+    checkedReviewGit(
+      spawnSync(
+        "git",
+        [
+          "-c",
+          `core.hooksPath=${GIT_NULL_DEVICE}`,
+          "-c",
+          "core.fsmonitor=false",
+          "-c",
+          "core.sparseCheckout=true",
+          "-c",
+          "core.sparseCheckoutCone=false",
+          ...lfsConfig,
+          "read-tree",
+          "-mu",
+          headSha,
+        ],
+        {
+          cwd: worktreeDir,
+          env: localReviewGitEnv(),
+          encoding: "utf8",
+          maxBuffer: MAX_GIT_OUTPUT_BYTES,
+        },
+      ),
+      "review_checkout_failed",
+    );
+  }
   if (lfsPaths.length) {
-    const changed = local?.baseSha
-      ? checkedReviewGit(
-          spawnSync(
-            "git",
-            [
-              "diff-tree",
-              "--no-renames",
-              "--no-ext-diff",
-              "--no-textconv",
-              "-r",
-              "-z",
-              "--name-only",
-              local.baseSha,
-              headSha,
-              "--",
-            ],
-            {
-              cwd: targetDir,
-              env: localReviewGitEnv(),
-              encoding: "utf8",
-              maxBuffer: MAX_REVIEW_TREE_LIST_BYTES,
-            },
-          ),
-          "review_git_inspection_failed",
-        ).split("\0")
-      : [];
-    const changedPaths = new Set(changed);
     const disk = reviewTreeDiskCapacity(worktreeDir, headSha);
     const available = disk.availableBytes - BigInt(REVIEW_TREE_DISK_RESERVE_BYTES);
     const remaining = BigInt(REVIEW_TREE_MAX_BYTES) - projectedBytes;
     copyVerifiedLocalLfsAssets(
       targetDir,
       worktreeDir,
-      lfsPaths.filter((path) => !changedPaths.has(path)),
+      lfsPaths.filter((path) => !scope.changed.has(path) && !excludedPolicies.includes(path)),
       {
         bytes: Number(available < remaining ? available : remaining),
         files: Math.min(

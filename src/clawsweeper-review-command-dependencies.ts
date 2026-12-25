@@ -221,6 +221,9 @@ export interface CreateReviewCommandWorkflowDependencies {
     worktreeDir: string;
     itemNumber: number;
     headSha: string;
+    baseSha?: string;
+    localOnly?: boolean;
+    setupPaths?: readonly string[];
     resolveBlobSizes?: (
       objectIds: readonly string[],
       timeoutMs: number,

@@ -16,6 +16,8 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
+import { issueReviewPaths } from "../dist/review-checkout-scope.js";
 
 import {
   ensurePullRequestReviewHead,
@@ -28,7 +30,10 @@ import {
   removePullRequestReviewTree,
   ReviewGitError,
 } from "../dist/clawsweeper-review-blobs.js";
-import { copyVerifiedLocalLfsAssets } from "../dist/clawsweeper-review-lfs.js";
+import {
+  copyVerifiedLocalLfsAssets,
+  offlineLfsEnvironment,
+} from "../dist/clawsweeper-review-lfs.js";
 import { createTransientReviewOutput } from "../dist/review-output-policy.js";
 import {
   AgentInputScanError,
@@ -182,6 +187,224 @@ test("online issue preparation admits missing blob sizes before acquisition at t
   } finally {
     owner.cleanup();
     rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test("scoped review Git overrides survive restrictive shell environment filtering", () => {
+  const env = Object.fromEntries(
+    Object.entries({ ...process.env, ...offlineLfsEnvironment }).filter(
+      ([name]) => !/KEY|TOKEN|SECRET/i.test(name),
+    ),
+  );
+  assert.equal(
+    execFileSync("git", ["config", "--get", "filter.lfs.required"], {
+      env,
+      encoding: "utf8",
+    }).trim(),
+    "false",
+  );
+  assert.equal(
+    execFileSync("git", ["config", "--get", "filter.lfs.process"], {
+      env,
+      encoding: "utf8",
+    }).trim(),
+    "",
+  );
+});
+
+test("scoped review keeps pinned context and limits policy checks to applicable ancestors", () => {
+  const owner = createTransientReviewOutput("scoped-review-");
+  const repo = join(owner.path, "repo");
+  const gitInput = (args: string[], input: string | Buffer) =>
+    execFileSync("git", args, { cwd: repo, input, encoding: "utf8" }).trim();
+  try {
+    mkdirSync(repo);
+    git(repo, "init", "--template=");
+    git(repo, "config", "user.name", "Reviewer");
+    git(repo, "config", "user.email", "review@example.invalid");
+    git(repo, "config", "commit.gpgSign", "false");
+    git(repo, "config", "core.symlinks", "false");
+    for (const dir of ["docs", "examples", "prior", "rules"]) mkdirSync(join(repo, dir));
+    writeFileSync(join(repo, "rules", "policy.md"), "committed scoped instructions\n");
+    writeFileSync(join(repo, "examples", "example.ts"), "export const example = true;\n");
+    writeFileSync(join(repo, "prior", "readme.md"), "before the rename\n");
+    writeFileSync(join(repo, "context.txt"), "pinned supplementary context\n");
+    git(repo, "add", ".");
+    const link = (name: string, target: string) => {
+      const oid = gitInput(["hash-object", "-w", "--stdin"], target);
+      git(repo, "update-index", "--add", "--cacheinfo", "120000," + oid + "," + name);
+    };
+    link("docs/AGENTS.md", "../rules/policy.md");
+    link("examples/AGENTS.md", "absent.md");
+    link("prior/AGENTS.md", "../rules/policy.md");
+    git(repo, "commit", "-qm", "base");
+    const base = git(repo, "rev-parse", "HEAD");
+    git(repo, "mv", "prior/readme.md", "docs/file[1].md");
+    git(repo, "commit", "-qm", "rename");
+    const hostedDir = join(owner.path, "hosted");
+    const head = git(repo, "rev-parse", "HEAD");
+    assert.ok(
+      materializePullRequestReviewTree({
+        targetDir: repo,
+        worktreeDir: hostedDir,
+        itemNumber: 1,
+        headSha: head,
+        baseSha: base,
+      }),
+    );
+    assert.equal(existsSync(join(hostedDir, "examples", "AGENTS.md")), false);
+    assert.equal(
+      readFileSync(join(hostedDir, "context.txt"), "utf8"),
+      "pinned supplementary context\n",
+    );
+    assert.ok(removePullRequestReviewTree({ targetDir: repo, worktreeDir: hostedDir }));
+    // The encoded file predates the range. Only its canonical Git bytes are needed for extra context.
+    writeFileSync(join(repo, ".gitattributes"), "*.wide working-tree-encoding=UTF-16LE\n");
+    writeFileSync(join(repo, "archive.wide"), Buffer.from("committed wide text\n", "utf16le"));
+    git(repo, "add", ".gitattributes", "archive.wide");
+    git(repo, "commit", "-qm", "store encoded archive");
+    const wideBase = git(repo, "rev-parse", "HEAD");
+    writeFileSync(join(repo, "docs", "file[1].md"), "selected documentation change\n");
+    git(repo, "add", "docs/file[1].md");
+    git(repo, "commit", "-qm", "update documentation");
+    const wideHead = git(repo, "rev-parse", "HEAD");
+    const config = readFileSync(join(repo, ".git", "config"));
+    const index = readFileSync(join(repo, ".git", "index"));
+    const before = git(repo, "worktree", "list", "--porcelain");
+    const ws = createTransientReviewOutput("bounded-local-", owner);
+    const checkout = materializeLocalReviewTree(repo, wideHead, ws, { baseSha: wideBase });
+    assert.equal(
+      readFileSync(join(checkout, "docs", "file[1].md"), "utf8"),
+      "selected documentation change\n",
+    );
+    assert.equal(
+      readFileSync(join(checkout, "rules", "policy.md"), "utf8"),
+      "committed scoped instructions\n",
+    );
+    assert.equal(existsSync(join(checkout, "archive.wide")), false);
+    assert.equal(git(checkout, "show", "HEAD:archive.wide"), "committed wide text");
+    assert.equal(git(checkout, "status", "--porcelain"), "");
+    assert.equal(git(checkout, "diff-index", "--cached", "HEAD"), "");
+    ws.cleanup();
+    assert.equal(git(repo, "worktree", "list", "--porcelain"), before);
+    assert.deepEqual(readFileSync(join(repo, ".git", "config")), config);
+    assert.deepEqual(readFileSync(join(repo, ".git", "index")), index);
+    const partial = join(owner.path, "partial");
+    git(repo, "config", "uploadpack.allowFilter", "true");
+    git(
+      owner.path,
+      "clone",
+      "--no-checkout",
+      "--filter=blob:none",
+      pathToFileURL(repo).href,
+      partial,
+    );
+    const archived = git(repo, "rev-parse", wideHead + ":archive.wide");
+    assert.equal(objectExistsOffline(partial, archived), false);
+    const scopedPartial = materializeLocalReviewTree(
+      partial,
+      wideHead,
+      createTransientReviewOutput("partial-scope-", owner),
+      { baseSha: wideBase, resolveBlobSizes: resolveFixtureBlobSizes(repo) },
+    );
+    assert.equal(
+      readFileSync(join(scopedPartial, "rules", "policy.md"), "utf8"),
+      "committed scoped instructions\n",
+    );
+    assert.equal(objectExistsOffline(partial, archived), false);
+    const noMatch = materializeLocalReviewTree(
+      repo,
+      wideHead,
+      createTransientReviewOutput("unmatched-hint-", owner),
+      {
+        evidencePaths: issueReviewPaths(
+          "read docs/file.md",
+          "Check examples/removed.ts before closing.",
+        ),
+      },
+    );
+    assert.equal(existsSync(join(noMatch, "examples", "AGENTS.md")), false);
+    assert.throws(
+      () =>
+        materializeLocalReviewTree(
+          repo,
+          wideHead,
+          createTransientReviewOutput("scoped-issue-", owner),
+          { evidencePaths: ["examples/example.ts"] },
+        ),
+      /must resolve to a tracked file/,
+    );
+  } finally {
+    owner.cleanup();
+  }
+});
+
+test("scoped review admits a small change in a tree above both whole-checkout limits", () => {
+  const owner = createTransientReviewOutput("large-local-review-");
+  const repo = join(owner.path, "repo");
+  try {
+    mkdirSync(repo);
+    git(repo, "init", "--template=");
+    const input = (args: string[], bytes: string | Buffer) =>
+      execFileSync("git", args, { cwd: repo, input: bytes, encoding: "utf8" }).trim();
+    const blob = input(["hash-object", "-w", "--stdin"], Buffer.alloc(8192, 65));
+    const group = input(
+      ["mktree"],
+      Array.from({ length: 512 }, (_, i) => "100644 blob " + blob + "\tfile-" + i + "\n").join(""),
+    );
+    const manifest = input(["hash-object", "-w", "--stdin"], "{}\n");
+    const codex = input(["mktree"], "100644 blob " + manifest + "\tpackage.json\n");
+    const extensions = input(["mktree"], "040000 tree " + codex + "\tcodex\n");
+    const tree = (text: string) =>
+      input(
+        ["mktree"],
+        "040000 tree " +
+          extensions +
+          "\textensions\n" +
+          Array.from(
+            { length: 392 },
+            (_, i) => "040000 tree " + group + "\tgroup-" + i + "\n",
+          ).join("") +
+          "100644 blob " +
+          input(["hash-object", "-w", "--stdin"], text) +
+          "\tREADME.md\n",
+      );
+    const commit = (tree: string, parent?: string) =>
+      input(
+        [
+          "-c",
+          "user.name=Reviewer",
+          "-c",
+          "user.email=review@example.invalid",
+          "-c",
+          "commit.gpgSign=false",
+          "commit-tree",
+          tree,
+          ...(parent ? ["-p", parent] : []),
+        ],
+        "fixture\n",
+      );
+    const base = commit(tree("before documentation change\n"));
+    const head = commit(tree("after documentation change\n"), base);
+    git(repo, "update-ref", "HEAD", head);
+    const checkout = materializeLocalReviewTree(
+      repo,
+      head,
+      createTransientReviewOutput("large-tree-", owner),
+      { baseSha: base, setupPaths: ["extensions/codex/package.json"] },
+    );
+    assert.equal(
+      readFileSync(join(checkout, "extensions", "codex", "package.json"), "utf8"),
+      "{}\n",
+    );
+    assert.equal(readFileSync(join(checkout, "README.md"), "utf8"), "after documentation change\n");
+    assert.equal(existsSync(join(checkout, "group-0")), false);
+    assert.equal(git(checkout, "rev-parse", "HEAD"), head);
+    assert.equal(git(checkout, "cat-file", "-s", "HEAD:group-391/file-511"), "8192");
+    assert.equal(git(checkout, "diff-index", "--cached", "HEAD"), "");
+    assert.equal(git(checkout, "status", "--porcelain"), "");
+  } finally {
+    owner.cleanup();
   }
 });
 

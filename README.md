@@ -649,7 +649,7 @@ Git 2.39. That index reserves at most two files/128 MiB plus the workspace disk
 reserve before creation and is removed after inspection. Checkout hooks are disabled. Projected and
 actual checkout usage is capped at 200,000 files/2 GiB, and 1 GiB remains
 reserved on each filesystem used for checkout materialization or missing Git
-object acquisition; a shared filesystem is charged once. Media proof downloads
+object acquisition; a shared filesystem is charged once. Local reviews of large repositories or repositories with unrelated checkout transforms use a private sparse checkout of changed files, referenced issue paths and their ancestor policies. The full index remains pinned. Use `git -c protocol.allow=never show HEAD:<path>` to read other locally available committed context. Media proof downloads
 use at most 64 MiB per debug item and derived metadata/contact sheets at most
 16 MiB, subject to the remaining run byte and file allowances. Non-debug items
 use at most 32 MiB and 8 MiB respectively. Media admission reserves the non-media

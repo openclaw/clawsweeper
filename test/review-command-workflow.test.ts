@@ -905,7 +905,10 @@ process.exitCode = 1;
         );
         assert.equal(sourceCheckout, target);
         assert.equal(reviewEnv.GH_TOKEN, "synthetic-inspection-token");
-        if (localIssue) assertIssueCheckout(openclawDir);
+        if (localIssue) {
+          assertIssueCheckout(openclawDir);
+          assert.equal(reviewTreeRoot, realpathSync(dirname(openclawDir)));
+        }
         // Every author gets one profile: hosted runs default to high reasoning on
         // standard service; local runs keep the local medium profile.
         const localRun = Boolean(

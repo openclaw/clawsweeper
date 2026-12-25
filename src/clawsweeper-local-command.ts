@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { openClawCodexSetupPaths } from "./openclaw-codex-source.js";
 import { materializeLocalReviewTree } from "./clawsweeper-review-blobs.js";
 import { boolArg, stringArg, type Args } from "./clawsweeper-args.js";
 import { agentInputScanFailureExitCode } from "./agent-input-scan.js";
@@ -112,7 +113,7 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
       openclawDir,
       localRangeData.headSha,
       reviewWorkspace,
-      { baseSha: localRangeData.baseSha },
+      { baseSha: localRangeData.baseSha, setupPaths: openClawCodexSetupPaths(item.repo) },
     );
     const reviewTreesDir = dirname(reviewOpenclawDir);
     if (readonlyOpenclaw) dependencies.makeTreeReadOnly(reviewOpenclawDir, readonlyModeSnapshots);

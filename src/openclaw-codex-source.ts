@@ -10,6 +10,13 @@ type Spawn = (
 ) => { error?: Error; status: number | null; stderr: string };
 
 export const OPENCLAW_CODEX_SOURCE_INCOMPATIBLE_EXIT_CODE = 80;
+export function openClawCodexSetupPaths(targetRepo: string): string[] {
+  return targetRepo.toLowerCase() === OPENCLAW_REPOSITORY &&
+    process.env.CLAWSWEEPER_OPENCLAW_CODEX_SETUP_SCRIPT
+    ? ["extensions/codex/package.json"]
+    : [];
+}
+
 export function prepareOpenClawCodexSourceForReview(options: {
   targetRepo: string;
   reviewDir: string;

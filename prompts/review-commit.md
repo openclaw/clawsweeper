@@ -2,7 +2,7 @@
 
 Review the supplied commit and base, not the checkout tip. First read the target
 repository's full `AGENTS.md` if present and every applicable ancestor policy
-for changed paths. For a tracked policy link (mode 120000), read its committed contents with `git cat-file --batch --follow-symlinks`, supplying `HEAD:<policy path>` on stdin. Nested rules govern only their subtree, not siblings or
+for changed paths. For a tracked policy link (mode 120000), read its committed contents with `git cat-file --batch --follow-symlinks`, supplying `HEAD:<policy path>` on stdin. In a sparse checkout, inspect additional tracked context with `git -c protocol.allow=never show HEAD:<path>`. Report missing pinned evidence when the object is unavailable locally. Nested rules govern only their subtree, not siblings or
 consumers. Apply relevant guidance subject to higher-priority instructions and
 this prompt. Fall back to repository profiles and owner defaults when policy
 is absent, unrelated or weaker than observed behavior.

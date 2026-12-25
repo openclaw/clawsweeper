@@ -24,13 +24,13 @@ const pointerFilters = [
   ["filter.lfs.required", "false"],
 ] as const;
 export const offlineLfsConfig = pointerFilters.flatMap(([key, value]) => ["-c", key + "=" + value]);
-export const offlineLfsEnvironment = Object.fromEntries([
-  ["GIT_CONFIG_COUNT", String(pointerFilters.length)],
-  ...pointerFilters.flatMap(([key, value], i) => [
-    ["GIT_CONFIG_KEY_" + i, key],
-    ["GIT_CONFIG_VALUE_" + i, value],
-  ]),
-]);
+// Git understands this as a single command-scoped parameter list. Shell policies
+// can remove the entire override without leaving a count with missing keys.
+export const offlineLfsEnvironment = {
+  GIT_CONFIG_PARAMETERS: pointerFilters
+    .map(([key, value]) => "'" + key + "=" + value + "'")
+    .join(" "),
+};
 
 export function localLfsEvidencePrompt(prompt: string, reviewDir: string): string {
   if (!existsSync(join(dirname(reviewDir), "lfs-objects"))) return prompt;

@@ -1,0 +1,264 @@
+import { join, posix } from "node:path";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { readReviewGit, safeReviewPath } from "./pr-review-evidence.js";
+import { AgentInputScanError } from "./agent-input-scan.js";
+
+const policyNames = ["AGENTS.md", "AGENTS.override.md"];
+
+export function issueReviewPaths(title: string, body: unknown): string[] {
+  // Mentions are hints. Only exact paths present in the pinned tree can be admitted.
+  const text = title + "\n" + (typeof body === "string" ? body : "");
+  const matches = text.matchAll(
+    /(?:^|[\s(`'"])([\w.@+-]+(?:\/[\w.@+-]+)*\.[\w+-]+)(?=$|[\s:),`'".])/g,
+  );
+  const paths = new Set<string>();
+  for (const [, path] of matches) {
+    if (safeReviewPath(path)) paths.add(path!);
+    if (paths.size === 128) break;
+  }
+  return [...paths];
+}
+
+export function reviewCheckoutScope(
+  cwd: string,
+  head: string,
+  base?: string,
+  hints: readonly string[] = [],
+) {
+  const diff = base
+    ? readReviewGit(
+        cwd,
+        [
+          "diff-tree",
+          "--no-renames",
+          "--ignore-submodules=none",
+          "--no-ext-diff",
+          "--no-textconv",
+          "-r",
+          "-z",
+          "--name-only",
+          base,
+          head,
+          "--",
+        ],
+        { maxBytes: 16 * 1024 * 1024, deadlineAt: Date.now() + 30_000 },
+      )
+    : Buffer.alloc(0);
+  if (!diff) throw new AgentInputScanError("incomplete_source");
+  const changed = new Set(diff.toString("utf8").split("\0").filter(Boolean));
+  const mentions = scopedTreeListing(
+    cwd,
+    head,
+    new Set(hints.filter((path) => safeReviewPath(path))),
+  );
+  const seeds = new Set([
+    ...changed,
+    ...mentions
+      .split("\0")
+      .filter(Boolean)
+      .map((row) => row.slice(row.indexOf("\t") + 1)),
+  ]);
+  const policies = new Set<string>();
+  const paths = new Set(seeds);
+  const ancestors = new Set([""]);
+  for (const path of seeds) {
+    if (!safeReviewPath(path) || path.includes("\uFFFD"))
+      throw new AgentInputScanError("unsafe_path");
+    for (let dir = posix.dirname(path); dir !== "."; dir = posix.dirname(dir))
+      ancestors.add(dir + "/");
+  }
+  for (const ancestor of ancestors) {
+    paths.add(ancestor + ".gitattributes");
+    for (const name of policyNames) {
+      policies.add((ancestor + name).toLowerCase());
+      paths.add(ancestor + name);
+    }
+  }
+  return { changed, policies, paths };
+}
+
+function readPathBatches(
+  cwd: string,
+  args: string[],
+  paths: Iterable<string>,
+  deadlineAt: number,
+): string {
+  // Bound argv by characters as well as count (CreateProcess limits the UTF-16 command line).
+  let output = "";
+  let batch: string[] = [];
+  let length = 0;
+  function flush() {
+    const rows = readReviewGit(cwd, ["--literal-pathspecs", ...args, "--", ...batch], {
+      maxBytes: 4 * 1024 * 1024,
+      deadlineAt,
+    });
+    if (!rows || output.length + rows.length > 64 * 1024 * 1024)
+      throw new AgentInputScanError("incomplete_source");
+    output += rows.toString("utf8");
+    batch = [];
+    length = 0;
+  }
+  for (const path of paths) {
+    if (length + path.length + 4 > 12_000 && batch.length) flush();
+    batch.push(path);
+    length += path.length + 4;
+  }
+  if (batch.length) flush();
+  return output;
+}
+
+export function scopedTreeListing(
+  cwd: string,
+  head: string,
+  selected: ReadonlySet<string>,
+): string {
+  // Literal non-recursive lookups keep deleted files that became directories out of the projection.
+  const rows = readPathBatches(
+    cwd,
+    ["ls-tree", "-z", "--full-tree", head],
+    selected,
+    Date.now() + 30_000,
+  );
+  return rows
+    .split("\0")
+    .filter((row) => !row.startsWith("040000 tree "))
+    .join("\0");
+}
+
+export function scopedBlobAvailability(
+  cwd: string,
+  head: string,
+  paths: readonly string[],
+  deadlineAt: number,
+): string {
+  return readPathBatches(
+    cwd,
+    ["rev-list", "--objects", "--missing=print", head + "^{tree}"],
+    paths,
+    deadlineAt,
+  );
+}
+
+export function checkoutChallengeLine(text: string): boolean {
+  if (text.length < 16 || text.length > 512) return false;
+  for (let index = 0; index < text.length; index++) {
+    const code = text.charCodeAt(index);
+    if (code < 32 || code === 127) return false;
+  }
+  return true;
+}
+
+// Deletions and issues may have no readable head-side seed. Select a small tracked
+// text witness from the pinned tree for the runner's physical read challenge.
+export function includeCheckoutWitness(
+  cwd: string,
+  head: string,
+  paths: Set<string>,
+  listing: string,
+) {
+  const isReadable = (oid: string) => {
+    const size = readReviewGit(cwd, ["cat-file", "-s", oid])?.toString().trim();
+    if (!size || Number(size) > 256 * 1024) return false;
+    const bytes = readReviewGit(cwd, ["cat-file", "blob", oid], { maxBytes: 256 * 1024 });
+    if (!bytes || bytes.includes(0)) return false;
+    try {
+      return new TextDecoder("utf-8", { fatal: true })
+        .decode(bytes)
+        .split(/\r?\n/)
+        .some((line) => checkoutChallengeLine(line.trim()));
+    } catch {
+      return false;
+    }
+  };
+  let attempts = 0;
+  const find = (rows: string, prefix: string, dirs?: string[]) => {
+    for (const row of rows.split("\0")) {
+      const match = /^(100644|100755|040000) (?:blob|tree) ([0-9a-f]+)\t([\s\S]+)$/.exec(row);
+      if (!match) continue;
+      const path = prefix + match[3];
+      if (!safeReviewPath(path)) continue;
+      if (match[1] === "040000") {
+        if (dirs && dirs.length < 32) dirs.push(path);
+      } else if (
+        (!dirs || /\.(?:md|txt|[cm]?[jt]sx?|rs|go|py|toml|json)$/i.test(path)) &&
+        attempts++ < 64 &&
+        isReadable(match[2]!)
+      ) {
+        paths.add(path);
+        return true;
+      }
+    }
+    return false;
+  };
+  if (find(listing, "")) return;
+  const dirs = [""];
+  for (let index = 0; index < dirs.length && attempts < 64; index++) {
+    const dir = dirs[index]!;
+    const rows = readReviewGit(cwd, ["ls-tree", "-z", dir ? head + ":" + dir : head], {
+      maxBytes: 2 * 1024 * 1024,
+    });
+    if (rows && find(rows.toString(), dir ? dir + "/" : "", dirs)) return;
+  }
+}
+
+// Make a validated linked policy physically readable on platforms with native symlinks.
+// Git's follow-symlinks admission still validates the resulting policy blob before checkout.
+export function includePolicyTargets(
+  cwd: string,
+  head: string,
+  selected: Set<string>,
+  links: string[],
+  acquire?: (oid: string, path: string) => void,
+) {
+  for (const policy of links) {
+    let pending = policy.split("/");
+    let prefix = "";
+    let hops = 0;
+    while (pending.length) {
+      prefix = posix.join(prefix, pending.shift()!);
+      const row = readReviewGit(cwd, [
+        "--literal-pathspecs",
+        "ls-tree",
+        "-z",
+        head,
+        "--",
+        prefix,
+      ])?.toString();
+      if (!row?.startsWith("120000 blob ")) continue;
+      selected.add(prefix);
+      const oid = row.split(/[\t ]/)[2]!;
+      acquire?.(oid, prefix);
+      const value = readReviewGit(cwd, ["cat-file", "blob", oid], { maxBytes: 4096 })?.toString();
+      if (!value || value.startsWith("/") || ++hops > 40) break;
+      const target = posix.join(posix.dirname(prefix), value, ...pending);
+      if (!safeReviewPath(target)) break;
+      selected.add(target);
+      pending = target.split("/");
+      prefix = "";
+    }
+  }
+}
+
+export function writeReviewSparsePatterns(
+  cwd: string,
+  included: readonly string[],
+  excluded: readonly string[],
+) {
+  // A linked worktree has its own info/sparse-checkout. Never enable extensions.worktreeConfig
+  // or change the caller's sparse-checkout settings to materialize a review.
+  const admin = readReviewGit(cwd, ["rev-parse", "--absolute-git-dir"])?.toString().trim();
+  if (!admin) throw new AgentInputScanError("incomplete_source");
+  const literal = (path: string) => {
+    if (!safeReviewPath(path)) throw new AgentInputScanError("unsafe_path");
+    return "/" + path.replace(/([*?[\] ])/g, "\\$1");
+  };
+  const patterns = excluded.length
+    ? ["/*", ...excluded.map((path) => "!" + literal(path))]
+    : included.map(literal);
+  const info = join(admin, "info");
+  mkdirSync(info, { recursive: true, mode: 0o700 });
+  writeFileSync(join(info, "sparse-checkout"), patterns.join("\n") + "\n", {
+    flag: "wx",
+    mode: 0o600,
+  });
+}
