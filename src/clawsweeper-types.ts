@@ -591,6 +591,7 @@ export interface ReviewMetric {
 
 export interface ReviewCommentRenderOptions {
   destination?: "local-history" | "publication";
+  compactHistory?: boolean;
   pullChecks?: ItemContext["pullChecks"];
   prStatusKind?: PrStatusLabelKind | null;
   previousLabels?: readonly string[];
@@ -1256,6 +1257,7 @@ export interface PreviousClawSweeperReview {
   rating: string;
   nextStep: string;
   findings: Array<{ priority: string; title: string }>;
+  findingEvidenceCandidates?: string[];
   rankUpMoves: string[];
   coverage: {
     discussion: "raw_self_comment_intentionally_omitted_replaced_by_this_projection";

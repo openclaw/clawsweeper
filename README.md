@@ -737,8 +737,11 @@ remove existing files or suppress the GitHub discussion on an exact-item review.
 
 The separate private `clawsweeper-local-history.json` file under
 `git rev-parse --absolute-git-dir` holds up to eight recent scopes (512 KiB total),
-with at most eight cycles each: reviewed SHA, time, verdict, cycle count and up to
-six finding titles per cycle. Titles can contain sensitive text. No finding bodies,
+with at most eight cycles each: reviewed SHA, time, verdict, cycle count,
+bounded finding titles and known omission/shortening counts. Up to 16 short
+titles fit the previous six-long-title budget; higher priorities get space first.
+[Review history](docs/pr-review-comments.md#review-history-ledger) explains how
+the reviewer checks earlier observations. Titles can contain sensitive text. No finding bodies,
 reports, prompts or logs are saved there. Delete that file to clear history and
 disable automatic reuse. Ranges match by repository, resolved merge base and
 ancestry. Overlapping compact saves keep both ancestor and descendant reviews

@@ -19,7 +19,12 @@ import {
 import { renderDecisionPacketPublicBlock } from "./decision-packets.js";
 import { reportAllowsAutomation } from "./manual-publication-policy.js";
 import { reportReviewDecision } from "./report-review-decision.js";
-import { neutralizeReviewControlMarkers, renderReviewHistorySection } from "./review-history.js";
+import {
+  MAX_REVIEW_HISTORY_CYCLES,
+  publicationRecheckPriority,
+  neutralizeReviewControlMarkers,
+  renderReviewHistorySection,
+} from "./review-history.js";
 import {
   labelJustificationsFromPublicReport,
   labelJustificationsMarkdown,
@@ -234,14 +239,42 @@ function renderKeepOpenCommentFromReport(
     ? reviewDecision.realBehaviorProof
     : proofPolicy.assessment;
   const proofSummary = isPullRequest ? scoreProof.summary : "";
-  const evidence = reviewDecision.evidence
-    .filter(
-      (entry) =>
-        !proofSummary ||
-        Boolean(entry.file || entry.sha || entry.command) ||
-        /https?:\/\//i.test(entry.detail) ||
-        !publicReviewTextIsSame(entry.detail, proofSummary),
-    )
+  const reviewHistory = reviewHistoryForRender(
+    markdown,
+    options.previousReviewCommentBody,
+    options.destination,
+  );
+  const priority = isPullRequest
+    ? publicationRecheckPriority(
+        options.compactHistory
+          ? reviewHistory.cycles.slice(1 - MAX_REVIEW_HISTORY_CYCLES)
+          : reviewHistory.cycles,
+        frontMatterValue(markdown, "repository") ?? "",
+        Number(frontMatterValue(markdown, "number")),
+        frontMatterValue(markdown, "main_sha"),
+      )
+    : undefined;
+  const rechecks = [];
+  const otherRechecks = [];
+  const supporting = [];
+  for (const entry of reviewDecision.evidence) {
+    const rank = priority?.(entry);
+    if (rank === "retained") {
+      rechecks.push(entry);
+    } else if (rank === "other") {
+      otherRechecks.push(entry);
+    } else if (
+      !proofSummary ||
+      entry.file ||
+      entry.sha ||
+      entry.command ||
+      /https?:\/\//i.test(entry.detail) ||
+      !publicReviewTextIsSame(entry.detail, proofSummary)
+    ) {
+      supporting.push(entry);
+    }
+  }
+  const evidence = [...rechecks, ...otherRechecks, ...supporting]
     .slice(0, 6)
     .map((entry) => closeEvidenceLine(entry, profile));
   const likelyOwners = likelyOwnerLines(reviewDecision.likelyOwners, profile);
@@ -342,11 +375,6 @@ function renderKeepOpenCommentFromReport(
               : isPullRequest
                 ? "Codex review: needs maintainer review before merge."
                 : "Codex review: this still needs some work.";
-  const reviewHistory = reviewHistoryForRender(
-    markdown,
-    options.previousReviewCommentBody,
-    options.destination,
-  );
   const revision = reviewHistory.totalCompletedCycles + 1;
   const lines = [verdictLine, ""];
   const prSurface = renderOpenClawPrSurfaceFromReport(markdown);
