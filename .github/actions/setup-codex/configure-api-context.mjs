@@ -13,6 +13,8 @@ const longContextModels = new Set([
   "gpt-5.6-luna",
 ]);
 
+const catalogueAttempts = 5;
+
 function withApiContext(model, version) {
   if (!longContextModels.has(model?.slug)) return model;
   if (
@@ -42,6 +44,33 @@ function withApiContext(model, version) {
   };
 }
 
+// GitHub raw content intermittently fails with 5xx, 429 or dropped connections.
+// Retry only those, and report only the status: errors can contain private routing details.
+async function fetchCatalogue(version) {
+  for (let attempt = 1; ; attempt += 1) {
+    let failure = "network error";
+    let retryable = true;
+    try {
+      const response = await fetch(
+        `https://raw.githubusercontent.com/openai/codex/rust-v${version}/codex-rs/models-manager/models.json`,
+        { signal: AbortSignal.timeout(30_000) },
+      );
+      if (response.ok) return await response.text();
+      failure = `HTTP ${response.status}`;
+      retryable = response.status === 429 || response.status >= 500;
+    } catch {
+      // Network errors and timeouts keep the retryable default.
+    }
+    console.error(
+      `Native model catalogue attempt ${attempt} of ${catalogueAttempts} failed: ${failure}`,
+    );
+    if (!retryable || attempt === catalogueAttempts) {
+      throw new Error("Native model catalogue unavailable.");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1_000 * 2 ** (attempt - 1)));
+  }
+}
+
 async function configure() {
   const modelId = process.env.CLAWSWEEPER_INTERNAL_MODEL;
   if (!longContextModels.has(modelId)) {
@@ -53,12 +82,7 @@ async function configure() {
   if (!home || !/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(version ?? "")) {
     throw new Error("Missing setup inputs.");
   }
-  const response = await fetch(
-    `https://raw.githubusercontent.com/openai/codex/rust-v${version}/codex-rs/models-manager/models.json`,
-    { signal: AbortSignal.timeout(30_000) },
-  );
-  if (!response.ok) throw new Error("Native model catalogue unavailable.");
-  const document = await response.json();
+  const document = JSON.parse(await fetchCatalogue(version));
   if (
     !Array.isArray(document.models) ||
     !document.models.some((model) => model?.slug === modelId)
