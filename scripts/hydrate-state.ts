@@ -150,7 +150,6 @@ export function hydrateGitOperationalState(stateRoot: string, worktreeRoot: stri
 function copyGeneratedPath(stateRoot: string, worktreeRoot: string, relativePath: string) {
   const source = path.join(stateRoot, relativePath);
   const destination = path.join(worktreeRoot, relativePath);
-  assertDisjoint(source, destination);
   if (!pathExists(source)) {
     removePath(destination);
     return;
@@ -184,6 +183,11 @@ function canonicalPath(target: string): string {
   }
 }
 
+function canonicalDestinationEntry(target: string): string {
+  const resolved = path.resolve(target);
+  return path.join(canonicalPath(path.dirname(resolved)), path.basename(resolved));
+}
+
 function isInside(parent: string, child: string): boolean {
   const relative = path.relative(parent, child);
   if (relative === "") return true;
@@ -195,29 +199,30 @@ function isInside(parent: string, child: string): boolean {
 
 function assertDisjoint(source: string, destination: string): void {
   const sourceReal = canonicalPath(source);
-  const destinationReal = canonicalPath(destination);
-  if (isInside(sourceReal, destinationReal) || isInside(destinationReal, sourceReal)) {
-    throw new Error(`Refusing to hydrate overlapping paths: ${source} -> ${destination}`);
+  const destinationEntry = canonicalDestinationEntry(destination);
+  if (isInside(sourceReal, destinationEntry) || isInside(destinationEntry, sourceReal)) {
+    throw new Error(
+      `Refusing to hydrate overlapping paths: ${source} -> ${destination}. Pass distinct --state-dir and --worktree paths so operational paths do not overlap.`,
+    );
   }
 }
 
 function assertSafeTree(root: string): void {
-  const rootReal = realpathSync(root);
   const walk = (current: string): void => {
     const stat = lstatSync(current);
     if (stat.isSymbolicLink()) {
-      throw new Error(`Refusing to hydrate symlink: ${current}`);
-    }
-    const currentReal = realpathSync(current);
-    if (!isInside(rootReal, currentReal)) {
-      throw new Error(`Refusing to hydrate path outside source: ${current}`);
+      throw new Error(
+        `Refusing to hydrate symlink: ${current}. Remove or replace the symlink in the state checkout before hydrating.`,
+      );
     }
     if (stat.isDirectory()) {
       for (const entry of readdirSync(current)) walk(path.join(current, entry));
       return;
     }
     if (!stat.isFile()) {
-      throw new Error(`Refusing to hydrate special file: ${current}`);
+      throw new Error(
+        `Refusing to hydrate special file: ${current}. Remove the non-regular entry from the state checkout before hydrating.`,
+      );
     }
   };
   walk(root);
@@ -240,14 +245,34 @@ function replaceGeneratedPath(source: string, destination: string): void {
   const base = path.basename(destination);
   const staging = path.join(parent, `.${base}.hydrate-new-${token}`);
   const backup = path.join(parent, `.${base}.hydrate-old-${token}`);
+  let movedToBackup = false;
   try {
     cpSync(source, staging, { recursive: true, dereference: false, verbatimSymlinks: true });
-    assertSafeTree(staging);
-    if (pathExists(destination)) renameSync(destination, backup);
+    if (pathExists(destination)) {
+      renameSync(destination, backup);
+      movedToBackup = true;
+    }
     renameSync(staging, destination);
   } catch (error) {
-    if (pathExists(staging)) rmSync(staging, { recursive: true, force: true });
-    if (!pathExists(destination) && pathExists(backup)) renameSync(backup, destination);
+    let restoreError: unknown;
+    if (movedToBackup && !pathExists(destination) && pathExists(backup)) {
+      try {
+        renameSync(backup, destination);
+      } catch (recoveryError) {
+        restoreError = recoveryError;
+      }
+    }
+    try {
+      if (pathExists(staging)) rmSync(staging, { recursive: true, force: true });
+    } catch {}
+    if (restoreError) {
+      const restoreDetail =
+        restoreError instanceof Error ? restoreError.message : String(restoreError);
+      throw new Error(
+        `Hydration install failed and restoring ${destination} from backup ${backup} also failed (${restoreDetail})`,
+        { cause: error },
+      );
+    }
     throw error;
   }
   removePath(backup);

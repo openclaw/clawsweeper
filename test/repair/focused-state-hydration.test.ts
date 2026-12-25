@@ -537,18 +537,26 @@ test("Git operational state hydration preserves existing destination when copy f
   const root = mkdtempSync(join(tmpdir(), "clawsweeper-git-copy-fail-"));
   const stateRoot = join(root, "state");
   const worktreeRoot = join(root, "worktree");
-  const blocked = join(stateRoot, "jobs", "blocked.txt");
+  const originalCp = fs.cpSync;
   t.after(() => {
-    fs.chmodSync(blocked, 0o644);
+    fs.cpSync = originalCp;
+    syncBuiltinESMExports();
     fs.rmSync(root, { recursive: true, force: true });
   });
   mkdirSync(join(stateRoot, "jobs"), { recursive: true });
   mkdirSync(join(worktreeRoot, "jobs"), { recursive: true });
-  writeFileSync(blocked, "blocked\n");
-  fs.chmodSync(blocked, 0);
+  writeFileSync(join(stateRoot, "jobs", "next.txt"), "next\n");
   writeFileSync(join(worktreeRoot, "jobs", "keep.txt"), "keep\n");
 
-  assert.throws(() => hydrateGitOperationalState(stateRoot, worktreeRoot));
+  fs.cpSync = () => {
+    throw new Error("simulated staged copy failure");
+  };
+  syncBuiltinESMExports();
+
+  assert.throws(
+    () => hydrateGitOperationalState(stateRoot, worktreeRoot),
+    /simulated staged copy failure/,
+  );
   assert.equal(readFileSync(join(worktreeRoot, "jobs", "keep.txt"), "utf8"), "keep\n");
   assert.equal(
     fs.readdirSync(worktreeRoot).some((entry) => entry.startsWith(".jobs.hydrate-")),
@@ -556,7 +564,45 @@ test("Git operational state hydration preserves existing destination when copy f
   );
 });
 
-test("Git operational state hydration rejects source symlinks and unlinks stale destination symlinks", (t) => {
+test("Git operational state hydration restores backup before staging cleanup when install rename fails", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "clawsweeper-git-rename-fail-"));
+  const stateRoot = join(root, "state");
+  const worktreeRoot = join(root, "worktree");
+  const originalRename = fs.renameSync;
+  const originalRm = fs.rmSync;
+  t.after(() => {
+    fs.renameSync = originalRename;
+    fs.rmSync = originalRm;
+    syncBuiltinESMExports();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  mkdirSync(join(stateRoot, "jobs"), { recursive: true });
+  mkdirSync(join(worktreeRoot, "jobs"), { recursive: true });
+  writeFileSync(join(stateRoot, "jobs", "next.txt"), "next\n");
+  writeFileSync(join(worktreeRoot, "jobs", "keep.txt"), "keep\n");
+
+  fs.renameSync = (oldPath, newPath) => {
+    if (String(oldPath).includes(".jobs.hydrate-new-")) {
+      throw new Error("simulated install rename failure");
+    }
+    return originalRename(oldPath, newPath);
+  };
+  fs.rmSync = (target, options) => {
+    if (String(target).includes(".jobs.hydrate-new-")) {
+      throw new Error("simulated staging cleanup failure");
+    }
+    return originalRm(target, options);
+  };
+  syncBuiltinESMExports();
+
+  assert.throws(
+    () => hydrateGitOperationalState(stateRoot, worktreeRoot),
+    /simulated install rename failure/,
+  );
+  assert.equal(readFileSync(join(worktreeRoot, "jobs", "keep.txt"), "utf8"), "keep\n");
+});
+
+test("Git operational state hydration rejects source symlinks and replaces or unlinks destination symlinks safely", (t) => {
   const root = mkdtempSync(join(tmpdir(), "clawsweeper-git-symlink-"));
   const outside = mkdtempSync(join(tmpdir(), "clawsweeper-git-symlink-out-"));
   t.after(() => {
@@ -579,12 +625,39 @@ test("Git operational state hydration rejects source symlinks and unlinks stale 
   assert.equal(readFileSync(join(outside, "secret.txt"), "utf8"), "secret\n");
 
   fs.rmSync(join(stateRoot, "jobs"), { force: true });
-  mkdirSync(join(stateRoot, "results"), { recursive: true });
-  writeFileSync(join(stateRoot, "results", "ok.txt"), "ok\n");
+  mkdirSync(join(stateRoot, "jobs"), { recursive: true });
+  writeFileSync(join(stateRoot, "jobs", "ok.txt"), "ok\n");
+  fs.rmSync(join(worktreeRoot, "jobs"), { recursive: true, force: true });
+  fs.symlinkSync(join(stateRoot, "jobs"), join(worktreeRoot, "jobs"));
   fs.symlinkSync(outside, join(worktreeRoot, "notifications"));
 
   hydrateGitOperationalState(stateRoot, worktreeRoot);
+  assert.equal(fs.lstatSync(join(worktreeRoot, "jobs")).isSymbolicLink(), false);
+  assert.equal(readFileSync(join(worktreeRoot, "jobs", "ok.txt"), "utf8"), "ok\n");
+  assert.equal(readFileSync(join(stateRoot, "jobs", "ok.txt"), "utf8"), "ok\n");
   assert.equal(fs.existsSync(join(worktreeRoot, "notifications")), false);
-  assert.equal(readFileSync(join(worktreeRoot, "results", "ok.txt"), "utf8"), "ok\n");
   assert.equal(readFileSync(join(outside, "secret.txt"), "utf8"), "secret\n");
 });
+
+test(
+  "Git operational state hydration refuses special files in the state tree",
+  { skip: process.platform === "win32" ? "mkfifo is POSIX-only" : false },
+  (t) => {
+    const root = mkdtempSync(join(tmpdir(), "clawsweeper-git-fifo-"));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const stateRoot = join(root, "state");
+    const worktreeRoot = join(root, "worktree");
+    mkdirSync(join(stateRoot, "jobs"), { recursive: true });
+    mkdirSync(join(worktreeRoot, "jobs"), { recursive: true });
+    writeFileSync(join(worktreeRoot, "jobs", "keep.txt"), "keep\n");
+    const fifo = join(stateRoot, "jobs", "pipe");
+    const mk = spawnSync("mkfifo", [fifo], { encoding: "utf8" });
+    assert.equal(mk.status, 0, mk.stderr);
+
+    assert.throws(
+      () => hydrateGitOperationalState(stateRoot, worktreeRoot),
+      /Refusing to hydrate special file/,
+    );
+    assert.equal(readFileSync(join(worktreeRoot, "jobs", "keep.txt"), "utf8"), "keep\n");
+  },
+);
