@@ -232,7 +232,7 @@ test("runtime prompt renders only the applicable PR review instructions", () => 
   assert.match(firstReview, /For this external PR, real-behavior proof gates merge/);
   assert.doesNotMatch(firstReview, /This PR is maintainer-authored|Re-review: when the context/);
   assert.match(firstReview, /Trace new or expanded test setup through helpers/);
-  assert.doesNotMatch(firstReview, /Otherwise limit test setup advice/);
+  assert.doesNotMatch(firstReview, /On follow-ups, including retries/);
   assert.match(firstReview, /Authority chain, inside the existing outputs/);
   assert.match(firstReview, /Keep repository-managed locale PRs open/);
   assert.doesNotMatch(firstReview, /<!-- \/?review-section/);
@@ -246,9 +246,21 @@ test("runtime prompt renders only the applicable PR review instructions", () => 
   assert.match(followUp, /This PR is maintainer-authored/);
   assert.match(followUp, /exempt from the contributor proof requirement/);
   assert.match(followUp, /Re-review: when the context/);
+  assert.match(followUp, /Verify fixes, regressions and missed blockers/);
+  assert.match(followUp, /Report a test that passes despite a concrete fault/);
+  assert.doesNotMatch(followUp, /Trace new or expanded test setup through helpers/);
+  const comparable = reviewPromptForTest(
+    item({ kind: "pull_request" }),
+    {
+      ...context,
+      previousClawSweeperReview: { coverage: { completedCycle: { sha: "a".repeat(40) } } },
+    },
+    git,
+  );
+  assert.match(comparable, /Trace new or expanded test setup through helpers/);
   assert.match(
-    followUp,
-    /only when `status` explicitly .*did not complete.*A stale warning or missing history alone never establishes a first review.*`previousClawSweeperReview\.coverage\.completedCycle\.sha`/,
+    comparable,
+    /limit test setup advice .*`previousClawSweeperReview\.coverage\.completedCycle\.sha`/,
   );
   assert.doesNotMatch(followUp, /For this external PR, real-behavior proof gates merge/);
   assert.doesNotMatch(followUp, /<!-- \/?review-section/);

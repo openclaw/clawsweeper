@@ -200,7 +200,9 @@ export const CODE_PASS_WITH_FAILED_CHECKS =
 
 export function previousReviewStatus(body: string): string {
   if (body.startsWith(CODE_PASS_WITH_FAILED_CHECKS)) return "passed.";
-  const prefix = body.startsWith("ClawSweeper review:") ? "ClawSweeper review:" : "Codex review:";
+  const prefix = body.trimStart().startsWith("ClawSweeper review:")
+    ? "ClawSweeper review:"
+    : "Codex review:";
   const status = firstLineAfterPrefix(body, prefix);
   const reviewedIndex = status.toLowerCase().indexOf("_reviewed ");
   return (reviewedIndex < 0 ? status : status.slice(0, reviewedIndex)).trim();

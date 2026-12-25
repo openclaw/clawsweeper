@@ -739,7 +739,7 @@ test("failed review comments do not become completed history cycles", () => {
     previousReviewCommentBody: failedComment,
   });
 
-  assert.match(projectReview(failedComment).status, /^did not complete/);
+  assert.match(projectReview(`\n  ${failedComment}`).status, /^did not complete/);
   const stale = `${staleDurableComment()}\n> ClawSweeper review: did not complete.`;
   assert.match(projectReview(stale).status, /^stale review/);
   assert.equal(reviewHistoryCycleFromCommentBody(failedComment), null);
