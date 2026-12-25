@@ -200,6 +200,7 @@ export function reportReviewDecision(markdown: string): ReportReviewDecision {
     prRating: { ...decision.prRating, summary: reportLineText(decision.prRating.summary) },
     evidence: decision.evidence.map((raw) => {
       const evidence = normalizeEvidence(raw);
+      evidence.label = evidence.label.replace(/\s+/g, " ").trim();
       evidence.detail = reportLineText(evidence.detail);
       // The report writer links same-repository files to the reviewed main revision.
       if (evidence.file && evidence.repo === repo && !evidence.sha && isCommitSha(reviewedMain)) {

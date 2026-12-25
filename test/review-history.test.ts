@@ -1230,6 +1230,62 @@ test("only completed review evidence can point to an earlier observation, never 
   assert.equal(projectReview(completed + "\n~~~" + section + "\n~~~").findingEvidence, undefined);
 });
 
+test("manual reviews retain observation identity and consecutive rechecks through rollover", () => {
+  const report = keepOpenPullReport(
+    {},
+    {
+      reviewFindings: [
+        reviewFinding({ priority: 1, title: "Retry A" }),
+        reviewFinding({ priority: 2, title: "Retry B" }),
+      ],
+    },
+  );
+  const automatic = renderReviewCommentFromReport(report, "none");
+  const manual = renderReviewCommentFromReport(report, "none", { suppressAutomationMarkers: true });
+  assert.doesNotMatch(manual, /clawsweeper-(?:verdict|action):/);
+  assert.match(manual, /clawsweeper-review-version /);
+  const refs = followUp(manual).findingReconciliation.latest;
+  assert.deepEqual(refs, followUp(automatic).findingReconciliation.latest);
+  assert.equal(refs.length, 2);
+  for (const ref of refs) assert.match(ref, /^cs-[a-f0-9]{16}$/);
+  for (const invalid of [
+    manual.replace("clawsweeper-review-version item=101", "clawsweeper-review-version item=102"),
+    manual.replace(" v=1 -->", " v=2 -->"),
+    manual + "\nQuoted version above.",
+  ])
+    assert.deepEqual(followUp(invalid).findingReconciliation.latest, [null, null]);
+
+  const second = renderReviewCommentFromReport(
+    keepOpenPullReport(
+      { reviewed_at: "2026-07-12T00:00:00Z", pull_head_sha: LATER_REVIEW_HEAD_SHA },
+      {
+        evidence: [
+          refs[0] + " resolved: Guard restored",
+          refs[1] + " disputed: Still retrying",
+        ].map((detail, i) => ({
+          label: i ? "Repeat" : "Replay\r\nLinux",
+          detail,
+          repo: null,
+          file: null,
+          line: null,
+          command: null,
+          sha: null,
+        })),
+      },
+    ),
+    "none",
+    { previousReviewCommentBody: manual, suppressAutomationMarkers: true },
+  );
+  assert.match(second, /- \*\*Replay Linux:\*\* cs-[a-f0-9]{16} resolved:/);
+  const next = followUp(second).findingReconciliation;
+  assert.deepEqual(next.earlier, [refs]);
+  assert.deepEqual(next.mentions, [
+    { ref: refs[0], source: "previousClawSweeperReview.findingEvidence", claim: "resolved" },
+    { ref: refs[1], source: "previousClawSweeperReview.findingEvidence", claim: "disputed" },
+  ]);
+  assert.equal(next.disposition, "unknown");
+});
+
 test("hosted and debug follow-ups keep a late recheck over quoted reproduction text", () => {
   for (const destination of [undefined, "local-history"] as const) {
     const first = renderReviewCommentFromReport(

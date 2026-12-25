@@ -1,8 +1,12 @@
 import type { Item, ItemContext } from "./clawsweeper-types.js";
 import { asRecord } from "./value-coerce.js";
 import { sha256 } from "./content-hash.js";
-import { CODE_PASS_WITH_FAILED_CHECKS } from "./clawsweeper-markdown.js";
-import { clearInPlaceReviewStartStatus } from "./review-comment-markers.js";
+import {
+  CODE_PASS_WITH_FAILED_CHECKS,
+  htmlMarkerWithPrefix,
+  markerAttribute,
+} from "./clawsweeper-markdown.js";
+import { clearInPlaceReviewStartStatus, trailingHtmlComments } from "./review-comment-markers.js";
 
 export interface ReviewHistoryCycle {
   reviewedAt: string;
@@ -473,29 +477,22 @@ export function appendReviewHistoryCycle(
   };
 }
 
-function reviewMarkerAttribute(body: string, name: string): string | null {
-  let searchFrom = 0;
-  while (searchFrom < body.length) {
-    const start = body.indexOf("<!--", searchFrom);
-    if (start < 0) return null;
-    const end = body.indexOf("-->", start + 4);
-    if (end < 0) return null;
-    searchFrom = end + 3;
-    const inner = body.slice(start + 4, end).trim();
-    const lower = inner.toLowerCase();
-    if (!lower.startsWith("clawsweeper-verdict:") && !lower.startsWith("clawsweeper-action:")) {
-      continue;
-    }
-    for (const token of inner.split(/\s+/)) {
-      const separator = token.indexOf("=");
-      if (separator <= 0) continue;
-      if (token.slice(0, separator).toLowerCase() === name) {
-        return token.slice(separator + 1) || null;
-      }
-    }
-    return null;
-  }
-  return null;
+function reviewHistoryMarker(body: string): string | null {
+  const automation =
+    htmlMarkerWithPrefix(body, "clawsweeper-verdict:") ??
+    htmlMarkerWithPrefix(body, "clawsweeper-action:");
+  if (automation) return automation;
+  const tail = trailingHtmlComments(body);
+  const identity = tail.at(-1)?.match(/^<!--\s*clawsweeper-review\s+item=([1-9]\d*)\s*-->$/);
+  const version = tail.at(identity ? -2 : -1) ?? null;
+  if (!version || !/^<!--\s+clawsweeper-review-version\s/.test(version)) return null;
+  const item = markerAttribute(version, "item");
+  if (!item || !/^[1-9]\d*$/.test(item) || (identity && identity[1] !== item)) return null;
+  return markerAttribute(version, "v") === "1" &&
+    /^[0-9a-f]{40}$/i.test(markerAttribute(version, "sha") ?? "") &&
+    Number.isFinite(Date.parse(markerAttribute(version, "reviewed_at") ?? ""))
+    ? version
+    : null;
 }
 
 function hasNonStartedReviewStatusMarker(body: string): boolean {
@@ -716,8 +713,9 @@ export function reviewHistoryCycleFromCommentBody(body: string): ReviewHistoryCy
   if (freshnessIndex >= 0) verdict = verdict.slice(0, freshnessIndex).trim();
   if (!verdict || verdict === FAILED_REVIEW_VERDICT) return null;
   const inlineReviewedAt = body.match(/_reviewed ([^_]+?)\.?_/i)?.[1]?.trim();
-  const reviewedAt = reviewMarkerAttribute(body, "reviewed_at") ?? inlineReviewedAt ?? "unknown";
-  const sha = reviewMarkerAttribute(body, "sha") ?? "unknown";
+  const marker = reviewHistoryMarker(body);
+  const reviewedAt = markerAttribute(marker, "reviewed_at") ?? inlineReviewedAt ?? "unknown";
+  const sha = markerAttribute(marker, "sha") ?? "unknown";
   return {
     reviewedAt,
     sha,

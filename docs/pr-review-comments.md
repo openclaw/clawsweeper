@@ -1005,7 +1005,9 @@ The follow-up PR prompt adds `findingReconciliation` beside the prior review.
 Its `latest` and `earlier` arrays align with the completed and earlier titles.
 Each reference scopes one observation to the repository, item (or range base),
 reviewed SHA, time, normalized priority/title and duplicate occurrence. Missing
-revision identity yields null. These are navigation aids, not cross-revision
+revision identity yields null. When a manual PR review omits automation markers,
+the trailing v1 review version supplies its head and timestamp, including on
+rollover. These are navigation aids, not cross-revision
 defect IDs. They are derived at prompt time, not written to compact storage.
 The index points to up to 16 explicit mentions in the visible PR body, comments,
 inline discussion and additional prompt (including `--body-file`), with an
@@ -1017,7 +1019,8 @@ to 16 reference mentions from the `What I checked:` list inside `### Evidence`
 the evidence prose. The six published slots go first to entries with explicit
 reference/outcome pairs, then to other supporting evidence in input order. Group
 related rechecks within six entries; later entries beyond the cap do not publish.
-The list label is reserved so quoted prose cannot supply the list. Compact-only
+The list label is reserved so quoted prose cannot supply the list. Evidence
+labels render on one line so a wrapped label cannot interrupt the list. Compact-only
 history cannot recover that section. Ordinary prose in the PR and discussion
 still reaches the reviewer without any special syntax.
 No reference, claim, repeated title, shared line, later pass or missing item
