@@ -264,7 +264,7 @@ test("runtime prompt renders only the applicable PR review instructions", () => 
     assert.match(prompt, /Report all current blockers together, even on unchanged code/);
     assert.match(
       prompt,
-      /missing or truncated history leaves prior reporting or comparison uncertain/,
+      /`coverage[.]findings[.]status` is `truncated`.*Report the blocker without a late label/,
     );
     assert.match(
       prompt,
