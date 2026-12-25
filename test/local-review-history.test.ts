@@ -129,6 +129,7 @@ test("local history follows clean descendants without keeping reports or debug f
   git("branch", "base-ref");
   const first = commit("first");
 
+  const json = ["--result-format", "json"];
   review([], "not_enabled");
   assert.equal(existsSync(path), false);
   if (process.platform === "win32") {
@@ -141,8 +142,14 @@ test("local history follows clean descendants without keeping reports or debug f
   assert.ok(saved.includes(title));
   assert.doesNotMatch(saved, /Private summary text|Private finding body|feature.txt/);
   if (process.platform !== "win32") assert.equal(statSync(path).mode & 0o777, 0o600);
+  const linked = join(harness, "linked");
+  git("worktree", "add", "--quiet", "--detach", linked, first);
+  const target = [...json, "--target-dir", linked];
+  review([...target, "--local-history"], "no_match");
+  assert.equal(review(target, "loaded"), first.slice(0, 12));
+  assert.equal(git("-C", linked, "status", "--porcelain"), "");
+  assert.equal(readFileSync(path, "utf8"), saved);
   commit("next");
-  const json = ["--result-format", "json"];
   review([...json, "--output-retention", "none", "--local-history"], "disabled");
   assert.equal(review(json, "loaded", true), first.slice(0, 12));
   assert.equal(readFileSync(path, "utf8"), saved);
@@ -614,6 +621,13 @@ test("Windows declines compact history for new and previously enabled worktrees"
   const { open, path } = fixture(t);
   t.mock.method(os, "platform", () => "win32");
   const errors = t.mock.method(console, "error", () => {});
+  const fresh = open();
+  fresh.load({ item, context: {}, extract });
+  assert.equal(fresh.statuses.get(item.number), "not_enabled");
+  assert.doesNotMatch(
+    errors.mock.calls.flatMap((call) => call.arguments).join(" "),
+    /--local-history/,
+  );
   for (const existing of [false, true]) {
     if (existing) writeFileSync(path, "private title");
     const state = existing ? open() : open("--local-history");

@@ -78,8 +78,7 @@ back to the installed Codex Desktop binary.
 
 ## Target Checkout Modes
 
-By default, an exact local PR review manages its own target checkout under
-`artifacts/local-review-<pr-number>/target`.
+By default, an exact local PR review manages its own temporary target checkout.
 
 By default, `--local-range` reviews the clean checkout where the command was
 invoked. It does not manage or switch that checkout. Pass `--target-dir` when
@@ -112,6 +111,23 @@ git -C <target-dir> pull --ff-only origin main
 
 Do not switch branches, pull, or overwrite files in a dirty target checkout.
 
+## Choose History Before The First Review
+
+For both `--local-range` and `--local-only`, check the user's request or a
+trusted personal instruction covering this repository. If they want compact
+history, include `--local-history` on the **first** review in each private,
+writable POSIX worktree. It saves review metadata and potentially sensitive
+finding titles, not full reports. Without permission, don't enable it. A
+previously enabled worktree reuses history automatically. If support is
+uncertain, check `node dist/clawsweeper-local.js --help` for the flag before
+reviewing; don't run a model review to probe support.
+
+Use the target worktree for ranges and supplied checkouts, or the invocation
+worktree for a managed PR checkout. Never copy history between worktrees.
+Honor `--no-local-history` or explicit `--output-retention none` over any
+preference; both skip history reads and updates for this run. On Windows or
+outside a Git worktree, skip compact history. Don't substitute debug retention.
+
 ## Run A Local Review
 
 Use the exact issue or PR number. If the number is not provided and the current
@@ -132,12 +148,13 @@ pnpm run review -- --local-only \
   --target-dir <target-dir>
 ```
 
-To review committed branch work before a PR exists:
+For a committed branch **with history requested** in a new supported worktree
+(omit `--local-history` otherwise):
 
 ```sh
 pnpm run review -- --local-range \
   --target-repo <owner/repo> \
-  --base origin/main
+  --base origin/main --local-history --result-format json
 ```
 
 The range is `merge-base(<base>, HEAD)..HEAD`. It must be clean and contain at
@@ -153,15 +170,21 @@ For quick smoke tests, lower `--batch-size`, `--shard-count`, `--max-pages`, and
 `--codex-timeout-ms`, but label the result as a smoke run rather than a full
 local review.
 
-## Read The Artifact
+## Read The Result
 
-The default OpenClaw report is written to:
+Read stdout (`reports[].report` in JSON) or the retained report if requested.
+Check `reports[].local_history` or `local-history=` on stderr on that same run:
 
-```text
-<artifact-dir>/<issue-or-pr-number>.md
-```
+- `no_match` is normal on first use: no compatible review was found. Check for
+  save warnings; the lookup status doesn't confirm a write.
+- `not_enabled` means compact history wasn't enabled. If requested, add the
+  flag on the next needed review, not a repeat just to seed history.
+- Expect `loaded` on a compatible follow-up in the same worktree. Recheck the
+  findings against the current code; loading doesn't prove resolution.
+- `disabled` means opted out. If history was expected but `unavailable`,
+  `invalid` or `unrelated`, report the limit rather than forcing reuse.
 
-Read the artifact and summarize:
+Summarize:
 
 - `review_status`
 - `main_sha`
@@ -171,8 +194,8 @@ Read the artifact and summarize:
 - exact Codex/auth/runtime failure if the run failed
 
 If the failure is Codex auth, stop after providing the local setup command. If
-the failure is runner/runtime behavior, include the artifact path and a concise
-stderr or log summary.
+the failure is runner/runtime behavior, include a concise stderr or log summary
+and the artifact path if retained.
 
 When the host places temporary files inside the target or ClawSweeper checkout,
 input scanning uses the existing private review-tools cache for its short-lived
@@ -187,5 +210,5 @@ Before reporting success:
 - Confirm no GitHub comments, labels, merges, or apply commands were run.
 - Confirm the target checkout is still clean.
 - If findings exist, list the actionable items and the next local fix/test step.
-- If no blockers exist, say the local ClawSweeper artifact found no blockers
+- If no blockers exist, say the local ClawSweeper review found no blockers
   and include the reviewed `main_sha` and PR head SHA when available.
