@@ -283,7 +283,12 @@ export function reviewActionFromReport(
     case "needs_proof":
     case "needs_maintainer_proof_decision":
       if (status === "needs_proof" && !readiness.maintainerDecisionPending) return "provide_proof";
-      return reviewNeedsContributorFix(inputs) ? "fix_blockers" : "ask_maintainer";
+      return reviewNeedsContributorFix({
+        ...inputs,
+        beforeMergeItems: readiness.items.filter((item) => !item.deferredProof),
+      })
+        ? "fix_blockers"
+        : "ask_maintainer";
     case "waiting_on_maintainer":
       return "ask_maintainer";
     case "waiting_on_author":

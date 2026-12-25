@@ -88,6 +88,7 @@ export function createReviewOutputWriter(options: {
 
 export function finalizeReviewCommandOutput(options: {
   restoreTreeModes: () => void;
+  onFinalized?: () => void;
   outputSelection: ReviewOutputSelection;
   retainedReviewOutput: RetainedReviewOutput | null;
   results: readonly ReviewOutputResult[];
@@ -103,6 +104,7 @@ export function finalizeReviewCommandOutput(options: {
         options.results.flatMap((result) => (result.path ? [result.path] : [])),
       );
     }
+    options.onFinalized?.();
   } catch (error) {
     if (options.commandError === undefined) finalizationError = error;
     else

@@ -281,6 +281,7 @@ function publicBeforeMergeItems(options: {
     upgradeProof = undefined;
   }
   if (runtimeProof) {
+    if (options.maintainerDecisionPending) runtimeProof.deferredProof = true;
     runtimeProof.detail = publicConditionalProofRequest(
       runtimeProof.detail,
       options.maintainerDecisionPending,

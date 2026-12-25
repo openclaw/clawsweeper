@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
 import { boolArg, stringArg, type Args } from "./clawsweeper-args.js";
 import { agentInputScanFailureExitCode } from "./agent-input-scan.js";
 import { LOCAL_CODEX_PROFILE } from "./codex-item-profile.js";
@@ -53,6 +53,7 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
     localRangeData,
     openclawDir,
     artifactDir,
+    stagedDestination,
     reviewWorkspaceDir,
     model,
     sandboxMode,
@@ -84,8 +85,9 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
   let finalizationError: unknown;
   let completed = false;
   const readonlyModeSnapshots: FileModeSnapshot[] = [];
-  const emitLocalOutput = (status: "completed" | "failed") => {
-    if (outputEmitted || (status === "failed" && localOutputResults.length === 0)) return;
+  const retainedPath = (path: string) =>
+    stagedDestination ? join(stagedDestination, relative(artifactDir, path)) : path;
+  const checkSource = () => {
     const range = {
       targetDir: openclawDir,
       baseRef: stringArg(args.base, "") || "origin/main",
@@ -95,14 +97,25 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
     const preflight = boolArg(args.preflight)
       ? localRangeReviewPreflight({ ...range, repo: item.repo, decision: preflightDecision })
       : undefined;
+    return {
+      preflight,
+      sourceCurrent: preflight ? preflight.block !== null : localRangeSourceIsCurrent(range),
+    };
+  };
+  let stagedCheck: ReturnType<typeof checkSource> | undefined;
+  const emitLocalOutput = (status: "completed" | "failed") => {
+    if (outputEmitted || (status === "failed" && localOutputResults.length === 0)) return;
+    const { preflight, sourceCurrent } = stagedCheck ?? checkSource();
     emitReviewOutput(
       outputSelection,
       status,
-      localOutputResults,
+      localOutputResults.map((result) => ({
+        ...result,
+        path: result.path && retainedPath(result.path),
+      })),
       preflight,
       localHistory?.statuses,
-      status === "completed" &&
-        (preflight ? preflight.block !== null : localRangeSourceIsCurrent(range)),
+      sourceCurrent,
     );
     if (preflight?.block === null) process.exitCode = 1;
     outputEmitted = true;
@@ -233,11 +246,11 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
     });
     if (codexFailure) {
       console.error(
-        `[review] ${new Date().toISOString()} codex-failure classification=${codexFailure.logKind}${outputSelection.retention === "none" ? "" : ` report=${dependencies.displayPath(reportPath)}`}`,
+        `[review] ${new Date().toISOString()} codex-failure classification=${codexFailure.logKind}${outputSelection.retention === "none" ? "" : ` report=${dependencies.displayPath(retainedPath(reportPath))}`}`,
       );
       emitLocalOutput("failed");
       throw new Error(
-        `Codex failed for 1 item; the workflow recovery lane can requeue evidence-backed retryable items.${outputSelection.retention === "none" ? "" : ` Report: ${dependencies.displayPath(reportPath)}`}`,
+        `Codex failed for 1 item; the workflow recovery lane can requeue evidence-backed retryable items.${outputSelection.retention === "none" ? "" : ` Report: ${dependencies.displayPath(retainedPath(reportPath))}`}`,
       );
     }
     completed = true;
@@ -257,6 +270,19 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
       outputSelection,
       retainedReviewOutput,
       results: localOutputResults,
+      onFinalized: () => {
+        if (!stagedDestination || !existsSync(artifactDir)) return;
+        if (completed) stagedCheck = checkSource();
+        mkdirSync(dirname(stagedDestination), { recursive: true, mode: 0o700 });
+        mkdirSync(stagedDestination, { mode: 0o700 });
+        for (const name of readdirSync(artifactDir)) {
+          cpSync(join(artifactDir, name), join(stagedDestination, name), {
+            recursive: true,
+            force: false,
+            errorOnExist: true,
+          });
+        }
+      },
       cleanupReviewOutput,
       commandError,
     });

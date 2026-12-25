@@ -3,7 +3,7 @@ import { agentRunner } from "./agent-runner.js";
 import { reviewBodyWithoutPreflight } from "./review-preflight-body.js";
 import { readPrAdmissionInput } from "./clawsweeper-pr-admission-input.js";
 import { existsSync, readFileSync, unlinkSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { boolArg, itemNumbersArg, numberArg, stringArg } from "./clawsweeper-args.js";
 import { DEFAULT_CODEX_MODEL, DEFAULT_REVIEW_CODEX_TIMEOUT_MS } from "./clawsweeper-policy.js";
 import type { GitInfo } from "./clawsweeper-types.js";
@@ -199,13 +199,21 @@ export function prepareReviewCommand(args: Args, dependencies: PrepareReviewDepe
             verbose,
           });
     const openclawDir = checkout.openclawDir;
-    const artifactDir =
+    const destination =
       transientOutput?.path ??
       (requestedArtifactDir
         ? resolve(requestedArtifactDir)
         : localRange
           ? defaultLocalRangeArtifactDir(openclawDir)
           : requestedOrDefaultArtifactDir);
+    const stagedDestination =
+      localRange &&
+      requestedArtifactDir &&
+      destination.startsWith(openclawDir + sep) &&
+      !existsSync(destination)
+        ? destination
+        : undefined;
+    const artifactDir = stagedDestination ? join(reviewWorkspace.path, "retained") : destination;
     if (!transientOutput && localRange) {
       retainedReviewOutput = prepareRetainedReviewOutput(
         artifactDir,
@@ -385,6 +393,7 @@ export function prepareReviewCommand(args: Args, dependencies: PrepareReviewDepe
       humanLocalReview,
       openclawDir,
       artifactDir,
+      stagedDestination,
       reviewWorkspaceDir: reviewWorkspace.path,
       itemsDir,
       batchSize,

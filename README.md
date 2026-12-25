@@ -677,7 +677,9 @@ author hold takes precedence without waiving missing proof or fixes. Proof of a
 proposed approach waits for the maintainer’s choice. Independent fixes stay
 actionable while a maintainer decides on the approach or the proof. Check the
 full report and current head, proof, body and CI separately. Local ranges recheck
-the head, merge base and clean worktree at output; exact-item results describe the
+the head, merge base and clean worktree before publishing fresh in-checkout
+artifacts. Those files can make the next run dirty: use an ignored destination
+or one outside the target for repeated runs. Exact-item results describe the
 reviewed snapshot, not later GitHub activity. Never hand off on a nonzero exit,
 missing report, absent or unknown action, or stale evidence. Metadata-only oversized
 PR reports, issue reports and the separate commit reviewer do not emit PR actions.
