@@ -16,7 +16,7 @@ import type { ContextHydration, PreviousClawSweeperReview } from "./clawsweeper-
 import {
   boundedFindings,
   boundedReviewItems,
-  findingEvidence,
+  findingEvidenceCandidates,
   reviewFindingsForReviewer,
   reviewHistoryForReviewer,
   reviewHistoryCycleFromCommentBody,
@@ -169,7 +169,7 @@ export function previousClawSweeperReviewFromComment(
   const rankUpMoves = currentCycle
     ? reviewRankUpMovesForReviewer(body)
     : boundedReviewItems([], "unavailable", 6, 600);
-  const evidence = currentCycle ? findingEvidence(body) : undefined;
+  const evidence = currentCycle ? findingEvidenceCandidates(body) : undefined;
   const findingTitles = reviewHistoryFindings(
     latestCompletedCycle ? { ...latestCompletedCycle, findings: findings.items } : undefined,
   );
@@ -195,7 +195,7 @@ export function previousClawSweeperReviewFromComment(
       : firstNonEmptyLine(markdownSection(body, "Next step before merge")) ||
         firstNonEmptyLine(markdownSection(body, "Next step")),
     findings: findingTitles,
-    ...(evidence ? { findingEvidence: evidence } : {}),
+    ...(evidence ? { findingEvidenceCandidates: evidence } : {}),
     rankUpMoves: rankUpMoves.items,
     coverage: {
       discussion: "raw_self_comment_intentionally_omitted_replaced_by_this_projection",

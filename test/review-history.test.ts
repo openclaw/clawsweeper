@@ -12,7 +12,11 @@ import {
   reviewHistoryCycleFromCommentBody,
   reviewHistoryForReviewer,
 } from "../dist/review-history.js";
-import { parseDecision, reviewPromptForTest } from "../dist/clawsweeper.js";
+import {
+  assistPromptContextForTest,
+  parseDecision,
+  reviewPromptForTest,
+} from "../dist/clawsweeper.js";
 import { renderReviewCommentFromReport } from "../dist/clawsweeper-report-comment-presentation.js";
 import {
   extractLatestClawSweeperReview,
@@ -1235,41 +1239,97 @@ test("only completed review evidence can point to an earlier observation, never 
     { ref, source: "previousClawSweeperReview.findingEvidence", claim: "resolved" },
   ]);
   assert.equal(next.findingReconciliation.disposition, "unknown");
-  const claims = Array.from(
-    { length: 20 },
-    (_, i) => "cs-" + i.toString(16).padStart(16, "0") + " disputed",
-  );
-  const list = "\nWhat I checked:\n\n- " + claims.join(" ");
+  const list = "\nWhat I checked:\n\n- " + (ref + " ").repeat(20) + "\n- " + ref + " disputed";
   const section = "\n### Evidence\n" + list;
   const completed = "Codex review: passed.";
   for (const outside of ["", "\n### Evidence\n### Labels", "\n### Evidence\n</details>"]) {
-    assert.equal(projectReview(completed + outside + list).findingEvidence, undefined);
+    assert.equal(projectReview(completed + outside + list).findingEvidenceCandidates, undefined);
   }
-  assert.deepEqual(projectReview(completed + section).findingEvidence, {
+  const repeated = followUp(
+    second.replace(ref + " resolved: EVIDENCE_PROSE", (ref + " ").repeat(20) + ref + " disputed"),
+  ).previousClawSweeperReview;
+  assert.deepEqual(repeated.findingEvidence, { mentions: [ref + " disputed", ref], omitted: 0 });
+  assert.equal(projectReview(staleDurableComment() + section).findingEvidenceCandidates, undefined);
+  assert.equal(
+    projectReview("Codex review: did not complete due to Codex infrastructure failure." + section)
+      .findingEvidenceCandidates,
+    undefined,
+  );
+  assert.equal(
+    projectReview(completed + "\n~~~" + section + "\n~~~").findingEvidenceCandidates,
+    undefined,
+  );
+});
+
+test("retired observations do not spend the evidence budget after rollover", () => {
+  let body = "";
+  let retired: string[] = [];
+  for (let i = 1; i <= MAX_REVIEW_HISTORY_CYCLES + 1; i++) {
+    body = renderReviewCommentFromReport(
+      keepOpenPullReport(
+        {
+          reviewed_at: new Date(Date.UTC(2026, 6, i)).toISOString(),
+          pull_head_sha: i.toString(16).repeat(40),
+        },
+        {
+          reviewFindings: Array.from({ length: i === 1 ? 16 : 1 }, (_, j) =>
+            reviewFinding({ priority: 1, title: "Guard " + i + "-" + j }),
+          ),
+        },
+      ),
+      "none",
+      { previousReviewCommentBody: body },
+    );
+    if (i === 1) retired = followUp(body).findingReconciliation.latest;
+  }
+  assert.equal(retired.length, 16);
+  const claims = [
+    ...retired.map((ref) => ref + " resolved"),
+    ...retired.slice(0, 4).map((ref) => ref + " disputed"),
+  ];
+  const full = followUp(
+    body.replace("What I checked:\n", "What I checked:\n\n- " + claims.join(" ") + "\n"),
+  );
+  assert.deepEqual(full.previousClawSweeperReview.findingEvidence, {
     mentions: claims.slice(0, 16),
     omitted: 4,
   });
-  assert.deepEqual(
-    projectReview(
-      completed +
-        "\n### Evidence\nWhat I checked:\n- " +
-        (ref + " ").repeat(20) +
-        "\n- " +
-        ref +
-        " disputed",
-    ).findingEvidence,
-    {
-      mentions: [ref + " disputed", ref],
-      omitted: 0,
-    },
+  assert.equal(full.findingReconciliation.omittedMentions, 4);
+  const [live] = full.findingReconciliation.latest;
+  const rolled = renderReviewCommentFromReport(
+    keepOpenPullReport(
+      { reviewed_at: "2026-07-12T00:00:00Z", pull_head_sha: LATER_REVIEW_HEAD_SHA },
+      {
+        evidence: [claims.slice(0, 16).join("; "), live + " disputed: EVIDENCE_ONLY"].map(
+          (detail) => ({
+            label: "Trace",
+            detail,
+            repo: null,
+            file: null,
+            line: null,
+            command: null,
+            sha: null,
+          }),
+        ),
+      },
+    ),
+    "none",
+    { previousReviewCommentBody: body },
   );
-  assert.equal(projectReview(staleDurableComment() + section).findingEvidence, undefined);
-  assert.equal(
-    projectReview("Codex review: did not complete due to Codex infrastructure failure." + section)
-      .findingEvidence,
-    undefined,
-  );
-  assert.equal(projectReview(completed + "\n~~~" + section + "\n~~~").findingEvidence, undefined);
+  const next = followUp(rolled);
+  assert.equal(next.findingReconciliation.earlier.length, MAX_REVIEW_HISTORY_CYCLES);
+  assert.deepEqual(next.previousClawSweeperReview.findingEvidence, {
+    mentions: [live + " disputed"],
+    omitted: 0,
+  });
+  assert.deepEqual(next.findingReconciliation.mentions, [
+    { ref: live, source: "previousClawSweeperReview.findingEvidence", claim: "disputed" },
+  ]);
+  assert.equal(next.findingReconciliation.disposition, "unknown");
+  assert.doesNotMatch(next.prompt, /findingEvidenceCandidates|EVIDENCE_ONLY/);
+  for (const ref of retired) assert.ok(!next.prompt.includes(ref));
+  const assist = assistPromptContextForTest({ previousClawSweeperReview: projectReview(rolled) });
+  assert.doesNotMatch(JSON.stringify(assist), /findingEvidenceCandidates|EVIDENCE_ONLY/);
 });
 
 test("manual reviews retain observation identity and consecutive rechecks through rollover", () => {

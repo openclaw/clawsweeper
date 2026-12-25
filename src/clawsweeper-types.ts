@@ -1256,7 +1256,7 @@ export interface PreviousClawSweeperReview {
   rating: string;
   nextStep: string;
   findings: Array<{ priority: string; title: string }>;
-  findingEvidence?: { mentions: string[]; omitted: number };
+  findingEvidenceCandidates?: string[];
   rankUpMoves: string[];
   coverage: {
     discussion: "raw_self_comment_intentionally_omitted_replaced_by_this_projection";

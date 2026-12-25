@@ -1017,7 +1017,9 @@ references; conflicting claims stay separate. A reference followed by `resolved`
 `disputed`, `superseded`, `unresolved`, `regression` or `evidence` labels a
 claim only. The current completed hosted or debug comment can also supply up
 to 16 reference mentions from the `What I checked:` list inside `### Evidence`
-(`findingEvidence`). Only the reference and outcome label are projected, not
+(`findingEvidence`). Both limits apply after matching the observations in the
+final retained cycles. Retired references take no slots and do not count as
+omitted. Only the reference and outcome label are projected, not
 the evidence prose. The six published slots go first to entries with explicit
 reference/outcome pairs, then to other supporting evidence in input order. Group
 related rechecks within six entries; later entries beyond the cap do not publish.

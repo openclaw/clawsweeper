@@ -72,9 +72,20 @@ export function reviewPromptContext(
       if (context[key]) view[key] = withoutBodies(context[key]) as unknown[];
     }
   }
-  if (options.item?.kind === "pull_request" && view.previousClawSweeperReview) {
-    const reconciliation = findingReconciliation(options.item, view, options.additionalPrompt);
-    if (reconciliation) return { ...view, findingReconciliation: reconciliation };
+  if (view.previousClawSweeperReview) {
+    const { findingEvidenceCandidates: _candidates, ...previous } = asRecord(
+      view.previousClawSweeperReview,
+    );
+    const result =
+      options.item?.kind === "pull_request"
+        ? findingReconciliation(options.item, view, options.additionalPrompt)
+        : undefined;
+    view.previousClawSweeperReview = previous;
+    if (result) {
+      const { findingEvidence, ...reconciliation } = result;
+      if (findingEvidence) previous.findingEvidence = findingEvidence;
+      return { ...view, findingReconciliation: reconciliation };
+    }
   }
   return view;
 }

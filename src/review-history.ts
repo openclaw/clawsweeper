@@ -377,13 +377,13 @@ function findingMentionIndex() {
   };
 }
 
-export function findingEvidence(body: string) {
+export function findingEvidenceCandidates(body: string) {
   const lines = body.split(/\r?\n/);
   const fenced = fencedLineStates(lines);
   const section = lines.findIndex((line, i) => !fenced[i] && line === "### Evidence");
   if (section < 0) return undefined;
   let inList = false;
-  const index = findingMentionIndex();
+  const candidates: string[] = [];
   for (let i = section + 1; i < lines.length; i++) {
     const line = lines[i]!;
     if (fenced[i]) {
@@ -398,15 +398,10 @@ export function findingEvidence(body: string) {
     if (!line.trim()) continue;
     if (!line.startsWith("- ")) break;
     for (const [, ref, claim] of line.matchAll(FINDING_MENTION)) {
-      index.add(ref!, "evidence", claim);
+      candidates.push(claim ? ref + " " + claim : ref!);
     }
   }
-  const { mentions, omittedMentions } = index.result();
-  if (!mentions.length) return undefined;
-  return {
-    mentions: mentions.map(({ ref, claim }) => (claim === "unknown" ? ref : ref + " " + claim)),
-    omitted: omittedMentions,
-  };
+  return candidates.length ? candidates : undefined;
 }
 
 export function findingReconciliation(
@@ -470,12 +465,27 @@ export function findingReconciliation(
   for (const key of ["comments", "pullReviewComments"] as const) {
     context[key]?.forEach((comment, i) => index(comment, key + "[" + i + "]"));
   }
-  const evidence = asRecord(previous.findingEvidence);
-  if (Array.isArray(evidence.mentions)) {
-    for (const body of evidence.mentions)
-      index({ body }, "previousClawSweeperReview.findingEvidence");
+  const evidence = findingMentionIndex();
+  if (Array.isArray(previous.findingEvidenceCandidates)) {
+    for (const candidate of previous.findingEvidenceCandidates) {
+      if (typeof candidate !== "string") continue;
+      const [ref, claim] = candidate.split(" ");
+      if (!ref || !refs.has(ref)) continue;
+      const source = "previousClawSweeperReview.findingEvidence";
+      evidence.add(ref, source, claim);
+      mentions.add(ref, source, claim);
+    }
   }
-  return { latest, earlier, disposition: "unknown", ...mentions.result() };
+  const retained = evidence.result();
+  const findingEvidence = retained.mentions.length
+    ? {
+        mentions: retained.mentions.map(({ ref, claim }) =>
+          claim === "unknown" ? ref : ref + " " + claim,
+        ),
+        omitted: retained.omittedMentions,
+      }
+    : undefined;
+  return { latest, earlier, disposition: "unknown", ...mentions.result(), findingEvidence };
 }
 
 function reviewHistoryCycleKey(cycle: ReviewHistoryCycle): string {
