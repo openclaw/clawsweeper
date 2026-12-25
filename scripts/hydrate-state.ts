@@ -138,6 +138,7 @@ export async function hydrateState(
 export function hydrateGitOperationalState(stateRoot: string, worktreeRoot: string): void {
   if (!pathExists(stateRoot)) throw new Error(`State directory does not exist: ${stateRoot}`);
   const resolvedStateRoot = canonicalPath(stateRoot);
+  const resolvedWorktreeRoot = canonicalPath(worktreeRoot);
   if (!GIT_PATHS.some((relativePath) => pathExists(path.join(resolvedStateRoot, relativePath)))) {
     throw new Error(
       `State directory has no operational paths: ${stateRoot}. Check out the generated state branch first.`,
@@ -145,12 +146,12 @@ export function hydrateGitOperationalState(stateRoot: string, worktreeRoot: stri
   }
   for (const relativePath of GIT_PATHS) {
     const source = path.join(resolvedStateRoot, relativePath);
-    const destination = path.join(worktreeRoot, relativePath);
+    const destination = path.join(resolvedWorktreeRoot, relativePath);
     assertDisjoint(source, destination);
     if (pathExists(source)) assertSafeTree(source);
   }
   for (const relativePath of GIT_PATHS) {
-    copyGeneratedPath(resolvedStateRoot, worktreeRoot, relativePath);
+    copyGeneratedPath(resolvedStateRoot, resolvedWorktreeRoot, relativePath);
   }
 }
 
@@ -203,10 +204,10 @@ function canonicalDestinationEntry(target: string): string {
   }
 }
 
-function existingFileIdentity(target: string): { dev: bigint; ino: bigint } | null {
+function existingDirectoryIdentity(target: string): { dev: bigint; ino: bigint } | null {
   try {
     const stat = statSync(target, { bigint: true });
-    if (stat.ino === 0n) return null;
+    if (!stat.isDirectory() || stat.ino === 0n) return null;
     return { dev: stat.dev, ino: stat.ino };
   } catch {
     return null;
@@ -216,7 +217,7 @@ function existingFileIdentity(target: string): { dev: bigint; ino: bigint } | nu
 function hasAncestorIdentity(target: string, ancestor: { dev: bigint; ino: bigint }): boolean {
   let current = path.resolve(target);
   while (true) {
-    const id = existingFileIdentity(current);
+    const id = existingDirectoryIdentity(current);
     if (id && id.dev === ancestor.dev && id.ino === ancestor.ino) return true;
     const parent = path.dirname(current);
     if (parent === current) return false;
@@ -238,8 +239,8 @@ function assertDisjoint(source: string, destination: string): void {
   const destinationEntry = canonicalDestinationEntry(destination);
   const destinationIsSymlink =
     pathExists(destinationEntry) && lstatSync(destinationEntry).isSymbolicLink();
-  const sourceId = existingFileIdentity(sourceReal);
-  const destinationId = destinationIsSymlink ? null : existingFileIdentity(destinationEntry);
+  const sourceId = existingDirectoryIdentity(sourceReal);
+  const destinationId = destinationIsSymlink ? null : existingDirectoryIdentity(destinationEntry);
   const sameOrNestedByIdentity =
     (sourceId !== null &&
       !destinationIsSymlink &&

@@ -712,3 +712,23 @@ test("Git operational state hydration resolves a symlinked state root once and r
     );
   }
 });
+
+test("Git operational state hydration allows hard-linked report files across distinct roots and resolves symlinked worktree roots", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "clawsweeper-git-hardlink-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const stateRoot = join(root, "state");
+  const worktreeRoot = join(root, "worktree");
+  mkdirSync(join(stateRoot, "jobs"), { recursive: true });
+  mkdirSync(worktreeRoot, { recursive: true });
+  writeFileSync(join(stateRoot, "jobs", "ok.txt"), "ok\n");
+  writeFileSync(join(stateRoot, "apply-report.json"), '{"ok":true}\n');
+  fs.linkSync(join(stateRoot, "apply-report.json"), join(worktreeRoot, "apply-report.json"));
+  const linkedWorktree = join(worktreeRoot, "jobs");
+  fs.symlinkSync(worktreeRoot, linkedWorktree);
+
+  hydrateGitOperationalState(stateRoot, linkedWorktree);
+  assert.equal(fs.lstatSync(join(worktreeRoot, "jobs")).isSymbolicLink(), false);
+  assert.equal(readFileSync(join(worktreeRoot, "jobs", "ok.txt"), "utf8"), "ok\n");
+  assert.equal(readFileSync(join(worktreeRoot, "apply-report.json"), "utf8"), '{"ok":true}\n');
+  assert.equal(readFileSync(join(stateRoot, "apply-report.json"), "utf8"), '{"ok":true}\n');
+});
