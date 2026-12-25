@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { useFakeScanner } from "./agent-input-scan-helpers.ts";
+import { changelogReviewDecision } from "./helpers.ts";
+import { writeLocalReviewCodex } from "./helpers/local-review-codex.ts";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -713,6 +717,91 @@ test("retained output rejects a symlink destination", () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("local range checks source before publishing new in-tree artifacts", (t) => {
+  useFakeScanner(t);
+  const dir = mkdtempSync(join(tmpdir(), "lrr-target-"));
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: dir });
+  const harness = mkdtempSync(join(tmpdir(), "lrr-artifacts-"));
+  t.after(() => {
+    rmSync(harness, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
+  });
+  git("init", "-q");
+  git("config", "user.name", "Range Tester");
+  git("config", "user.email", "test@example.test");
+  git("config", "commit.gpgsign", "false");
+  git("commit", "--allow-empty", "-qm", "base");
+  git("branch", "base-ref");
+  writeFileSync(join(dir, "feature.txt"), "changed\n");
+  git("add", ".");
+  git("commit", "-qm", "change");
+  const decision = join(harness, "decision.json");
+  writeFileSync(
+    decision,
+    JSON.stringify(
+      changelogReviewDecision({
+        reviewFindings: [],
+        overallCorrectness: "patch is correct",
+        workCandidate: "none",
+        nextStep: { kind: "none", text: "" },
+        realBehaviorProof: {
+          status: "sufficient",
+          evidenceKind: "terminal",
+          needsContributorAction: false,
+          summary: "Observed the command.",
+        },
+      }),
+    ),
+  );
+  const output = join(dir, "review output");
+  const codex = writeLocalReviewCodex(harness);
+  const run = (...args: string[]) =>
+    spawnSync(
+      process.execPath,
+      [
+        fileURLToPath(new URL("../dist/clawsweeper-local.js", import.meta.url)),
+        "review",
+        "--base",
+        "base-ref",
+        "--target-repo",
+        "openclaw/clawsweeper",
+        "--target-dir",
+        dir,
+        "--artifact-dir",
+        output,
+        "--result-format",
+        "json",
+        ...args,
+      ],
+      {
+        encoding: "utf8",
+        timeout: 60000,
+        env: {
+          ...process.env,
+          CODEX_BIN: codex,
+          LOCAL_REVIEW_DECISION: decision,
+          LOCAL_REVIEW_CAPTURE: join(harness, "capture.json"),
+        },
+      },
+    );
+  for (const args of [[], ["--output-retention", "summary", "--preflight"]]) {
+    const result = run(...args);
+    assert.equal(result.status, 0, result.stderr);
+    const { reports, preflight } = JSON.parse(result.stdout);
+    assert.equal(reports[0].review_action, "hand_off");
+    assert.equal(reports[0].artifact_path, join(output, "0.md"));
+    assert.equal(readFileSync(reports[0].artifact_path, "utf8"), reports[0].report);
+    if (args.length) assert.ok(preflight.block);
+    else assert.ok(existsSync(join(output, "selection.json")));
+    rmSync(output, { recursive: true });
+  }
+  writeFileSync(join(dir, "untracked.txt"), "new source");
+  const dirty = run();
+  assert.notEqual(dirty.status, 0);
+  assert.match(dirty.stdout + dirty.stderr, /working tree not clean/);
+  assert.equal(existsSync(output), false);
 });
 
 test("JSON result output keeps artifact paths nullable", () => {
