@@ -217,6 +217,19 @@ test("generated shared-channel review prompt preserves scoped policy and real fa
   assert.doesNotMatch(runtimePrompt, /extensions\/telegram\/AGENTS\.md/);
 });
 
+test("PR description feedback is optional and separate from behavior proof", () => {
+  const prompt = reviewPrompt("pull_request");
+  assert.match(prompt, /problem, what changes and who is affected/);
+  assert.match(prompt, /one optional sentence in `summary`/);
+  assert.match(prompt, /Never require headings or a list of passed commands/);
+  assert.match(
+    prompt,
+    /Description quality alone never changes the verdict, scores or merge checklist/,
+  );
+  assert.match(prompt, /For this external PR, real-behavior proof gates merge/);
+  assert.doesNotMatch(reviewPrompt("issue"), /one optional sentence in `summary`/);
+});
+
 test("runtime prompt renders only the applicable PR review instructions", () => {
   const pullFiles = [{ filename: "docs/guide.md" }];
   const context = {
