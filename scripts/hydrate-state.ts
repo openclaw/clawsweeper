@@ -8,6 +8,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
 } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -136,15 +137,21 @@ export async function hydrateState(
 
 export function hydrateGitOperationalState(stateRoot: string, worktreeRoot: string): void {
   if (!pathExists(stateRoot)) throw new Error(`State directory does not exist: ${stateRoot}`);
-  if (!GIT_PATHS.some((relativePath) => pathExists(path.join(stateRoot, relativePath)))) {
+  const resolvedStateRoot = canonicalPath(stateRoot);
+  if (!GIT_PATHS.some((relativePath) => pathExists(path.join(resolvedStateRoot, relativePath)))) {
     throw new Error(
       `State directory has no operational paths: ${stateRoot}. Check out the generated state branch first.`,
     );
   }
   for (const relativePath of GIT_PATHS) {
-    assertDisjoint(path.join(stateRoot, relativePath), path.join(worktreeRoot, relativePath));
+    const source = path.join(resolvedStateRoot, relativePath);
+    const destination = path.join(worktreeRoot, relativePath);
+    assertDisjoint(source, destination);
+    if (pathExists(source)) assertSafeTree(source);
   }
-  for (const relativePath of GIT_PATHS) copyGeneratedPath(stateRoot, worktreeRoot, relativePath);
+  for (const relativePath of GIT_PATHS) {
+    copyGeneratedPath(resolvedStateRoot, worktreeRoot, relativePath);
+  }
 }
 
 function copyGeneratedPath(stateRoot: string, worktreeRoot: string, relativePath: string) {
@@ -177,7 +184,7 @@ function canonicalPath(target: string): string {
     current = parent;
   }
   try {
-    return path.join(realpathSync(current), ...tail);
+    return path.join(realpathSync.native(current), ...tail);
   } catch {
     return resolved;
   }
@@ -185,7 +192,36 @@ function canonicalPath(target: string): string {
 
 function canonicalDestinationEntry(target: string): string {
   const resolved = path.resolve(target);
-  return path.join(canonicalPath(path.dirname(resolved)), path.basename(resolved));
+  const parentReal = canonicalPath(path.dirname(resolved));
+  const entry = path.join(parentReal, path.basename(resolved));
+  if (!pathExists(entry)) return entry;
+  try {
+    if (lstatSync(entry).isSymbolicLink()) return entry;
+    return realpathSync.native(entry);
+  } catch {
+    return entry;
+  }
+}
+
+function existingFileIdentity(target: string): { dev: bigint; ino: bigint } | null {
+  try {
+    const stat = statSync(target, { bigint: true });
+    if (stat.ino === 0n) return null;
+    return { dev: stat.dev, ino: stat.ino };
+  } catch {
+    return null;
+  }
+}
+
+function hasAncestorIdentity(target: string, ancestor: { dev: bigint; ino: bigint }): boolean {
+  let current = path.resolve(target);
+  while (true) {
+    const id = existingFileIdentity(current);
+    if (id && id.dev === ancestor.dev && id.ino === ancestor.ino) return true;
+    const parent = path.dirname(current);
+    if (parent === current) return false;
+    current = parent;
+  }
 }
 
 function isInside(parent: string, child: string): boolean {
@@ -200,7 +236,20 @@ function isInside(parent: string, child: string): boolean {
 function assertDisjoint(source: string, destination: string): void {
   const sourceReal = canonicalPath(source);
   const destinationEntry = canonicalDestinationEntry(destination);
-  if (isInside(sourceReal, destinationEntry) || isInside(destinationEntry, sourceReal)) {
+  const destinationIsSymlink =
+    pathExists(destinationEntry) && lstatSync(destinationEntry).isSymbolicLink();
+  const sourceId = existingFileIdentity(sourceReal);
+  const destinationId = destinationIsSymlink ? null : existingFileIdentity(destinationEntry);
+  const sameOrNestedByIdentity =
+    (sourceId !== null &&
+      !destinationIsSymlink &&
+      hasAncestorIdentity(destinationEntry, sourceId)) ||
+    (destinationId !== null && hasAncestorIdentity(sourceReal, destinationId));
+  if (
+    isInside(sourceReal, destinationEntry) ||
+    isInside(destinationEntry, sourceReal) ||
+    sameOrNestedByIdentity
+  ) {
     throw new Error(
       `Refusing to hydrate overlapping paths: ${source} -> ${destination}. Pass distinct --state-dir and --worktree paths so operational paths do not overlap.`,
     );
@@ -238,7 +287,6 @@ function removePath(target: string): void {
 }
 
 function replaceGeneratedPath(source: string, destination: string): void {
-  assertSafeTree(source);
   const parent = path.dirname(destination);
   mkdirSync(parent, { recursive: true });
   const token = randomBytes(8).toString("hex");

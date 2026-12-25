@@ -661,3 +661,54 @@ test(
     assert.equal(readFileSync(join(worktreeRoot, "jobs", "keep.txt"), "utf8"), "keep\n");
   },
 );
+
+test("Git operational state hydration rejects dangling-only checkouts before deleting worktree paths", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "clawsweeper-git-dangling-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const stateRoot = join(root, "state");
+  const worktreeRoot = join(root, "worktree");
+  mkdirSync(stateRoot, { recursive: true });
+  mkdirSync(join(worktreeRoot, "jobs"), { recursive: true });
+  writeFileSync(join(worktreeRoot, "jobs", "keep.txt"), "keep\n");
+  fs.symlinkSync(join(root, "missing-target"), join(stateRoot, "notifications"));
+
+  assert.throws(
+    () => hydrateGitOperationalState(stateRoot, worktreeRoot),
+    /Refusing to hydrate symlink/,
+  );
+  assert.equal(readFileSync(join(worktreeRoot, "jobs", "keep.txt"), "utf8"), "keep\n");
+});
+
+test("Git operational state hydration resolves a symlinked state root once and rejects case-variant overlap", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "clawsweeper-git-state-link-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const realState = join(root, "real-state");
+  const worktreeRoot = join(root, "worktree");
+  mkdirSync(join(realState, "jobs"), { recursive: true });
+  mkdirSync(join(realState, "results"), { recursive: true });
+  mkdirSync(worktreeRoot, { recursive: true });
+  writeFileSync(join(realState, "jobs", "j.txt"), "job\n");
+  writeFileSync(join(realState, "results", "r.txt"), "res\n");
+  const linkedState = join(worktreeRoot, "jobs");
+  fs.symlinkSync(realState, linkedState);
+
+  hydrateGitOperationalState(linkedState, worktreeRoot);
+  assert.equal(fs.lstatSync(join(worktreeRoot, "jobs")).isSymbolicLink(), false);
+  assert.equal(readFileSync(join(worktreeRoot, "jobs", "j.txt"), "utf8"), "job\n");
+  assert.equal(readFileSync(join(worktreeRoot, "results", "r.txt"), "utf8"), "res\n");
+
+  const nestedRoot = join(root, "case-check");
+  mkdirSync(join(nestedRoot, "jobs", "state", "jobs"), { recursive: true });
+  writeFileSync(join(nestedRoot, "jobs", "state", "jobs", "x.txt"), "keep\n");
+  const upperPath = join(nestedRoot, "JOBS", "state");
+  if (fs.existsSync(upperPath)) {
+    assert.throws(
+      () => hydrateGitOperationalState(upperPath, nestedRoot),
+      /Refusing to hydrate overlapping paths/,
+    );
+    assert.equal(
+      readFileSync(join(nestedRoot, "jobs", "state", "jobs", "x.txt"), "utf8"),
+      "keep\n",
+    );
+  }
+});
