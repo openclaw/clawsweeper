@@ -8,7 +8,7 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { parse } from "yaml";
 
-import { hydrateState } from "../../scripts/hydrate-state.ts";
+import { hydrateGitOperationalState, hydrateState } from "../../scripts/hydrate-state.ts";
 import { materializeWorkerItems } from "../../scripts/worker-records.ts";
 
 const repoSlug = "openclaw-openclaw";
@@ -506,4 +506,85 @@ test("failed staged record installation restores the existing canonical record t
     fs.renameSync = originalRename;
     syncBuiltinESMExports();
   }
+});
+
+test("Git operational state hydration refuses overlapping paths while allowing nested state checkouts", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "clawsweeper-git-overlap-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, "jobs", "jobs"), { recursive: true });
+  writeFileSync(join(root, "jobs", "keep.txt"), "keep\n");
+
+  assert.throws(
+    () => hydrateGitOperationalState(root, root),
+    /Refusing to hydrate overlapping paths/,
+  );
+  assert.throws(
+    () => hydrateGitOperationalState(join(root, "jobs"), root),
+    /Refusing to hydrate overlapping paths/,
+  );
+  assert.equal(readFileSync(join(root, "jobs", "keep.txt"), "utf8"), "keep\n");
+
+  const nestedState = join(root, "clawsweeper-state");
+  mkdirSync(join(nestedState, "jobs"), { recursive: true });
+  writeFileSync(join(nestedState, "jobs", "nested.txt"), "nested\n");
+
+  hydrateGitOperationalState(nestedState, root);
+  assert.equal(readFileSync(join(root, "jobs", "nested.txt"), "utf8"), "nested\n");
+  assert.equal(readFileSync(join(nestedState, "jobs", "nested.txt"), "utf8"), "nested\n");
+});
+
+test("Git operational state hydration preserves existing destination when copy fails", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "clawsweeper-git-copy-fail-"));
+  const stateRoot = join(root, "state");
+  const worktreeRoot = join(root, "worktree");
+  const blocked = join(stateRoot, "jobs", "blocked.txt");
+  t.after(() => {
+    fs.chmodSync(blocked, 0o644);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  mkdirSync(join(stateRoot, "jobs"), { recursive: true });
+  mkdirSync(join(worktreeRoot, "jobs"), { recursive: true });
+  writeFileSync(blocked, "blocked\n");
+  fs.chmodSync(blocked, 0);
+  writeFileSync(join(worktreeRoot, "jobs", "keep.txt"), "keep\n");
+
+  assert.throws(() => hydrateGitOperationalState(stateRoot, worktreeRoot));
+  assert.equal(readFileSync(join(worktreeRoot, "jobs", "keep.txt"), "utf8"), "keep\n");
+  assert.equal(
+    fs.readdirSync(worktreeRoot).some((entry) => entry.startsWith(".jobs.hydrate-")),
+    false,
+  );
+});
+
+test("Git operational state hydration rejects source symlinks and unlinks stale destination symlinks", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "clawsweeper-git-symlink-"));
+  const outside = mkdtempSync(join(tmpdir(), "clawsweeper-git-symlink-out-"));
+  t.after(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  });
+  const stateRoot = join(root, "state");
+  const worktreeRoot = join(root, "worktree");
+  mkdirSync(stateRoot, { recursive: true });
+  mkdirSync(join(worktreeRoot, "jobs"), { recursive: true });
+  writeFileSync(join(outside, "secret.txt"), "secret\n");
+  fs.symlinkSync(outside, join(stateRoot, "jobs"));
+  writeFileSync(join(worktreeRoot, "jobs", "keep.txt"), "keep\n");
+
+  assert.throws(
+    () => hydrateGitOperationalState(stateRoot, worktreeRoot),
+    /Refusing to hydrate symlink/,
+  );
+  assert.equal(readFileSync(join(worktreeRoot, "jobs", "keep.txt"), "utf8"), "keep\n");
+  assert.equal(readFileSync(join(outside, "secret.txt"), "utf8"), "secret\n");
+
+  fs.rmSync(join(stateRoot, "jobs"), { force: true });
+  mkdirSync(join(stateRoot, "results"), { recursive: true });
+  writeFileSync(join(stateRoot, "results", "ok.txt"), "ok\n");
+  fs.symlinkSync(outside, join(worktreeRoot, "notifications"));
+
+  hydrateGitOperationalState(stateRoot, worktreeRoot);
+  assert.equal(fs.existsSync(join(worktreeRoot, "notifications")), false);
+  assert.equal(readFileSync(join(worktreeRoot, "results", "ok.txt"), "utf8"), "ok\n");
+  assert.equal(readFileSync(join(outside, "secret.txt"), "utf8"), "secret\n");
 });
