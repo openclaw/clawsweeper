@@ -152,8 +152,8 @@ explicit maintainer approvals or product decisions remain; the PR is still
 blocked from merge, not approved. Legacy reviews without typed maintainer
 ownership need a fresh review rather than a prose-based relabel.
 `status: needs maintainer proof decision` means the contributor's evidence is
-complete and only a run reserved for maintainers remains. Merge stays blocked
-until a maintainer supplies that run or applies `proof: override`.
+complete and only a runtime proof run reserved for maintainers remains. Merge
+stays blocked until a maintainer supplies that run or applies `proof: override`.
 Let the normal queue finish after a current re-review;
 repeated commands before the requested changes are present add noise rather
 than evidence.
