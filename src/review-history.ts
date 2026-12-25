@@ -379,14 +379,14 @@ function findingReferences(scope: readonly unknown[], cycle: unknown, findings: 
 }
 
 export function publicationRecheckPriority(
-  ledger: ReviewHistoryLedger,
+  cycles: readonly ReviewHistoryCycle[],
   repo: string,
   number: number,
   base: string | undefined,
 ) {
   const scope = findingScope(repo, "pull_request", number, base);
   const retained = new Set(
-    ledger.cycles.flatMap((cycle) => findingReferences(scope, cycle, cycle.findings)),
+    cycles.flatMap((cycle) => findingReferences(scope, cycle, cycle.findings)),
   );
   const seen = new Set<string>();
   return (entry: { label: string; detail: string }) => {

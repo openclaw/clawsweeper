@@ -20,6 +20,7 @@ import { renderDecisionPacketPublicBlock } from "./decision-packets.js";
 import { reportAllowsAutomation } from "./manual-publication-policy.js";
 import { reportReviewDecision } from "./report-review-decision.js";
 import {
+  MAX_REVIEW_HISTORY_CYCLES,
   publicationRecheckPriority,
   neutralizeReviewControlMarkers,
   renderReviewHistorySection,
@@ -245,7 +246,9 @@ function renderKeepOpenCommentFromReport(
   );
   const priority = isPullRequest
     ? publicationRecheckPriority(
-        reviewHistory,
+        options.compactHistory
+          ? reviewHistory.cycles.slice(1 - MAX_REVIEW_HISTORY_CYCLES)
+          : reviewHistory.cycles,
         frontMatterValue(markdown, "repository") ?? "",
         Number(frontMatterValue(markdown, "number")),
         frontMatterValue(markdown, "main_sha"),

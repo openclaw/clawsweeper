@@ -1021,7 +1021,10 @@ to 16 reference mentions from the `What I checked:` list inside `### Evidence`
 final retained cycles. Retired references take no slots and do not count as
 omitted. Only the reference and outcome label are projected, not
 the evidence prose. The six published slots go first to entries introducing
-a distinct outcome for an observation retained after rollover. Other rechecks
+a distinct outcome for an observation retained after rollover. A combined
+compact and debug reload counts the current completion among eight cycles,
+so publication prioritizes the seven earlier cycles that will still be visible.
+Hosted and debug-only reviews keep eight earlier cycles. Other rechecks
 and then supporting evidence fill any spare slots in input order. Group
 related rechecks within six entries; later entries beyond the cap do not publish.
 The list label is reserved so quoted prose cannot supply the list. Evidence

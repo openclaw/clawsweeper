@@ -312,6 +312,93 @@ test(
 );
 
 test(
+  "combined debug and compact reload keeps the surviving dispute in six evidence slots",
+  privatePosixStore,
+  (t) => {
+    const { open, path } = fixture(t);
+    const subject = reviewItem({ kind: "pull_request", number: 0 });
+    const baseSha = "e".repeat(40);
+    let debug = "";
+    let oldest: string[] = [];
+    let live = "";
+    for (let n = 1; n <= 10; n++) {
+      const state = n === 1 ? open("--local-history") : open();
+      const context = { pullRequest: { base: { sha: baseSha } }, comments: [] };
+      const history = state.load({
+        item: subject,
+        context,
+        range: { baseSha, applies: () => true },
+        extract,
+        debugBody: () => debug,
+      });
+      const prompt = reviewPromptForTest(subject, context, reviewGit, "", { localRange: true });
+      const input = JSON.parse(
+        prompt.split("## GitHub Context\n")[1]!.split("```json\n")[1]!.split("\n```")[0]!,
+      );
+      if (n === 2) oldest = input.findingReconciliation.latest;
+      if (n === 8) live = input.findingReconciliation.latest[0];
+      if (n === 10) {
+        assert.equal(input.previousClawSweeperReview.completedReviewCycles, 9);
+        assert.equal(input.findingReconciliation.earlier.length, 7);
+        assert.deepEqual(input.findingReconciliation.mentions, [
+          { ref: live, claim: "disputed", source: "previousClawSweeperReview.findingEvidence" },
+        ]);
+        assert.equal(input.findingReconciliation.disposition, "unknown");
+        assert.doesNotMatch(prompt, /RECHECK_DETAIL/);
+        assert.doesNotMatch(readFileSync(path, "utf8"), /RECHECK_DETAIL|cs-[0-9a-f]{16}/);
+        break;
+      }
+      const evidence =
+        n === 9
+          ? [...oldest.map((ref) => ref + " resolved"), live + " disputed: RECHECK_DETAIL"]
+          : [];
+      const report = withReviewRecord(
+        reviewReportFrontMatter({
+          type: "pull_request",
+          number: "0",
+          repository: subject.repo,
+          main_sha: baseSha,
+          review_status: "complete",
+          pull_head_sha: String(n).repeat(40),
+          reviewed_at: new Date(Date.UTC(2026, 0, n)).toISOString(),
+          decision: "keep_open",
+          close_reason: "none",
+        }),
+        {
+          decision: "keep_open",
+          closeReason: "none",
+          reviewFindings: Array.from({ length: n === 1 ? 6 : 1 }, (_, i) =>
+            reviewFinding({ priority: 1, title: "Guard " + n + "-" + i }),
+          ),
+          evidence: evidence.map((detail) => ({
+            label: "Recheck",
+            detail,
+            repo: null,
+            file: null,
+            line: null,
+            command: null,
+            sha: null,
+          })),
+        },
+      );
+      debug = renderReviewCommentFromReport(report, "none", {
+        destination: "local-history",
+        compactHistory: Boolean(history.stage),
+        previousReviewCommentBody: history.historyBody,
+      });
+      if (n === 9) {
+        assert.equal(oldest.length, 6);
+        assert.equal(parseReviewHistory(debug).cycles.length, 8);
+        assert.equal(debug.match(/^- \*\*Recheck:\*\*/gm)?.length, 6);
+        assert.match(debug, /RECHECK_DETAIL/);
+      }
+      history.stage(debug, report);
+      state.save();
+    }
+  },
+);
+
+test(
   "long titles share the old text budget and preserve loss across a private save",
   privatePosixStore,
   (t) => {
