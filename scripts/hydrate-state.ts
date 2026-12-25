@@ -50,7 +50,7 @@ export async function hydrateState(
   const stateRoot = path.resolve(
     args.stateDir ?? env.CLAWSWEEPER_STATE_DIR ?? "../clawsweeper-state",
   );
-  const worktreeRoot = path.resolve(args.worktree ?? process.cwd());
+  const worktreeRoot = canonicalPath(args.worktree ?? process.cwd());
   const hydrateRecords = args.hydrateRecords ?? true;
   const hydrateStateBlobs = args.hydrateStateBlobs ?? true;
   const hydrateGitState = args.hydrateGitState ?? true;

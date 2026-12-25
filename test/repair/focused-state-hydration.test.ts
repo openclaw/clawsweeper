@@ -732,3 +732,87 @@ test("Git operational state hydration allows hard-linked report files across dis
   assert.equal(readFileSync(join(worktreeRoot, "apply-report.json"), "utf8"), '{"ok":true}\n');
   assert.equal(readFileSync(join(stateRoot, "apply-report.json"), "utf8"), '{"ok":true}\n');
 });
+
+test("hydrateState resolves symlinked worktree once across Git, Worker records, and R2 blobs", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "clawsweeper-full-symlink-worktree-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const stateRoot = join(root, "state");
+  const worktreeRoot = join(root, "worktree");
+  mkdirSync(join(stateRoot, "jobs"), { recursive: true });
+  mkdirSync(worktreeRoot, { recursive: true });
+  writeFileSync(join(stateRoot, "jobs", "ok.txt"), "ok\n");
+  writeFileSync(join(stateRoot, "apply-report.json"), '{"ok":true}\n');
+  fs.linkSync(join(stateRoot, "apply-report.json"), join(worktreeRoot, "apply-report.json"));
+  const linkedWorktree = join(worktreeRoot, "jobs");
+  fs.symlinkSync(worktreeRoot, linkedWorktree);
+
+  const resolvedWorktree = fs.realpathSync.native(worktreeRoot);
+  const recordContent = "---\nnumber: 111745\n---\nhydrated record\n";
+  const recordDigest = createHash("sha256").update(recordContent).digest("hex");
+  const assetBytes = Buffer.from("asset-ok\n", "utf8");
+  const assetDigest = createHash("sha256").update(assetBytes).digest("hex");
+
+  const result = await hydrateState(
+    [
+      "--state-dir",
+      stateRoot,
+      "--worktree",
+      linkedWorktree,
+      "--records-url",
+      "https://worker.example.test",
+      "--records-repo-slugs",
+      repoSlug,
+      "--records-item-number",
+      String(itemNumber),
+    ],
+    { CLAWSWEEPER_RECORDS_SECRET: webhookSecret },
+    (async (url: RequestInfo | URL, init?: RequestInit) => {
+      const pathname = new URL(String(url)).pathname;
+      if (pathname === `/internal/state/records/${repoSlug}/items/${itemNumber}`) {
+        return Response.json({ content: recordContent, digest: recordDigest, revision: 7 });
+      }
+      if (pathname.startsWith(`/internal/state/records/${repoSlug}/`)) {
+        return Response.json({ error: "record_not_found" }, { status: 404 });
+      }
+      if (pathname === "/internal/state/blobs/list") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { prefix?: string };
+        return Response.json({
+          blobs:
+            body.prefix === "assets/"
+              ? [
+                  {
+                    path: "assets/badge.txt",
+                    bytes: assetBytes.byteLength,
+                    digest: assetDigest,
+                    digestVerified: true,
+                  },
+                ]
+              : [],
+          nextCursor: null,
+        });
+      }
+      if (pathname === "/internal/state/blobs/chunk") {
+        return new Response(assetBytes, {
+          status: 206,
+          headers: {
+            "content-range": `bytes 0-${assetBytes.byteLength - 1}/${assetBytes.byteLength}`,
+          },
+        });
+      }
+      return Response.json({ error: "not_found" }, { status: 404 });
+    }) as typeof fetch,
+  );
+
+  assert.equal(result.target, resolvedWorktree);
+  assert.equal(fs.lstatSync(join(resolvedWorktree, "jobs")).isSymbolicLink(), false);
+  assert.equal(readFileSync(join(resolvedWorktree, "jobs", "ok.txt"), "utf8"), "ok\n");
+  assert.equal(readFileSync(join(resolvedWorktree, "apply-report.json"), "utf8"), '{"ok":true}\n');
+  assert.equal(readFileSync(join(stateRoot, "apply-report.json"), "utf8"), '{"ok":true}\n');
+  assert.equal(
+    readFileSync(join(resolvedWorktree, "records", repoSlug, "items", `${itemNumber}.md`), "utf8"),
+    recordContent,
+  );
+  assert.equal(readFileSync(join(resolvedWorktree, "assets", "badge.txt"), "utf8"), "asset-ok\n");
+  assert.equal(fs.existsSync(join(resolvedWorktree, "jobs", "records")), false);
+  assert.equal(fs.existsSync(join(resolvedWorktree, "jobs", "assets")), false);
+});
