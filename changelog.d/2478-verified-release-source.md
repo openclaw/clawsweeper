@@ -1,0 +1,1 @@
+- Reject signed releases whose checkout differs from the tagged commit, including when a branch shares the tag name.
