@@ -9,7 +9,10 @@ import { AgentInputScanError } from "./agent-input-scan.js";
 import { reviewNetworkCapability } from "./agent-runner.js";
 import { mediaProofRuntimeHints } from "./clawsweeper-media-proof.js";
 import { PUBLIC_CODEX_MODEL } from "./codex-env.js";
-import { LOCAL_REVIEW_WEB_SEARCH_CONFIG } from "./commit-sweeper.js";
+import {
+  LOCAL_REVIEW_PROJECT_DOC_CONFIG,
+  LOCAL_REVIEW_WEB_SEARCH_CONFIG,
+} from "./commit-sweeper.js";
 import { pullRequestHistoryCoverage } from "./pr-review-history.js";
 import { pullRequestProvenanceEvidence, type CommitPullResolver } from "./pr-review-provenance.js";
 import { produceReviewOutput, type configureReviewOutputItems } from "./review-output-policy.js";
@@ -210,7 +213,10 @@ export function runPreparedReviewItem(
           streamFileBytes: itemOutputBudget.streamFileBytes,
           quietLogs: humanLocalReview,
           ...(options.onUsage ? { onUsage: options.onUsage } : {}),
-          ...(localRange ? { extraCodexConfig: [LOCAL_REVIEW_WEB_SEARCH_CONFIG] } : {}),
+          extraCodexConfig: [
+            ...(localRange ? [LOCAL_REVIEW_WEB_SEARCH_CONFIG] : []),
+            ...(localOnly ? [LOCAL_REVIEW_PROJECT_DOC_CONFIG] : []),
+          ],
         }),
     );
   } catch (error) {

@@ -1,0 +1,1 @@
+- Local range, commit and issue reviews read tracked policies at the selected revision and exclude ignored workspace instructions. The local package includes the OpenClaw plugin manifest used to verify checkout reads.

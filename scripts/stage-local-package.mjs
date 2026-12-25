@@ -20,11 +20,12 @@ const ENTRIES = [
   "dist/codex-process-worker.js",
   "dist/openclaw-process-worker.js",
   // Loaded by path into the OpenClaw checkout inspection, not imported.
-  "dist/clawsweeper-read-receipt.js",
+  "dist/clawsweeper-read-receipt/index.js",
   "dist/git-acquisition-worker.js",
   "scripts/setup-review-tools.mjs",
 ];
 const ASSETS = [
+  "dist/clawsweeper-read-receipt/openclaw.plugin.json",
   "prompts/review-item.md",
   "prompts/review-item-issue.md",
   "prompts/review-item-pr.md",

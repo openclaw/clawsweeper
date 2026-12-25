@@ -29,7 +29,7 @@ function processAlive(pid: number): boolean {
 }
 
 function fakeOpenclaw(root: string): string {
-  const binary = join(root, "fake-openclaw");
+  const binary = join(root, "fake-openclaw.cjs");
   writeFileSync(
     binary,
     `#!/usr/bin/env node
@@ -100,9 +100,10 @@ if (databaseMessages) {
   (async () => {
     const plugins = record.config.plugins ?? {};
     for (const pluginPath of plugins.load?.paths ?? []) {
-      if (plugins.entries?.[path.basename(pluginPath, path.extname(pluginPath))]?.enabled !== true) continue;
+      const manifest = JSON.parse(fs.readFileSync(path.join(pluginPath, "openclaw.plugin.json"), "utf8"));
+      if (plugins.entries?.[manifest.id]?.enabled !== true) continue;
       const handlers = [];
-      const plugin = (await import(require("node:url").pathToFileURL(pluginPath).href)).default;
+      const plugin = (await import(require("node:url").pathToFileURL(path.join(pluginPath, "index.js")).href)).default;
       plugin.register({ on: (hook, handler) => { if (hook === "before_message_write") handlers.push(handler); } });
       for (const message of databaseMessages) for (const handler of handlers) handler({ message });
     }
@@ -789,7 +790,7 @@ for (const repeated of [false, true]) {
     async () => {
       const root = mkdtempSync(join(tmpdir(), "clawsweeper-openclaw-test-"));
       const pidPath = join(root, "openclaw.pid");
-      const binary = join(root, "hanging-openclaw");
+      const binary = join(root, "hanging-openclaw.cjs");
       writeFileSync(
         binary,
         `#!/usr/bin/env node
@@ -886,7 +887,7 @@ test(
   async () => {
     const root = mkdtempSync(join(tmpdir(), "clawsweeper-openclaw-test-"));
     const pidPath = join(root, "openclaw.pid");
-    const binary = join(root, "exiting-openclaw");
+    const binary = join(root, "exiting-openclaw.cjs");
     writeFileSync(
       binary,
       `#!/usr/bin/env node

@@ -13,7 +13,7 @@ const OPENCLAW_PROCESS_WORKER_PATH = fileURLToPath(
 );
 const OPENCLAW_READ_RECEIPT_PLUGIN_ID = "clawsweeper-read-receipt";
 const OPENCLAW_READ_RECEIPT_PLUGIN_PATH = fileURLToPath(
-  new URL(`./${OPENCLAW_READ_RECEIPT_PLUGIN_ID}.js`, import.meta.url),
+  new URL(`./${OPENCLAW_READ_RECEIPT_PLUGIN_ID}/`, import.meta.url),
 );
 const STDERR_FAILURE_TAIL_BYTES = 8 * 1024;
 

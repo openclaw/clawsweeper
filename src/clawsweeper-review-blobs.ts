@@ -3,6 +3,7 @@ import {
   chmodSync,
   existsSync,
   lstatSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   realpathSync,
@@ -11,7 +12,7 @@ import {
   statSync,
 } from "node:fs";
 import { devNull } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { readReviewGit, reviewMergeBase, safeReviewPath } from "./pr-review-evidence.js";
 import { AgentInputScanError, MAX_SCAN_BYTES } from "./agent-input-scan.js";
 import {
@@ -20,6 +21,7 @@ import {
 } from "./review-source-preparation.js";
 import { resolveSpawnCommand } from "./command.js";
 import { runGitAcquisitionResult } from "./git-acquisition.js";
+import type { TransientReviewOutput } from "./review-output-policy.js";
 
 const MAX_GIT_OUTPUT_BYTES = 4 * 1024 * 1024;
 const MAX_REVIEW_TREE_LIST_BYTES = 64 * 1024 * 1024;
@@ -41,6 +43,7 @@ export const REVIEW_TREE_WORKING_COPY_EXPANSION_FACTOR = 2;
 
 interface ReviewTreeMetadata {
   paths: string[];
+  policyLinks: string[];
   blobBytes: bigint;
   missingBlobs?: ReadonlyArray<{ objectId: string; bytes: number }>;
 }
@@ -530,7 +533,7 @@ function reviewTreeMetadata(
     maxBuffer: MAX_REVIEW_TREE_LIST_BYTES,
   });
   const output = checkedReviewGit(result, "review_git_inspection_failed");
-  if (!output) return { paths: [], blobBytes: 0n };
+  if (!output) return { paths: [], policyLinks: [], blobBytes: 0n };
   if (output.includes("\uFFFD")) {
     throw reviewTreeBudgetError(headSha, "Git returned non-UTF-8 checkout metadata");
   }
@@ -543,6 +546,7 @@ function reviewTreeMetadata(
   }
   const entries = output.slice(0, -1).split("\0");
   const paths: string[] = [];
+  const policyLinks: string[] = [];
   const blobObjectIds: string[] = [];
   const attributeObjectIds = new Set<string>();
   for (const entry of entries) {
@@ -553,6 +557,9 @@ function reviewTreeMetadata(
       throw reviewTreeBudgetError(headSha, "Git returned malformed checkout size metadata");
     }
     paths.push(match[4]!);
+    if (match[1] === "120000" && /^AGENTS(?:\.override)?\.md$/i.test(basename(match[4]!))) {
+      policyLinks.push(match[4]!);
+    }
     if (match[2] !== "blob") continue;
     blobObjectIds.push(match[3]!);
     if (match[4] === ".gitattributes" || match[4]!.endsWith("/.gitattributes")) {
@@ -696,6 +703,7 @@ function reviewTreeMetadata(
   }
   return {
     paths,
+    policyLinks,
     blobBytes,
     missingBlobs: remainingMissing.map((objectId) => ({
       objectId,
@@ -980,14 +988,41 @@ function reviewTreeTotals(
   return { files, bytes };
 }
 
-export function materializePullRequestReviewTree({
+export function materializePullRequestReviewTree(
+  options: ReviewTreeMaterializationOptions,
+): boolean {
+  return ensurePullRequestReviewHead(options) && materializeReviewTree(options);
+}
+
+export function materializeLocalReviewTree(
+  targetDir: string,
+  headSha: string,
+  workspace: TransientReviewOutput,
+): string {
+  const root = join(realpathSync(workspace.path), "review-trees");
+  if (!GIT_OBJECT_ID.test(headSha) || !gitCommitExists(targetDir, headSha)) {
+    throw new Error("Local review requires the selected commit to exist locally.");
+  }
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  const worktreeDir = join(root, "0");
+  if (existsSync(worktreeDir)) throw new Error("Local review checkout path already exists.");
+  workspace.addCleanup(() => {
+    if (!removePullRequestReviewTree({ targetDir, worktreeDir })) {
+      throw new Error(`Unable to release local review checkout at ${worktreeDir}.`);
+    }
+  });
+  if (!materializeReviewTree({ targetDir, worktreeDir, headSha })) {
+    throw new Error("Unable to verify the selected local review checkout.");
+  }
+  return worktreeDir;
+}
+
+function materializeReviewTree({
   targetDir,
   worktreeDir,
-  itemNumber,
   headSha,
   resolveBlobSizes,
-}: ReviewTreeMaterializationOptions): boolean {
-  if (!ensurePullRequestReviewHead({ targetDir, itemNumber, headSha })) return false;
+}: Omit<ReviewTreeMaterializationOptions, "itemNumber">): boolean {
   if (existsSync(worktreeDir)) return false;
   const metadata = reviewTreeMetadata(targetDir, headSha, dirname(worktreeDir), resolveBlobSizes);
   if (metadata.paths.length > REVIEW_TREE_MAX_FILES) {
@@ -1028,7 +1063,9 @@ export function materializePullRequestReviewTree({
     "git",
     [
       "-c",
-      "core.hooksPath=/dev/null",
+      `core.hooksPath=${GIT_NULL_DEVICE}`,
+      "-c",
+      "core.sparseCheckout=false",
       "worktree",
       "add",
       "--detach",
@@ -1044,6 +1081,28 @@ export function materializePullRequestReviewTree({
     },
   );
   checkedReviewGit(worktree, "review_checkout_failed");
+  const tracked = metadata.policyLinks.length ? new Set(metadata.paths) : undefined;
+  for (const path of metadata.policyLinks) {
+    const policy = join(worktreeDir, path);
+    let resolved: string | undefined;
+    try {
+      if (lstatSync(policy).isSymbolicLink()) resolved = realpathSync.native(policy);
+    } catch {
+      // Dangling or cyclic links cannot supply pinned instructions.
+    }
+    if (
+      !resolved ||
+      !tracked?.has(relative(worktreeDir, resolved).split(sep).join("/")) ||
+      !statSync(resolved).isFile()
+    ) {
+      removePullRequestReviewTree({ targetDir, worktreeDir });
+      throw reviewTreeBudgetError(
+        headSha,
+        `${JSON.stringify(path)} must resolve to a tracked file in the review checkout`,
+        "source_incompatible",
+      );
+    }
+  }
   const totals = reviewTreeTotals(worktreeDir, REVIEW_TREE_MAX_FILES, REVIEW_TREE_MAX_BYTES);
   if (totals.files > REVIEW_TREE_MAX_FILES || totals.bytes > REVIEW_TREE_MAX_BYTES) {
     removePullRequestReviewTree({ targetDir, worktreeDir });

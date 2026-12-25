@@ -1,6 +1,7 @@
 import { DEFAULT_REVIEW_CODEX_TIMEOUT_MS } from "./clawsweeper-policy.js";
 import { localReviewCommand } from "./clawsweeper-local-composition.js";
 import { runPreparedReviewItem, writePreparedReviewReport } from "./clawsweeper-review-item.js";
+import { materializeLocalReviewTree } from "./clawsweeper-review-blobs.js";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { oversizedPrSourceSnapshot } from "./clawsweeper-oversized-pr-freshness.js";
 import { reportReviewDecision } from "./report-review-decision.js";
@@ -264,6 +265,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
       humanLocalReview,
       openclawDir,
       artifactDir,
+      reviewWorkspace,
       reviewWorkspaceDir,
       itemsDir,
       batchSize,
@@ -369,7 +371,16 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
     let cacheHits = 0;
     try {
       const reviewTreesDir = join(realpathSync(reviewWorkspaceDir), "review-trees");
-      if (readonlyOpenclaw) makeTreeReadOnly(openclawDir, readonlyModeSnapshots);
+      if (readonlyOpenclaw && !localOnly) makeTreeReadOnly(openclawDir, readonlyModeSnapshots);
+      let localIssueDir: string | undefined;
+      const issueOrPreparedTree = (item: Item, preparedTree: string): string => {
+        if (!localOnly || item.kind !== "issue") return preparedTree;
+        if (!localIssueDir) {
+          localIssueDir = materializeLocalReviewTree(openclawDir, git.mainSha, reviewWorkspace);
+          if (readonlyOpenclaw) makeTreeReadOnly(localIssueDir, readonlyModeSnapshots);
+        }
+        return localIssueDir;
+      };
       assertCurrentOutputBudget();
       const selectionOptions: Parameters<typeof selectCandidates>[0] = {
         batchSize,
@@ -568,7 +579,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
                 ? { kind: "committed", baseSha: typeof baseSha === "string" ? baseSha : "", headSha: headSha ?? "", gitMetadata }
                 : { kind: "prompt" },
               itemNumber: item.number,
-              openclawDir: reviewOpenclawDir,
+              openclawDir: issueOrPreparedTree(item, reviewOpenclawDir),
               preserveCodexAuth: localOnly,
               timeoutMs: timeoutMs === 0 ? DEFAULT_REVIEW_CODEX_TIMEOUT_MS : timeoutMs,
             });
@@ -1412,6 +1423,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
           reviewOutputMediaLimits(outputBudget, proofScratchDir), writeOutputMetadata,
         );
         const usageLedger = reviewLedger;
+        reviewOpenclawDir = issueOrPreparedTree(item, reviewOpenclawDir);
         const { decision, runtime, codexFailure, codexFailureRetryable, snapshotHash } = runPreparedReviewItem({
           item, context, git, model, sandboxMode, localOnly, localRange: false,
           reviewOpenclawDir, reviewTreesDir, additionalPrompt, proofScratchDir,

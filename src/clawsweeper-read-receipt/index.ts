@@ -1,6 +1,6 @@
 import { appendFileSync } from "node:fs";
 
-// Standalone OpenClaw plugin (its file name is the plugin id) loaded only into
+// OpenClaw plugin loaded only into
 // the checkout-inspection agent. OpenClaw runs before_message_write for every
 // transcript message before storing it, so the inspection gets the same
 // { message } lines whether the release keeps sessions in JSONL files or in its

@@ -13,6 +13,9 @@ The local package contains the full committed-range reviewer. It
 does not contain hosted admission, publication, or service state. The scoped
 package uses private npm metadata under `@openclaw/clawsweeper` and exposes
 the `clawsweeper` command. It does not require npm registry publication.
+The OpenClaw checkout inspector loads its receipt plugin from the packaged
+`dist/clawsweeper-read-receipt/` directory, which contains its entrypoint
+and manifest.
 
 The [v0.3.3 release](https://github.com/openclaw/clawsweeper/releases/tag/v0.3.3)
 provides `clawsweeper-local-envelope.tar.gz`. It contains `clawsweeper-local.tgz`,

@@ -707,9 +707,12 @@ publication and cache metrics stay in the hosted command. This is a source
 checkout entrypoint, not an installable package. Diagnostics integration remains
 separate; `codex:local:check` still invokes its existing model smoke test.
 
-Without `--target-dir`, `--local-range` reviews the checkout where the command
-was invoked. Pass `--target-dir <path>` when invoking ClawSweeper from a
-different checkout. Local range review accepts unlisted and private repositories
+Without `--target-dir`, `--local-range` selects the branch where the command
+was invoked. Pass `--target-dir <path>` to select a different checkout.
+The reviewer reads the selected commit in a temporary checkout. Ignored files
+and working-copy policy overrides stay in the caller's checkout. Codex can
+still load global instructions from its configured login profile.
+Local range review accepts unlisted and private repositories
 without central registration. `--target-repo owner/repo` overrides the existing
 `CLAWSWEEPER_TARGET_REPO` / `TARGET_REPO` selectors; otherwise the checkout's
 GitHub `origin` supplies its identity. For a checkout without a GitHub origin,
@@ -720,11 +723,10 @@ or apply. The range is `merge-base(<base>, HEAD)..HEAD`, includes
 committed work only, and refuses a dirty working tree. `--body-file` can supply
 the proposed PR body and `--additional-policy` can layer an extra local policy.
 
-This mode withholds GitHub token variables, points `gh` at an empty config
-directory inside private run scratch, disables Codex web search, skips host-side
-URL/media preprocessing, and makes no GitHub reads or writes. It is not
-air-gapped: the Codex model invocation still uses its configured network
-service.
+Reviewer tools receive an empty `gh` config and no GitHub token variables.
+Local range reviews disable Codex web search and skip URL/media preprocessing.
+Host-side provenance can query GitHub, history preparation can fetch missing
+blobs, and inference uses the configured model service.
 
 To keep local follow-up context without retaining reports or debug artifacts,
 pass `--local-history` on the first `--local-range` or `--local-only` review

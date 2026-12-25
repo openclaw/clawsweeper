@@ -23,10 +23,12 @@ import {
   githubReviewBlobSizes,
   hydratePullRequestReviewBlobs,
   hydratePullRequestReviewHistory,
+  materializeLocalReviewTree,
   materializePullRequestReviewTree,
   removePullRequestReviewTree,
   ReviewGitError,
 } from "../dist/clawsweeper-review-blobs.js";
+import { createTransientReviewOutput } from "../dist/review-output-policy.js";
 import {
   AgentInputScanError,
   agentInputScanFailureExitCode,
@@ -47,6 +49,52 @@ import { validationRecoveryRequired } from "../dist/validation-recovery.js";
 import { withMockGh } from "./helpers.ts";
 
 const { withGitHubRun } = gitHubRuntime;
+
+test(
+  "local review follows tracked policy links only inside the selected commit",
+  {
+    skip: process.platform === "win32",
+  },
+  () => {
+    const fixture = createTransientReviewOutput("review-policy-links-");
+    const repo = join(fixture.path, "source");
+    try {
+      mkdirSync(repo);
+      git(repo, "init", "--template=");
+      writeFileSync(join(fixture.path, "operator.md"), "personal policy");
+      writeFileSync(join(repo, "policy.md"), "committed policy");
+      fs.symlinkSync("policy.md", join(repo, "AGENTS.md"));
+      for (const external of [false, true]) {
+        if (external) {
+          rmSync(join(repo, "AGENTS.md"));
+          fs.symlinkSync(join(fixture.path, "operator.md"), join(repo, "AGENTS.md"));
+        }
+        git(repo, "add", ".");
+        git(
+          repo,
+          "-c",
+          "user.name=Reviewer",
+          "-c",
+          "user.email=review@example.invalid",
+          "-c",
+          "commit.gpgSign=false",
+          "commit",
+          "-qm",
+          "select policy",
+        );
+        const workspace = createTransientReviewOutput("local-policy-checkout-", fixture);
+        const checkout = () =>
+          materializeLocalReviewTree(repo, git(repo, "rev-parse", "HEAD"), workspace);
+        if (external) assert.throws(checkout, /must resolve to a tracked file/);
+        else assert.equal(readFileSync(join(checkout(), "AGENTS.md"), "utf8"), "committed policy");
+        workspace.cleanup();
+        assert.equal(git(repo, "worktree", "list", "--porcelain").split("worktree ").length, 2);
+      }
+    } finally {
+      fixture.cleanup();
+    }
+  },
+);
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();

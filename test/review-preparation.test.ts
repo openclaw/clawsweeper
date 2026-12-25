@@ -473,6 +473,7 @@ for (const uncertain of [false, true])
   test(`post-preparation cleanup follows nested recovery cause: uncertain=${uncertain}`, () => {
     const root = mkdtempSync(join(tmpdir(), "clawsweeper-readonly-preparation-"));
     const scratch = join(root, "tmp");
+    const targetDir = join(root, "target");
     const recovery = Object.assign(
       new ValidationRecoveryRequiredError("unsettled Git", undefined, [root]),
       { code: "EPROCESSSETTLEMENT" },
@@ -488,12 +489,22 @@ for (const uncertain of [false, true])
       mkdirSync(scratch);
       process.env.TMPDIR = scratch;
       writeFileSync(snapshot.path, "fixture\n");
+      mkdirSync(targetDir);
+      const localGit = (...args: string[]) =>
+        childProcess.execFileSync("git", args, { cwd: targetDir, encoding: "utf8" }).trim();
+      localGit("init", "-q");
+      localGit("config", "user.name", "Fixture");
+      localGit("config", "user.email", "fixture@example.invalid");
+      localGit("config", "commit.gpgsign", "false");
+      localGit("commit", "--allow-empty", "-qm", "base");
+      const baseSha = localGit("rev-parse", "HEAD");
+      writeFileSync(join(targetDir, "tracked.txt"), "selected source\n");
+      localGit("add", "tracked.txt");
+      localGit("commit", "-qm", "head");
+      const headSha = localGit("rev-parse", "HEAD");
       const dependencies = {
         DEFAULT_PLAN_BATCH_SIZE: 3,
-        buildLocalRangeReview: () => ({
-          baseSha: "b".repeat(40),
-          headSha: "c".repeat(40),
-        }),
+        buildLocalRangeReview: () => ({ baseSha, headSha }),
         defaultItemsDir: () => join(root, "items"),
         defaultLocalRangeArtifactDir: () => join(root, "retained"),
         defaultLocalRangeHistoryPath: () => join(root, "history"),
@@ -503,12 +514,13 @@ for (const uncertain of [false, true])
         },
         gitInfo: () => assert.fail("local range must not load remote Git metadata"),
         localExactReviewItem: () => false,
-        makeTreeReadOnly: (_path: string, snapshots: Array<{ path: string; mode: number }>) => {
+        makeTreeReadOnly: (path: string, snapshots: Array<{ path: string; mode: number }>) => {
+          assert.notEqual(path, targetDir);
           snapshots.push(snapshot);
           throw failure;
         },
         repoFromArgs: () => repositoryProfileFor("openclaw/clawsweeper"),
-        resolveReviewCheckout: () => ({ openclawDir: root }),
+        resolveReviewCheckout: () => ({ openclawDir: targetDir }),
         restoreTreeModes: (snapshots: Array<{ path: string; mode: number }>) => {
           restored = [...snapshots];
         },
@@ -533,7 +545,7 @@ for (const uncertain of [false, true])
               "--target-repo",
               "openclaw/clawsweeper",
               "--target-dir",
-              root,
+              targetDir,
               "--readonly-openclaw",
             ]),
             localDependencies,

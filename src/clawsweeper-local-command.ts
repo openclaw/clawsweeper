@@ -1,5 +1,6 @@
-import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { materializeLocalReviewTree } from "./clawsweeper-review-blobs.js";
 import { boolArg, stringArg, type Args } from "./clawsweeper-args.js";
 import { agentInputScanFailureExitCode } from "./agent-input-scan.js";
 import { LOCAL_CODEX_PROFILE } from "./codex-item-profile.js";
@@ -53,7 +54,7 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
     localRangeData,
     openclawDir,
     artifactDir,
-    reviewWorkspaceDir,
+    reviewWorkspace,
     model,
     sandboxMode,
     timeoutMs,
@@ -107,8 +108,13 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
     outputEmitted = true;
   };
   try {
-    const reviewTreesDir = join(realpathSync(reviewWorkspaceDir), "review-trees");
-    if (readonlyOpenclaw) dependencies.makeTreeReadOnly(openclawDir, readonlyModeSnapshots);
+    const reviewOpenclawDir = materializeLocalReviewTree(
+      openclawDir,
+      localRangeData.headSha,
+      reviewWorkspace,
+    );
+    const reviewTreesDir = dirname(reviewOpenclawDir);
+    if (readonlyOpenclaw) dependencies.makeTreeReadOnly(reviewOpenclawDir, readonlyModeSnapshots);
     assertCurrentOutputBudget();
     const itemOutputBudget = configureReviewOutputItems(outputBudget, 1);
     assertReviewOutputFilePeak(outputSelection.retention, 1);
@@ -164,7 +170,7 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
         sandboxMode,
         localOnly: true,
         localRange: true,
-        reviewOpenclawDir: openclawDir,
+        reviewOpenclawDir,
         reviewTreesDir,
         additionalPrompt,
         proofScratchDir,
