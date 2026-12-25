@@ -1,5 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { runText, SWEEPER_COMMAND_MAX_BUFFER_BYTES, UserFacingCommandError } from "./command.js";
+import { realpathSync } from "node:fs";
+import { resolve } from "node:path";
+import { SWEEPER_COMMAND_MAX_BUFFER_BYTES, UserFacingCommandError } from "./command.js";
 import { commitMetadata, dirtyWorktree } from "./commit-sweeper.js";
 import { readReviewGit, type ReviewGitReadOptions } from "./pr-review-evidence.js";
 import { truncateText } from "./clawsweeper-text.js";
@@ -124,10 +126,8 @@ export function createLocalRangeReviewer({
     repo: string,
     baseRef: string,
   ): { item: Item; context: ItemContext; baseSha: string; headSha: string; worktreeRoot: string } {
-    const targetDir = runText("git", ["rev-parse", "--show-toplevel"], {
-      cwd,
-      trim: "none",
-    }).replace(/\r?\n$/, "");
+    const toRoot = run("git", ["rev-parse", "--show-cdup"], { cwd }).trim();
+    const targetDir = toRoot ? resolve(realpathSync.native(cwd), toRoot) : cwd;
     const base = baseRef || "origin/main";
     const headSha = run("git", ["rev-parse", "HEAD"], { cwd: targetDir }).trim();
     const baseSha = run("git", ["merge-base", base, "HEAD"], { cwd: targetDir }).trim();
