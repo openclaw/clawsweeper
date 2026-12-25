@@ -700,6 +700,30 @@ test("an active start lease preserves the prior completed review cycle", () => {
   });
 });
 
+test("a failed retry keeps the completed close proposal as its comparison point", () => {
+  const reason = "duplicate_or_superseded";
+  const proposal = keepOpenPullReport({
+    decision: "close",
+    close_reason: reason,
+    main_sha: "a".repeat(40),
+  });
+  const failure = keepOpenPullReport({
+    review_status: "failed",
+    pull_head_sha: "b".repeat(40),
+    reviewed_at: "2026-06-25T12:00:00Z",
+  });
+  for (const suppressAutomationMarkers of [true, false]) {
+    const close = renderReviewCommentFromReport(proposal, reason, { suppressAutomationMarkers });
+    const retry = renderReviewCommentFromReport(failure, "none", {
+      suppressAutomationMarkers,
+      previousReviewCommentBody: `${close}\n<!-- clawsweeper-review item=101 -->`,
+    });
+    const review = projectReview(retry);
+    assert.equal(review.completedReviewCycles, 1);
+    assert.equal(review.coverage.completedCycle?.sha, CURRENT_REVIEW_HEAD_SHA);
+  }
+});
+
 test("failed review comments do not become completed history cycles", () => {
   const failedComment = renderReviewCommentFromReport(
     keepOpenPullReport({ review_status: "failed" }),

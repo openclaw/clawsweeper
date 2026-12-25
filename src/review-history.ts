@@ -566,13 +566,12 @@ export function reviewHistoryCycleFromCommentBody(body: string): ReviewHistoryCy
     if (verdict) break;
     verdict = line.trim().match(VERDICT_LINE_PATTERN)?.[1]?.trim() ?? "";
   }
-  if (!verdict) return null;
   const freshnessIndex = verdict.toLowerCase().indexOf("_reviewed ");
   if (freshnessIndex >= 0) verdict = verdict.slice(0, freshnessIndex).trim();
-  if (!verdict || verdict === FAILED_REVIEW_VERDICT) return null;
+  if (verdict === FAILED_REVIEW_VERDICT) return null;
   const inlineReviewedAt = body.match(/_reviewed ([^_]+?)\.?_/i)?.[1]?.trim();
   const markerSha = reviewMarkerAttribute(body, "sha");
-  const markers = markerSha ? [] : trailingHtmlComments(body);
+  const markers = markerSha && verdict ? [] : trailingHtmlComments(body);
   const item = markers.pop()?.match(/^<!-- clawsweeper-review item=([1-9]\d*) -->$/)?.[1];
   const version = item ? reviewVersionFromMarkers(markers, Number(item)) : null;
   const reviewedAt =
@@ -583,6 +582,15 @@ export function reviewHistoryCycleFromCommentBody(body: string): ReviewHistoryCy
   const sha =
     markerSha ??
     (version?.headSha && /^[0-9a-f]{40}$/i.test(version.headSha) ? version.headSha : "unknown");
+  if (!verdict) {
+    if (
+      version?.headSha !== sha ||
+      !/^[0-9a-f]{40}$/i.test(sha) ||
+      !/^Codex review notes: /m.test(body)
+    )
+      return null;
+    return { reviewedAt, sha, verdict: "review notes.", findings: [] };
+  }
   return {
     reviewedAt,
     sha,
