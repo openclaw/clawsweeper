@@ -734,7 +734,9 @@ export function emitReviewOutput(
   const reports = results.map((result) => {
     const { markdown } = result;
     const reviewAction =
-      result.itemNumber === undefined || frontMatterValue(markdown, "type") !== "pull_request"
+      result.itemNumber === undefined ||
+      frontMatterValue(markdown, "type") !== "pull_request" ||
+      frontMatterValue(markdown, "close_reason") === "oversized_pull_request"
         ? undefined
         : status !== "completed" || !sourceCurrent
           ? ("review_incomplete" as const)

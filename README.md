@@ -677,8 +677,8 @@ author hold takes precedence without waiving missing proof or fixes. Check the
 full report and current head, proof, body and CI separately. Local ranges recheck
 the head, merge base and clean worktree at output; exact-item results describe the
 reviewed snapshot, not later GitHub activity. Never hand off on a nonzero exit,
-missing report, absent or unknown action, or stale evidence. Issue reports and
-the separate commit reviewer do not emit PR actions.
+missing report, absent or unknown action, or stale evidence. Metadata-only oversized
+PR reports, issue reports and the separate commit reviewer do not emit PR actions.
 
 For a committed-range
 review, add `--preflight` to generate a bounded advisory PR-body block in that
