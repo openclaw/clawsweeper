@@ -162,7 +162,10 @@ export function fetchReviewedPrActivityCursors(
     const query = reviewedPrActivityCursorV2Query(owner, name, v2Numbers);
     try {
       const response = ghJson<unknown>(["api", "graphql", "-f", `query=${query}`]);
+      const { failures } = reviewedPrActivityCursorsV2FromGraphql(response, v2Numbers);
       for (const number of v2Numbers) {
+        // An incomplete snapshot falls back to v1, which reads REST itself.
+        if (failures[String(number)]) continue;
         const path = `repos/${repo}/pulls/${number}`;
         restoreReviewedPrActivityCommits(response, number, {
           reviews: () => ghPagedLimit<unknown>(`${path}/reviews`, MAX_REVIEWED_PR_ACTIVITY),
