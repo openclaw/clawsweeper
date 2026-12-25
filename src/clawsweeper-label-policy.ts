@@ -74,10 +74,12 @@ function recommendedMergeRiskOptionCategory(
   return options.find((option) => option.recommended)?.category ?? null;
 }
 
-function securityReviewNeedsContributorWork(options: {
+function reviewNeedsContributorFix(options: {
+  beforeMergeItems: readonly Pick<PublicBeforeMergeItem, "state" | "owner">[];
   securityReview: Pick<SecurityReview, "status">;
   mergeRiskOptions: readonly Pick<MergeRiskOption, "category" | "recommended">[];
 }): boolean {
+  if (options.beforeMergeItems.some(beforeMergeItemNeedsAuthor)) return true;
   if (options.securityReview.status !== "needs_attention") return false;
   return recommendedMergeRiskOptionCategory(options.mergeRiskOptions) !== "accept_risk";
 }
@@ -98,9 +100,7 @@ export function prStatusLabelKind(options: {
   hasRecentAuthorActivity: boolean;
 }): PrStatusLabelKind | null {
   const unresolvedWork =
-    options.proofPolicy.needsContributorAction ||
-    options.beforeMergeItems.some(beforeMergeItemNeedsAuthor) ||
-    securityReviewNeedsContributorWork(options);
+    options.proofPolicy.needsContributorAction || reviewNeedsContributorFix(options);
   if (options.hasRepairLoopPauseLabel) return null;
   if (options.hasRecentReReviewRequest) return "re_review_loop";
   if (options.hasRecentAuthorActivity && unresolvedWork) return "actively_grinding";
@@ -270,8 +270,9 @@ export function reviewActionFromReport(
   ) {
     return "wait_for_author";
   }
+  const inputs = reviewStatusInputs(markdown, readiness);
   const status = prStatusLabelKind({
-    ...reviewStatusInputs(markdown, readiness),
+    ...inputs,
     hasRepairLoopPauseLabel: hasRepairLoopPauseLabel(frontMatterStringArray(markdown, "labels")),
     hasRecentReReviewRequest: false,
     hasRecentAuthorActivity: false,
@@ -280,8 +281,9 @@ export function reviewActionFromReport(
     case "ready_for_maintainer_look":
       return "hand_off";
     case "needs_proof":
-      return "provide_proof";
     case "needs_maintainer_proof_decision":
+      if (status === "needs_proof" && !readiness.maintainerDecisionPending) return "provide_proof";
+      return reviewNeedsContributorFix(inputs) ? "fix_blockers" : "ask_maintainer";
     case "waiting_on_maintainer":
       return "ask_maintainer";
     case "waiting_on_author":

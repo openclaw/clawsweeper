@@ -30,6 +30,7 @@ import {
 } from "../dist/clawsweeper-policy.js";
 import {
   canonicalPullRequestClusterForTest,
+  closeDecision,
   detailsBody,
   item,
   realBehaviorProofReportSection,
@@ -328,12 +329,15 @@ test("local PR actions and hosted guidance agree without treating completion as 
     priority: 3,
   });
   const hold = { kind: "author_hold", text: "Wait for the author." };
+  const { maintainerDecision } = closeDecision({ closeReason: "unconfirmed_product_direction" });
+  const blocker = reviewFinding({ title: "Fix missing input", priority: 2 });
   const missingProof = {
     status: "missing",
     summary: "Show the command.",
     evidenceKind: "none",
     needsContributorAction: true,
   };
+  const heldProof = { ...missingProof, status: "insufficient", needsContributorAction: false };
   const selection = {
     retention: "none",
     resultFormat: "json",
@@ -371,6 +375,13 @@ test("local PR actions and hosted guidance agree without treating completion as 
       },
     ],
     ["provide_proof", { realBehaviorProof: missingProof }],
+    ["ask_maintainer", { maintainerDecision, realBehaviorProof: missingProof }],
+    [
+      "fix_blockers",
+      { maintainerDecision, realBehaviorProof: missingProof, reviewFindings: [blocker] },
+    ],
+    ["ask_maintainer", { realBehaviorProof: heldProof }],
+    ["fix_blockers", { realBehaviorProof: heldProof, reviewFindings: [blocker] }],
     ["ask_maintainer", { nextStep: { kind: "maintainer", text: "Choose a product direction." } }],
     ["wait_for_author", { nextStep: hold }],
     ["wait_for_author", { nextStep: [hold], realBehaviorProof: missingProof }],
@@ -389,6 +400,10 @@ test("local PR actions and hosted guidance agree without treating completion as 
     assert.ok(guidance);
     const comment = renderReviewCommentFromReport(markdown, "none");
     assert.ok(comment.includes("**Next action:** " + guidance));
+    if ("maintainerDecision" in changes)
+      assert.match(comment, /After the maintainer chooses an approach/);
+    if ("realBehaviorProof" in changes && changes.realBehaviorProof === heldProof)
+      assert.match(comment, /Resolve real behavior proof assessment/);
     if (expected === "wait_for_author" && "realBehaviorProof" in changes)
       assert.match(comment, /Add real behavior proof/);
     if ("reviewFindings" in changes && changes.reviewFindings.length === 2)
