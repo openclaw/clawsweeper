@@ -3,6 +3,7 @@ import { DEFAULT_ALLOWED_REPOSITORY_PERMISSIONS } from "./comment-router/admissi
 import { currentProjectRepo } from "./project-repo.js";
 import { assertRepo, commaSet, positiveInteger } from "./comment-router-utils.js";
 import { CLAWSWEEPER_APP_BOT_LOGINS } from "../clawsweeper-bot-identity.js";
+import { boolEnv } from "../value-coerce.js";
 import { DEFAULT_TARGET_REPO, SWEEP_WORKFLOW } from "./constants.js";
 export { DEFAULT_TARGET_REPO } from "./constants.js";
 
@@ -57,11 +58,10 @@ export function readCommentRouterConfig(args: LooseRecord): CommentRouterConfig 
   assertRepo(targetRepo, "repo");
   assertRepo(reviewRepo, "review-repo");
 
-  const forceReprocess = Boolean(
-    args["force-reprocess"] ||
-    args.force_reprocess ||
-    process.env.CLAWSWEEPER_COMMENT_FORCE_REPROCESS === "1",
-  );
+  const forceReprocess =
+    booleanFlag(args["force-reprocess"]) ||
+    booleanFlag(args.force_reprocess) ||
+    process.env.CLAWSWEEPER_COMMENT_FORCE_REPROCESS === "1";
   const requestedAttemptId =
     args["attempt-id"] ??
     args.attempt_id ??
@@ -77,15 +77,17 @@ export function readCommentRouterConfig(args: LooseRecord): CommentRouterConfig 
     throw new Error("--force-reprocess requires --attempt-id or GITHUB_RUN_ID");
   }
 
+  const execute = booleanFlag(args.execute);
+
   return {
     targetRepo,
     targetBranch,
     reviewRepo,
     reviewWorkflow,
-    execute: Boolean(args.execute),
+    execute,
     forceReprocess,
     attemptId,
-    writeReport: Boolean(args["write-report"] || args.execute),
+    writeReport: booleanFlag(args["write-report"]) || execute,
     maxComments: positiveInteger(
       args["max-comments"] ?? process.env.CLAWSWEEPER_COMMENT_MAX_COMMENTS ?? 100,
       "max-comments",
@@ -138,6 +140,12 @@ export function forcedReplayCommandFields(
 ): LooseRecord {
   if (!config.forceReprocess || !config.attemptId) return {};
   return { forced_replay: true, attempt_id: config.attemptId };
+}
+
+function booleanFlag(value: JsonValue): boolean {
+  if (value === true) return true;
+  if (typeof value !== "string") return false;
+  return boolEnv(value.trim(), false);
 }
 
 function stringSetting(value: JsonValue, fallback: string): string {

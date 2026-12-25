@@ -1,0 +1,1 @@
+- Strip GitHub Enterprise token aliases from Codex subprocess environments and parse comment-router boolean CLI flags strictly so `--execute false` stays dry-run.

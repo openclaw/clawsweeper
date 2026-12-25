@@ -121,3 +121,42 @@ test("retired repair policy inputs cannot block review routing", () => {
   assert.equal("repairRepo" in config, false);
   assert.equal("maxLiveWorkers" in config, false);
 });
+
+test("comment router config fails closed on false string boolean flags", () => {
+  const previousForce = process.env.CLAWSWEEPER_COMMENT_FORCE_REPROCESS;
+  delete process.env.CLAWSWEEPER_COMMENT_FORCE_REPROCESS;
+  try {
+    const base = {
+      repo: "openclaw/example",
+      "review-repo": "openclaw/clawsweeper",
+    };
+    for (const falsy of ["false", "0", "no", "off", "FALSE"]) {
+      const disabled = readCommentRouterConfig({
+        ...base,
+        execute: falsy,
+        "force-reprocess": falsy,
+        "write-report": falsy,
+      });
+      assert.equal(disabled.execute, false, falsy);
+      assert.equal(disabled.forceReprocess, false, falsy);
+      assert.equal(disabled.writeReport, false, falsy);
+    }
+
+    const bare = readCommentRouterConfig({ ...base, execute: true });
+    assert.equal(bare.execute, true);
+    assert.equal(bare.writeReport, true);
+
+    const explicit = readCommentRouterConfig({
+      ...base,
+      execute: "true",
+      "force-reprocess": "yes",
+      "attempt-id": "forced-replay-1",
+    });
+    assert.equal(explicit.execute, true);
+    assert.equal(explicit.forceReprocess, true);
+    assert.equal(explicit.writeReport, true);
+  } finally {
+    if (previousForce === undefined) delete process.env.CLAWSWEEPER_COMMENT_FORCE_REPROCESS;
+    else process.env.CLAWSWEEPER_COMMENT_FORCE_REPROCESS = previousForce;
+  }
+});

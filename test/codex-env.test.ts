@@ -110,3 +110,28 @@ test(`${builder.name} strips case variants and unused numbered override keys`, (
     process.env = original;
   }
 });
+
+test(`${builder.name} strips GitHub Enterprise token aliases while preserving explicit ghToken`, () => {
+  const original = process.env;
+  try {
+    process.env = {
+      ...original,
+      GH_TOKEN: "ambient-github",
+      GITHUB_TOKEN: "ambient-actions",
+      GH_ENTERPRISE_TOKEN: "enterprise-token",
+      GITHUB_ENTERPRISE_TOKEN: "enterprise-token-alias",
+    };
+    const env = builder({ ghToken: "explicit-read" });
+    assert.equal(env.GH_TOKEN, "explicit-read");
+    assert.equal(env.GITHUB_TOKEN, undefined);
+    assert.equal(env.GH_ENTERPRISE_TOKEN, undefined);
+    assert.equal(env.GITHUB_ENTERPRISE_TOKEN, undefined);
+
+    const noTokenEnv = builder();
+    assert.equal(noTokenEnv.GH_TOKEN, undefined);
+    assert.equal(noTokenEnv.GH_ENTERPRISE_TOKEN, undefined);
+    assert.equal(noTokenEnv.GITHUB_ENTERPRISE_TOKEN, undefined);
+  } finally {
+    process.env = original;
+  }
+});
