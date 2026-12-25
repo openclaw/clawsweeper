@@ -232,7 +232,8 @@ test("runtime prompt renders only the applicable PR review instructions", () => 
   assert.match(firstReview, /For this external PR, real-behavior proof gates merge/);
   assert.doesNotMatch(firstReview, /This PR is maintainer-authored|Re-review: when the context/);
   assert.match(firstReview, /Trace new or expanded test setup through helpers/);
-  assert.doesNotMatch(firstReview, /Limit test setup advice/);
+  assert.match(firstReview, /report all supported independent defects together/);
+  assert.doesNotMatch(firstReview, /Limit test setup advice|Reconcile prior advice/);
   assert.match(firstReview, /Authority chain, inside the existing outputs/);
   assert.match(firstReview, /Keep repository-managed locale PRs open/);
   assert.doesNotMatch(firstReview, /<!-- \/?review-section/);
@@ -259,6 +260,17 @@ test("runtime prompt renders only the applicable PR review instructions", () => 
       git,
     );
   const comparable = withPrior(prior);
+  for (const prompt of [followUp, comparable]) {
+    assert.match(prompt, /Report all current blockers together, even on unchanged code/);
+    assert.match(
+      prompt,
+      /missing or truncated history leaves prior reporting or comparison uncertain/,
+    );
+    assert.match(
+      prompt,
+      /P3 advice and optional rank-ups only for a specific new or worsened issue/,
+    );
+  }
   assert.match(comparable, /Trace new or expanded test setup through helpers/);
   assert.match(
     comparable,

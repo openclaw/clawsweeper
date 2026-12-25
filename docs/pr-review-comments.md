@@ -979,11 +979,16 @@ than erasing its findings before the fresh review runs.
 The review lane feeds the parsed ledger back to the reviewer as
 `previousClawSweeperReview.earlierReviewCycles` plus a
 `completedReviewCycles` count, and the review prompt requires re-review
-continuity: verify prior findings first, report every remaining blocking
-concern in one pass, and mark findings on previously reviewed, unchanged code
-with `lateFinding: true` only after comparing the current file with an earlier
-reviewed SHA, so review churn stays measurable without guessing from titles or
-line numbers.
+continuity. The first pass covers the full introduced change and reports
+independent defects together, even when one would already block the PR. Later
+passes verify repairs and inspect new changes and their effects, including
+failures outside the latest diff. An unresolved failure, a regression and a
+previously missed blocker all still need reporting.
+
+Only the last case merits `lateFinding: true`. The reviewer cites the earlier
+reviewed SHA and shows that the same failure was already visible then. If a
+truncated list could have included it, or the comparison is unavailable, the
+reviewer reports the bug without claiming it was missed.
 
 Trusted raw self-comments are deliberately removed from discussion and replaced
 by this reviewer-only projection. It now includes bounded parsed `rankUpMoves`
@@ -1044,8 +1049,10 @@ No reference, claim, repeated title, shared line, later pass or missing item
 settles a finding. Check the underlying behavior and evidence on the current
 revision before repeating a blocker, accepting a fix or reporting a regression.
 
-Continuity instructions require checking concrete prior items against current
-evidence and recorded dispositions. Historical next steps, including old
+Prior P3 advice and optional rating suggestions are reconciled in evidence,
+not reissued or replaced for unchanged work. Fresh advice needs a new or
+worsened issue since the last completed review. This does not excuse required
+patch repairs. Historical next steps, including old
 context-only warnings, remain evidence rather than fresh instructions to repeat
 them. Intentional filtering alone must not create a finding, risk, decision,
 next step, or rank-up requiring another reading of unspecified advice. Genuine
