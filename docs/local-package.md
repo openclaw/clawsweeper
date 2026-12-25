@@ -160,7 +160,7 @@ macOS must all consume the producer's exact artifact ID successfully before the
 workflow exposes that ID. A failed or skipped consumer prevents the release job.
 
 The caller pins `openclaw/release-workflows` at
-`933d6886e83ec26f29f13b3444638f0d7fd9cde3`. That shared workflow downloads the
+`647e723d6e55a329614665b2d0ace005aace7ad1`. That shared workflow downloads the
 same-run ID into `RELEASE_ASSET_INPUT_DIR`. The dependency-free
 `scripts/release-local-package-envelope.mjs` validates the original four files,
 their hashes and locked resolution, and their source commit, tree, and clean

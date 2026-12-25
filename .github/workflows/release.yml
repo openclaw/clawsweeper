@@ -50,7 +50,7 @@ jobs:
       checks: read
       contents: write
       statuses: read
-    uses: openclaw/release-workflows/.github/workflows/release-source.yml@933d6886e83ec26f29f13b3444638f0d7fd9cde3
+    uses: openclaw/release-workflows/.github/workflows/release-source.yml@647e723d6e55a329614665b2d0ace005aace7ad1
     with:
       version: ${{ inputs.version }}
       dry_run: ${{ !inputs.publish }}
