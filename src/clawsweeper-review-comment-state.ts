@@ -30,7 +30,7 @@ import {
   REVIEW_STARTED_STATUS,
 } from "./review-comment-markers.js";
 import { CODE_PASS_WITH_FAILED_CHECKS } from "./clawsweeper-markdown.js";
-import { neutralizeReviewControlMarkers, reviewVersionFromMarkers } from "./review-history.js";
+import { neutralizeReviewControlMarkers } from "./review-history.js";
 import { targetRepo } from "./repository-profiles.js";
 import { ghPaged } from "./clawsweeper-github-context.js";
 import { ghJson } from "./clawsweeper-github-execution.js";
@@ -561,7 +561,26 @@ function durableReviewVersionFromBody(
   const identity = reviewCommentMarker(number);
   const identityIndex = body.lastIndexOf(identity);
   if (identityIndex < 0 || body.slice(identityIndex + identity.length).trim()) return null;
-  return reviewVersionFromMarkers(trailingHtmlComments(body.slice(0, identityIndex)), number);
+  for (const markerComment of trailingHtmlComments(body.slice(0, identityIndex)).reverse()) {
+    const match = markerComment.match(/^<!--\s+clawsweeper-review-version\b([^>]*)-->$/);
+    if (!match) continue;
+    const attributes = match[1] ?? "";
+    const attribute = (name: string) =>
+      attributes.match(new RegExp(`\\b${name}=([^\\s>]+)`))?.[1] ?? null;
+    if (Number(attribute("item")) !== number || attribute("v") !== "1") continue;
+    const reviewedAt = attribute("reviewed_at");
+    if (!reviewedAt || parseIsoMs(reviewedAt) === null) continue;
+    const headSha = attribute("sha");
+    const sourceRevision = attribute("source_revision");
+    return {
+      reviewedAt,
+      headSha: headSha && headSha !== "na" && headSha !== "unknown" ? headSha : null,
+      sourceRevision: sourceRevision && sourceRevision !== "unknown" ? sourceRevision : null,
+      leaseOwner: attribute("lease_owner"),
+      leaseCommentId: attribute("lease_comment_id"),
+    };
+  }
+  return null;
 }
 
 export function durableReviewVersion(

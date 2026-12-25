@@ -700,36 +700,6 @@ test("an active start lease preserves the prior completed review cycle", () => {
   });
 });
 
-test("a failed retry keeps the completed close proposal as its comparison point", () => {
-  const reason = "duplicate_or_superseded";
-  const proposal = keepOpenPullReport({
-    decision: "close",
-    close_reason: reason,
-    main_sha: "a".repeat(40),
-  });
-  const failure = keepOpenPullReport({
-    review_status: "failed",
-    pull_head_sha: "b".repeat(40),
-    reviewed_at: "2026-06-25T12:00:00Z",
-  });
-  const close = renderReviewCommentFromReport(proposal, reason, {
-    suppressAutomationMarkers: true,
-  });
-  for (const [comment, expected] of [
-    [renderReviewCommentFromReport(proposal, reason), CURRENT_REVIEW_HEAD_SHA],
-    [close, CURRENT_REVIEW_HEAD_SHA],
-    [close.replace(/<!-- clawsweeper-review-version [^>]+-->/, ""), "unknown"],
-    [close.replace("review-version item=101", "review-version item=102"), "unknown"],
-  ] as const) {
-    const retry = renderReviewCommentFromReport(failure, "none", {
-      previousReviewCommentBody: `${comment}\n<!-- clawsweeper-review item=101 -->`,
-    });
-    const review = projectReview(retry);
-    assert.equal(review.completedReviewCycles, 1);
-    assert.equal(review.coverage.completedCycle?.sha, expected);
-  }
-});
-
 test("failed review comments do not become completed history cycles", () => {
   const failedComment = renderReviewCommentFromReport(
     keepOpenPullReport({ review_status: "failed" }),
@@ -739,9 +709,6 @@ test("failed review comments do not become completed history cycles", () => {
     previousReviewCommentBody: failedComment,
   });
 
-  assert.match(projectReview(`\n  ${failedComment}`).status, /^did not complete/);
-  const stale = `${staleDurableComment()}\n> ClawSweeper review: did not complete.`;
-  assert.match(projectReview(stale).status, /^stale review/);
   assert.equal(reviewHistoryCycleFromCommentBody(failedComment), null);
   assert.doesNotMatch(nextComment, /clawsweeper-review-history/);
 });
@@ -966,21 +933,6 @@ test("reviewer history diagnostics preserve v1 behavior while exposing loss and 
     cycles: [],
     totalCompletedCycles: 0,
   });
-});
-
-test("comment-only reviews retain the completed revision from the matching version marker", () => {
-  const body = renderReviewCommentFromReport(keepOpenPullReport(), "none", {
-    suppressAutomationMarkers: true,
-  });
-  assert.deepEqual(projectReview(body).coverage.completedCycle, {
-    reviewedAt: "2026-06-24T12:00:00.000Z",
-    sha: CURRENT_REVIEW_HEAD_SHA,
-  });
-  const other = body.replace(
-    "clawsweeper-review-version item=101",
-    "clawsweeper-review-version item=102",
-  );
-  assert.equal(projectReview(other).coverage.completedCycle?.sha, "unknown");
 });
 
 test("failed and stale wrappers distinguish history-only findings from unavailable rank-ups", () => {

@@ -47,14 +47,20 @@ export function reviewPromptSections(
   );
   const maintainer = !hints.localRange && isMaintainerAuthorAssociation(item.authorAssociation);
   const previous = context.previousClawSweeperReview;
-  const coverage = asRecord(asRecord(previous).coverage);
+  const review = asRecord(previous);
+  const coverage = asRecord(review.coverage);
   const sha = asRecord(coverage.completedCycle).sha;
   return {
     follow_up: item.kind === "pull_request" && previous != null,
     test_setup:
       item.kind === "pull_request" &&
       (previous == null ||
-        (typeof sha === "string" && /^[0-9a-f]{7,40}$/i.test(sha) && !/^0+$/.test(sha))),
+        (coverage.completedContext === "current_completed_comment" &&
+          review.status !== "publication failed closed." &&
+          typeof sha === "string" &&
+          /^[0-9a-f]{40}$/i.test(sha) &&
+          !/^0+$/.test(sha) &&
+          sha === review.reviewedSha)),
     media: Boolean(hints.mediaProofSummary?.trim() && hints.mediaProofManifestPath?.trim()),
     maintainer_author: maintainer,
     external_author: contributorProof,

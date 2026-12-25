@@ -232,7 +232,7 @@ test("runtime prompt renders only the applicable PR review instructions", () => 
   assert.match(firstReview, /For this external PR, real-behavior proof gates merge/);
   assert.doesNotMatch(firstReview, /This PR is maintainer-authored|Re-review: when the context/);
   assert.match(firstReview, /Trace new or expanded test setup through helpers/);
-  assert.doesNotMatch(firstReview, /On follow-ups, including retries/);
+  assert.doesNotMatch(firstReview, /Limit test setup advice/);
   assert.match(firstReview, /Authority chain, inside the existing outputs/);
   assert.match(firstReview, /Keep repository-managed locale PRs open/);
   assert.doesNotMatch(firstReview, /<!-- \/?review-section/);
@@ -249,19 +249,33 @@ test("runtime prompt renders only the applicable PR review instructions", () => 
   assert.match(followUp, /Verify fixes, regressions and missed blockers/);
   assert.match(followUp, /Report a test that passes despite a concrete fault/);
   assert.doesNotMatch(followUp, /Trace new or expanded test setup through helpers/);
-  const comparable = reviewPromptForTest(
-    item({ kind: "pull_request" }),
-    {
-      ...context,
-      previousClawSweeperReview: { coverage: { completedCycle: { sha: "a".repeat(40) } } },
-    },
-    git,
-  );
+  const sha = "a".repeat(40);
+  const coverage = { completedContext: "current_completed_comment", completedCycle: { sha } };
+  const prior = { status: "passed.", reviewedSha: sha, coverage };
+  const withPrior = (previousClawSweeperReview: unknown) =>
+    reviewPromptForTest(
+      item({ kind: "pull_request" }),
+      { ...context, previousClawSweeperReview },
+      git,
+    );
+  const comparable = withPrior(prior);
   assert.match(comparable, /Trace new or expanded test setup through helpers/);
   assert.match(
     comparable,
-    /limit test setup advice .*`previousClawSweeperReview\.coverage\.completedCycle\.sha`/,
+    /Limit test setup advice .*`previousClawSweeperReview\.coverage\.completedCycle\.sha`/,
   );
+  for (const unavailable of [
+    { ...prior, status: "publication failed closed." },
+    {
+      ...prior,
+      coverage: { ...coverage, completedContext: "history_only", history: { status: "malformed" } },
+    },
+    { ...prior, reviewedSha: "b".repeat(40) },
+  ]) {
+    const prompt = withPrior(unavailable);
+    assert.doesNotMatch(prompt, /Trace new or expanded test setup through helpers/);
+    assert.match(prompt, /Verify fixes, regressions and missed blockers/);
+  }
   assert.doesNotMatch(followUp, /For this external PR, real-behavior proof gates merge/);
   assert.doesNotMatch(followUp, /<!-- \/?review-section/);
 

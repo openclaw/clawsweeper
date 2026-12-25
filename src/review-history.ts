@@ -1,6 +1,5 @@
 import { CODE_PASS_WITH_FAILED_CHECKS } from "./clawsweeper-markdown.js";
-import { parseIsoMs } from "./iso-time.js";
-import { clearInPlaceReviewStartStatus, trailingHtmlComments } from "./review-comment-markers.js";
+import { clearInPlaceReviewStartStatus } from "./review-comment-markers.js";
 
 export interface ReviewHistoryCycle {
   reviewedAt: string;
@@ -296,38 +295,6 @@ export function appendReviewHistoryCycle(
   };
 }
 
-export function reviewVersionFromMarkers(
-  markers: string[],
-  number: number,
-): {
-  reviewedAt: string;
-  headSha: string | null;
-  sourceRevision: string | null;
-  leaseOwner: string | null;
-  leaseCommentId: string | null;
-} | null {
-  for (const markerComment of markers.toReversed()) {
-    const match = markerComment.match(/^<!--\s+clawsweeper-review-version\b([^>]*)-->$/);
-    if (!match) continue;
-    const attributes = match[1] ?? "";
-    const attribute = (name: string) =>
-      attributes.match(new RegExp(`\\b${name}=([^\\s>]+)`))?.[1] ?? null;
-    if (Number(attribute("item")) !== number || attribute("v") !== "1") continue;
-    const reviewedAt = attribute("reviewed_at");
-    if (!reviewedAt || parseIsoMs(reviewedAt) === null) continue;
-    const headSha = attribute("sha");
-    const sourceRevision = attribute("source_revision");
-    return {
-      reviewedAt,
-      headSha: headSha && headSha !== "na" && headSha !== "unknown" ? headSha : null,
-      sourceRevision: sourceRevision && sourceRevision !== "unknown" ? sourceRevision : null,
-      leaseOwner: attribute("lease_owner"),
-      leaseCommentId: attribute("lease_comment_id"),
-    };
-  }
-  return null;
-}
-
 function reviewMarkerAttribute(body: string, name: string): string | null {
   let searchFrom = 0;
   while (searchFrom < body.length) {
@@ -566,31 +533,13 @@ export function reviewHistoryCycleFromCommentBody(body: string): ReviewHistoryCy
     if (verdict) break;
     verdict = line.trim().match(VERDICT_LINE_PATTERN)?.[1]?.trim() ?? "";
   }
+  if (!verdict) return null;
   const freshnessIndex = verdict.toLowerCase().indexOf("_reviewed ");
   if (freshnessIndex >= 0) verdict = verdict.slice(0, freshnessIndex).trim();
-  if (verdict === FAILED_REVIEW_VERDICT) return null;
+  if (!verdict || verdict === FAILED_REVIEW_VERDICT) return null;
   const inlineReviewedAt = body.match(/_reviewed ([^_]+?)\.?_/i)?.[1]?.trim();
-  const markerSha = reviewMarkerAttribute(body, "sha");
-  const markers = markerSha && verdict ? [] : trailingHtmlComments(body);
-  const item = markers.pop()?.match(/^<!-- clawsweeper-review item=([1-9]\d*) -->$/)?.[1];
-  const version = item ? reviewVersionFromMarkers(markers, Number(item)) : null;
-  const reviewedAt =
-    reviewMarkerAttribute(body, "reviewed_at") ??
-    version?.reviewedAt ??
-    inlineReviewedAt ??
-    "unknown";
-  const sha =
-    markerSha ??
-    (version?.headSha && /^[0-9a-f]{40}$/i.test(version.headSha) ? version.headSha : "unknown");
-  if (!verdict) {
-    if (!item || !/^Codex review notes: /m.test(body)) return null;
-    return {
-      reviewedAt,
-      sha: version?.headSha === sha && /^[0-9a-f]{40}$/i.test(sha) ? sha : "unknown",
-      verdict: "review notes.",
-      findings: [],
-    };
-  }
+  const reviewedAt = reviewMarkerAttribute(body, "reviewed_at") ?? inlineReviewedAt ?? "unknown";
+  const sha = reviewMarkerAttribute(body, "sha") ?? "unknown";
   return {
     reviewedAt,
     sha,
