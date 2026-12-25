@@ -68,6 +68,10 @@ export function priorityLabel(priority: ReviewFinding["priority"]): string {
   return `P${priority}`;
 }
 
+export function isBlockingFinding(finding: ReviewFinding): boolean {
+  return finding.priority < 3;
+}
+
 export function unprefixedFindingTitle(title: string): string {
   return title.trim().replace(/^(?:\[P[0-3]\](?:\s+|$))+/i, "");
 }
@@ -434,14 +438,17 @@ export function publicReviewScoresBlock(
   if (policy.proofBlocksMerge && policy.assessment.status === "not_applicable") {
     overallMeaning = `Recorded reviewer rating: ${overallMeaning} Real behavior proof remains required by host policy.`;
   }
+  const blockingCount = findings.filter(isBlockingFinding).length;
   const patchMeaning =
     securityReview.status === "needs_attention" || securityReview.concerns.length > 0
       ? "Security review found an item that needs attention."
-      : findings.length > 0
-        ? `${findings.length} actionable review ${findings.length === 1 ? "finding remains" : "findings remain"}.`
+      : blockingCount > 0
+        ? `${blockingCount} actionable review ${blockingCount === 1 ? "finding remains" : "findings remain"}.`
         : rating.patchTier === "F" || rating.patchTier === "D"
           ? ratingSummary || "Patch quality blocks readiness; see the Before merge checklist."
-          : "No actionable review findings were identified.";
+          : findings.length
+            ? "P3 findings are advisory. No actionable review findings remain."
+            : "No actionable review findings were identified.";
   const rows = [
     "| Measure | Result | What it means |",
     "|---|---|---|",

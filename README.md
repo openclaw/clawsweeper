@@ -659,7 +659,27 @@ temporarily exceed their requested limits, and arbitrary model-written files
 are not quota-controlled. Oversized managed media output is discarded.
 Existing or unrelated retained runs are
 never pruned automatically.
-`--result-format json` returns the same result as valid JSON. For a committed-range
+For local PR reviews, read `review_action` on stderr or
+`reports[].review_action` with `--result-format json`. Command `status: completed`
+and report `review_status: complete` describe execution, not readiness.
+
+| Action | What to do for the reviewed revision |
+| --- | --- |
+| `hand_off` | Stop iterating. Hand off for maintainer review, not merge. P3 findings and rating guidance alone do not require another review. |
+| `fix_blockers` | Address the contributor blockers together, including required D/F patch remediation. |
+| `provide_proof` | Supply the required real behavior proof in the PR body. |
+| `ask_maintainer` / `wait_for_author` | Wait for the named person rather than starting another repair round. |
+| `blocked` | Inspect the hold; do not infer a code fix. |
+| `review_incomplete` | No current verdict. Check the failure or changed source and obtain a complete review. |
+
+The action summarizes the next step, not every outstanding requirement. Check the
+full report and current head, proof, body and CI separately. Local ranges recheck
+the head, merge base and clean worktree at output; exact-item results describe the
+reviewed snapshot, not later GitHub activity. Never hand off on a nonzero exit,
+missing report, absent or unknown action, or stale evidence. Issue reports and
+the separate commit reviewer do not emit PR actions.
+
+For a committed-range
 review, add `--preflight` to generate a bounded advisory PR-body block in that
 JSON without another model call or GitHub write. See the
 [local preflight summary](docs/portable-review-receipt.md) for source checks and

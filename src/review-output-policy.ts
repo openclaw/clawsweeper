@@ -17,6 +17,9 @@ import { dirname, join, resolve, sep } from "node:path";
 import type { Args } from "./clawsweeper-args.js";
 import { stringArg } from "./clawsweeper-args.js";
 import { UserFacingCommandError } from "./command.js";
+import { frontMatterValue } from "./report-front-matter.js";
+import { pullRequestReviewReadinessFromReport } from "./clawsweeper-report-comment-helpers.js";
+import { reviewActionFromReport, reviewActionText } from "./clawsweeper-label-policy.js";
 import type { ReviewPreflight } from "./review-preflight.js";
 
 export type ReviewOutputRetention = "none" | "summary" | "debug";
@@ -726,13 +729,28 @@ export function emitReviewOutput(
   results: readonly ReviewOutputResult[],
   preflight?: ReviewPreflight,
   localHistory?: ReadonlyMap<number, string>,
+  sourceCurrent = preflight?.block !== null,
 ): void {
+  const reports = results.map((result) => {
+    const { markdown } = result;
+    const reviewAction =
+      result.itemNumber === undefined || frontMatterValue(markdown, "type") !== "pull_request"
+        ? undefined
+        : status !== "completed" || !sourceCurrent
+          ? ("review_incomplete" as const)
+          : reviewActionFromReport(
+              markdown,
+              pullRequestReviewReadinessFromReport(markdown, "local-history"),
+            );
+    return { result, reviewAction };
+  });
   if (selection.resultFormat === "json") {
     console.log(
       JSON.stringify({
         status,
         retention: selection.retention,
-        reports: results.map((result) => ({
+        reports: reports.map(({ result, reviewAction }) => ({
+          review_action: reviewAction,
           ...(result.itemNumber === undefined ? {} : { item_number: result.itemNumber }),
           ...(result.itemNumber !== undefined && localHistory?.has(result.itemNumber)
             ? { local_history: localHistory.get(result.itemNumber) }
@@ -745,7 +763,11 @@ export function emitReviewOutput(
     );
     return;
   }
-  for (const result of results) {
+  for (const { result, reviewAction } of reports) {
+    if (reviewAction)
+      console.error(
+        `[review] #${result.itemNumber} review_action=${reviewAction}: ${reviewActionText[reviewAction]}`,
+      );
     console.log(
       selection.compatibilityRetention && result.path ? result.path : result.markdown.trimEnd(),
     );

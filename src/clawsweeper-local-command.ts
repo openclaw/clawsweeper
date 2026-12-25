@@ -16,7 +16,7 @@ import {
 import type { CreateReviewCommandWorkflowDependencies } from "./clawsweeper-review-command-dependencies.js";
 import type { Decision, FileModeSnapshot } from "./clawsweeper-types.js";
 import type { CommitPullResolver } from "./pr-review-provenance.js";
-import { localRangeReviewPreflight } from "./review-preflight.js";
+import { localRangeReviewPreflight, localRangeSourceIsCurrent } from "./review-preflight.js";
 import {
   assertReviewOutputFilePeak,
   configureReviewOutputItems,
@@ -86,15 +86,14 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
   const readonlyModeSnapshots: FileModeSnapshot[] = [];
   const emitLocalOutput = (status: "completed" | "failed") => {
     if (outputEmitted || (status === "failed" && localOutputResults.length === 0)) return;
+    const range = {
+      targetDir: openclawDir,
+      baseRef: stringArg(args.base, "") || "origin/main",
+      base: localRangeData.baseSha,
+      head: localRangeData.headSha,
+    };
     const preflight = boolArg(args.preflight)
-      ? localRangeReviewPreflight({
-          targetDir: openclawDir,
-          baseRef: stringArg(args.base, "") || "origin/main",
-          repo: item.repo,
-          base: localRangeData.baseSha,
-          head: localRangeData.headSha,
-          decision: preflightDecision,
-        })
+      ? localRangeReviewPreflight({ ...range, repo: item.repo, decision: preflightDecision })
       : undefined;
     emitReviewOutput(
       outputSelection,
@@ -102,6 +101,8 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
       localOutputResults,
       preflight,
       localHistory?.statuses,
+      status === "completed" &&
+        (preflight ? preflight.block !== null : localRangeSourceIsCurrent(range)),
     );
     if (preflight?.block === null) process.exitCode = 1;
     outputEmitted = true;

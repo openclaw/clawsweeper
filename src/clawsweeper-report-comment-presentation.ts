@@ -17,6 +17,7 @@ import {
   regressionProvenancePublicLine,
 } from "./clawsweeper-regression-provenance.js";
 import { renderDecisionPacketPublicBlock } from "./decision-packets.js";
+import { reviewActionFromReport, reviewActionText } from "./clawsweeper-label-policy.js";
 import { reportAllowsAutomation } from "./manual-publication-policy.js";
 import { reportReviewDecision } from "./report-review-decision.js";
 import {
@@ -71,6 +72,7 @@ import { hostedPreflightSource } from "./review-preflight-display.js";
 import {
   closeEvidenceLine,
   confidenceText,
+  isBlockingFinding,
   isReportNoneList,
   likelyOwnerLines,
   publicConditionalProofRequest,
@@ -185,7 +187,7 @@ function publicFindingsBlock(
   maintainerDecisionPending: boolean,
 ): string {
   const blocks: string[] = [];
-  const advice = reviewFindings.filter((finding) => finding.priority === 3).slice(0, 3);
+  const advice = reviewFindings.filter((finding) => !isBlockingFinding(finding)).slice(0, 3);
   if (advice.length) blocks.push(advice.map(reviewFindingSummaryLine).join("\n"));
   const provenanceLines = provenance
     .filter((entry) => entry.verdict === "overrides_without_reason" || entry.verdict === "unknown")
@@ -508,6 +510,10 @@ function renderKeepOpenCommentFromReport(
             pullHeadShaFromReport(markdown) ?? "",
           ),
     );
+    if (!reviewFailed) {
+      const action = reviewActionFromReport(markdown, reviewReadiness);
+      lines.push("", `**Next action:** ${reviewActionText[action]}`);
+    }
     if (decisionPacketBlock) {
       appendHeadingSection(lines, "Decision needed", decisionPacketBlock);
     }

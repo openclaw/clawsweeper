@@ -28,6 +28,7 @@ import { reportRealBehaviorProofPolicy } from "./clawsweeper-proof-policy.js";
 import { reportReviewDecision } from "./report-review-decision.js";
 import {
   closeEvidenceLine,
+  isBlockingFinding,
   isReportNoneList,
   likelyOwnerLines,
   normalizePublicReviewText,
@@ -156,7 +157,7 @@ function publicBeforeMergeItems(options: {
     );
   }
   // P3 findings are advice: they stay in the Findings section but never gate merge.
-  for (const finding of options.findings.filter((candidate) => candidate.priority < 3)) {
+  for (const finding of options.findings.filter(isBlockingFinding)) {
     const title = unprefixedFindingTitle(finding.title);
     add(
       `${title} (${priorityLabel(finding.priority)})`,
@@ -267,7 +268,7 @@ function publicBeforeMergeItems(options: {
   if (
     options.patchQualityBlocked &&
     !ratingRemediationRepresented &&
-    !options.findings.some((finding) => finding.priority < 3) &&
+    !options.findings.some(isBlockingFinding) &&
     options.securityReview.concerns.length === 0
   ) {
     addRatingStep();
@@ -439,8 +440,7 @@ export function pullRequestReviewReadinessFromReport(
     const correctness = decision.overallCorrectness;
     // P3 findings are advice; an incorrect verdict or queued repair backed only by them never gates merge.
     const advisoryOnly =
-      decision.reviewFindings.length > 0 &&
-      decision.reviewFindings.every((finding) => finding.priority === 3);
+      decision.reviewFindings.length > 0 && !decision.reviewFindings.some(isBlockingFinding);
     if (
       correctness === "patch is incorrect" &&
       !advisoryOnly &&
