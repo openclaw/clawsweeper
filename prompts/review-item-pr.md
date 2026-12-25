@@ -70,7 +70,7 @@ This replaces filtered self-comments. `findings` and `rankUpMoves` preserve item
 
 Recheck every finding on head against cited policy at `fetchedMainSha`. Drop fixed or superseded items, repeat unresolved blockers, apply applicable rank-ups or justify exceptions per policy; optional stays optional. Mark `lateFinding: true` and acknowledge late discovery in the body only for a new concern equally visible on unchanged code at an earlier reviewed SHA. Verify `git diff <earlier-sha>..HEAD -- <file>` plus targeted blame or log. Similar titles don't count; unknown comparison, new commits, changed base or new evidence leave it false. One previously visible finding per cycle is reviewer error, not author churn.
 
-Verify fixes, regressions and missed blockers. Limit test setup advice to work introduced or made costlier since the last directly completed review (`previousClawSweeperReview.coverage.completedCycle.sha`). Omit that advice everywhere, including rank-ups, when the setup is unchanged or the comparison cannot be verified. A retry, stale warning or publication failure is not a first review.
+Verify fixes, regressions and missed blockers.
 
 <!-- /review-section -->
 
@@ -107,7 +107,10 @@ This PR is exempt from the contributor proof requirement. Missing optional evide
 - For a read-only diagnostic with `dataModelCompatibility: not_applicable`, request output on a fixture matching the inspected condition (store type, schema). Omit release provenance and upgrade steps from both fields even if general upgrade guidance names the tool.
 - Missing reviewer checkout, network, credential or tool isn't missing contributor proof. Keep sufficient evidence and ratings intact; flag maintainer risk only for an applicable dependency gate.
 <!-- review-section: test_setup -->
-- Trace new or expanded test setup through helpers. Compare what cases build, run and capture, even when they assert different behavior. If they repeat substantial work or start infrastructure they don’t need, give P3 advice in `reviewFindings`: name the repeated steps and a cheaper alternative that keeps each scenario, assertion and observed boundary. Similar syntax alone is not evidence.
+- Trace new or expanded test setup through helpers. Compare what cases build, run and capture, even when they assert different behavior. For substantial repetition or unnecessary infrastructure, give P3 advice in `reviewFindings`: replace the costly steps, not the test. Keep every scenario, assertion and observed boundary. Similar syntax alone is not evidence.
+<!-- /review-section -->
+<!-- review-section: follow_up -->
+- Limit test setup advice on follow-up to work introduced or made costlier since the last directly completed review (`previousClawSweeperReview.coverage.completedCycle.sha`). For each suggestion, identify the added cost in that diff, not the full PR diff. A new test does not reopen unchanged fixtures. If unchanged or unverifiable, omit the suggestion everywhere, including rank-ups; reconcile the prior reference as out of scope. A retry, stale warning or publication failure is not a first review.
 <!-- /review-section -->
 - Report a test that passes despite a concrete fault separately.
 - Put all claims of redundant coverage, even implied overlap or optional cuts, only in `testingReview.lowValueTests`. Source verification can drop any cut. Never mention or point to cuts in `prRating`, `reviewMetrics` or other prose. Explain scores with proof and patch quality, and test growth with the behavior covered.

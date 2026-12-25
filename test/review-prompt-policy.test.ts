@@ -264,6 +264,10 @@ test("runtime prompt renders only the applicable PR review instructions", () => 
     comparable,
     /Limit test setup advice .*`previousClawSweeperReview\.coverage\.completedCycle\.sha`/,
   );
+  assert.match(
+    comparable,
+    /replace the costly steps, not the test\.[^\n]*\n- Limit test setup advice .*A new test does not reopen unchanged fixtures/,
+  );
   for (const unavailable of [
     { ...prior, status: "publication failed closed." },
     {
@@ -275,6 +279,7 @@ test("runtime prompt renders only the applicable PR review instructions", () => 
     const prompt = withPrior(unavailable);
     assert.doesNotMatch(prompt, /Trace new or expanded test setup through helpers/);
     assert.match(prompt, /Verify fixes, regressions and missed blockers/);
+    assert.match(prompt, /omit the suggestion everywhere, including rank-ups/);
   }
   assert.doesNotMatch(followUp, /For this external PR, real-behavior proof gates merge/);
   assert.doesNotMatch(followUp, /<!-- \/?review-section/);
