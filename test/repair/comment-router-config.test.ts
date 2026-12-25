@@ -194,6 +194,18 @@ test("comment router config fails closed on false string boolean flags", () => {
     assert.equal(bare.execute, true);
     assert.equal(bare.writeReport, true);
 
+    assert.throws(
+      () =>
+        readCommentRouterConfig(
+          parseCommentRouterArgs(["--repo", "openclaw/example", "--item-numbers", "", "--execute"]),
+        ),
+      /invalid item-numbers/,
+    );
+    assert.throws(
+      () => readCommentRouterConfig(parseCommentRouterArgs(["--repo", "", "--execute"])),
+      /repo/,
+    );
+
     const explicit = readCommentRouterConfig({
       ...base,
       execute: "true",

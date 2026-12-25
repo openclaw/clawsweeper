@@ -34,6 +34,13 @@ export type CommentRouterConfig = {
   trustedBots: Set<string>;
 };
 
+const COMMENT_ROUTER_BOOLEAN_FLAGS = new Set([
+  "execute",
+  "force-reprocess",
+  "force_reprocess",
+  "write-report",
+]);
+
 export function parseCommentRouterArgs(argv: string[]): CliArgs {
   const args: CliArgs = { _: [] };
   for (let i = 0; i < argv.length; i += 1) {
@@ -46,11 +53,19 @@ export function parseCommentRouterArgs(argv: string[]): CliArgs {
     const raw = arg.slice(2);
     const eqIndex = raw.indexOf("=");
     if (eqIndex !== -1) {
-      args[raw.slice(0, eqIndex)] = raw.slice(eqIndex + 1);
-      continue;
+      const key = raw.slice(0, eqIndex);
+      if (COMMENT_ROUTER_BOOLEAN_FLAGS.has(key)) {
+        args[key] = raw.slice(eqIndex + 1);
+        continue;
+      }
     }
     const next = argv[i + 1];
-    if (next === undefined || next.startsWith("--")) {
+    if (COMMENT_ROUTER_BOOLEAN_FLAGS.has(raw) && next === "") {
+      args[raw] = "";
+      i += 1;
+      continue;
+    }
+    if (!next || next.startsWith("--")) {
       args[raw] = true;
     } else {
       args[raw] = next;
