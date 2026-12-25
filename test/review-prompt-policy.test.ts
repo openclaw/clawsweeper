@@ -248,7 +248,7 @@ test("runtime prompt renders only the applicable PR review instructions", () => 
   assert.match(followUp, /Re-review: when the context/);
   assert.match(
     followUp,
-    /`completedReviewCycles: 0` and `coverage\.history\.status: "absent"` is still the first review.*Otherwise limit test setup advice .*`previousClawSweeperReview\.coverage\.completedCycle\.sha`/,
+    /only when `status` explicitly .*did not complete.*A stale warning or missing history alone never establishes a first review.*`previousClawSweeperReview\.coverage\.completedCycle\.sha`/,
   );
   assert.doesNotMatch(followUp, /For this external PR, real-behavior proof gates merge/);
   assert.doesNotMatch(followUp, /<!-- \/?review-section/);

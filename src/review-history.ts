@@ -583,13 +583,13 @@ export function reviewHistoryCycleFromCommentBody(body: string): ReviewHistoryCy
     markerSha ??
     (version?.headSha && /^[0-9a-f]{40}$/i.test(version.headSha) ? version.headSha : "unknown");
   if (!verdict) {
-    if (
-      version?.headSha !== sha ||
-      !/^[0-9a-f]{40}$/i.test(sha) ||
-      !/^Codex review notes: /m.test(body)
-    )
-      return null;
-    return { reviewedAt, sha, verdict: "review notes.", findings: [] };
+    if (!item || !/^Codex review notes: /m.test(body)) return null;
+    return {
+      reviewedAt,
+      sha: version?.headSha === sha && /^[0-9a-f]{40}$/i.test(sha) ? sha : "unknown",
+      verdict: "review notes.",
+      findings: [],
+    };
   }
   return {
     reviewedAt,

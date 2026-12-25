@@ -712,15 +712,21 @@ test("a failed retry keeps the completed close proposal as its comparison point"
     pull_head_sha: "b".repeat(40),
     reviewed_at: "2026-06-25T12:00:00Z",
   });
-  for (const suppressAutomationMarkers of [true, false]) {
-    const close = renderReviewCommentFromReport(proposal, reason, { suppressAutomationMarkers });
+  const close = renderReviewCommentFromReport(proposal, reason, {
+    suppressAutomationMarkers: true,
+  });
+  for (const [comment, expected] of [
+    [renderReviewCommentFromReport(proposal, reason), CURRENT_REVIEW_HEAD_SHA],
+    [close, CURRENT_REVIEW_HEAD_SHA],
+    [close.replace(/<!-- clawsweeper-review-version [^>]+-->/, ""), "unknown"],
+    [close.replace("review-version item=101", "review-version item=102"), "unknown"],
+  ] as const) {
     const retry = renderReviewCommentFromReport(failure, "none", {
-      suppressAutomationMarkers,
-      previousReviewCommentBody: `${close}\n<!-- clawsweeper-review item=101 -->`,
+      previousReviewCommentBody: `${comment}\n<!-- clawsweeper-review item=101 -->`,
     });
     const review = projectReview(retry);
     assert.equal(review.completedReviewCycles, 1);
-    assert.equal(review.coverage.completedCycle?.sha, CURRENT_REVIEW_HEAD_SHA);
+    assert.equal(review.coverage.completedCycle?.sha, expected);
   }
 });
 
@@ -733,6 +739,9 @@ test("failed review comments do not become completed history cycles", () => {
     previousReviewCommentBody: failedComment,
   });
 
+  assert.match(projectReview(failedComment).status, /^did not complete/);
+  const stale = `${staleDurableComment()}\n> ClawSweeper review: did not complete.`;
+  assert.match(projectReview(stale).status, /^stale review/);
   assert.equal(reviewHistoryCycleFromCommentBody(failedComment), null);
   assert.doesNotMatch(nextComment, /clawsweeper-review-history/);
 });
