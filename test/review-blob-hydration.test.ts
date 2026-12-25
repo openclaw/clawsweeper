@@ -212,6 +212,18 @@ test("scoped review Git overrides survive restrictive shell environment filterin
   );
 });
 
+function assertPinnedCheckoutText(cwd: string, file: string, canonical: string): void {
+  const object = "HEAD:" + file;
+  assert.deepEqual(
+    execFileSync("git", ["cat-file", "blob", object], { cwd }),
+    Buffer.from(canonical),
+  );
+  assert.deepEqual(
+    readFileSync(join(cwd, file)),
+    execFileSync("git", ["cat-file", "--filters", object], { cwd }),
+  );
+}
+
 test("scoped review keeps pinned context and limits policy checks to applicable ancestors", () => {
   const owner = createTransientReviewOutput("scoped-review-");
   const repo = join(owner.path, "repo");
@@ -253,10 +265,7 @@ test("scoped review keeps pinned context and limits policy checks to applicable 
       }),
     );
     assert.equal(existsSync(join(hostedDir, "examples", "AGENTS.md")), false);
-    assert.equal(
-      readFileSync(join(hostedDir, "context.txt"), "utf8"),
-      "pinned supplementary context\n",
-    );
+    assertPinnedCheckoutText(hostedDir, "context.txt", "pinned supplementary context\n");
     assert.ok(removePullRequestReviewTree({ targetDir: repo, worktreeDir: hostedDir }));
     // The encoded file predates the range. Only its canonical Git bytes are needed for extra context.
     writeFileSync(join(repo, ".gitattributes"), "*.wide working-tree-encoding=UTF-16LE\n");
@@ -273,14 +282,8 @@ test("scoped review keeps pinned context and limits policy checks to applicable 
     const before = git(repo, "worktree", "list", "--porcelain");
     const ws = createTransientReviewOutput("bounded-local-", owner);
     const checkout = materializeLocalReviewTree(repo, wideHead, ws, { baseSha: wideBase });
-    assert.equal(
-      readFileSync(join(checkout, "docs", "file[1].md"), "utf8"),
-      "selected documentation change\n",
-    );
-    assert.equal(
-      readFileSync(join(checkout, "rules", "policy.md"), "utf8"),
-      "committed scoped instructions\n",
-    );
+    assertPinnedCheckoutText(checkout, "docs/file[1].md", "selected documentation change\n");
+    assertPinnedCheckoutText(checkout, "rules/policy.md", "committed scoped instructions\n");
     assert.equal(existsSync(join(checkout, "archive.wide")), false);
     assert.equal(git(checkout, "show", "HEAD:archive.wide"), "committed wide text");
     assert.equal(git(checkout, "status", "--porcelain"), "");
@@ -307,10 +310,7 @@ test("scoped review keeps pinned context and limits policy checks to applicable 
       createTransientReviewOutput("partial-scope-", owner),
       { baseSha: wideBase, resolveBlobSizes: resolveFixtureBlobSizes(repo) },
     );
-    assert.equal(
-      readFileSync(join(scopedPartial, "rules", "policy.md"), "utf8"),
-      "committed scoped instructions\n",
-    );
+    assertPinnedCheckoutText(scopedPartial, "rules/policy.md", "committed scoped instructions\n");
     assert.equal(objectExistsOffline(partial, archived), false);
     const noMatch = materializeLocalReviewTree(
       repo,
@@ -393,11 +393,8 @@ test("scoped review admits a small change in a tree above both whole-checkout li
       createTransientReviewOutput("large-tree-", owner),
       { baseSha: base, setupPaths: ["extensions/codex/package.json"] },
     );
-    assert.equal(
-      readFileSync(join(checkout, "extensions", "codex", "package.json"), "utf8"),
-      "{}\n",
-    );
-    assert.equal(readFileSync(join(checkout, "README.md"), "utf8"), "after documentation change\n");
+    assertPinnedCheckoutText(checkout, "extensions/codex/package.json", "{}\n");
+    assertPinnedCheckoutText(checkout, "README.md", "after documentation change\n");
     assert.equal(existsSync(join(checkout, "group-0")), false);
     assert.equal(git(checkout, "rev-parse", "HEAD"), head);
     assert.equal(git(checkout, "cat-file", "-s", "HEAD:group-391/file-511"), "8192");

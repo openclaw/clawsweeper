@@ -504,7 +504,11 @@ for (const uncertain of [false, true])
       const headSha = localGit("rev-parse", "HEAD");
       const dependencies = {
         DEFAULT_PLAN_BATCH_SIZE: 3,
-        buildLocalRangeReview: () => ({ baseSha, headSha }),
+        buildLocalRangeReview: (_cwd: string, repo: string) => ({
+          baseSha,
+          headSha,
+          item: { repo },
+        }),
         defaultItemsDir: () => join(root, "items"),
         defaultLocalRangeArtifactDir: () => join(root, "retained"),
         defaultLocalRangeHistoryPath: () => join(root, "history"),

@@ -250,7 +250,7 @@ export function writeReviewSparsePatterns(
   if (!admin) throw new AgentInputScanError("incomplete_source");
   const literal = (path: string) => {
     if (!safeReviewPath(path)) throw new AgentInputScanError("unsafe_path");
-    return "/" + path.replace(/([*?[\] ])/g, "\\$1");
+    return "/" + path.replace(/([\\*?[\] ])/g, "\\$1");
   };
   const patterns = excluded.length
     ? ["/*", ...excluded.map((path) => "!" + literal(path))]
