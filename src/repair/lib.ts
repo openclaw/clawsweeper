@@ -15,15 +15,9 @@ export function parseArgs(argv: string[]): CliArgs {
       args._.push(arg);
       continue;
     }
-    const raw = arg.slice(2);
-    const eqIndex = raw.indexOf("=");
-    if (eqIndex !== -1) {
-      args[raw.slice(0, eqIndex)] = raw.slice(eqIndex + 1);
-      continue;
-    }
-    const key = raw;
+    const key = arg.slice(2);
     const next = argv[i + 1];
-    if (next === undefined || next.startsWith("--")) {
+    if (!next || next.startsWith("--")) {
       args[key] = true;
     } else {
       args[key] = next;
