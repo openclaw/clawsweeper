@@ -120,11 +120,18 @@ export function reviewFindingLocation(
   return `${finding.file}:${line}`;
 }
 
-function realBehaviorProofReReviewGuidance(): string {
+function realBehaviorProofReReviewGuidance(needsContributorAction: boolean): string {
+  if (!needsContributorAction) {
+    return "After a maintainer adds that proof, request a new review with `@clawsweeper re-review`.";
+  }
   return "After adding proof, update the PR body, then request a new review with `@clawsweeper re-review`. The PR author or someone with repository write access can request it.";
 }
 
-function realBehaviorProofBlockerSummary(summary: string, fallback: string): string {
+function realBehaviorProofBlockerSummary(
+  summary: string,
+  fallback: string,
+  needsContributorAction: boolean,
+): string {
   // Stored proof summaries may still contain the retired automatic-review promise.
   const body =
     sentence(summary).replace(
@@ -134,7 +141,7 @@ function realBehaviorProofBlockerSummary(summary: string, fallback: string): str
   if (/@clawsweeper re-review/i.test(body)) {
     return body;
   }
-  return `${body} ${realBehaviorProofReReviewGuidance()}`;
+  return `${body} ${realBehaviorProofReReviewGuidance(needsContributorAction)}`;
 }
 
 export function publicConditionalProofRequest(
@@ -158,6 +165,7 @@ export function publicRealBehaviorProofLine(policy: RealBehaviorProofPolicy): st
     proof.status === "mock_only"
       ? "Tests, mocks, snapshots, lint, typechecks, and CI are supplemental only. Screenshots or videos are preferred when they can show the behavior; terminal screenshots, console output, copied live output, linked artifacts, and redacted logs count. Redact private information like IP addresses, API keys, phone numbers, non-public endpoints, and other private details before posting evidence."
       : "The PR must include after-fix evidence from a real setup. Screenshots or videos are preferred when they can show the behavior; terminal screenshots, console output, copied live output, linked artifacts, and redacted logs count. Redact private information like IP addresses, API keys, phone numbers, non-public endpoints, and other private details before posting evidence.",
+    policy.needsContributorAction,
   );
 }
 

@@ -409,7 +409,12 @@ Codex records this in `realBehaviorProof.dataModelCompatibility`; only
 `insufficient` blocks merge until existing data is shown to work after upgrade.
 When the contributor also owes runtime proof, one evidence checkbox names both
 requirements. Use the same capture if it shows both; otherwise include the
-additional evidence. A maintainer proof decision remains a separate item.
+additional evidence. A maintainer proof decision remains a separate item. The
+reviewer assigns it when the only gap is a runtime proof run whose credentials or
+execution repository policy reserves for maintainers. Missing upgrade proof stays
+a contributor item. The PR then gets
+`status: needs maintainer proof decision` unless other work remains for the
+author, and merge stays blocked.
 The compatibility checklist item also covers a D/F patch rating when the
 reviewer gives no separate repair or repeats the upgrade-proof request. In those cases it keeps
 the author follow-up on the PR. The reviewer puts the upgrade run in the

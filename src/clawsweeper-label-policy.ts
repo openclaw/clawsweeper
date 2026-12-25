@@ -105,7 +105,7 @@ export function prStatusLabelKind(options: {
   if (options.hasRecentReReviewRequest) return "re_review_loop";
   if (options.hasRecentAuthorActivity && unresolvedWork) return "actively_grinding";
   if (options.proofPolicy.needsContributorAction) return "needs_proof";
-  if (options.proofPolicy.blocksMerge) return "needs_maintainer_proof_decision";
+  if (options.proofPolicy.blocksMerge && !unresolvedWork) return "needs_maintainer_proof_decision";
   if (options.reviewFailed) return null;
   if (unresolvedWork) return "waiting_on_author";
   if (options.beforeMergeItems.length === 0) {

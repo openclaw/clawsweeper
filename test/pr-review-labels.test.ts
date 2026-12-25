@@ -279,6 +279,23 @@ test("report proof requirements preserve workflow precedence and contributor own
       labels: [],
       expected: "status: needs maintainer proof decision",
     },
+    {
+      status: "insufficient",
+      action: false,
+      labels: [],
+      reviewFindings: [
+        {
+          title: "Keep the retry bounded",
+          body: "A rejected request retries forever.",
+          priority: 1,
+          confidenceScore: 0.9,
+          file: "src/runtime.ts",
+          lineStart: 12,
+          lineEnd: 12,
+        },
+      ],
+      expected: "status: ⏳ waiting on author",
+    },
   ]) {
     const report = `${reportFrontMatter(
       {
@@ -297,6 +314,7 @@ test("report proof requirements preserve workflow precedence and contributor own
           needsContributorAction: fixture.action,
           summary: "Recorded assessment for the changed path.",
         },
+        reviewFindings: fixture.reviewFindings ?? [],
       },
     )}
 ${realBehaviorProofReportSection({
@@ -316,7 +334,9 @@ ${realBehaviorProofReportSection({
     assert.match(comment, /⛔ \*\*Blocked before merge/);
     if (!fixture.action) {
       assert.doesNotMatch(comment, /\*\*Add real behavior proof\*\*/);
-      assert.match(comment, /\*\*Resolve real behavior proof assessment\*\*/);
+      assert.match(comment, /\*\*Maintainer: supply the remaining proof or override it\*\*/);
+      assert.match(comment, /After a maintainer adds that proof, request a new review/);
+      assert.doesNotMatch(comment, /update the PR body/);
     }
   }
 });

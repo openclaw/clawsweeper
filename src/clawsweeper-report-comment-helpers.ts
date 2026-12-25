@@ -150,10 +150,11 @@ function publicBeforeMergeItems(options: {
     runtimeProof = add(
       options.proofPolicy.needsContributorAction
         ? "Add real behavior proof"
-        : "Resolve real behavior proof assessment",
+        : "Maintainer: supply the remaining proof or override it",
       publicRealBehaviorProofLine(options.proofPolicy),
       undefined,
       "blocked",
+      options.proofPolicy.needsContributorAction ? undefined : "maintainer",
     );
   }
   // P3 findings are advice: they stay in the Findings section but never gate merge.
