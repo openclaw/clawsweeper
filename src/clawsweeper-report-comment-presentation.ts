@@ -20,7 +20,7 @@ import { renderDecisionPacketPublicBlock } from "./decision-packets.js";
 import { reportAllowsAutomation } from "./manual-publication-policy.js";
 import { reportReviewDecision } from "./report-review-decision.js";
 import {
-  hasFindingRecheck,
+  publicationRecheckPriority,
   neutralizeReviewControlMarkers,
   renderReviewHistorySection,
 } from "./review-history.js";
@@ -238,11 +238,28 @@ function renderKeepOpenCommentFromReport(
     ? reviewDecision.realBehaviorProof
     : proofPolicy.assessment;
   const proofSummary = isPullRequest ? scoreProof.summary : "";
+  const reviewHistory = reviewHistoryForRender(
+    markdown,
+    options.previousReviewCommentBody,
+    options.destination,
+  );
+  const priority = isPullRequest
+    ? publicationRecheckPriority(
+        reviewHistory,
+        frontMatterValue(markdown, "repository") ?? "",
+        Number(frontMatterValue(markdown, "number")),
+        frontMatterValue(markdown, "main_sha"),
+      )
+    : undefined;
   const rechecks = [];
+  const otherRechecks = [];
   const supporting = [];
   for (const entry of reviewDecision.evidence) {
-    if (isPullRequest && (hasFindingRecheck(entry.detail) || hasFindingRecheck(entry.label))) {
+    const rank = priority?.(entry);
+    if (rank === "retained") {
       rechecks.push(entry);
+    } else if (rank === "other") {
+      otherRechecks.push(entry);
     } else if (
       !proofSummary ||
       entry.file ||
@@ -254,7 +271,7 @@ function renderKeepOpenCommentFromReport(
       supporting.push(entry);
     }
   }
-  const evidence = [...rechecks, ...supporting]
+  const evidence = [...rechecks, ...otherRechecks, ...supporting]
     .slice(0, 6)
     .map((entry) => closeEvidenceLine(entry, profile));
   const likelyOwners = likelyOwnerLines(reviewDecision.likelyOwners, profile);
@@ -355,11 +372,6 @@ function renderKeepOpenCommentFromReport(
               : isPullRequest
                 ? "Codex review: needs maintainer review before merge."
                 : "Codex review: this still needs some work.";
-  const reviewHistory = reviewHistoryForRender(
-    markdown,
-    options.previousReviewCommentBody,
-    options.destination,
-  );
   const revision = reviewHistory.totalCompletedCycles + 1;
   const lines = [verdictLine, ""];
   const prSurface = renderOpenClawPrSurfaceFromReport(markdown);

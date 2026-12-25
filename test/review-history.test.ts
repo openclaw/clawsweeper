@@ -1296,12 +1296,16 @@ test("retired observations do not spend the evidence budget after rollover", () 
   });
   assert.equal(full.findingReconciliation.omittedMentions, 4);
   const [live] = full.findingReconciliation.latest;
-  const rolled = renderReviewCommentFromReport(
-    keepOpenPullReport(
-      { reviewed_at: "2026-07-12T00:00:00Z", pull_head_sha: LATER_REVIEW_HEAD_SHA },
-      {
-        evidence: [claims.slice(0, 16).join("; "), live + " disputed: EVIDENCE_ONLY"].map(
-          (detail) => ({
+  function publish(details: string[], localBase?: string) {
+    return renderReviewCommentFromReport(
+      keepOpenPullReport(
+        {
+          reviewed_at: "2026-07-12T00:00:00Z",
+          pull_head_sha: LATER_REVIEW_HEAD_SHA,
+          ...(localBase ? { number: "0", review_origin: "local_range", main_sha: localBase } : {}),
+        },
+        {
+          evidence: details.map((detail) => ({
             label: "Trace",
             detail,
             repo: null,
@@ -1309,13 +1313,14 @@ test("retired observations do not spend the evidence budget after rollover", () 
             line: null,
             command: null,
             sha: null,
-          }),
-        ),
-      },
-    ),
-    "none",
-    { previousReviewCommentBody: body },
-  );
+          })),
+        },
+      ),
+      "none",
+      { previousReviewCommentBody: body, destination: localBase ? "local-history" : "publication" },
+    );
+  }
+  const rolled = publish([claims.slice(0, 16).join("; "), live + " disputed: EVIDENCE_ONLY"]);
   const next = followUp(rolled);
   assert.equal(next.findingReconciliation.earlier.length, MAX_REVIEW_HISTORY_CYCLES);
   assert.deepEqual(next.previousClawSweeperReview.findingEvidence, {
@@ -1328,6 +1333,31 @@ test("retired observations do not spend the evidence budget after rollover", () 
   assert.equal(next.findingReconciliation.disposition, "unknown");
   assert.doesNotMatch(next.prompt, /findingEvidenceCandidates|EVIDENCE_ONLY/);
   for (const ref of retired) assert.ok(!next.prompt.includes(ref));
+  for (const base of [undefined, "b".repeat(40)]) {
+    const read = (comment: string) =>
+      base ? followUp(comment, { pullRequest: { base: { sha: base } } }, 0) : followUp(comment);
+    const scoped = read(body).findingReconciliation;
+    const [current] = scoped.latest;
+    const expired = scoped.earlier[0].slice(0, 6).map((ref: string) => ref + " resolved");
+    const dispute = current + " disputed: EVIDENCE_ONLY";
+    const split = publish([...expired, dispute], base);
+    assert.equal(split.match(/^- \*\*Trace:\*\*/gm)?.length, 6);
+    assert.match(split, /What I checked:\n\n- \*\*Trace:\*\* cs-[a-f0-9]{16} disputed/);
+    assert.deepEqual(read(split).findingReconciliation.mentions, [
+      { ref: current, source: "previousClawSweeperReview.findingEvidence", claim: "disputed" },
+    ]);
+    const mixed = publish([...expired, expired.join("; ") + "; " + dispute], base);
+    assert.deepEqual(
+      read(mixed).findingReconciliation.mentions,
+      read(split).findingReconciliation.mentions,
+    );
+    const duplicate = publish([...Array(6).fill(current + " resolved"), dispute], base);
+    assert.deepEqual(
+      read(duplicate).findingReconciliation.mentions.map(({ claim }: { claim: string }) => claim),
+      ["resolved", "disputed"],
+    );
+    assert.deepEqual(read(publish(expired, base)).findingReconciliation.mentions, []);
+  }
   const assist = assistPromptContextForTest({ previousClawSweeperReview: projectReview(rolled) });
   assert.doesNotMatch(JSON.stringify(assist), /findingEvidenceCandidates|EVIDENCE_ONLY/);
 });

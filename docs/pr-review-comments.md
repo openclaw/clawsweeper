@@ -1020,8 +1020,9 @@ to 16 reference mentions from the `What I checked:` list inside `### Evidence`
 (`findingEvidence`). Both limits apply after matching the observations in the
 final retained cycles. Retired references take no slots and do not count as
 omitted. Only the reference and outcome label are projected, not
-the evidence prose. The six published slots go first to entries with explicit
-reference/outcome pairs, then to other supporting evidence in input order. Group
+the evidence prose. The six published slots go first to entries introducing
+a distinct outcome for an observation retained after rollover. Other rechecks
+and then supporting evidence fill any spare slots in input order. Group
 related rechecks within six entries; later entries beyond the cap do not publish.
 The list label is reserved so quoted prose cannot supply the list. Evidence
 labels render on one line so a wrapped label cannot interrupt the list. Compact-only

@@ -350,11 +350,59 @@ export function reviewHistoryForReviewer(body: string) {
 const FINDING_MENTION =
   /\b(cs-[0-9a-f]{16})\b(?:[ :\t]+(resolved|disputed|superseded|unresolved|regression|evidence)\b)?/g;
 
-export function hasFindingRecheck(text: string): boolean {
-  for (const match of text.matchAll(FINDING_MENTION)) {
-    if (match[2]) return true;
-  }
-  return false;
+function findingScope(repo: string, kind: Item["kind"], number: number, base: unknown) {
+  return [repo.toLowerCase(), kind, number, number === 0 ? base : undefined];
+}
+
+function findingReferences(scope: readonly unknown[], cycle: unknown, findings: unknown) {
+  const { sha, reviewedAt } = asRecord(cycle);
+  const occurrences = new Map<string, number>();
+  if (!Array.isArray(findings)) return [];
+  return findings.slice(0, MAX_CYCLE_FINDINGS).map((finding) => {
+    const { priority, title } = asRecord(finding);
+    const text = typeof finding === "string" ? finding : "[" + priority + "] " + title;
+    if (
+      typeof sha !== "string" ||
+      !/^[a-f0-9]{40}$/i.test(sha) ||
+      typeof reviewedAt !== "string" ||
+      !Number.isFinite(Date.parse(reviewedAt)) ||
+      !/^\[P[0-3]\] .+/.test(text)
+    )
+      return null;
+    const key = sanitizeHistoryField(text);
+    const occurrence = (occurrences.get(key) ?? 0) + 1;
+    occurrences.set(key, occurrence);
+    return (
+      "cs-" + sha256(JSON.stringify([...scope, sha, reviewedAt, key, occurrence])).slice(0, 16)
+    );
+  });
+}
+
+export function publicationRecheckPriority(
+  ledger: ReviewHistoryLedger,
+  repo: string,
+  number: number,
+  base: string | undefined,
+) {
+  const scope = findingScope(repo, "pull_request", number, base);
+  const retained = new Set(
+    ledger.cycles.flatMap((cycle) => findingReferences(scope, cycle, cycle.findings)),
+  );
+  const seen = new Set<string>();
+  return (entry: { label: string; detail: string }) => {
+    let priority: "supporting" | "other" | "retained" = "supporting";
+    for (const text of [entry.label, entry.detail]) {
+      for (const [, ref, claim] of text.matchAll(FINDING_MENTION)) {
+        if (!ref || !claim) continue;
+        if (priority === "supporting") priority = "other";
+        const key = ref + ":" + claim;
+        if (!retained.has(ref) || seen.has(key)) continue;
+        seen.add(key);
+        priority = "retained";
+      }
+    }
+    return priority;
+  };
 }
 
 function findingMentionIndex() {
@@ -411,40 +459,20 @@ export function findingReconciliation(
 ) {
   const previous = asRecord(context.previousClawSweeperReview);
   const completed = asRecord(previous.coverage).completedCycle;
-  const base = item.number === 0 ? asRecord(asRecord(context.pullRequest).base).sha : undefined;
-  const scope = [item.repo.toLowerCase(), item.kind, item.number, base];
-  const refs = new Set<string>();
-  function references(cycle: unknown, findings: unknown) {
-    const { sha, reviewedAt } = asRecord(cycle);
-    const occurrences = new Map<string, number>();
-    if (!Array.isArray(findings)) return [];
-    return findings.slice(0, MAX_CYCLE_FINDINGS).map((finding) => {
-      const { priority, title } = asRecord(finding);
-      const text = typeof finding === "string" ? finding : "[" + priority + "] " + title;
-      if (
-        typeof sha !== "string" ||
-        !/^[a-f0-9]{40}$/i.test(sha) ||
-        typeof reviewedAt !== "string" ||
-        !Number.isFinite(Date.parse(reviewedAt)) ||
-        !/^\[P[0-3]\] .+/.test(text)
-      )
-        return null;
-      const key = sanitizeHistoryField(text);
-      const occurrence = (occurrences.get(key) ?? 0) + 1;
-      occurrences.set(key, occurrence);
-      const ref =
-        "cs-" + sha256(JSON.stringify([...scope, sha, reviewedAt, key, occurrence])).slice(0, 16);
-      refs.add(ref);
-      return ref;
-    });
-  }
-  const latest = references(completed, previous.findings);
+  const scope = findingScope(
+    item.repo,
+    item.kind,
+    item.number,
+    asRecord(asRecord(context.pullRequest).base).sha,
+  );
+  const latest = findingReferences(scope, completed, previous.findings);
   const earlier = Array.isArray(previous.earlierReviewCycles)
     ? previous.earlierReviewCycles
         .slice(-MAX_REVIEW_HISTORY_CYCLES)
-        .map((cycle) => references(cycle, asRecord(cycle).findings))
+        .map((cycle) => findingReferences(scope, cycle, asRecord(cycle).findings))
     : [];
   if (!latest.length && !earlier.some((row) => row.length)) return undefined;
+  const refs = new Set([...latest, ...earlier.flat()]);
   const mentions = findingMentionIndex();
   function index(value: unknown, source: string) {
     const { body, bodyCoverage } = asRecord(value);
