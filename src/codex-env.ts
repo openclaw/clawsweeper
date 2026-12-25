@@ -87,6 +87,7 @@ export function codexEnv(options: CodexEnvOptions = {}): NodeJS.ProcessEnv {
   for (const key of Object.keys(env)) {
     // Keep trusted preparation's process-local Git overrides out of model subprocesses.
     if (/^GIT_CONFIG_(COUNT|PARAMETERS|(KEY|VALUE)_\d+)$/i.test(key)) delete env[key];
+    if (/^(GH|GITHUB)(_ENTERPRISE)?_TOKEN$/i.test(key)) delete env[key];
     if (/^CLAWSWEEPER_.*GH_TOKEN$/.test(key)) delete env[key];
   }
   if (!options.preserveCodexAuth) {

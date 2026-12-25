@@ -1,8 +1,10 @@
 import type { JsonValue, LooseRecord } from "./json-types.js";
+import type { CliArgs } from "./lib.js";
 import { DEFAULT_ALLOWED_REPOSITORY_PERMISSIONS } from "./comment-router/admission.js";
 import { currentProjectRepo } from "./project-repo.js";
 import { assertRepo, commaSet, positiveInteger } from "./comment-router-utils.js";
 import { CLAWSWEEPER_APP_BOT_LOGINS } from "../clawsweeper-bot-identity.js";
+import { boolEnv } from "../value-coerce.js";
 import { DEFAULT_TARGET_REPO, SWEEP_WORKFLOW } from "./constants.js";
 export { DEFAULT_TARGET_REPO } from "./constants.js";
 
@@ -32,6 +34,47 @@ export type CommentRouterConfig = {
   trustedBots: Set<string>;
 };
 
+const COMMENT_ROUTER_BOOLEAN_FLAGS = new Set([
+  "execute",
+  "force-reprocess",
+  "force_reprocess",
+  "write-report",
+]);
+
+export function parseCommentRouterArgs(argv: string[]): CliArgs {
+  const args: CliArgs = { _: [] };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (!arg || arg === "--") continue;
+    if (!arg.startsWith("--")) {
+      args._.push(arg);
+      continue;
+    }
+    const raw = arg.slice(2);
+    const eqIndex = raw.indexOf("=");
+    if (eqIndex !== -1) {
+      const key = raw.slice(0, eqIndex);
+      if (COMMENT_ROUTER_BOOLEAN_FLAGS.has(key)) {
+        args[key] = raw.slice(eqIndex + 1);
+        continue;
+      }
+    }
+    const next = argv[i + 1];
+    if (COMMENT_ROUTER_BOOLEAN_FLAGS.has(raw) && next === "") {
+      args[raw] = "";
+      i += 1;
+      continue;
+    }
+    if (!next || next.startsWith("--")) {
+      args[raw] = true;
+    } else {
+      args[raw] = next;
+      i += 1;
+    }
+  }
+  return args;
+}
+
 export function readCommentRouterConfig(args: LooseRecord): CommentRouterConfig {
   const targetRepo = stringSetting(
     args.repo ?? process.env.CLAWSWEEPER_TARGET_REPO,
@@ -57,11 +100,10 @@ export function readCommentRouterConfig(args: LooseRecord): CommentRouterConfig 
   assertRepo(targetRepo, "repo");
   assertRepo(reviewRepo, "review-repo");
 
-  const forceReprocess = Boolean(
-    args["force-reprocess"] ||
-    args.force_reprocess ||
-    process.env.CLAWSWEEPER_COMMENT_FORCE_REPROCESS === "1",
-  );
+  const forceReprocess =
+    booleanFlag(args["force-reprocess"]) ||
+    booleanFlag(args.force_reprocess) ||
+    process.env.CLAWSWEEPER_COMMENT_FORCE_REPROCESS === "1";
   const requestedAttemptId =
     args["attempt-id"] ??
     args.attempt_id ??
@@ -77,15 +119,17 @@ export function readCommentRouterConfig(args: LooseRecord): CommentRouterConfig 
     throw new Error("--force-reprocess requires --attempt-id or GITHUB_RUN_ID");
   }
 
+  const execute = booleanFlag(args.execute);
+
   return {
     targetRepo,
     targetBranch,
     reviewRepo,
     reviewWorkflow,
-    execute: Boolean(args.execute),
+    execute,
     forceReprocess,
     attemptId,
-    writeReport: Boolean(args["write-report"] || args.execute),
+    writeReport: booleanFlag(args["write-report"]) || execute,
     maxComments: positiveInteger(
       args["max-comments"] ?? process.env.CLAWSWEEPER_COMMENT_MAX_COMMENTS ?? 100,
       "max-comments",
@@ -138,6 +182,12 @@ export function forcedReplayCommandFields(
 ): LooseRecord {
   if (!config.forceReprocess || !config.attemptId) return {};
   return { forced_replay: true, attempt_id: config.attemptId };
+}
+
+function booleanFlag(value: JsonValue): boolean {
+  if (value === true) return true;
+  if (typeof value !== "string") return false;
+  return boolEnv(value.trim(), false);
 }
 
 function stringSetting(value: JsonValue, fallback: string): string {
