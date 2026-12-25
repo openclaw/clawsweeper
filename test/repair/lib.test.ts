@@ -15,6 +15,24 @@ test("parseArgs ignores package-manager double dash separators", () => {
   });
 });
 
+test("parseArgs preserves explicitly empty and equals-delimited flag values separately from bare switches", () => {
+  assert.deepEqual(
+    parseArgs(["--execute", "", "--write-report=", "--force-reprocess=false", "--bare"]),
+    {
+      _: [],
+      execute: "",
+      "write-report": "",
+      "force-reprocess": "false",
+      bare: true,
+    },
+  );
+  assert.deepEqual(parseArgs(["--execute", "--repo", "openclaw/example"]), {
+    _: [],
+    execute: true,
+    repo: "openclaw/example",
+  });
+});
+
 test("security signals recognize only the seven exact owner labels", () => {
   const labels = [
     "security",

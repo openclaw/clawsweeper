@@ -75,8 +75,6 @@ export function codexEnv(options: CodexEnvOptions = {}): NodeJS.ProcessEnv {
   const ghToken = options.ghToken?.trim();
   delete env.GH_TOKEN;
   delete env.GITHUB_TOKEN;
-  delete env.GH_ENTERPRISE_TOKEN;
-  delete env.GITHUB_ENTERPRISE_TOKEN;
   delete env.REPO_TOKEN;
   delete env.COMMIT_SWEEPER_TARGET_GH_TOKEN;
   delete env.CLAWSWEEPER_PROOF_INSPECTION_TOKEN;
@@ -89,6 +87,7 @@ export function codexEnv(options: CodexEnvOptions = {}): NodeJS.ProcessEnv {
   for (const key of Object.keys(env)) {
     // Keep trusted preparation's process-local Git overrides out of model subprocesses.
     if (/^GIT_CONFIG_(COUNT|PARAMETERS|(KEY|VALUE)_\d+)$/i.test(key)) delete env[key];
+    if (/^(GH|GITHUB)(_ENTERPRISE)?_TOKEN$/i.test(key)) delete env[key];
     if (/^CLAWSWEEPER_.*GH_TOKEN$/.test(key)) delete env[key];
   }
   if (!options.preserveCodexAuth) {
