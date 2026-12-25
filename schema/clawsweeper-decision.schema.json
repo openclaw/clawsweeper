@@ -1018,7 +1018,7 @@
         },
         "needsContributorAction": {
           "type": "boolean",
-          "description": "False for sufficient, override, and not_applicable."
+          "description": "False for sufficient, override, and not_applicable, and for insufficient when only a run reserved for maintainers remains."
         },
         "dataModelCompatibility": {
           "type": "string",

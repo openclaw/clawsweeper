@@ -210,7 +210,7 @@ export const PR_STATUS_LABELS = [
     kind: "needs_maintainer_proof_decision",
     name: "status: needs maintainer proof decision",
     color: "D93F0B",
-    description: "A ClawSweeper-authored PR needs a maintainer proof capture or override decision.",
+    description: "The remaining proof needs a maintainer to capture it or decide on an override.",
   },
   {
     kind: "waiting_on_author",
