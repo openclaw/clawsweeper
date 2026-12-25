@@ -333,8 +333,10 @@ merge, and why not yet" in this order:
 3. `## Merge readiness` leads with one dynamic plain-language outcome, the
    number of real items remaining, a short bottom line, priority, the reviewed
    head, and an owner-decision pointer only when a decision packet exists.
-   **Next action** summarizes the reviewed revision using the same checklist and
-   ownership rules as status labels. Handoff means stop iterating, not approval.
+   **Next action** follows the checklist rather than the label's display priority.
+   An author hold pauses work; independent fixes come before proof. Proof of a
+   pending choice waits, but a separate upgrade request still needs evidence.
+   Handoff means stop iterating, not approval.
    When author policy waives a proof gap, the comment omits the reviewer's
    bottom line because it can still ask for that proof. A PR
    whose only open hold is that decision reads

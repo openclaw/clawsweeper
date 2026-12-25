@@ -338,6 +338,7 @@ test("local PR actions and hosted guidance agree without treating completion as 
     needsContributorAction: true,
   };
   const heldProof = { ...missingProof, status: "insufficient", needsContributorAction: false };
+  const upgradeProof = { ...heldProof, dataModelCompatibility: "insufficient" };
   const combinedProof = {
     maintainerDecision,
     realBehaviorProof: { ...missingProof, dataModelCompatibility: "insufficient" },
@@ -391,6 +392,17 @@ test("local PR actions and hosted guidance agree without treating completion as 
     ],
     ["ask_maintainer", combinedProof],
     ["fix_blockers", { ...combinedProof, reviewFindings: [blocker] }],
+    ["provide_proof", { realBehaviorProof: upgradeProof }],
+    [
+      "provide_proof",
+      {
+        realBehaviorProof: {
+          ...readyDecision.realBehaviorProof,
+          dataModelCompatibility: "insufficient",
+        },
+      },
+    ],
+    ["fix_blockers", { realBehaviorProof: upgradeProof, reviewFindings: [blocker] }],
     ["ask_maintainer", { realBehaviorProof: heldProof }],
     ["fix_blockers", { realBehaviorProof: heldProof, reviewFindings: [blocker] }],
     ["ask_maintainer", { nextStep: { kind: "maintainer", text: "Choose a product direction." } }],
@@ -418,6 +430,10 @@ test("local PR actions and hosted guidance agree without treating completion as 
       changes.realBehaviorProof === combinedProof.realBehaviorProof
     )
       assert.match(comment, /Show runtime behavior and upgrade compatibility/);
+    if ("realBehaviorProof" in changes && changes.realBehaviorProof === upgradeProof) {
+      assert.match(comment, /Resolve real behavior proof assessment/);
+      assert.match(comment, /Add data-model compatibility proof/);
+    }
     if ("realBehaviorProof" in changes && changes.realBehaviorProof === heldProof)
       assert.match(comment, /Resolve real behavior proof assessment/);
     if (expected === "wait_for_author" && "realBehaviorProof" in changes)

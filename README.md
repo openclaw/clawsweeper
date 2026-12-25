@@ -667,7 +667,7 @@ and report `review_status: complete` describe execution, not readiness.
 | --- | --- |
 | `hand_off` | Stop iterating. Hand off for maintainer review, not merge. P3 findings and rating guidance alone do not require another review. |
 | `fix_blockers` | Address the contributor blockers together, including required D/F patch remediation. |
-| `provide_proof` | Supply the required real behavior proof in the PR body. |
+| `provide_proof` | Supply requested runtime or upgrade evidence in the PR body. |
 | `ask_maintainer` / `wait_for_author` | Wait for the named person rather than starting another repair round. |
 | `blocked` | Inspect the hold; do not infer a code fix. |
 | `review_incomplete` | No current verdict. Check the failure or changed source and obtain a complete review. |
@@ -675,10 +675,11 @@ and report `review_status: complete` describe execution, not readiness.
 The action summarizes the next step, not every outstanding requirement. An explicit
 author hold takes precedence without waiving missing proof or fixes. Proof of a
 proposed approach waits for the maintainer’s choice. Independent fixes stay
-actionable while a maintainer decides on the approach or the proof. Check the
+actionable while a maintainer decides on the approach or the proof. Separate
+upgrade evidence is still due even when runtime proof is on hold. Check the
 full report and current head, proof, body and CI separately. Local ranges recheck
-the head, merge base and clean worktree before publishing fresh in-checkout
-artifacts. Those files can make the next run dirty: use an ignored destination
+the head, merge base and clean worktree before publishing to new or empty
+in-checkout debug directories or new summary directories. Those files can make the next run dirty: use an ignored destination
 or one outside the target for repeated runs. Exact-item results describe the
 reviewed snapshot, not later GitHub activity. Never hand off on a nonzero exit,
 missing report, absent or unknown action, or stale evidence. Metadata-only oversized

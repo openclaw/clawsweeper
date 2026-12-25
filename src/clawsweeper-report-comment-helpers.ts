@@ -228,6 +228,7 @@ function publicBeforeMergeItems(options: {
       ? {
           state: "blocked",
           label: "Add data-model compatibility proof",
+          proofAction: "provide_proof",
           detail:
             "The review found that existing stored data may not work after upgrade. Show that existing data still loads and works with this change.",
         }
@@ -281,7 +282,10 @@ function publicBeforeMergeItems(options: {
     upgradeProof = undefined;
   }
   if (runtimeProof) {
-    if (options.maintainerDecisionPending) runtimeProof.deferredProof = true;
+    runtimeProof.proofAction =
+      options.maintainerDecisionPending || !options.proofPolicy.needsContributorAction
+        ? "ask_maintainer"
+        : "provide_proof";
     runtimeProof.detail = publicConditionalProofRequest(
       runtimeProof.detail,
       options.maintainerDecisionPending,

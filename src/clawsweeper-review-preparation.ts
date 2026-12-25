@@ -206,20 +206,6 @@ export function prepareReviewCommand(args: Args, dependencies: PrepareReviewDepe
         : localRange
           ? defaultLocalRangeArtifactDir(openclawDir)
           : requestedOrDefaultArtifactDir);
-    const stagedDestination =
-      localRange &&
-      requestedArtifactDir &&
-      destination.startsWith(openclawDir + sep) &&
-      !existsSync(destination)
-        ? destination
-        : undefined;
-    const artifactDir = stagedDestination ? join(reviewWorkspace.path, "retained") : destination;
-    if (!transientOutput && localRange) {
-      retainedReviewOutput = prepareRetainedReviewOutput(
-        artifactDir,
-        outputSelection.retention as "summary" | "debug",
-      );
-    }
     const itemsDir = resolve(stringArg(args.items_dir, defaultItemsDir()));
     const batchSize = numberArg(args.batch_size, DEFAULT_PLAN_BATCH_SIZE);
     const maxPages = numberArg(args.max_pages, 250);
@@ -255,6 +241,17 @@ export function prepareReviewCommand(args: Args, dependencies: PrepareReviewDepe
     const localRangeData = localRange
       ? buildLocalRangeReview(openclawDir, targetRepo(), stringArg(args.base, ""))
       : undefined;
+    if (!transientOutput && localRange) {
+      retainedReviewOutput = prepareRetainedReviewOutput(
+        destination,
+        outputSelection.retention as "summary" | "debug",
+        requestedArtifactDir && destination.startsWith(openclawDir + sep)
+          ? join(reviewWorkspace.path, "retained")
+          : undefined,
+      );
+    }
+    const artifactDir = retainedReviewOutput?.path ?? destination;
+    const stagedDestination = artifactDir === destination ? undefined : destination;
     ensureDir(artifactDir);
     const outputBudget = createReviewOutputBudget(artifactDir, outputSelection.retention);
     const localReviewHistoryPath =

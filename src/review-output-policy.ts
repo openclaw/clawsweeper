@@ -228,6 +228,7 @@ export function createTransientReviewOutput(
 export function prepareRetainedReviewOutput(
   path: string,
   retention: Exclude<ReviewOutputRetention, "none">,
+  stagingDir?: string,
 ): RetainedReviewOutput {
   const destination = resolve(path);
   if (retention === "summary") {
@@ -237,6 +238,7 @@ export function prepareRetainedReviewOutput(
       );
     }
     mkdirSync(dirname(destination), { recursive: true, mode: 0o700 });
+    if (stagingDir) return prepareRetainedReviewOutput(stagingDir, retention);
     try {
       mkdirSync(destination, { mode: 0o700 });
     } catch (error) {
@@ -271,6 +273,9 @@ export function prepareRetainedReviewOutput(
     mkdirSync(destination, { recursive: true, mode: 0o700 });
   }
   chmodSync(destination, 0o700);
+  if (stagingDir && readdirSync(destination).length === 0) {
+    return prepareRetainedReviewOutput(stagingDir, retention);
+  }
   return { path: destination, retention, ownerToken: null };
 }
 

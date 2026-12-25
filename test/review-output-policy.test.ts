@@ -719,7 +719,7 @@ test("retained output rejects a symlink destination", () => {
   }
 });
 
-test("local range checks source before publishing new in-tree artifacts", (t) => {
+test("local range validates destinations before review and checks source before publishing in-tree artifacts", (t) => {
   useFakeScanner(t);
   const dir = mkdtempSync(join(tmpdir(), "lrr-target-"));
   const git = (...args: string[]) => execFileSync("git", args, { cwd: dir });
@@ -757,7 +757,7 @@ test("local range checks source before publishing new in-tree artifacts", (t) =>
   );
   const output = join(dir, "review output");
   const codex = writeLocalReviewCodex(harness);
-  const run = (...args: string[]) =>
+  const run = (destination: string, ...args: string[]) =>
     spawnSync(
       process.execPath,
       [
@@ -770,7 +770,7 @@ test("local range checks source before publishing new in-tree artifacts", (t) =>
         "--target-dir",
         dir,
         "--artifact-dir",
-        output,
+        destination,
         "--result-format",
         "json",
         ...args,
@@ -786,8 +786,19 @@ test("local range checks source before publishing new in-tree artifacts", (t) =>
         },
       },
     );
-  for (const args of [[], ["--output-retention", "summary", "--preflight"]]) {
-    const result = run(...args);
+  for (const args of [[], ["--output-retention", "summary"]]) {
+    const invalid = run(join(dir, "feature.txt", "reports"), ...args);
+    assert.notEqual(invalid.status, 0);
+    assert.equal(existsSync(join(harness, "capture.json")), false);
+    assert.equal(readFileSync(join(dir, "feature.txt"), "utf8"), "changed\n");
+  }
+  for (const { existing, args } of [
+    { existing: false, args: [] },
+    { existing: true, args: [] },
+    { existing: false, args: ["--output-retention", "summary", "--preflight"] },
+  ]) {
+    if (existing) mkdirSync(output);
+    const result = run(output, ...args);
     assert.equal(result.status, 0, result.stderr);
     const { reports, preflight } = JSON.parse(result.stdout);
     assert.equal(reports[0].review_action, "hand_off");
@@ -798,7 +809,7 @@ test("local range checks source before publishing new in-tree artifacts", (t) =>
     rmSync(output, { recursive: true });
   }
   writeFileSync(join(dir, "untracked.txt"), "new source");
-  const dirty = run();
+  const dirty = run(output);
   assert.notEqual(dirty.status, 0);
   assert.match(dirty.stdout + dirty.stderr, /working tree not clean/);
   assert.equal(existsSync(output), false);

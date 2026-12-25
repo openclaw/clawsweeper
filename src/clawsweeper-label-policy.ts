@@ -74,12 +74,10 @@ function recommendedMergeRiskOptionCategory(
   return options.find((option) => option.recommended)?.category ?? null;
 }
 
-function reviewNeedsContributorFix(options: {
-  beforeMergeItems: readonly Pick<PublicBeforeMergeItem, "state" | "owner">[];
+function securityReviewNeedsContributorWork(options: {
   securityReview: Pick<SecurityReview, "status">;
   mergeRiskOptions: readonly Pick<MergeRiskOption, "category" | "recommended">[];
 }): boolean {
-  if (options.beforeMergeItems.some(beforeMergeItemNeedsAuthor)) return true;
   if (options.securityReview.status !== "needs_attention") return false;
   return recommendedMergeRiskOptionCategory(options.mergeRiskOptions) !== "accept_risk";
 }
@@ -100,7 +98,9 @@ export function prStatusLabelKind(options: {
   hasRecentAuthorActivity: boolean;
 }): PrStatusLabelKind | null {
   const unresolvedWork =
-    options.proofPolicy.needsContributorAction || reviewNeedsContributorFix(options);
+    options.proofPolicy.needsContributorAction ||
+    options.beforeMergeItems.some(beforeMergeItemNeedsAuthor) ||
+    securityReviewNeedsContributorWork(options);
   if (options.hasRepairLoopPauseLabel) return null;
   if (options.hasRecentReReviewRequest) return "re_review_loop";
   if (options.hasRecentAuthorActivity && unresolvedWork) return "actively_grinding";
@@ -214,8 +214,19 @@ export function prStatusLabelKindFromReport(
   currentLabels: readonly string[],
 ): PrStatusLabelKind | null {
   if (frontMatterValue(markdown, "type") !== "pull_request") return null;
+  const decision = reportReviewDecision(markdown);
+  const readiness = pullRequestReviewReadinessFromReport(markdown);
+  const proof = reportRealBehaviorProofPolicy(markdown);
   return prStatusLabelKind({
-    ...reviewStatusInputs(markdown, pullRequestReviewReadinessFromReport(markdown)),
+    reviewFailed: frontMatterValue(markdown, "review_status") === "failed",
+    proofPolicy: {
+      blocksMerge: proof.proofBlocksMerge,
+      needsContributorAction: proof.needsContributorAction,
+    },
+    beforeMergeItems: readiness.items,
+    maintainerDecisionPending: readiness.maintainerDecisionPending,
+    securityReview: decision.securityReview,
+    mergeRiskOptions: decision.mergeRiskOptions,
     hasRepairLoopPauseLabel: hasRepairLoopPauseLabel(currentLabels),
     hasRecentReReviewRequest: hasRecentReReviewRequest(
       context,
@@ -228,27 +239,11 @@ export function prStatusLabelKindFromReport(
   });
 }
 
-function reviewStatusInputs(markdown: string, readiness: PullRequestReviewReadiness) {
-  const decision = reportReviewDecision(markdown);
-  const proof = reportRealBehaviorProofPolicy(markdown);
-  return {
-    reviewFailed: frontMatterValue(markdown, "review_status") === "failed",
-    proofPolicy: {
-      blocksMerge: proof.proofBlocksMerge,
-      needsContributorAction: proof.needsContributorAction,
-    },
-    beforeMergeItems: readiness.items,
-    maintainerDecisionPending: readiness.maintainerDecisionPending,
-    securityReview: decision.securityReview,
-    mergeRiskOptions: decision.mergeRiskOptions,
-  };
-}
-
 export const reviewActionText = {
   hand_off:
     "Stop iterating on P3 findings or rating guidance alone. Once proof and checks are current and passing, hand off for maintainer review, not merge.",
   fix_blockers: "Address the contributor blockers together before another review.",
-  provide_proof: "Provide the required real behavior proof in the PR body.",
+  provide_proof: "Provide the requested evidence in the PR body.",
   ask_maintainer: "Wait for a maintainer decision. Do not start another repair round.",
   wait_for_author: "Respect the author hold. Do not start another repair round.",
   blocked: "Check the outstanding hold before proceeding. Do not assume a code fix is needed.",
@@ -263,37 +258,23 @@ export function reviewActionFromReport(
   if (readiness.normalizationFailed || frontMatterValue(markdown, "review_status") !== "complete") {
     return "review_incomplete";
   }
-  if (
-    nextStepAssessments(reportReviewDecision(markdown).nextStep).some(
-      (step) => step.kind === "author_hold",
-    )
-  ) {
+  const decision = reportReviewDecision(markdown);
+  if (nextStepAssessments(decision.nextStep).some((step) => step.kind === "author_hold"))
     return "wait_for_author";
-  }
-  const inputs = reviewStatusInputs(markdown, readiness);
-  const status = prStatusLabelKind({
-    ...inputs,
-    hasRepairLoopPauseLabel: hasRepairLoopPauseLabel(frontMatterStringArray(markdown, "labels")),
-    hasRecentReReviewRequest: false,
-    hasRecentAuthorActivity: false,
-  });
-  switch (status) {
-    case "ready_for_maintainer_look":
-      return "hand_off";
-    case "needs_proof":
-    case "needs_maintainer_proof_decision":
-      if (status === "needs_proof" && !readiness.maintainerDecisionPending) return "provide_proof";
-      return reviewNeedsContributorFix({
-        ...inputs,
-        beforeMergeItems: readiness.items.filter((item) => !item.deferredProof),
-      })
-        ? "fix_blockers"
-        : "ask_maintainer";
-    case "waiting_on_maintainer":
-      return "ask_maintainer";
-    case "waiting_on_author":
-      return "fix_blockers";
-    default:
-      return "blocked";
-  }
+  if (hasRepairLoopPauseLabel(frontMatterStringArray(markdown, "labels"))) return "blocked";
+  const { items, state } = readiness;
+  if (
+    items.some((item) => !item.proofAction && beforeMergeItemNeedsAuthor(item)) ||
+    securityReviewNeedsContributorWork(decision)
+  )
+    return "fix_blockers";
+  if (items.some((item) => item.proofAction === "provide_proof")) return "provide_proof";
+  if (state === "ready") return "hand_off";
+  if (
+    state === "awaiting-maintainer" ||
+    (items.length &&
+      items.every((item) => item.owner === "maintainer" || item.proofAction === "ask_maintainer"))
+  )
+    return "ask_maintainer";
+  return "blocked";
 }
