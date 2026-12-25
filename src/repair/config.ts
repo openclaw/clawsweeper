@@ -1,4 +1,5 @@
 import type { JsonValue, LooseRecord } from "./json-types.js";
+import type { CliArgs } from "./lib.js";
 import { DEFAULT_ALLOWED_REPOSITORY_PERMISSIONS } from "./comment-router/admission.js";
 import { currentProjectRepo } from "./project-repo.js";
 import { assertRepo, commaSet, positiveInteger } from "./comment-router-utils.js";
@@ -32,6 +33,32 @@ export type CommentRouterConfig = {
   allowedRepositoryPermissions: Set<string>;
   trustedBots: Set<string>;
 };
+
+export function parseCommentRouterArgs(argv: string[]): CliArgs {
+  const args: CliArgs = { _: [] };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (!arg || arg === "--") continue;
+    if (!arg.startsWith("--")) {
+      args._.push(arg);
+      continue;
+    }
+    const raw = arg.slice(2);
+    const eqIndex = raw.indexOf("=");
+    if (eqIndex !== -1) {
+      args[raw.slice(0, eqIndex)] = raw.slice(eqIndex + 1);
+      continue;
+    }
+    const next = argv[i + 1];
+    if (next === undefined || next.startsWith("--")) {
+      args[raw] = true;
+    } else {
+      args[raw] = next;
+      i += 1;
+    }
+  }
+  return args;
+}
 
 export function readCommentRouterConfig(args: LooseRecord): CommentRouterConfig {
   const targetRepo = stringSetting(

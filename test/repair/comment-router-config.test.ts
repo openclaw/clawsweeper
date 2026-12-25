@@ -17,8 +17,11 @@ import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { forcedReplayCommandFields, readCommentRouterConfig } from "../../dist/repair/config.js";
-import { parseArgs } from "../../dist/repair/lib.js";
+import {
+  forcedReplayCommandFields,
+  parseCommentRouterArgs,
+  readCommentRouterConfig,
+} from "../../dist/repair/config.js";
 
 const sourceRepoRoot = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const execFileAsync = promisify(execFile);
@@ -163,7 +166,7 @@ test("comment router config fails closed on false string boolean flags", () => {
     }
 
     const emptyParsed = readCommentRouterConfig(
-      parseArgs([
+      parseCommentRouterArgs([
         "--repo",
         "openclaw/example",
         "--review-repo",
@@ -180,7 +183,7 @@ test("comment router config fails closed on false string boolean flags", () => {
     assert.equal(emptyParsed.writeReport, false);
 
     const bare = readCommentRouterConfig(
-      parseArgs([
+      parseCommentRouterArgs([
         "--repo",
         "openclaw/example",
         "--review-repo",
@@ -310,13 +313,14 @@ if (args[0] === "api" && args[1] === "user") {
     writeFileSync(ghShim, `#!/bin/sh\nexec "${process.execPath}" "${ghScript}" "$@"\n`);
     chmodSync(ghShim, 0o755);
 
-    const env = {
-      ...process.env,
-      PATH: `${binDir}${delimiter}${process.env.PATH ?? ""}`,
-      QUEUE_URL: `http://127.0.0.1:${address.port}`,
-      CLAWSWEEPER_WEBHOOK_SECRET: "synthetic-loopback-secret",
-      CLAWSWEEPER_TARGET_INSTALLATION_ID: "12345",
-    };
+    const env: NodeJS.ProcessEnv = { ...process.env };
+    for (const key of Object.keys(env)) {
+      if (key.startsWith("CLAWSWEEPER_")) delete env[key];
+    }
+    env.PATH = `${binDir}${delimiter}${process.env.PATH ?? ""}`;
+    env.QUEUE_URL = `http://127.0.0.1:${address.port}`;
+    env.CLAWSWEEPER_WEBHOOK_SECRET = "synthetic-loopback-secret";
+    env.CLAWSWEEPER_TARGET_INSTALLATION_ID = "12345";
     const common = [
       join(appRoot, "dist/repair/comment-router.js"),
       "--repo",
