@@ -124,8 +124,11 @@ Request a re-review only when the hosted route needs a fresh result.
 Failed or stale-source attempts continue through the queue. This includes maintainer-authored PRs opened from 2026-10-15 03:50
 UTC; older maintainer PRs still require an explicit initial request.
 
-Treat a ClawSweeper or maintainer result as the next-step checklist for the PR,
-not as a handoff.
+Check the current review's **Next action** (locally, `reports[].review_action`).
+When it says to hand off and the evidence and checks are current, stop iterating
+and leave the PR for maintainer review. P3 advice and rating guidance alone
+are not reasons to request another review. Required patch remediation in
+**Before merge** still blocks readiness.
 
 1. Read the current report and any durable ClawSweeper comment. Check the
    reviewed head, proof guidance, findings and contributor-facing blockers.

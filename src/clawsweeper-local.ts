@@ -17,6 +17,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
       [
         "To save compact history (including finding titles), pass --local-history on the first review in each private POSIX worktree. Later reviews reuse it automatically.",
         "--no-local-history or explicit --output-retention none skips history reads and writes for this run.",
+        "Check reports[].review_action in JSON or review_action= on stderr. Only hand_off on a current, successful review means stop iterating, not merge.",
         "Check reports[].local_history in JSON: not_enabled (off), no_match (no compatible review yet), loaded (prior context used).",
       ].join("\n"),
     );

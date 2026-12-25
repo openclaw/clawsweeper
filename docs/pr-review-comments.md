@@ -333,6 +333,10 @@ merge, and why not yet" in this order:
 3. `## Merge readiness` leads with one dynamic plain-language outcome, the
    number of real items remaining, a short bottom line, priority, the reviewed
    head, and an owner-decision pointer only when a decision packet exists.
+   **Next action** follows the checklist rather than the label's display priority.
+   An author hold pauses work; independent fixes come before proof. Proof of a
+   pending choice waits, but a separate upgrade request still needs evidence.
+   Handoff means stop iterating, not approval.
    When author policy waives a proof gap, the comment omits the reviewer's
    bottom line because it can still ask for that proof. A PR
    whose only open hold is that decision reads
@@ -369,7 +373,8 @@ merge, and why not yet" in this order:
    file). Each removed behavior needs a verified assertion or input in the
    named surviving case. A test with distinct coverage can still be the sole survivor.
 7. `## Review scores` separates the three ratings into a scannable
-   `Measure | Result | What it means` table. Crab ranks stay visible, and every
+   `Measure | Result | What it means` table. The patch row counts only P0–P2
+   findings as actionable, never advisory P3s. Crab ranks stay visible, and every
    ranked value also shows its six-point score: S is `6/6`, A is `5/6`, B is
    `4/6`, C is `3/6`, D is `2/6`, and F is `1/6`. The `Proof confidence` row
    pairs the reviewer's tier with their recorded evidence assessment. When host

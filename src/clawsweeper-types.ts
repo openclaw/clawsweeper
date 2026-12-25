@@ -1456,6 +1456,7 @@ export type PullRequestReviewMarkerState = Exclude<PullRequestReviewState, "awai
 
 export interface PublicBeforeMergeItem {
   location?: string;
+  proofAction?: "provide_proof" | "ask_maintainer";
   label: string;
   detail: string;
   state: Exclude<PullRequestReviewState, "ready" | "awaiting-maintainer">;

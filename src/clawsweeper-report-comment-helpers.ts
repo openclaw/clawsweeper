@@ -28,6 +28,7 @@ import { reportRealBehaviorProofPolicy } from "./clawsweeper-proof-policy.js";
 import { reportReviewDecision } from "./report-review-decision.js";
 import {
   closeEvidenceLine,
+  isBlockingFinding,
   isReportNoneList,
   likelyOwnerLines,
   normalizePublicReviewText,
@@ -156,7 +157,7 @@ function publicBeforeMergeItems(options: {
     );
   }
   // P3 findings are advice: they stay in the Findings section but never gate merge.
-  for (const finding of options.findings.filter((candidate) => candidate.priority < 3)) {
+  for (const finding of options.findings.filter(isBlockingFinding)) {
     const title = unprefixedFindingTitle(finding.title);
     add(
       `${title} (${priorityLabel(finding.priority)})`,
@@ -227,6 +228,7 @@ function publicBeforeMergeItems(options: {
       ? {
           state: "blocked",
           label: "Add data-model compatibility proof",
+          proofAction: "provide_proof",
           detail:
             "The review found that existing stored data may not work after upgrade. Show that existing data still loads and works with this change.",
         }
@@ -267,7 +269,7 @@ function publicBeforeMergeItems(options: {
   if (
     options.patchQualityBlocked &&
     !ratingRemediationRepresented &&
-    !options.findings.some((finding) => finding.priority < 3) &&
+    !options.findings.some(isBlockingFinding) &&
     options.securityReview.concerns.length === 0
   ) {
     addRatingStep();
@@ -280,6 +282,10 @@ function publicBeforeMergeItems(options: {
     upgradeProof = undefined;
   }
   if (runtimeProof) {
+    runtimeProof.proofAction =
+      options.maintainerDecisionPending || !options.proofPolicy.needsContributorAction
+        ? "ask_maintainer"
+        : "provide_proof";
     runtimeProof.detail = publicConditionalProofRequest(
       runtimeProof.detail,
       options.maintainerDecisionPending,
@@ -439,8 +445,7 @@ export function pullRequestReviewReadinessFromReport(
     const correctness = decision.overallCorrectness;
     // P3 findings are advice; an incorrect verdict or queued repair backed only by them never gates merge.
     const advisoryOnly =
-      decision.reviewFindings.length > 0 &&
-      decision.reviewFindings.every((finding) => finding.priority === 3);
+      decision.reviewFindings.length > 0 && !decision.reviewFindings.some(isBlockingFinding);
     if (
       correctness === "patch is incorrect" &&
       !advisoryOnly &&
