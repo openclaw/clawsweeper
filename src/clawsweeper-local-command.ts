@@ -1,12 +1,4 @@
-import {
-  cpSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-} from "node:fs";
+import { cpSync, existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join, relative } from "node:path";
 import { boolArg, stringArg, type Args } from "./clawsweeper-args.js";
 import { agentInputScanFailureExitCode } from "./agent-input-scan.js";
@@ -281,7 +273,6 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
       onFinalized: () => {
         if (!stagedDestination || !existsSync(artifactDir)) return;
         if (completed) stagedCheck = checkSource();
-        if (outputSelection.retention === "summary") mkdirSync(stagedDestination, { mode: 0o700 });
         if (!lstatSync(stagedDestination).isDirectory() || readdirSync(stagedDestination).length) {
           throw new UserFacingCommandError("Review output destination changed during review.");
         }

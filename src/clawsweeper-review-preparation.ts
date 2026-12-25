@@ -3,7 +3,7 @@ import { agentRunner } from "./agent-runner.js";
 import { reviewBodyWithoutPreflight } from "./review-preflight-body.js";
 import { readPrAdmissionInput } from "./clawsweeper-pr-admission-input.js";
 import { existsSync, readFileSync, unlinkSync } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { boolArg, itemNumbersArg, numberArg, stringArg } from "./clawsweeper-args.js";
 import { DEFAULT_CODEX_MODEL, DEFAULT_REVIEW_CODEX_TIMEOUT_MS } from "./clawsweeper-policy.js";
 import type { GitInfo } from "./clawsweeper-types.js";
@@ -245,9 +245,7 @@ export function prepareReviewCommand(args: Args, dependencies: PrepareReviewDepe
       retainedReviewOutput = prepareRetainedReviewOutput(
         destination,
         outputSelection.retention as "summary" | "debug",
-        requestedArtifactDir && destination.startsWith(openclawDir + sep)
-          ? join(reviewWorkspace.path, "retained")
-          : undefined,
+        requestedArtifactDir ? { checkout: openclawDir, workspace: reviewWorkspace } : undefined,
       );
     }
     const artifactDir = retainedReviewOutput?.path ?? destination;

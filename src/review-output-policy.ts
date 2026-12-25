@@ -7,13 +7,14 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmdirSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Args } from "./clawsweeper-args.js";
 import { stringArg } from "./clawsweeper-args.js";
 import { UserFacingCommandError } from "./command.js";
@@ -228,7 +229,7 @@ export function createTransientReviewOutput(
 export function prepareRetainedReviewOutput(
   path: string,
   retention: Exclude<ReviewOutputRetention, "none">,
-  stagingDir?: string,
+  staging?: { checkout: string; workspace: TransientReviewOutput },
 ): RetainedReviewOutput {
   const destination = resolve(path);
   if (retention === "summary") {
@@ -238,7 +239,6 @@ export function prepareRetainedReviewOutput(
       );
     }
     mkdirSync(dirname(destination), { recursive: true, mode: 0o700 });
-    if (stagingDir) return prepareRetainedReviewOutput(stagingDir, retention);
     try {
       mkdirSync(destination, { mode: 0o700 });
     } catch (error) {
@@ -249,20 +249,7 @@ export function prepareRetainedReviewOutput(
       }
       throw error;
     }
-    const ownerToken = randomUUID();
-    try {
-      writeFileSync(join(destination, SUMMARY_OWNER_FILE), ownerToken, {
-        encoding: "utf8",
-        mode: 0o600,
-        flag: "wx",
-      });
-    } catch (error) {
-      rmSync(destination, { recursive: true, force: true });
-      throw error;
-    }
-    return { path: destination, retention, ownerToken };
-  }
-  if (existsSync(destination)) {
+  } else if (existsSync(destination)) {
     const metadata = lstatSync(destination);
     if (metadata.isSymbolicLink() || !metadata.isDirectory()) {
       throw new UserFacingCommandError(
@@ -272,11 +259,37 @@ export function prepareRetainedReviewOutput(
   } else {
     mkdirSync(destination, { recursive: true, mode: 0o700 });
   }
-  chmodSync(destination, 0o700);
-  if (stagingDir && readdirSync(destination).length === 0) {
-    return prepareRetainedReviewOutput(stagingDir, retention);
+  if (retention === "debug") chmodSync(destination, 0o700);
+  if (staging && readdirSync(destination).length === 0) {
+    const output = realpathSync.native(destination);
+    const fromCheckout = relative(realpathSync.native(staging.checkout), output);
+    if (
+      fromCheckout &&
+      !isAbsolute(fromCheckout) &&
+      fromCheckout !== ".." &&
+      !fromCheckout.startsWith(".." + sep)
+    ) {
+      if (retention === "summary")
+        staging.workspace.addCleanup(() => {
+          if (existsSync(output) && lstatSync(output).isDirectory() && !readdirSync(output).length)
+            rmdirSync(output);
+        });
+      return prepareRetainedReviewOutput(join(staging.workspace.path, "retained"), retention);
+    }
   }
-  return { path: destination, retention, ownerToken: null };
+  if (retention === "debug") return { path: destination, retention, ownerToken: null };
+  const ownerToken = randomUUID();
+  try {
+    writeFileSync(join(destination, SUMMARY_OWNER_FILE), ownerToken, {
+      encoding: "utf8",
+      mode: 0o600,
+      flag: "wx",
+    });
+  } catch (error) {
+    rmSync(destination, { recursive: true, force: true });
+    throw error;
+  }
+  return { path: destination, retention, ownerToken };
 }
 
 export function finalizeSummaryReviewOutput(

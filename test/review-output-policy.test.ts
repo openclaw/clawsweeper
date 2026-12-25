@@ -284,6 +284,22 @@ test("empty summary finalization removes only its exclusively owned empty direct
   }
 });
 
+test("staged summary reserves the destination and releases it when no report is produced", (t) => {
+  const checkout = mkdtempSync(join(tmpdir(), "summary-reservation-"));
+  const workspace = createTransientReviewOutput("summary-stage-");
+  t.after(() => {
+    workspace.cleanup();
+    rmSync(checkout, { recursive: true, force: true });
+  });
+  const path = join(checkout, "output");
+  const staged = prepareRetainedReviewOutput(path, "summary", { checkout, workspace });
+  assert.deepEqual(readdirSync(path), []);
+  assert.throws(() => prepareRetainedReviewOutput(path, "summary"), /must not already exist/);
+  finalizeSummaryReviewOutput(staged, []);
+  workspace.cleanup();
+  assert.equal(existsSync(path), false);
+});
+
 test("summary output requires an exclusive destination and its original owner token", () => {
   const root = mkdtempSync(join(tmpdir(), "clawsweeper-summary-owner-"));
   const existing = join(root, "existing");
@@ -734,6 +750,10 @@ test("local range validates destinations before review and checks source before 
   git("config", "commit.gpgsign", "false");
   git("commit", "--allow-empty", "-qm", "base");
   git("branch", "base-ref");
+  const alias = join(harness, "target-link");
+  symlinkSync(dir, alias, "junction");
+  const dangling = join(dir, "reports");
+  if (process.platform !== "win32") symlinkSync("missing", dangling);
   writeFileSync(join(dir, "feature.txt"), "changed\n");
   git("add", ".");
   git("commit", "-qm", "change");
@@ -757,7 +777,7 @@ test("local range validates destinations before review and checks source before 
   );
   const output = join(dir, "review output");
   const codex = writeLocalReviewCodex(harness);
-  const run = (destination: string, ...args: string[]) =>
+  const run = (target: string, destination: string, ...args: string[]) =>
     spawnSync(
       process.execPath,
       [
@@ -768,7 +788,7 @@ test("local range validates destinations before review and checks source before 
         "--target-repo",
         "openclaw/clawsweeper",
         "--target-dir",
-        dir,
+        target,
         "--artifact-dir",
         destination,
         "--result-format",
@@ -787,29 +807,41 @@ test("local range validates destinations before review and checks source before 
       },
     );
   for (const args of [[], ["--output-retention", "summary"]]) {
-    const invalid = run(join(dir, "feature.txt", "reports"), ...args);
+    const invalid = run(dir, join(dir, "feature.txt", "reports"), ...args);
     assert.notEqual(invalid.status, 0);
     assert.equal(existsSync(join(harness, "capture.json")), false);
     assert.equal(readFileSync(join(dir, "feature.txt"), "utf8"), "changed\n");
   }
-  for (const { existing, args } of [
-    { existing: false, args: [] },
-    { existing: true, args: [] },
-    { existing: false, args: ["--output-retention", "summary", "--preflight"] },
+  if (process.platform !== "win32") {
+    const invalid = run(dir, dangling, "--output-retention", "summary");
+    assert.notEqual(invalid.status, 0);
+    assert.equal(existsSync(join(harness, "capture.json")), false);
+    assert.ok(lstatSync(dangling).isSymbolicLink());
+  }
+  for (const { target, destination, existing, args } of [
+    { target: dir, destination: output, existing: false, args: [] },
+    { target: dir, destination: output, existing: true, args: [] },
+    { target: alias, destination: output, existing: false, args: [] },
+    {
+      target: dir,
+      destination: join(alias, "review output"),
+      existing: false,
+      args: ["--output-retention", "summary", "--preflight"],
+    },
   ]) {
     if (existing) mkdirSync(output);
-    const result = run(output, ...args);
+    const result = run(target, destination, ...args);
     assert.equal(result.status, 0, result.stderr);
     const { reports, preflight } = JSON.parse(result.stdout);
     assert.equal(reports[0].review_action, "hand_off");
-    assert.equal(reports[0].artifact_path, join(output, "0.md"));
+    assert.equal(reports[0].artifact_path, join(destination, "0.md"));
     assert.equal(readFileSync(reports[0].artifact_path, "utf8"), reports[0].report);
     if (args.length) assert.ok(preflight.block);
     else assert.ok(existsSync(join(output, "selection.json")));
     rmSync(output, { recursive: true });
   }
   writeFileSync(join(dir, "untracked.txt"), "new source");
-  const dirty = run(output);
+  const dirty = run(dir, output);
   assert.notEqual(dirty.status, 0);
   assert.match(dirty.stdout + dirty.stderr, /working tree not clean/);
   assert.equal(existsSync(output), false);
