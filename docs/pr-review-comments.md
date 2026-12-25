@@ -59,6 +59,10 @@ thread resolution, not ordinary issue comments. When that cursor changes, apply
 logs `reviewed_pr_activity_cursor_drift` with the expected and two observed
 version/count/digest cursors, distinguishing stable drift from a change between
 reads. It never logs review bodies and still refuses publication on drift.
+GitHub's GraphQL API can intermittently return `null` for a review commit that a
+force-push made unreachable. The cursor reader fills those commit IDs from the
+REST reviews and comments endpoints before hashing, so unchanged activity does
+not count as drift. It makes those extra requests only when a commit is missing.
 
 When a restricted review records a security concern or asks for security attention,
 its public comment asks a maintainer to discuss the details privately. It includes

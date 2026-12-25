@@ -120,6 +120,22 @@ try {
   const concurrentRequests = requestCount();
   await setServerMode("complete");
 
+  const nullCommitCursors = {};
+  const nullCommitRequests = {};
+  for (const mode of ["flapping-commits", "null-commits"]) {
+    resetRequests();
+    await setServerMode(mode);
+    nullCommitCursors[mode] = withGitHubRun(() =>
+      readStableReviewedPrActivityCursor(() => github.fetchReviewedPrActivityCursor(1)),
+    );
+    nullCommitRequests[mode] = requestCount();
+  }
+  await setServerMode("complete");
+
+  assert.equal(nullCommitCursors["flapping-commits"], v2SingleCursor);
+  assert.equal(nullCommitCursors["null-commits"], v2SingleCursor);
+  // Each read with missing commits adds one reviews and one comments request.
+  assert.deepEqual(nullCommitRequests, { "flapping-commits": 4, "null-commits": 6 });
   assert.equal(v1SingleRequests, 6);
   assert.equal(v2SingleRequests, 2);
   assert.equal(v1BatchRequests, numbers.length * 6);
@@ -162,6 +178,8 @@ try {
       batch: { v1: v1BatchRequests, v2: v2BatchRequests },
       fail_closed_fallback: fallbackRequests,
       concurrent_change: concurrentRequests,
+      flapping_commits: nullCommitRequests["flapping-commits"],
+      null_commits: nullCommitRequests["null-commits"],
     },
     assertions: {
       single_request_reduction: v1SingleRequests === 6 && v2SingleRequests === 2,
@@ -169,6 +187,7 @@ try {
       fallback_decision_unchanged: fallbackCursor === v1SingleCursor,
       fallback_telemetry_lines: telemetry.length,
       concurrent_change_unstable: true,
+      null_commits_cursor_unchanged: true,
       double_read_preserved: v2SingleRequests === 2 && v2BatchRequests === 2,
     },
   };
