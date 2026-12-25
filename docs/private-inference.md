@@ -74,7 +74,8 @@ Codex release installed by setup. For supported models with a documented
 922,000 input tokens and compacts at 700,000 total active tokens. It preserves
 the complete catalogue, including native reviewer models, instructions, tool
 capabilities, and required review behavior. The four supported model entries
-receive the context allowance; all other entries remain unchanged. Missing
-native metadata fails setup; other model selections retain
-their native limits. The private ClawRouter mode continues to use the context
+receive the context allowance; all other entries remain unchanged. Setup tries
+the catalogue download up to five times for network errors, HTTP 429, and HTTP
+5xx responses, and logs only the status of each failure. Missing native metadata
+fails setup; other model selections retain their native limits. The private ClawRouter mode continues to use the context
 and safety metadata supplied in its configuration secret.

@@ -38,7 +38,11 @@ base_url = "http://127.0.0.1:12345/v1"
 wire_api = "responses"
 `;
 
-function fixture(document: unknown, model = modelInfo.slug) {
+function fixture(
+  document: unknown,
+  model = modelInfo.slug,
+  failures: Array<number | "network"> = [],
+) {
   const root = mkdtempSync(join(tmpdir(), "clawsweeper-api-context-"));
   const config = join(root, "config.toml");
   const preload = join(root, "fetch.mjs");
@@ -48,8 +52,16 @@ function fixture(document: unknown, model = modelInfo.slug) {
     preload,
     `
 import { writeFileSync } from "node:fs";
+const failures = ${JSON.stringify(failures)};
+let requests = 0;
+const realSetTimeout = globalThis.setTimeout;
+globalThis.setTimeout = (callback, _delay, ...args) => realSetTimeout(callback, 0, ...args);
 globalThis.fetch = async (url) => {
-  writeFileSync(${JSON.stringify(request)}, JSON.stringify({ url }));
+  requests += 1;
+  writeFileSync(${JSON.stringify(request)}, JSON.stringify({ url, requests }));
+  const failure = failures.shift();
+  if (failure === "network") throw new TypeError("fetch failed");
+  if (failure) return new Response("unavailable", { status: failure });
   return new Response(${JSON.stringify(JSON.stringify(document))});
 };
 `,
@@ -104,6 +116,7 @@ test("direct API setup preserves the complete native catalogue and existing prox
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(JSON.parse(readFileSync(f.request, "utf8")), {
       url: `https://raw.githubusercontent.com/openai/codex/rust-v${version}/codex-rs/models-manager/models.json`,
+      requests: 1,
     });
     const catalogPath = join(f.root, "api-models.json");
     assert.deepEqual(JSON.parse(readFileSync(catalogPath, "utf8")), {
@@ -168,6 +181,39 @@ test("recognized API models fail before changing config when native metadata is 
       assert.equal(existsSync(join(f.root, "api-models.json")), false);
       assert.match(result.stderr, /Direct API context setup failed/);
       assert.doesNotMatch(result.stdout + result.stderr, /gpt-6-astra|SYNTHETIC_NATIVE/);
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  }
+});
+
+test("direct API setup retries transient catalogue failures", () => {
+  const f = fixture({ models: [modelInfo] }, modelInfo.slug, [503, "network", 429]);
+  try {
+    const result = f.run();
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(readFileSync(f.request, "utf8")).requests, 4);
+    assert.equal(existsSync(join(f.root, "api-models.json")), true);
+    assert.match(result.stderr, /attempt 1 of 5 failed: HTTP 503/);
+    assert.doesNotMatch(result.stdout + result.stderr, /gpt-6-astra|SYNTHETIC_NATIVE/);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test("direct API setup stops on permanent or persistent catalogue failures", () => {
+  for (const [failures, requests] of [
+    [[404], 1],
+    [[503, 503, 503, 503, 503, 503], 5],
+  ] as const) {
+    const f = fixture({ models: [modelInfo] }, modelInfo.slug, [...failures]);
+    try {
+      const result = f.run();
+      assert.equal(result.status, 1);
+      assert.equal(JSON.parse(readFileSync(f.request, "utf8")).requests, requests);
+      assert.equal(readFileSync(f.config, "utf8"), f.original);
+      assert.equal(existsSync(join(f.root, "api-models.json")), false);
+      assert.match(result.stderr, /Direct API context setup failed/);
     } finally {
       rmSync(f.root, { recursive: true, force: true });
     }
