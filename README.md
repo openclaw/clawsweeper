@@ -672,7 +672,8 @@ and report `review_status: complete` describe execution, not readiness.
 | `blocked` | Inspect the hold; do not infer a code fix. |
 | `review_incomplete` | No current verdict. Check the failure or changed source and obtain a complete review. |
 
-The action summarizes the next step, not every outstanding requirement. Check the
+The action summarizes the next step, not every outstanding requirement. An explicit
+author hold takes precedence without waiving missing proof or fixes. Check the
 full report and current head, proof, body and CI separately. Local ranges recheck
 the head, merge base and clean worktree at output; exact-item results describe the
 reviewed snapshot, not later GitHub activity. Never hand off on a nonzero exit,

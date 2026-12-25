@@ -327,6 +327,13 @@ test("local PR actions and hosted guidance agree without treating completion as 
     body: "Consider a fixture.",
     priority: 3,
   });
+  const hold = { kind: "author_hold", text: "Wait for the author." };
+  const missingProof = {
+    status: "missing",
+    summary: "Show the command.",
+    evidenceKind: "none",
+    needsContributorAction: true,
+  };
   const selection = {
     retention: "none",
     resultFormat: "json",
@@ -363,19 +370,10 @@ test("local PR actions and hosted guidance agree without treating completion as 
         },
       },
     ],
-    [
-      "provide_proof",
-      {
-        realBehaviorProof: {
-          status: "missing",
-          summary: "Show the command.",
-          evidenceKind: "none",
-          needsContributorAction: true,
-        },
-      },
-    ],
+    ["provide_proof", { realBehaviorProof: missingProof }],
     ["ask_maintainer", { nextStep: { kind: "maintainer", text: "Choose a product direction." } }],
-    ["wait_for_author", { nextStep: { kind: "author_hold", text: "Wait for the author." } }],
+    ["wait_for_author", { nextStep: hold }],
+    ["wait_for_author", { nextStep: [hold], realBehaviorProof: missingProof }],
     ["blocked", { confidence: "medium" }],
   ] as const) {
     const markdown = withReviewRecord(report, { ...readyDecision, ...changes });
@@ -391,6 +389,8 @@ test("local PR actions and hosted guidance agree without treating completion as 
     assert.ok(guidance);
     const comment = renderReviewCommentFromReport(markdown, "none");
     assert.ok(comment.includes("**Next action:** " + guidance));
+    if (expected === "wait_for_author" && "realBehaviorProof" in changes)
+      assert.match(comment, /Add real behavior proof/);
     if ("reviewFindings" in changes && changes.reviewFindings.length === 2)
       assert.match(comment, /1 actionable review finding remains/);
   }

@@ -263,6 +263,13 @@ export function reviewActionFromReport(
   if (readiness.normalizationFailed || frontMatterValue(markdown, "review_status") !== "complete") {
     return "review_incomplete";
   }
+  if (
+    nextStepAssessments(reportReviewDecision(markdown).nextStep).some(
+      (step) => step.kind === "author_hold",
+    )
+  ) {
+    return "wait_for_author";
+  }
   const status = prStatusLabelKind({
     ...reviewStatusInputs(markdown, readiness),
     hasRepairLoopPauseLabel: hasRepairLoopPauseLabel(frontMatterStringArray(markdown, "labels")),
@@ -278,11 +285,7 @@ export function reviewActionFromReport(
     case "waiting_on_maintainer":
       return "ask_maintainer";
     case "waiting_on_author":
-      return nextStepAssessments(reportReviewDecision(markdown).nextStep).some(
-        (step) => step.kind === "author_hold",
-      )
-        ? "wait_for_author"
-        : "fix_blockers";
+      return "fix_blockers";
     default:
       return "blocked";
   }
