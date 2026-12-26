@@ -29,7 +29,11 @@ import { prepareReviewCommand } from "../dist/clawsweeper-review-preparation.js"
 import { repositoryProfileFor } from "../dist/repository-profiles.js";
 import { extractClawSweeperReviewCommentBody as extract } from "../dist/clawsweeper-context-hydration.js";
 import { openLocalHistory } from "../dist/local-review-history.js";
-import { parseReviewHistory } from "../dist/review-history.js";
+import {
+  findingReconciliation,
+  MAX_REVIEW_HISTORY_CYCLES,
+  parseReviewHistory,
+} from "../dist/review-history.js";
 import { renderReviewCommentFromReport } from "../dist/clawsweeper-report-comment-presentation.js";
 
 const privatePosixStore = {
@@ -395,6 +399,74 @@ test(
       history.stage(debug, report);
       state.save();
     }
+  },
+);
+
+test(
+  "compact history matches a blocker across clean reviews but not a same-title finding after rollover",
+  privatePosixStore,
+  (t) => {
+    const { open } = fixture(t);
+    let round = 0;
+    function complete(findings: string[]) {
+      round++;
+      const reviewedAt = new Date(Date.UTC(2026, 0, round)).toISOString();
+      const head = round.toString(16).padStart(40, "0");
+      const body = [
+        findings.length ? "Codex review: needs changes before merge." : "Codex review: passed.",
+        "## Findings",
+        findings.join("\n") || "- None.",
+        "",
+        `<!-- clawsweeper-verdict:local sha=${head} reviewed_at=${reviewedAt} -->`,
+      ].join("\n");
+      const writer = open("--local-history");
+      writer.load({ item, context: {}, extract }).stage(body, "");
+      writer.save();
+      const context = {};
+      open().load({ item, context, extract });
+      assert.equal(context.previousClawSweeperReview.completedReviewCycles, round);
+      return context;
+    }
+
+    const blocker = "- [P1] Retry lost writes";
+    const advice = Array.from(
+      { length: extract(comment).coverage.history.findingLimit },
+      (_, i) => "- [P3] Note " + i,
+    );
+    const first = complete([...advice, blocker]);
+    assert.deepEqual(first.previousClawSweeperReview.findings.at(-1), {
+      priority: "P1",
+      title: "Retry lost writes",
+    });
+    const original = findingReconciliation(item, first).latest.at(-1);
+    let context = complete(["- [P2] Reject stale reads"]);
+    const other = findingReconciliation(item, context).latest[0];
+    const request = original + " resolved " + other + " disputed";
+    while (round < MAX_REVIEW_HISTORY_CYCLES) context = complete([]);
+
+    const prior = context.previousClawSweeperReview;
+    assert.equal(prior.coverage.history.omittedCycles, 0);
+    assert.equal(prior.earlierReviewCycles[0].findingLoss.omitted, 1);
+    const full = findingReconciliation(item, context, request);
+    assert.deepEqual(full.latest, []);
+    assert.deepEqual(full.mentions, [
+      { ref: original, source: "Maintainer Request", claim: "resolved" },
+      { ref: other, source: "Maintainer Request", claim: "disputed" },
+    ]);
+    assert.equal(full.disposition, "unknown");
+
+    const next = complete([blocker]);
+    assert.deepEqual(next.previousClawSweeperReview.findings, [
+      first.previousClawSweeperReview.findings.at(-1),
+    ]);
+    assert.equal(next.previousClawSweeperReview.coverage.history.status, "truncated");
+    assert.equal(next.previousClawSweeperReview.coverage.history.omittedCycles, 1);
+    const rolled = findingReconciliation(item, next, request);
+    assert.match(rolled.latest[0], /^cs-[0-9a-f]{16}$/);
+    assert.notEqual(rolled.latest[0], original);
+    assert.deepEqual(rolled.mentions, [full.mentions[1]]);
+    assert.equal(rolled.omittedMentions, 0);
+    assert.equal(rolled.disposition, "unknown");
   },
 );
 
