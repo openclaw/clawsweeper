@@ -72,7 +72,7 @@ syncBuiltinESMExports();
   writeFileSync(
     binary,
     `#!/usr/bin/env node
-const { writeSync } = require("node:fs");
+const { writeSync } = process.getBuiltinModule("node:fs");
 writeSync(2, process.env.CODEX_TEST_STDERR || "");
 if (process.env.CODEX_TEST_MODE === "oversized") {
   writeSync(1, "x".repeat(Number(process.env.CODEX_TEST_LINE_BYTES)) + "\\n");
@@ -531,7 +531,7 @@ test("Codex process uses CODEX_BIN and preserves argv and stdin delivery", () =>
   mkdirSync(binDir, { recursive: true });
   writeFileSync(
     scriptPath,
-    `const fs = require("node:fs");
+    `const fs = process.getBuiltinModule("node:fs");
 const input = fs.readFileSync(0, "utf8");
 fs.writeFileSync(process.env.CODEX_TEST_STDIN_PATH, input);
 fs.writeFileSync(process.env.CODEX_TEST_ARGV_PATH, JSON.stringify(process.argv.slice(2)));
@@ -613,7 +613,12 @@ process.stderr.write("e".repeat(16 * 1024 * 1024) + "stderr-tail-marker");
     const result = runCodexProcess({
       args: [],
       cwd: root,
-      env: { ...process.env, PATH: `${binDir}${delimiter}${process.env.PATH ?? ""}` },
+      env: {
+        ...process.env,
+        CODEX_BIN: undefined,
+        CODEX_BIN_ARGS: undefined,
+        PATH: `${binDir}${delimiter}${process.env.PATH ?? ""}`,
+      },
       input: "",
       timeoutMs: 10_000,
       tailBytes: 4096,
@@ -656,7 +661,12 @@ process.stderr.write("e".repeat(2 * 1024 * 1024) + "stderr-tail-marker");
     const result = runCodexProcess({
       args: [],
       cwd: root,
-      env: { ...process.env, PATH: `${binDir}${delimiter}${process.env.PATH ?? ""}` },
+      env: {
+        ...process.env,
+        CODEX_BIN: undefined,
+        CODEX_BIN_ARGS: undefined,
+        PATH: `${binDir}${delimiter}${process.env.PATH ?? ""}`,
+      },
       input: "",
       timeoutMs: 10_000,
       tailBytes: 4096,
@@ -691,8 +701,8 @@ test("Codex process preserves timeout errors and kills a child that ignores SIGT
   writeFileSync(
     scriptPath,
     `
-const fs = require("node:fs");
-const { spawn } = require("node:child_process");
+const fs = process.getBuiltinModule("node:fs");
+const { spawn } = process.getBuiltinModule("node:child_process");
 const grandchild = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
   stdio: "ignore",
 });
