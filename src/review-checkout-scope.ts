@@ -20,11 +20,12 @@ export function issueReviewPaths(title: string, body: unknown): string[] {
     add(match[1] ?? match[2] ?? match[3]!);
   }
   for (const match of text.matchAll(
-    /(?:^|[\s(])([\w.@+-]+(?:\/[\w.@+-]+)+|[\w@+-]+\.[\w.+-]+)(?=$|[\s:),.])/g,
+    /(?:^|[\s(])((?:[\w.@+-]+(?:\/[\w.@+-]+)+|[\w@+-]+\.[\w.+-]+)(?:#[\w-]+)?)(?=$|[\s:),.])/g,
   )) {
     add(match[1]!.replace(/\.$/, ""));
   }
-  for (const match of text.matchAll(/(?:^|[\s(])([\w@+-]+)(?=$|[\s:),.])/g)) add(match[1]!);
+  for (const match of text.matchAll(/(?:^|[\s(])([\w@+-]+(?:#[\w-]+)?)(?=$|[\s:),.])/g))
+    add(match[1]!);
   return [...paths];
 }
 
