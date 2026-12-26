@@ -310,7 +310,7 @@ test("scoped review keeps pinned context and limits policy checks to applicable 
         baseSha: base,
       }),
     );
-    assert.equal(existsSync(join(hostedDir, "examples", "AGENTS.md")), false);
+    assert.equal(readFileSync(join(hostedDir, "examples", "AGENTS.md"), "utf8"), "absent.md");
     assertPinnedCheckoutText(hostedDir, "context.txt", "pinned supplementary context\n");
     assert.ok(removePullRequestReviewTree({ targetDir: repo, worktreeDir: hostedDir }));
     // The encoded file predates the range. Only its canonical Git bytes are needed for extra context.
@@ -330,6 +330,7 @@ test("scoped review keeps pinned context and limits policy checks to applicable 
     const checkout = materializeLocalReviewTree(repo, wideHead, ws, { baseSha: wideBase });
     assertPinnedCheckoutText(checkout, "docs/file[1].md", "selected documentation change\n");
     assertPinnedCheckoutText(checkout, "rules/policy.md", "committed scoped instructions\n");
+    assert.equal(existsSync(join(checkout, "examples", "AGENTS.md")), false);
     assert.equal(existsSync(join(checkout, "archive.wide")), false);
     assert.equal(git(checkout, "show", "HEAD:archive.wide"), "committed wide text");
     assert.equal(git(checkout, "status", "--porcelain"), "");
