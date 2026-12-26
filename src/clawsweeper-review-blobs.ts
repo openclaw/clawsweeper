@@ -21,6 +21,7 @@ import {
 } from "node:fs";
 import { copyVerifiedLocalLfsAssets, offlineLfsConfig } from "./clawsweeper-review-lfs.js";
 import {
+  type CheckoutWitnessConversion,
   standardPolicyNames,
   includeCheckoutWitness,
   checkoutChallengeMaxBytes,
@@ -66,7 +67,7 @@ interface ReviewTreeMetadata {
   projectedBytes: bigint;
   indexBytes?: number;
   inactiveFilters?: Set<string>;
-  byteCheckedChanges?: Array<{ path: string; oid: string; bytes: number }>;
+  byteCheckedBlobs?: Array<{ path: string; oid: string; bytes: number; limit: number }>;
   blobOnly?: ReadonlySet<string>;
   missingBlobs?: ReadonlyArray<{ objectId: string; bytes: number }>;
 }
@@ -827,6 +828,7 @@ function reviewTreeMetadata(
   )
     throw new ProjectLocalCheckout();
   const changed = reviewWorkspace.changed;
+  const physical = selected ?? required;
   const byteCheckedPaths = new Set<string>();
   const inactiveFilters = new Set<string>();
   const indexBytes = withReviewAttributeIndex(
@@ -841,9 +843,11 @@ function reviewTreeMetadata(
         hints: hintOnly ? { paths: hintOnly, blobOnly } : undefined,
         byteChecks: changed
           ? {
-              changed: new Set(
+              physical: new Set(
                 blobs
-                  .filter((blob) => blob.regular && changed.has(blob.path))
+                  .filter(
+                    (blob) => blob.regular && physical?.has(blob.path) && !hintOnly?.has(blob.path),
+                  )
                   .map((blob) => blob.path),
               ),
               paths: byteCheckedPaths,
@@ -858,7 +862,7 @@ function reviewTreeMetadata(
   const remainingMissing = [...missing].filter((objectId) => !attributeObjectIds.has(objectId));
   resolveMissingSizes(remainingMissing);
 
-  const byteCheckedChanges: NonNullable<ReviewTreeMetadata["byteCheckedChanges"]> = [];
+  const byteCheckedBlobs: NonNullable<ReviewTreeMetadata["byteCheckedBlobs"]> = [];
   let byteCheckBytes = 0;
   let projectedBytes = 0n;
   for (const { oid: objectId, path, regular } of blobs) {
@@ -866,20 +870,24 @@ function reviewTreeMetadata(
     if (bytes === undefined) {
       throw reviewTreeBudgetError(headSha, "checkout blob size metadata is incomplete");
     }
+    if (blobOnly.has(path)) continue;
+    let projected = BigInt(bytes) * BigInt(REVIEW_TREE_WORKING_COPY_EXPANSION_FACTOR);
+    // Each four-byte $Id$ can gain an object name and three delimiter bytes.
+    if (regular && identPaths.has(path))
+      projected += (BigInt(bytes) / 4n) * BigInt(objectId.length + 3);
+    projectedBytes += projected;
     if (regular && byteCheckedPaths.has(path)) {
-      byteCheckBytes += bytes;
+      // Review inputs require byte identity. Unchanged context may use Git's admitted
+      // EOL, ident, or encoding conversion within the space already reserved for this path.
+      const limit = changed?.has(path) ? bytes : Math.min(Number(projected), MAX_SCAN_BYTES);
+      byteCheckBytes += limit;
       if (byteCheckBytes > MAX_SCAN_BYTES)
         throw reviewTreeBudgetError(
           headSha,
-          "changed checkout conversions exceed the committed input limit",
+          "required checkout conversions exceed the bounded input limit",
         );
-      byteCheckedChanges.push({ path, oid: objectId, bytes });
+      byteCheckedBlobs.push({ path, oid: objectId, bytes, limit });
     }
-    if (blobOnly.has(path)) continue;
-    projectedBytes += BigInt(bytes) * BigInt(REVIEW_TREE_WORKING_COPY_EXPANSION_FACTOR);
-    // Each four-byte $Id$ can gain an object name and three delimiter bytes.
-    if (regular && identPaths.has(path))
-      projectedBytes += (BigInt(bytes) / 4n) * BigInt(objectId.length + 3);
   }
   if (
     localLfsPaths &&
@@ -894,7 +902,7 @@ function reviewTreeMetadata(
     projectedBytes,
     indexBytes,
     blobOnly,
-    byteCheckedChanges,
+    byteCheckedBlobs,
     inactiveFilters,
     missingBlobs: remainingMissing.map((objectId) => ({
       objectId,
@@ -1033,6 +1041,7 @@ type ReviewAttributeIndex = {
   indexDir: string;
   env: NodeJS.ProcessEnv;
   gitConfig: string[];
+  inactiveDriver?: (name: string) => boolean;
 };
 
 function withReviewAttributeIndex<T>(
@@ -1123,16 +1132,15 @@ function assertReviewTreeHasBoundedTransforms(
   }: {
     localLfsPaths?: string[] | undefined;
     required?: ReadonlySet<string> | undefined;
-    optional?: Map<string, string>;
+    optional?: Map<string, CheckoutWitnessConversion>;
     identPaths?: Set<string>;
     hints?: { paths: ReadonlySet<string>; blobOnly: Set<string> } | undefined;
     byteChecks?:
-      | { changed: ReadonlySet<string>; paths?: Set<string>; inactiveFilters?: Set<string> }
+      | { physical: ReadonlySet<string>; paths?: Set<string>; inactiveFilters?: Set<string> }
       | undefined;
   },
 ): void {
   const { targetDir, env, gitConfig } = index;
-  let inactiveDriver: ((name: string) => boolean) | undefined;
   for (let offset = 0; offset < paths.length; offset += REVIEW_ATTRIBUTE_PATH_BATCH_SIZE) {
     const batch = paths.slice(offset, offset + REVIEW_ATTRIBUTE_PATH_BATCH_SIZE);
     const result = spawnSync(
@@ -1167,13 +1175,13 @@ function assertReviewTreeHasBoundedTransforms(
     if (fields.length !== batch.length * (optional ? 18 : 9)) {
       throw reviewTreeBudgetError(headSha, "Git returned malformed checkout attribute metadata");
     }
-    for (let index = 0; index < fields.length; index += 3) {
-      const path = fields[index]!;
-      const attribute = fields[index + 1]!;
-      const value = fields[index + 2]!;
+    for (let cursor = 0; cursor < fields.length; cursor += 3) {
+      const path = fields[cursor]!;
+      const attribute = fields[cursor + 1]!;
+      const value = fields[cursor + 2]!;
       if (optional && ["ident", "text", "eol", "crlf"].includes(attribute)) {
-        const key = optional.get(path);
-        if (key !== undefined) optional.set(path, key + "\0" + value);
+        const witness = optional.get(path);
+        if (witness) witness.key += "\0" + value;
         continue;
       }
       if (localLfsPaths && attribute === "ident") {
@@ -1189,20 +1197,17 @@ function assertReviewTreeHasBoundedTransforms(
         continue;
       }
       if (value !== "unspecified" && value !== "unset") {
-        if (
-          attribute === "filter" &&
-          byteChecks?.changed.has(path) &&
-          value &&
-          !/\p{Cc}/u.test(value)
-        ) {
-          inactiveDriver ??= optionalFilterDriver(targetDir, env);
-          if (inactiveDriver(value)) {
-            byteChecks.paths?.add(path);
-            byteChecks.inactiveFilters?.add(value);
+        if (attribute === "filter" && (byteChecks || optional) && value && !/\p{Cc}/u.test(value)) {
+          index.inactiveDriver ??= optionalFilterDriver(targetDir, env);
+          if (index.inactiveDriver(value)) {
+            if (byteChecks?.physical.has(path)) byteChecks.paths?.add(path);
+            byteChecks?.inactiveFilters?.add(value);
+            const witness = optional?.get(path);
+            if (witness) witness.inactiveDriver = value;
             continue;
           }
         }
-        if (attribute === "working-tree-encoding" && byteChecks?.changed.has(path)) {
+        if (attribute === "working-tree-encoding" && byteChecks?.physical.has(path)) {
           byteChecks.paths?.add(path);
           continue;
         }
@@ -1278,6 +1283,7 @@ function checkoutBytes(
   path: string,
   limit: number,
   deadlineAt: number,
+  inactiveDriver?: string,
 ): Buffer | null {
   const remaining = deadlineAt - Date.now();
   if (remaining <= 0) throw new AgentInputScanError("deadline");
@@ -1291,6 +1297,13 @@ function checkoutBytes(
       "-c",
       "protocol.allow=never",
       ...index.gitConfig,
+      // Witness inspection runs against the source before private config exists.
+      ...(inactiveDriver
+        ? ["clean=", "smudge=", "process=", "required=false"].flatMap((key) => [
+            "-c",
+            "filter." + inactiveDriver + "." + key,
+          ])
+        : []),
       "cat-file",
       "--filters",
       "--path=" + path,
@@ -1626,10 +1639,10 @@ function materializeReviewTree(
             )
               unavailable.push(path!.slice(0, -".gitattributes".length));
           }
-          const allowed = new Map(
+          const allowed = new Map<string, CheckoutWitnessConversion>(
             candidates
               .filter((path) => !unavailable.some((prefix) => path.startsWith(prefix)))
-              .map((path) => [path, ""] as const),
+              .map((path) => [path, { key: "" }]),
           );
           if (allowed.size)
             assertReviewTreeHasBoundedTransforms(index, headSha, [...allowed.keys()], {
@@ -1638,8 +1651,8 @@ function materializeReviewTree(
             });
           return allowed;
         },
-        (path, deadlineAt) =>
-          checkoutBytes(index, gitDir, path, checkoutChallengeMaxBytes, deadlineAt),
+        (path, deadlineAt, inactiveDriver) =>
+          checkoutBytes(index, gitDir, path, checkoutChallengeMaxBytes, deadlineAt, inactiveDriver),
       );
     });
     for (const path of scope.paths) {
@@ -1792,39 +1805,50 @@ function materializeReviewTree(
         reviewWorkspace.attributes!,
         metadata.inactiveFilters,
       );
-      const checkedChanges = metadata.byteCheckedChanges ?? [];
-      if (checkedChanges.length)
+      if (metadata.inactiveFilters?.size) {
+        const inactive = optionalFilterDriver(worktreeDir, localReviewGitEnv());
+        for (const name of metadata.inactiveFilters) {
+          if (!inactive(name))
+            throw reviewTreeBudgetError(headSha, "private checkout did not disable a named filter");
+        }
+      }
+      const checkedBlobs = metadata.byteCheckedBlobs ?? [];
+      if (checkedBlobs.length)
         withReviewAttributeIndex(worktreeDir, headSha, reviewWorkspace, (index) => {
           const deadline = Date.now() + REVIEW_TREE_METADATA_DEADLINE_MS;
-          const paths = checkedChanges.map((entry) => entry.path);
+          const paths = checkedBlobs.map((entry) => entry.path);
           const lfs: string[] = [];
-          const changed = new Set(paths);
+          const physical = new Set(paths);
           assertReviewTreeHasBoundedTransforms(index, headSha, paths, {
             localLfsPaths: lfs,
-            byteChecks: { changed },
+            byteChecks: { physical },
           });
           if (lfs.length)
-            throw reviewTreeBudgetError(
-              headSha,
-              "byte-checked changes cannot enable an LFS filter",
-            );
-          for (const entry of checkedChanges) {
+            throw reviewTreeBudgetError(headSha, "byte-checked paths cannot enable an LFS filter");
+          for (const entry of checkedBlobs) {
             const bytes = checkoutBytes(
               index,
               join(worktreeDir, ".git"),
               entry.path,
-              entry.bytes,
+              entry.limit,
               deadline,
             );
             if (
-              !bytes ||
-              bytes.length !== entry.bytes ||
-              gitBlobOid(bytes, entry.oid.length) !== entry.oid
+              reviewWorkspace.changed?.has(entry.path) &&
+              (!bytes ||
+                bytes.length !== entry.bytes ||
+                gitBlobOid(bytes, entry.oid.length) !== entry.oid)
             )
               throw reviewTreeBudgetError(
                 headSha,
                 JSON.stringify(entry.path) +
                   " working-tree-encoding or inactive filter must preserve the pinned blob bytes for local review",
+              );
+            if (!bytes)
+              throw reviewTreeBudgetError(
+                headSha,
+                JSON.stringify(entry.path) +
+                  " working-tree-encoding or inactive filter exceeds its bounded checkout conversion or reported a Git error",
               );
           }
         });

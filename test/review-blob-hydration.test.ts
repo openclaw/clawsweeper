@@ -926,9 +926,26 @@ test("scoped review admits byte-identical files with inactive filter drivers", (
     git(repo, "init", "--template=");
     git(repo, "config", "user.name", "Reviewer");
     git(repo, "config", "user.email", "review@example.invalid");
-    writeFileSync(join(repo, ".gitattributes"), "*.txt filter=Legacy.Name text eol=lf\n");
+    git(repo, "config", "core.symlinks", "false");
+    writeFileSync(
+      join(repo, ".gitattributes"),
+      "*.txt filter=Legacy.Name text eol=lf\nAGENTS.md filter=Legacy.Name text eol=crlf\n" +
+        "rules/policy.md filter=Legacy.Name text eol=lf\n",
+    );
+    writeFileSync(join(repo, "AGENTS.md"), "Root policy\r\n");
+    for (const name of ["rules", "nested"]) mkdirSync(join(repo, name));
+    writeFileSync(join(repo, "rules", "policy.md"), "Scoped policy\n");
+    writeFileSync(join(repo, "nested", "AGENTS.md"), "../rules/policy.md");
+    writeFileSync(join(repo, "nested", "context.txt"), "Tracked evidence\n");
+    writeFileSync(join(repo, "spare.dat"), "Unrelated context\n");
     writeFileSync(join(repo, file), "base\n");
     git(repo, "add", ".");
+    const target = execFileSync("git", ["hash-object", "-w", "--stdin"], {
+      cwd: repo,
+      input: "../rules/policy.md",
+      encoding: "utf8",
+    }).trim();
+    git(repo, "update-index", "--add", "--cacheinfo", "120000," + target + ",nested/AGENTS.md");
     git(repo, "commit", "-qm", "base");
     const baseSha = git(repo, "rev-parse", "HEAD");
     const text = "updated $Id$\n";
@@ -945,6 +962,29 @@ test("scoped review admits byte-identical files with inactive filter drivers", (
       });
     const first = checkout();
     assertPinnedCheckoutText(first, file, text);
+    assert.equal(existsSync(join(first, "spare.dat")), true);
+    assertPinnedCheckoutText(first, "AGENTS.md", "Root policy\n");
+    assert.equal(readFileSync(join(first, "AGENTS.md"), "utf8"), "Root policy\r\n");
+    const info = join(repo, ".git", "info");
+    mkdirSync(info, { recursive: true });
+    writeFileSync(
+      join(info, "attributes"),
+      "spare.dat working-tree-encoding=UTF-16LE\nrules/policy.md working-tree-encoding=UTF-16LE\n",
+    );
+    const projected = materializeLocalReviewTree(
+      repo,
+      head,
+      createTransientReviewOutput("projected-", owner),
+      { baseSha, evidencePaths: ["nested/context.txt"] },
+    );
+    assert.equal(existsSync(join(projected, "spare.dat")), false);
+    assertPinnedCheckoutText(projected, "AGENTS.md", "Root policy\n");
+    assertPinnedCheckoutText(projected, "rules/policy.md", "Scoped policy\n");
+    assert.deepEqual(
+      readFileSync(join(projected, "rules", "policy.md")),
+      Buffer.from("Scoped policy\n", "utf16le"),
+    );
+    rmSync(join(info, "attributes"));
     const include = join(owner.path, "scratch-config");
     git(repo, "config", "--file", include, "filter." + name + ".smudge", driver);
     git(repo, "config", "--file", include, "filter." + name + ".required", "true");
@@ -1090,6 +1130,7 @@ test("scoped review supplies readable Swift source for a deletion-only range", (
       ["*.swift text eol=crlf\n", "A1.swift", nearLimit],
       ["*.swift ident\nA2.swift -ident\n", "A2.swift", nearLimit],
       ["*.swift ident\n", "Source0.swift", text],
+      ["*.swift ident filter=Legacy.Name\n", "Source0.swift", text],
     ] as const) {
       writeFileSync(join(repo, ".git", "info", "attributes"), attributes);
       const view = materializeLocalReviewTree(

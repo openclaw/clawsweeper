@@ -174,6 +174,8 @@ export function checkoutChallengeLine(text: string): boolean {
   return true;
 }
 
+export type CheckoutWitnessConversion = { key: string; inactiveDriver?: string };
+
 // Deletions and issues may have no readable head-side seed. Select a small tracked
 // text witness from the pinned tree for the runner's physical read challenge.
 export function includeCheckoutWitness(
@@ -182,14 +184,14 @@ export function includeCheckoutWitness(
   paths: Set<string>,
   listing: string,
   policyNames: readonly string[],
-  eligible: (paths: string[]) => ReadonlyMap<string, string>,
-  checkoutBytes: (path: string, deadlineAt: number) => Buffer | null,
+  eligible: (paths: string[]) => ReadonlyMap<string, CheckoutWitnessConversion>,
+  checkoutBytes: (path: string, deadlineAt: number, inactiveDriver?: string) => Buffer | null,
 ) {
   const deadlineAt = Date.now() + 30_000;
-  const isReadable = (path: string, oid: string) => {
+  const isReadable = (path: string, oid: string, conversion: CheckoutWitnessConversion) => {
     const size = readReviewGit(cwd, ["cat-file", "-s", oid], { deadlineAt })?.toString().trim();
     if (!size || Number(size) > checkoutChallengeMaxBytes) return false;
-    const bytes = checkoutBytes(path, deadlineAt);
+    const bytes = checkoutBytes(path, deadlineAt, conversion.inactiveDriver);
     if (!bytes || bytes.includes(0)) return false;
     try {
       return new TextDecoder("utf-8", { fatal: true })
@@ -208,8 +210,8 @@ export function includeCheckoutWitness(
   for (const entry of entries(listing).slice(0, 64)) {
     if (entry && entry[1] !== "040000") seed.set(entry[3]!, entry[2]!);
   }
-  for (const path of eligible([...seed.keys()]).keys())
-    if (isReadable(path, seed.get(path)!)) return;
+  for (const [path, conversion] of eligible([...seed.keys()]))
+    if (isReadable(path, seed.get(path)!, conversion)) return;
   function* candidatesOfType(preferred: boolean) {
     const dirs = [""];
     const candidates = new Map<string, string>();
@@ -258,10 +260,10 @@ export function includeCheckoutWitness(
       const next = candidates.next();
       if (next.done) break;
       const [path, oid, conversion] = next.value;
-      const key = oid + conversion;
+      const key = oid + conversion.key;
       if (inspected.has(key)) continue;
       inspected.add(key);
-      if (isReadable(path, oid)) {
+      if (isReadable(path, oid, conversion)) {
         paths.add(path);
         return;
       }

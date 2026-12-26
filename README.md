@@ -673,8 +673,8 @@ size estimate, including when Git uses SHA-256 object names.
 The private checkout retains branch, remote-tracking and tag names with either Git ref backend.
 Local reviews admit a changed file with a working-tree encoding or an inactive Git filter when
 checkout preserves its pinned bytes. The private index supplies the selected revision’s attributes.
-ClawSweeper bounds and verifies the converted bytes and disables inactive drivers in the private
-checkout. Sparse read challenges apply their limits after ident and line-ending conversion.
+ClawSweeper verifies changed bytes and disables inactive drivers throughout the private checkout.
+Unchanged policies and their tracked targets can use bounded Git conversions, including CRLF and UTF-16. Sparse read challenges apply their limits after ident and line-ending conversion.
 The full index stays pinned. Use `git -c protocol.allow=never show HEAD:<path>` to read
 other locally available committed context. Media proof downloads
 use at most 64 MiB per debug item and derived metadata/contact sheets at most
