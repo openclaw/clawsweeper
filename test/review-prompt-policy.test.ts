@@ -268,6 +268,10 @@ test("runtime prompt renders only the applicable PR review instructions", () => 
     );
     assert.match(
       prompt,
+      /`coverage[.]history[.]status` is `truncated`.*`coverage[.]history[.]omittedCycles`.*Report the blocker without a late label/,
+    );
+    assert.match(
+      prompt,
       /P3 advice and optional rank-ups only for a specific new or worsened issue/,
     );
   }
