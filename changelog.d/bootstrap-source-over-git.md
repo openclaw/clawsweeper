@@ -1,0 +1,1 @@
+- Keep starting reviews when GitHub raw file downloads return 503 errors, by reading the pinned startup files over git.

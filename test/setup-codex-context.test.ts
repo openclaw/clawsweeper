@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -66,7 +74,7 @@ globalThis.fetch = async (url) => {
 };
 `,
   );
-  const run = () =>
+  const run = (env: Record<string, string> = {}) =>
     spawnSync(
       process.execPath,
       [
@@ -77,7 +85,7 @@ globalThis.fetch = async (url) => {
       ],
       {
         encoding: "utf8",
-        env: { CODEX_HOME: root, CLAWSWEEPER_INTERNAL_MODEL: model },
+        env: { CODEX_HOME: root, CLAWSWEEPER_INTERNAL_MODEL: model, ...env },
       },
     );
   return { root, config, request, run, original: readFileSync(config, "utf8") };
@@ -201,6 +209,36 @@ test("direct API setup retries transient catalogue failures", () => {
   }
 });
 
+test("direct API setup reads the pinned release over git when raw content stays unavailable", () => {
+  const f = fixture({ models: [modelInfo] }, modelInfo.slug, [503, 503, 503, 503, 503]);
+  try {
+    const origin = join(f.root, "origin");
+    const catalogue = join(origin, "codex-rs/models-manager");
+    mkdirSync(catalogue, { recursive: true });
+    writeFileSync(join(catalogue, "models.json"), JSON.stringify({ models: [modelInfo] }));
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-C", origin, ...args], { stdio: "ignore" });
+    git("init");
+    git("config", "uploadpack.allowFilter", "true");
+    git("add", ".");
+    git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "fixture");
+    git("tag", `rust-v${version}`);
+    const result = f.run({
+      PATH: process.env.PATH ?? "",
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: `url.${pathToFileURL(origin).href}.insteadOf`,
+      GIT_CONFIG_VALUE_0: "https://github.com/openai/codex",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(readFileSync(f.request, "utf8")).requests, 5);
+    const saved = JSON.parse(readFileSync(join(f.root, "api-models.json"), "utf8"));
+    assert.equal(saved.models[0].slug, modelInfo.slug);
+    assert.doesNotMatch(result.stdout + result.stderr, /gpt-6-astra|SYNTHETIC_NATIVE/);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
 test("direct API setup stops on permanent or persistent catalogue failures", () => {
   for (const [failures, requests] of [
     [[404], 1],
@@ -208,7 +246,12 @@ test("direct API setup stops on permanent or persistent catalogue failures", () 
   ] as const) {
     const f = fixture({ models: [modelInfo] }, modelInfo.slug, [...failures]);
     try {
-      const result = f.run();
+      const result = f.run({
+        PATH: process.env.PATH ?? "",
+        GIT_CONFIG_COUNT: "1",
+        GIT_CONFIG_KEY_0: `url.${pathToFileURL(join(f.root, "missing")).href}.insteadOf`,
+        GIT_CONFIG_VALUE_0: "https://github.com/openai/codex",
+      });
       assert.equal(result.status, 1);
       assert.equal(JSON.parse(readFileSync(f.request, "utf8")).requests, requests);
       assert.equal(readFileSync(f.config, "utf8"), f.original);

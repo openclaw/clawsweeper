@@ -76,6 +76,7 @@ the complete catalogue, including native reviewer models, instructions, tool
 capabilities, and required review behavior. The four supported model entries
 receive the context allowance; all other entries remain unchanged. Setup tries
 the catalogue download up to five times for network errors, HTTP 429, and HTTP
-5xx responses, and logs only the status of each failure. Missing native metadata
-fails setup; other model selections retain their native limits. The private ClawRouter mode continues to use the context
+5xx responses, and logs only the status of each failure. If the last attempt also
+fails that way, setup reads the same file from the release tag over git. Missing
+native metadata fails setup; other model selections retain their native limits. The private ClawRouter mode continues to use the context
 and safety metadata supplied in its configuration secret.

@@ -176,14 +176,36 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          curl -fsSL --retry 3 --retry-all-errors --retry-connrefused "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_SHA}/scripts/control-plane-curl.sh" -o "$RUNNER_TEMP/control-plane-curl.sh"
+          # Runs before checkout. Fetch the pinned files over git: 503s from
+          # raw.githubusercontent.com can outlast its retries.
+          source_dir="$RUNNER_TEMP/control-plane-source"
+          fetch_source() {
+            rm -rf "$source_dir" &&
+              git init --quiet "$source_dir" &&
+              git -C "$source_dir" config http.lowSpeedLimit 1 &&
+              git -C "$source_dir" config http.lowSpeedTime 20 &&
+              git -C "$source_dir" remote add origin "https://github.com/${GITHUB_REPOSITORY}" &&
+              git -C "$source_dir" fetch --quiet --depth=1 --filter=blob:none origin "$GITHUB_SHA" &&
+              git -C "$source_dir" checkout --quiet FETCH_HEAD -- "$@"
+          }
+          for delay in 2 4 8 16 fail; do
+            if fetch_source \
+              scripts/control-plane-curl.sh \
+              src/repair/exact-review-queue-request.ts; then break; fi
+            if [ "$delay" = fail ]; then
+              echo "::error::Could not fetch the pinned control-plane source" >&2
+              exit 1
+            fi
+            sleep "$delay"
+          done
+          cp "$source_dir/scripts/control-plane-curl.sh" "$RUNNER_TEMP/control-plane-curl.sh"
           test -s "$RUNNER_TEMP/control-plane-curl.sh"
           source "$RUNNER_TEMP/control-plane-curl.sh"
           declare -F control_plane_curl > /dev/null
           # The legacy intake runs without checkout. It builds its queue route
           # and body with the typed command from the same pinned commit.
           # The runner Node strips the TypeScript types.
-          curl -fsSL --retry 3 --retry-all-errors --retry-connrefused "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_SHA}/src/repair/exact-review-queue-request.ts" -o "$RUNNER_TEMP/exact-review-queue-request.mts"
+          cp "$source_dir/src/repair/exact-review-queue-request.ts" "$RUNNER_TEMP/exact-review-queue-request.mts"
           test -s "$RUNNER_TEMP/exact-review-queue-request.mts"
       - name: Enqueue legacy event through the durable control plane
         env:
@@ -221,7 +243,30 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          curl -fsSL --retry 3 --retry-all-errors --retry-connrefused "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_SHA}/scripts/control-plane-curl.sh" -o "$RUNNER_TEMP/control-plane-curl.sh"
+          # Runs before checkout. Fetch the pinned files over git: 503s from
+          # raw.githubusercontent.com can outlast its retries.
+          source_dir="$RUNNER_TEMP/control-plane-source"
+          fetch_source() {
+            rm -rf "$source_dir" &&
+              git init --quiet "$source_dir" &&
+              git -C "$source_dir" config http.lowSpeedLimit 1 &&
+              git -C "$source_dir" config http.lowSpeedTime 20 &&
+              git -C "$source_dir" remote add origin "https://github.com/${GITHUB_REPOSITORY}" &&
+              git -C "$source_dir" fetch --quiet --depth=1 --filter=blob:none origin "$GITHUB_SHA" &&
+              git -C "$source_dir" checkout --quiet FETCH_HEAD -- "$@"
+          }
+          for delay in 2 4 8 16 fail; do
+            if fetch_source \
+              scripts/control-plane-curl.sh \
+              src/repair/exact-review-queue-request.ts \
+              src/repair/exact-review-queue-response.ts; then break; fi
+            if [ "$delay" = fail ]; then
+              echo "::error::Could not fetch the pinned control-plane source" >&2
+              exit 1
+            fi
+            sleep "$delay"
+          done
+          cp "$source_dir/scripts/control-plane-curl.sh" "$RUNNER_TEMP/control-plane-curl.sh"
           test -s "$RUNNER_TEMP/control-plane-curl.sh"
           source "$RUNNER_TEMP/control-plane-curl.sh"
           declare -F control_plane_curl > /dev/null
@@ -229,9 +274,9 @@ jobs:
           # failed or skipped checkout. Both build their queue request bodies
           # with the typed command from the same pinned commit.
           # The runner Node strips the TypeScript types.
-          curl -fsSL --retry 3 --retry-all-errors --retry-connrefused "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_SHA}/src/repair/exact-review-queue-request.ts" -o "$RUNNER_TEMP/exact-review-queue-request.mts"
+          cp "$source_dir/src/repair/exact-review-queue-request.ts" "$RUNNER_TEMP/exact-review-queue-request.mts"
           test -s "$RUNNER_TEMP/exact-review-queue-request.mts"
-          curl -fsSL --retry 3 --retry-all-errors --retry-connrefused "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_SHA}/src/repair/exact-review-queue-response.ts" -o "$RUNNER_TEMP/exact-review-queue-response.mts"
+          cp "$source_dir/src/repair/exact-review-queue-response.ts" "$RUNNER_TEMP/exact-review-queue-response.mts"
           test -s "$RUNNER_TEMP/exact-review-queue-response.mts"
       - name: Claim exact-review queue lease
         id: claim-exact-review-queue
@@ -2095,7 +2140,30 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          curl -fsSL --retry 3 --retry-all-errors --retry-connrefused "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_SHA}/scripts/control-plane-curl.sh" -o "$RUNNER_TEMP/control-plane-curl.sh"
+          # Runs before checkout. Fetch the pinned files over git: 503s from
+          # raw.githubusercontent.com can outlast its retries.
+          source_dir="$RUNNER_TEMP/control-plane-source"
+          fetch_source() {
+            rm -rf "$source_dir" &&
+              git init --quiet "$source_dir" &&
+              git -C "$source_dir" config http.lowSpeedLimit 1 &&
+              git -C "$source_dir" config http.lowSpeedTime 20 &&
+              git -C "$source_dir" remote add origin "https://github.com/${GITHUB_REPOSITORY}" &&
+              git -C "$source_dir" fetch --quiet --depth=1 --filter=blob:none origin "$GITHUB_SHA" &&
+              git -C "$source_dir" checkout --quiet FETCH_HEAD -- "$@"
+          }
+          for delay in 2 4 8 16 fail; do
+            if fetch_source \
+              scripts/control-plane-curl.sh \
+              src/repair/exact-review-queue-request.ts \
+              src/repair/exact-review-queue-response.ts; then break; fi
+            if [ "$delay" = fail ]; then
+              echo "::error::Could not fetch the pinned control-plane source" >&2
+              exit 1
+            fi
+            sleep "$delay"
+          done
+          cp "$source_dir/scripts/control-plane-curl.sh" "$RUNNER_TEMP/control-plane-curl.sh"
           test -s "$RUNNER_TEMP/control-plane-curl.sh"
           source "$RUNNER_TEMP/control-plane-curl.sh"
           declare -F control_plane_curl > /dev/null
@@ -2103,9 +2171,9 @@ jobs:
           # completion runs after a failed or skipped checkout. They build their
           # queue request bodies with the typed command from the same pinned commit.
           # The runner Node strips the TypeScript types.
-          curl -fsSL --retry 3 --retry-all-errors --retry-connrefused "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_SHA}/src/repair/exact-review-queue-request.ts" -o "$RUNNER_TEMP/exact-review-queue-request.mts"
+          cp "$source_dir/src/repair/exact-review-queue-request.ts" "$RUNNER_TEMP/exact-review-queue-request.mts"
           test -s "$RUNNER_TEMP/exact-review-queue-request.mts"
-          curl -fsSL --retry 3 --retry-all-errors --retry-connrefused "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_SHA}/src/repair/exact-review-queue-response.ts" -o "$RUNNER_TEMP/exact-review-queue-response.mts"
+          cp "$source_dir/src/repair/exact-review-queue-response.ts" "$RUNNER_TEMP/exact-review-queue-response.mts"
           test -s "$RUNNER_TEMP/exact-review-queue-response.mts"
       - name: Claim durable exact review publication
         id: publication-context
@@ -2961,7 +3029,30 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          curl -fsSL --retry 3 --retry-all-errors --retry-connrefused "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_SHA}/scripts/control-plane-curl.sh" -o "$RUNNER_TEMP/control-plane-curl.sh"
+          # Runs before checkout. Fetch the pinned files over git: 503s from
+          # raw.githubusercontent.com can outlast its retries.
+          source_dir="$RUNNER_TEMP/control-plane-source"
+          fetch_source() {
+            rm -rf "$source_dir" &&
+              git init --quiet "$source_dir" &&
+              git -C "$source_dir" config http.lowSpeedLimit 1 &&
+              git -C "$source_dir" config http.lowSpeedTime 20 &&
+              git -C "$source_dir" remote add origin "https://github.com/${GITHUB_REPOSITORY}" &&
+              git -C "$source_dir" fetch --quiet --depth=1 --filter=blob:none origin "$GITHUB_SHA" &&
+              git -C "$source_dir" checkout --quiet FETCH_HEAD -- "$@"
+          }
+          for delay in 2 4 8 16 fail; do
+            if fetch_source \
+              scripts/control-plane-curl.sh \
+              src/repair/exact-review-queue-request.ts \
+              src/repair/exact-review-queue-response.ts; then break; fi
+            if [ "$delay" = fail ]; then
+              echo "::error::Could not fetch the pinned control-plane source" >&2
+              exit 1
+            fi
+            sleep "$delay"
+          done
+          cp "$source_dir/scripts/control-plane-curl.sh" "$RUNNER_TEMP/control-plane-curl.sh"
           test -s "$RUNNER_TEMP/control-plane-curl.sh"
           source "$RUNNER_TEMP/control-plane-curl.sh"
           declare -F control_plane_curl > /dev/null
@@ -2969,9 +3060,9 @@ jobs:
           # or skipped checkout. Both build their queue request bodies with the
           # typed command from the same pinned commit.
           # The runner Node strips the TypeScript types.
-          curl -fsSL --retry 3 --retry-all-errors --retry-connrefused "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_SHA}/src/repair/exact-review-queue-request.ts" -o "$RUNNER_TEMP/exact-review-queue-request.mts"
+          cp "$source_dir/src/repair/exact-review-queue-request.ts" "$RUNNER_TEMP/exact-review-queue-request.mts"
           test -s "$RUNNER_TEMP/exact-review-queue-request.mts"
-          curl -fsSL --retry 3 --retry-all-errors --retry-connrefused "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_SHA}/src/repair/exact-review-queue-response.ts" -o "$RUNNER_TEMP/exact-review-queue-response.mts"
+          cp "$source_dir/src/repair/exact-review-queue-response.ts" "$RUNNER_TEMP/exact-review-queue-response.mts"
           test -s "$RUNNER_TEMP/exact-review-queue-response.mts"
       - name: Claim committed terminal finalization
         id: finalization-context
