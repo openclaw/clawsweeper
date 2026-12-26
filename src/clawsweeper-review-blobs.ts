@@ -67,7 +67,7 @@ interface ReviewTreeMetadata {
   projectedBytes: bigint;
   indexBytes?: number;
   inactiveFilters?: Set<string>;
-  byteCheckedBlobs?: Array<{ path: string; oid: string; bytes: number; limit: number }>;
+  byteCheckedBlobs?: Array<{ path: string; oid: string; bytes: number; projected: bigint }>;
   blobOnly?: ReadonlySet<string>;
   missingBlobs?: ReadonlyArray<{ objectId: string; bytes: number }>;
 }
@@ -682,6 +682,10 @@ function reviewTreeMetadata(
       match[1] === "120000" &&
       reviewWorkspace.policyBasenames.has(posix.basename(match[4]!).toLowerCase())
     ) {
+      // An unselected nonportable fallback link cannot become an exclusion
+      // pattern. Project just the required paths so the shadow link stays absent.
+      if (localLfsPaths && !selected && !safeReviewPath(match[4]!))
+        throw new ProjectLocalCheckout();
       policyLinks.push(match[4]!);
     }
     if (match[2] !== "blob") continue;
@@ -877,16 +881,15 @@ function reviewTreeMetadata(
       projected += (BigInt(bytes) / 4n) * BigInt(objectId.length + 3);
     projectedBytes += projected;
     if (regular && byteCheckedPaths.has(path)) {
-      // Review inputs require byte identity. Unchanged context may use Git's admitted
-      // EOL, ident, or encoding conversion within the space already reserved for this path.
-      const limit = changed?.has(path) ? bytes : Math.min(Number(projected), MAX_SCAN_BYTES);
-      byteCheckBytes += limit;
+      // Limit canonical inputs before fetching. Git's actual output is bounded
+      // separately after hydration, when the pinned attributes and blobs are available.
+      byteCheckBytes += bytes;
       if (byteCheckBytes > MAX_SCAN_BYTES)
         throw reviewTreeBudgetError(
           headSha,
           "required checkout conversions exceed the bounded input limit",
         );
-      byteCheckedBlobs.push({ path, oid: objectId, bytes, limit });
+      byteCheckedBlobs.push({ path, oid: objectId, bytes, projected });
     }
   }
   if (
@@ -1523,6 +1526,7 @@ function initializePrivateCheckout(
     "HEAD",
     head,
   ]);
+  return metadataRoom;
 }
 
 function materializeReviewTree(
@@ -1678,7 +1682,7 @@ function materializeReviewTree(
       "source_incompatible",
     );
   }
-  const { projectedBytes } = metadata;
+  let { projectedBytes } = metadata;
   if (projectedBytes > BigInt(REVIEW_TREE_MAX_BYTES)) {
     throw reviewTreeBudgetError(
       headSha,
@@ -1794,7 +1798,7 @@ function materializeReviewTree(
   }
   try {
     if (local) {
-      initializePrivateCheckout(
+      const checkoutRoom = initializePrivateCheckout(
         targetDir,
         worktreeDir,
         headSha,
@@ -1825,16 +1829,24 @@ function materializeReviewTree(
           });
           if (lfs.length)
             throw reviewTreeBudgetError(headSha, "byte-checked paths cannot enable an LFS filter");
+          let remaining = MAX_SCAN_BYTES;
+          let excess = 0n;
           for (const entry of checkedBlobs) {
+            const changed = scope.changed.has(entry.path);
+            if (changed && entry.bytes > remaining)
+              throw reviewTreeBudgetError(
+                headSha,
+                "required checkout conversions exceed the bounded output limit",
+              );
             const bytes = checkoutBytes(
               index,
               join(worktreeDir, ".git"),
               entry.path,
-              entry.limit,
+              changed ? entry.bytes : remaining,
               deadline,
             );
             if (
-              reviewWorkspace.changed?.has(entry.path) &&
+              changed &&
               (!bytes ||
                 bytes.length !== entry.bytes ||
                 gitBlobOid(bytes, entry.oid.length) !== entry.oid)
@@ -1850,7 +1862,24 @@ function materializeReviewTree(
                 JSON.stringify(entry.path) +
                   " working-tree-encoding or inactive filter exceeds its bounded checkout conversion or reported a Git error",
               );
+            remaining -= bytes.length;
+            // Encoding follows ident and EOL conversion. Reserve any measured excess
+            // before read-tree writes files, and carry it into the LFS allowance.
+            const size = BigInt(bytes.length);
+            if (size > entry.projected) excess += size - entry.projected;
           }
+          projectedBytes += excess;
+          if (projectedBytes > BigInt(REVIEW_TREE_MAX_BYTES))
+            throw reviewTreeBudgetError(
+              headSha,
+              "converted context exceeds the checkout size limit",
+              "source_incompatible",
+            );
+          if (excess > checkoutRoom)
+            throw reviewTreeBudgetError(
+              headSha,
+              "insufficient scratch space for converted context",
+            );
         });
     } else {
       const worktree = spawnSync(

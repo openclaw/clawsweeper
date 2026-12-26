@@ -429,6 +429,52 @@ test("scoped review keeps pinned context and limits policy checks to applicable 
   }
 });
 
+test(
+  "local review validates only the governing tracked fallback name",
+  { skip: process.platform === "win32" },
+  () => {
+    const owner = createTransientReviewOutput("review-policy-fallback-");
+    const repo = join(owner.path, "source");
+    const optional = "Optional\\rules.md";
+    const selection = reviewPolicySelection([optional, "TEAM.md"]);
+    try {
+      mkdirSync(repo);
+      git(repo, "init", "--template=");
+      git(repo, "config", "user.name", "Reviewer");
+      git(repo, "config", "user.email", "review@example.invalid");
+      git(repo, "config", "commit.gpgSign", "false");
+      writeFileSync(join(repo, "TEAM.md"), "Tracked team policy.\n");
+      const commit = () => {
+        git(repo, "add", ".");
+        git(repo, "commit", "-qm", "select tracked policy");
+      };
+      const checkout = () =>
+        materializeLocalReviewTree(
+          repo,
+          git(repo, "rev-parse", "HEAD"),
+          createTransientReviewOutput("view-", owner),
+          selection,
+        );
+      commit();
+      writeFileSync(join(repo, optional), "Operator-only policy.\n");
+      assert.equal(existsSync(join(checkout(), optional)), false);
+      assert.match(selection.prompt("review"), /\["TEAM\.md"\]$/);
+      rmSync(join(repo, optional));
+      fs.symlinkSync("TEAM.md", join(repo, optional));
+      commit();
+      assert.throws(checkout, /requires a portable checkout filename/);
+      writeFileSync(join(repo, "AGENTS.md"), "Tracked standard policy.\n");
+      commit();
+      const shadowed = checkout();
+      assertPinnedCheckoutText(shadowed, "AGENTS.md", "Tracked standard policy.\n");
+      assert.equal(existsSync(join(shadowed, optional)), false);
+      assert.equal(selection.prompt("review"), "review");
+    } finally {
+      owner.cleanup();
+    }
+  },
+);
+
 test("scoped review skips encoded witnesses and resolves literal issue paths", () => {
   const owner = createTransientReviewOutput("review-witness-selection-");
   const repo = join(owner.path, "repo");
@@ -967,9 +1013,16 @@ test("scoped review admits byte-identical files with inactive filter drivers", (
     assert.equal(readFileSync(join(first, "AGENTS.md"), "utf8"), "Root policy\r\n");
     const info = join(repo, ".git", "info");
     mkdirSync(info, { recursive: true });
+    writeFileSync(join(info, "attributes"), "AGENTS.md working-tree-encoding=UTF-16LE\n");
+    const encoded = checkout();
+    assertPinnedCheckoutText(encoded, "AGENTS.md", "Root policy\n");
+    assert.deepEqual(
+      readFileSync(join(encoded, "AGENTS.md")),
+      Buffer.from("Root policy\r\n", "utf16le"),
+    );
     writeFileSync(
       join(info, "attributes"),
-      "spare.dat working-tree-encoding=UTF-16LE\nrules/policy.md working-tree-encoding=UTF-16LE\n",
+      "spare.dat working-tree-encoding=UTF-16LE\nrules/policy.md eol=crlf working-tree-encoding=UTF-16LE\n",
     );
     const projected = materializeLocalReviewTree(
       repo,
@@ -982,7 +1035,7 @@ test("scoped review admits byte-identical files with inactive filter drivers", (
     assertPinnedCheckoutText(projected, "rules/policy.md", "Scoped policy\n");
     assert.deepEqual(
       readFileSync(join(projected, "rules", "policy.md")),
-      Buffer.from("Scoped policy\n", "utf16le"),
+      Buffer.from("Scoped policy\r\n", "utf16le"),
     );
     rmSync(join(info, "attributes"));
     const include = join(owner.path, "scratch-config");

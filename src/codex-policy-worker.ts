@@ -1,6 +1,5 @@
 import { createInterface } from "node:readline";
 import { spawnCodex, terminateCodexProcessTree } from "./codex-spawn.js";
-import { safeReviewPath } from "./pr-review-evidence.js";
 
 const source = process.argv[2]!;
 const child = spawnCodex(["app-server", "--listen", "stdio://"], {
@@ -62,12 +61,7 @@ lines.on("line", (line) => {
           name !== "AGENTS.md" &&
           name !== "AGENTS.override.md",
       );
-      if (
-        names.some((name) => !safeReviewPath(name)) ||
-        names.length > 64 ||
-        Buffer.byteLength(JSON.stringify(names)) > 4096
-      )
-        return stop();
+      if (names.length > 64 || Buffer.byteLength(JSON.stringify(names)) > 4096) return stop();
       const model = config.model ?? null;
       if (
         model !== null &&

@@ -22,6 +22,7 @@ test("local Codex reads only source policy names and the selected model", (t) =>
       FIXTURE_POLICY_SOURCE: source,
       FIXTURE_POLICY_NAMES: JSON.stringify([
         "../outside",
+        "Optional\\rules.md",
         "Local rules.md",
         ".",
         "REVIEW.md",
@@ -29,7 +30,10 @@ test("local Codex reads only source policy names and the selected model", (t) =>
         "AGENTS.md",
       ]),
     });
-    const fallbacks = ["Local rules.md", "REVIEW.md"];
+    const fallbacks =
+      process.platform === "win32"
+        ? ["Local rules.md", "REVIEW.md"]
+        : ["Optional\\rules.md", "Local rules.md", "REVIEW.md"];
     assert.deepEqual(readLocalReviewSettings(source, owner.path, "internal"), {
       fallbacks,
       model: null,
@@ -86,14 +90,17 @@ test(
       );
       writeFileSync(
         join(source, ".codex", "config.toml"),
-        'model="project-fixture"\nproject_doc_fallback_filenames=["TEAM.md","Project rules.md"]\n',
+        'model="project-fixture"\nproject_doc_fallback_filenames=["Optional\\\\rules.md","TEAM.md","Project rules.md"]\n',
       );
       t.mock.property(process, "env", {
         ...process.env,
         CODEX_HOME: home,
         CLAWSWEEPER_RUNNER: "codex",
       });
-      const fallbacks = ["TEAM.md", "Project rules.md"];
+      const fallbacks =
+        process.platform === "win32"
+          ? ["TEAM.md", "Project rules.md"]
+          : ["Optional\\rules.md", "TEAM.md", "Project rules.md"];
       assert.deepEqual(readLocalReviewSettings(source, workspace, "internal"), {
         fallbacks,
         model: "project-fixture",

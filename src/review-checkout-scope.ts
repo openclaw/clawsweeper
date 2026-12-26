@@ -2,6 +2,7 @@ import { join, posix } from "node:path";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { readReviewGit, safeReviewPath } from "./pr-review-evidence.js";
 import { AgentInputScanError } from "./agent-input-scan.js";
+import { ReviewSourcePreparationError } from "./review-source-preparation.js";
 
 export const standardPolicyNames = ["AGENTS.override.md", "AGENTS.md"];
 
@@ -98,6 +99,18 @@ export function reviewCheckoutScope(
     paths.add(ancestor + ".gitattributes");
     const effective = policyNames.map((name) => ancestor + name).find((path) => tracked.has(path));
     if (effective) {
+      // Native Codex permits more basenames on POSIX. Only a governing tracked
+      // file has to be representable in the private checkout.
+      if (!safeReviewPath(posix.basename(effective)) || !safeReviewPath(effective)) {
+        const error = new ReviewSourcePreparationError(
+          "source_incompatible",
+          "Selected policy " +
+            JSON.stringify(effective) +
+            " requires a portable checkout filename.",
+        );
+        error.reviewedHeadSha = head;
+        throw error;
+      }
       policies.add(effective);
       paths.add(effective);
     }

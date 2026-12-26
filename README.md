@@ -653,7 +653,8 @@ Local reviews of large repositories or repositories with unrelated checkout tran
 a private sparse checkout of changed files, referenced issue paths and their ancestor policies.
 Each directory contributes its tracked `AGENTS.override.md`, or `AGENTS.md` when no override is tracked.
 For local Codex reviews, when neither standard name is tracked, the first tracked name in
-Codex’s configured `project_doc_fallback_filenames` wins. ClawSweeper resolves these settings for
+Codex’s configured `project_doc_fallback_filenames` wins. Absent or shadowed optional names
+are skipped. A selected policy needs a portable checkout filename. ClawSweeper resolves these settings for
 the source repository and reads policy contents from the selected commit. Local Codex inference uses
 the model resolved for the trusted project unless you specify `--codex-model`. Codex takes its
 provider, endpoint and login settings from the operator profile.
@@ -674,7 +675,7 @@ The private checkout retains branch, remote-tracking and tag names with either G
 Local reviews admit a changed file with a working-tree encoding or an inactive Git filter when
 checkout preserves its pinned bytes. The private index supplies the selected revision’s attributes.
 ClawSweeper verifies changed bytes and disables inactive drivers throughout the private checkout.
-Unchanged policies and their tracked targets can use bounded Git conversions, including CRLF and UTF-16. Sparse read challenges apply their limits after ident and line-ending conversion.
+Unchanged policies and their tracked targets can use bounded Git conversions, including CRLF combined with UTF-16. ClawSweeper measures converted bytes before checkout. Sparse read challenges apply their limits after ident and line-ending conversion.
 The full index stays pinned. Use `git -c protocol.allow=never show HEAD:<path>` to read
 other locally available committed context. Media proof downloads
 use at most 64 MiB per debug item and derived metadata/contact sheets at most
