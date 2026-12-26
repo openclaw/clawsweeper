@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import { basename, delimiter, join } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
-import { issueReviewPaths } from "../dist/review-checkout-scope.js";
+import { issueReviewPaths, reviewCheckoutEnvironment } from "../dist/review-checkout-scope.js";
 
 import {
   ensurePullRequestReviewHead,
@@ -91,7 +91,8 @@ test(
         const workspace = createTransientReviewOutput("local-policy-checkout-", fixture);
         const checkout = () =>
           materializeLocalReviewTree(repo, git(repo, "rev-parse", "HEAD"), workspace);
-        if (external) assert.throws(checkout, /must resolve to a tracked file/);
+        if (external)
+          assert.throws(checkout, /must point to a tracked file in the selected revision/);
         else assert.equal(readFileSync(join(checkout(), "AGENTS.md"), "utf8"), "committed policy");
         workspace.cleanup();
         assert.equal(git(repo, "worktree", "list", "--porcelain").split("worktree ").length, 2);
@@ -191,11 +192,14 @@ test("online issue preparation admits missing blob sizes before acquisition at t
 });
 
 test("scoped review Git overrides survive restrictive shell environment filtering", () => {
+  const caller = { ...process.env, GIT_INDEX_FILE: "caller-index", GIT_DIR: "caller-admin" };
   const env = Object.fromEntries(
-    Object.entries({ ...process.env, ...offlineLfsEnvironment }).filter(
+    Object.entries({ ...reviewCheckoutEnvironment(caller), ...offlineLfsEnvironment }).filter(
       ([name]) => !/KEY|TOKEN|SECRET/i.test(name),
     ),
   );
+  assert.equal(env.GIT_INDEX_FILE, undefined);
+  assert.equal(env.GIT_DIR, undefined);
   assert.equal(
     execFileSync("git", ["config", "--get", "filter.lfs.required"], {
       env,
@@ -332,7 +336,7 @@ test("scoped review keeps pinned context and limits policy checks to applicable 
           createTransientReviewOutput("scoped-issue-", owner),
           { evidencePaths: ["examples/example.ts"] },
         ),
-      /must resolve to a tracked file/,
+      /must point to a tracked file in the selected revision/,
     );
   } finally {
     owner.cleanup();
@@ -357,6 +361,11 @@ test("scoped review skips encoded witnesses and resolves literal issue paths", (
       join(repo, "archive", "notes.txt"),
       Buffer.from("encoded historical checkout candidate\n", "utf16le"),
     );
+    for (let i = 0; i < 265; i++)
+      writeFileSync(
+        join(repo, "archive", i + ".txt"),
+        Buffer.from("encoded historical text\n", "utf16le"),
+      );
     writeFileSync(join(repo, "deploy", "AGENTS.md"), "Policy for deployment files only.\n");
     writeFileSync(join(repo, "deploy", "Dockerfile"), "FROM scratch\n");
     writeFileSync(join(repo, "deploy", "config with spaces"), "file named in the issue\n");
@@ -397,16 +406,100 @@ test("scoped review skips encoded witnesses and resolves literal issue paths", (
   }
 });
 
-test("scoped review charges a separate Git volume for the private index when all blobs are present", (t) => {
-  const owner = createTransientReviewOutput("review-admin-budget-");
-  const repo = join(owner.path, "repo");
-  const originalStat = fs.statSync;
-  const originalFs = fs.statfsSync;
-  try {
+for (const format of ["sha1", "sha256"]) {
+  test("scoped review uses private Git metadata and bounded ident in " + format, (t) => {
+    const owner = createTransientReviewOutput("review-private-admin-");
+    const repo = join(owner.path, "repo");
     mkdirSync(repo);
+    const ws = createTransientReviewOutput("read-only-source-", owner);
+    const admin = join(repo, ".git");
+    const originalFs = fs.statfsSync;
+    try {
+      git(repo, "init", "--template=", "--object-format=" + format);
+      git(repo, "config", "user.name", "Reviewer");
+      git(repo, "config", "user.email", "review@example.invalid");
+      git(repo, "config", "commit.gpgSign", "false");
+      git(repo, "config", "core.autocrlf", "false");
+      mkdirSync(join(admin, "info"), { recursive: true });
+      writeFileSync(join(admin, "info", "attributes"), "code.js ident text eol=crlf\n");
+      const original = "$Id$$Id$\n".repeat(2048);
+      writeFileSync(join(repo, "code.js"), original);
+      git(repo, "add", "code.js");
+      git(repo, "commit", "-qm", "identified source");
+      git(repo, "tag", "fixture-release");
+      const head = git(repo, "rev-parse", "HEAD");
+      const registration = git(repo, "worktree", "list", "--porcelain");
+      const index = readFileSync(join(admin, "index"));
+      const config = readFileSync(join(admin, "config"));
+      // The capacity check belongs to scratch even where Windows cannot enforce POSIX modes.
+      t.mock.method(fs, "statfsSync", (path: fs.PathLike) => {
+        assert.ok(!["objects", "worktrees", ".git"].includes(basename(String(path))));
+        return originalFs(path);
+      });
+      syncBuiltinESMExports();
+      chmodSync(admin, 0o555);
+      const view = materializeLocalReviewTree(repo, head, ws);
+      assert.ok(fs.statSync(join(view, ".git")).isDirectory());
+      assertPinnedCheckoutText(view, "code.js", original);
+      const oid = git(repo, "rev-parse", "HEAD:code.js");
+      assert.equal(
+        readFileSync(join(view, "code.js"), "utf8"),
+        ("$Id: " + oid + " $$Id: " + oid + " $\r\n").repeat(2048),
+      );
+      assert.equal(git(view, "rev-parse", "fixture-release"), head);
+      assert.equal(git(view, "status", "--porcelain"), "");
+      assert.equal(git(repo, "worktree", "list", "--porcelain"), registration);
+      ws.cleanup();
+      assert.equal(existsSync(view), false);
+      assert.deepEqual(readFileSync(join(admin, "index")), index);
+      assert.deepEqual(readFileSync(join(admin, "config")), config);
+
+      t.mock.restoreAll();
+      let probes = 0;
+      t.mock.method(fs, "statfsSync", (path: fs.PathLike) => ({
+        ...originalFs(path),
+        bsize: 4096,
+        // Attribute inspection has space. At checkout only 128 KiB remains above the reserve.
+        bavail: ++probes === 1 ? 1024 * 1024 : (1024 * 1024 * 1024 + 128 * 1024) / 4096,
+      }));
+      syncBuiltinESMExports();
+      assert.throws(
+        () =>
+          materializeLocalReviewTree(
+            repo,
+            head,
+            createTransientReviewOutput("ident-budget-", owner),
+          ),
+        /projected|workspace/,
+      );
+      assert.equal(git(repo, "worktree", "list", "--porcelain"), registration);
+    } finally {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+      if (existsSync(admin)) chmodSync(admin, 0o755);
+      owner.cleanup();
+    }
+  });
+}
+
+test("scoped review names the applicable dangling policy after a valid link", () => {
+  const owner = createTransientReviewOutput("review-policy-diagnostic-");
+  try {
+    const repo = owner.path;
     git(repo, "init", "--template=");
-    writeFileSync(join(repo, "README.md"), "a small local repository\n");
-    git(repo, "add", "README.md");
+    writeFileSync(join(repo, "policy.md"), "tracked review instructions\n");
+    git(repo, "add", "policy.md");
+    for (const [path, text] of [
+      ["AGENTS.md", "policy.md"],
+      ["AGENTS.override.md", "missing.md"],
+    ]) {
+      const oid = execFileSync("git", ["hash-object", "-w", "--stdin"], {
+        cwd: repo,
+        input: text,
+        encoding: "utf8",
+      }).trim();
+      git(repo, "update-index", "--add", "--cacheinfo", "120000," + oid + "," + path);
+    }
     git(
       repo,
       "-c",
@@ -417,45 +510,19 @@ test("scoped review charges a separate Git volume for the private index when all
       "commit.gpgSign=false",
       "commit",
       "-qm",
-      "base",
+      "policy links",
     );
     const head = git(repo, "rev-parse", "HEAD");
-    const registration = git(repo, "worktree", "list", "--porcelain");
-    // Git for Windows can return a short spelling of an ancestor of the temp directory.
-    const entry = (path: fs.PathLike) => basename(String(path)).toLowerCase();
-    const isAdmin = (path: fs.PathLike) => [".git", "worktrees"].includes(entry(path));
-    let adminChecks = 0;
-    let available = 2 * 1024 * 1024;
-    t.mock.method(fs, "statSync", (p: fs.PathLike) => {
-      const stat = originalStat(p);
-      stat.dev = isAdmin(p) ? 2 : 1;
-      return stat;
-    });
-    t.mock.method(fs, "statfsSync", (p: fs.PathLike) => {
-      assert.notEqual(entry(p), "objects", "a read-only object store needs no allocation probe");
-      if (isAdmin(p)) adminChecks++;
-      return {
-        ...originalFs(p),
-        bsize: 4096,
-        bavail: isAdmin(p) ? Math.floor(available / 4096) : 1024 * 1024,
-      };
-    });
-    syncBuiltinESMExports();
-    const ws = createTransientReviewOutput("admin-only-", owner);
-    const local = materializeLocalReviewTree(repo, head, ws);
-    assertPinnedCheckoutText(local, "README.md", "a small local repository\n");
-    ws.cleanup();
-    assert.equal(adminChecks, 1, "checked the volume that owns the linked worktree index");
-    available = 4096;
     assert.throws(
-      () =>
-        materializeLocalReviewTree(repo, head, createTransientReviewOutput("low-admin-", owner)),
-      /worktree administration capacity/,
+      () => materializeLocalReviewTree(repo, head, createTransientReviewOutput("bad-link-", owner)),
+      {
+        message:
+          'Linked policy "AGENTS.override.md" must point to a tracked file in the selected revision.',
+        reviewedHeadSha: head,
+        diagnosticReason: "source_incompatible",
+      },
     );
-    assert.equal(git(repo, "worktree", "list", "--porcelain"), registration);
   } finally {
-    t.mock.restoreAll();
-    syncBuiltinESMExports();
     owner.cleanup();
   }
 });

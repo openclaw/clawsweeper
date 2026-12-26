@@ -1,4 +1,4 @@
-import { cpSync, existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { openClawCodexSetupPaths } from "./openclaw-codex-source.js";
 import { materializeLocalReviewTree } from "./clawsweeper-review-blobs.js";

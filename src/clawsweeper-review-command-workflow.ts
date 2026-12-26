@@ -538,13 +538,13 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
           if (item.kind !== "pull_request") return true;
           diagnosticSourceSha = headSha;
           if (pullRequestReviewTreeDir && pullRequestReviewTreeSha === headSha && preparedBase === baseSha) return true;
-          if (pullRequestReviewTreeDir) {
+          if (pullRequestReviewTreeDir && (!localOnly || pullRequestReviewTreeSha !== null)) {
             restoreTreeModes(itemReadonlyModeSnapshots);
             itemReadonlyModeSnapshots.length = 0;
             if (
               !removePullRequestReviewTree({
                 targetDir: openclawDir,
-                worktreeDir: pullRequestReviewTreeDir,
+                worktreeDir: pullRequestReviewTreeDir, localOnly,
               })
             ) {
               return false;
@@ -1552,10 +1552,11 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
               issueWorkspace?.cleanup();
               if (
                 pullRequestReviewTreeDir &&
+                (!localOnly || pullRequestReviewTreeSha !== null) &&
                 !itemRecoveryRequired &&
                 !removePullRequestReviewTree({
                   targetDir: openclawDir,
-                  worktreeDir: pullRequestReviewTreeDir,
+                  worktreeDir: pullRequestReviewTreeDir, localOnly,
                 })
               ) {
                 const detail = [

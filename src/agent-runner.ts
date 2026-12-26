@@ -1,4 +1,4 @@
-import { checkoutChallengeLine } from "./review-checkout-scope.js";
+import { checkoutChallengeLine, reviewCheckoutEnvironment } from "./review-checkout-scope.js";
 import { offlineLfsEnvironment } from "./clawsweeper-review-lfs.js";
 import { DEFAULT_REVIEW_CODEX_TIMEOUT_MS } from "./clawsweeper-policy.js";
 import { randomInt } from "node:crypto";
@@ -116,7 +116,9 @@ export function runAgentProcess(options: RunAgentProcessOptions): CodexProcessRe
     return runCodexProcess({
       args: managedOutput ? managedCodexStdoutArgs(args) : args,
       cwd: options.cwd,
-      env: detached ? { ...options.env, ...offlineLfsEnvironment } : options.env,
+      env: detached
+        ? { ...reviewCheckoutEnvironment(options.env), ...offlineLfsEnvironment }
+        : options.env,
       input: prompt,
       timeoutMs: options.timeoutMs === null ? null : remainingMs,
       ...(options.tailBytes === undefined ? {} : { tailBytes: options.tailBytes }),

@@ -270,7 +270,11 @@ export interface CreateReviewCommandWorkflowDependencies {
     missingReasonCode?: ActionEventReasonCode;
     retryable?: boolean;
   }) => ActionEvent | null;
-  removePullRequestReviewTree: (options: { targetDir: string; worktreeDir: string }) => boolean;
+  removePullRequestReviewTree: (options: {
+    targetDir: string;
+    worktreeDir: string;
+    localOnly?: boolean;
+  }) => boolean;
   renderReviewCommentFromReport: (
     markdown: string,
     reason: "none",

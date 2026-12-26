@@ -5,6 +5,24 @@ import { AgentInputScanError } from "./agent-input-scan.js";
 
 const policyNames = ["AGENTS.md", "AGENTS.override.md"];
 
+export function reviewCheckoutEnvironment(parent: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const env = { ...parent };
+  // A caller such as a Git hook can export these for its own checkout. Each
+  // review command selects its repository by cwd and owns its writable index.
+  for (const key of [
+    "GIT_DIR",
+    "GIT_COMMON_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_NAMESPACE",
+    "GIT_SHALLOW_FILE",
+  ])
+    delete env[key];
+  return env;
+}
+
 export function issueReviewPaths(title: string, body: unknown): string[] {
   // Mentions are hints. Only exact paths present in the pinned tree can be admitted.
   const text = title + "\n" + (typeof body === "string" ? body : "");
@@ -165,10 +183,14 @@ export function includeCheckoutWitness(
   listing: string,
   eligible: (paths: string[]) => ReadonlySet<string>,
 ) {
+  const deadlineAt = Date.now() + 30_000;
   const isReadable = (oid: string) => {
-    const size = readReviewGit(cwd, ["cat-file", "-s", oid])?.toString().trim();
+    const size = readReviewGit(cwd, ["cat-file", "-s", oid], { deadlineAt })?.toString().trim();
     if (!size || Number(size) > 256 * 1024) return false;
-    const bytes = readReviewGit(cwd, ["cat-file", "blob", oid], { maxBytes: 256 * 1024 });
+    const bytes = readReviewGit(cwd, ["cat-file", "blob", oid], {
+      maxBytes: 256 * 1024,
+      deadlineAt,
+    });
     if (!bytes || bytes.includes(0)) return false;
     try {
       return new TextDecoder("utf-8", { fatal: true })
@@ -187,11 +209,27 @@ export function includeCheckoutWitness(
     if (entry && entry[1] !== "040000" && isReadable(entry[2]!)) return;
   }
   const candidates = new Map<string, string>();
+  const inspected = new Set<string>();
+  const findWitness = () => {
+    for (const path of eligible([...candidates.keys()])) {
+      const oid = candidates.get(path)!;
+      if (inspected.has(oid)) continue;
+      inspected.add(oid);
+      if (isReadable(oid)) {
+        paths.add(path);
+        return true;
+      }
+      if (inspected.size === 64 || Date.now() >= deadlineAt) return true;
+    }
+    candidates.clear();
+    return false;
+  };
   const dirs = [""];
-  for (let i = 0; i < dirs.length && candidates.size < 64; i++) {
+  for (let i = 0; i < dirs.length && Date.now() < deadlineAt; i++) {
     const dir = dirs[i]!;
     const rows = readReviewGit(cwd, ["ls-tree", "-z", dir ? head + ":" + dir : head], {
       maxBytes: 2 * 1024 * 1024,
+      deadlineAt,
     });
     if (!rows) continue;
     for (const entry of entries(rows.toString())) {
@@ -206,16 +244,11 @@ export function includeCheckoutWitness(
         /\.(?:md|txt|[cm]?[jt]sx?|rs|go|py|toml|json)$/i.test(path)
       ) {
         candidates.set(path, entry[2]!);
-        if (candidates.size === 64) break;
+        if (candidates.size === 256 && (Date.now() >= deadlineAt || findWitness())) return;
       }
     }
   }
-  for (const path of eligible([...candidates.keys()])) {
-    if (isReadable(candidates.get(path)!)) {
-      paths.add(path);
-      return;
-    }
-  }
+  if (candidates.size && Date.now() < deadlineAt) findWitness();
 }
 
 // Make a validated linked policy physically readable on platforms with native symlinks.

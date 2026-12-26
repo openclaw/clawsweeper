@@ -131,7 +131,11 @@ export function runPreparedReviewItem(
   // history local first, so host blame and the reviewer both read it.
   const historyCoverage =
     item.kind === "pull_request"
-      ? pullRequestHistoryCoverage({ targetDir: reviewOpenclawDir, context, mainSha: git.mainSha })
+      ? pullRequestHistoryCoverage({
+          targetDir: localOnly ? options.sourceCheckout : reviewOpenclawDir,
+          context,
+          mainSha: git.mainSha,
+        })
       : undefined;
   if (historyCoverage) {
     console.error(

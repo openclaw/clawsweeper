@@ -653,8 +653,9 @@ Local reviews of large repositories or repositories with unrelated checkout tran
 a private sparse checkout of changed files, referenced issue paths and their ancestor policies.
 Issue references can be bare paths or quoted paths containing spaces. Sparse read checks
 select tracked text that passes checkout's transform rules. Local reviews reserve 1 GiB on
-the workspace and any volume receiving missing Git blobs. They budget the private index,
-sparse patterns and registration separately on Git's worktree administration volume.
+the workspace and any volume receiving missing Git blobs. Their temporary checkout owns its Git metadata and borrows existing source objects. A fully
+hydrated source can stay read-only. Git's built-in ident expansion is included in the checkout
+size estimate, including when Git uses SHA-256 object names.
 The full index stays pinned. Use `git -c protocol.allow=never show HEAD:<path>` to read
 other locally available committed context. Media proof downloads
 use at most 64 MiB per debug item and derived metadata/contact sheets at most
