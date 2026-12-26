@@ -8,7 +8,7 @@ import type {
   GitHubRequestReservation,
   GitHubRuntimeBudget,
 } from "./clawsweeper-types.js";
-import { codexEnv } from "./codex-env.js";
+export { untrustedCodexEnv } from "./codex-env.js";
 import {
   resolveCommand,
   runText,
@@ -1008,18 +1008,4 @@ export function ghOnce(args: string[], timeoutMs: number): string {
 export function sleepMs(milliseconds: number): void {
   if (milliseconds <= 0) return;
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
-}
-
-export function untrustedCodexEnv(
-  options: {
-    ghToken?: string | undefined;
-    preserveCodexAuth?: boolean | undefined;
-  } = {},
-): NodeJS.ProcessEnv {
-  const env = codexEnv(options);
-  for (const key of Object.keys(env)) {
-    if (key.startsWith("CLAWSWEEPER_ACTION_LEDGER_") || key.startsWith("EXACT_REVIEW_"))
-      delete env[key];
-  }
-  return env;
 }

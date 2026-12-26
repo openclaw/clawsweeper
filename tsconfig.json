@@ -3,6 +3,7 @@
     "target": "ES2024",
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
+    "resolveJsonModule": true,
     "rewriteRelativeImportExtensions": true,
     "lib": ["ES2024"],
     "types": ["node"],
@@ -15,6 +16,6 @@
     "forceConsistentCasingInFileNames": true,
     "skipLibCheck": true
   },
-  "include": ["src/**/*.ts"],
+  "include": ["src/**/*.ts", "src/clawsweeper-read-receipt/openclaw.plugin.json"],
   "exclude": ["src/repair/**"]
 }

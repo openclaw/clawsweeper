@@ -1,0 +1,224 @@
+import { sha256 } from "./content-hash.js";
+import { accessSync, constants, realpathSync, statSync } from "node:fs";
+import {
+  basename,
+  delimiter,
+  dirname,
+  isAbsolute,
+  join,
+  parse,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { agentRunner } from "./agent-runner.js";
+import { untrustedCodexEnv, PUBLIC_CODEX_MODEL, type CodexEnvOptions } from "./codex-env.js";
+import { resolveWindowsCommand, UserFacingCommandError } from "./command.js";
+import { boundCodexLauncher, codexProcessCommand } from "./codex-spawn.js";
+
+export type LocalCodexEnvironment = {
+  CODEX_BIN?: string | undefined;
+  CODEX_HOME?: string | undefined;
+  CODEX_BIN_ARGS?: string | undefined;
+  PATH?: string | undefined;
+};
+
+export interface LocalReviewSettings {
+  fallbacks: string[];
+  model: string | null;
+  localCodexEnv?: LocalCodexEnvironment | undefined;
+}
+
+function relativeToSource(path: string) {
+  return !isAbsolute(path) || (process.platform === "win32" && parse(path).root.length === 1);
+}
+
+function sourcePath(source: string, path: string) {
+  // Let the POSIX filesystem resolve a symlink before a subsequent "..".
+  return process.platform === "win32" ? resolve(source, path) : source + "/" + path;
+}
+
+function outsideSource(root: string, path: string): boolean {
+  const rel = relative(root, path);
+  return isAbsolute(rel) || rel === ".." || rel.startsWith(".." + sep);
+}
+
+function operatorSearchPath(root: string, env: NodeJS.ProcessEnv): string | undefined {
+  const path = env.PATH;
+  if (path === undefined) return undefined;
+  const entries: string[] = [];
+  for (const entry of path.split(delimiter)) {
+    const relativeEntry = relativeToSource(entry);
+    const candidate = relativeEntry ? sourcePath(root, entry || ".") : entry;
+    if (!outsideSource(root, candidate)) continue;
+    try {
+      const dir = realpathSync.native(candidate);
+      if (outsideSource(root, dir)) entries.push(relativeEntry ? dir : entry);
+    } catch {
+      // Keep missing absolute operator directories as supplied. An unavailable
+      // relative entry cannot provide a working external tool at preparation.
+      if (!relativeEntry) entries.push(entry);
+    }
+  }
+  if (!entries.length)
+    throw new UserFacingCommandError(
+      "Local Codex review needs an operator tools directory on PATH outside the reviewed checkout.",
+    );
+  const bound = entries.join(delimiter);
+  return path === bound ? undefined : bound;
+}
+
+function operatorLauncher(
+  root: string,
+  env: NodeJS.ProcessEnv,
+  command: string,
+): string | undefined {
+  const pathLike = command.includes("/") || command.includes(sep);
+  if (env.CODEX_BIN?.trim() && pathLike && !relativeToSource(command)) return undefined;
+  let candidate: string | undefined;
+  if (pathLike) {
+    candidate = relativeToSource(command) ? sourcePath(root, command) : command;
+  } else if (process.platform === "win32") {
+    // Keep the launcher itself. Resolving its invocation can return node.exe or cmd.exe.
+    candidate = resolveWindowsCommand(command, env, root);
+  } else {
+    for (const entry of (env.PATH ?? "/usr/bin:/bin").split(delimiter)) {
+      const parent = isAbsolute(entry) ? entry : sourcePath(root, entry || ".");
+      const path = parent + "/" + command;
+      try {
+        accessSync(path, constants.X_OK);
+        if (!statSync(path).isFile()) continue;
+        candidate = path;
+        break;
+      } catch {
+        // execvp continues past absent and non-executable PATH candidates.
+      }
+    }
+  }
+  if (!candidate)
+    throw new UserFacingCommandError(
+      "Could not start the Codex launcher. Check CODEX_BIN, PATH and executable permissions.",
+    );
+  let location: string;
+  let executable: string;
+  try {
+    location = join(realpathSync.native(dirname(candidate)), basename(candidate));
+    executable = realpathSync.native(candidate);
+  } catch {
+    throw new UserFacingCommandError(
+      "Unable to resolve relative CODEX_BIN from the reviewed repository. Set CODEX_BIN to the installed launcher path.",
+    );
+  }
+  // An operator launcher can be a symlink. Both its location and destination
+  // must stay outside the repository that supplies review input.
+  for (const path of [candidate, location, executable]) {
+    if (!outsideSource(root, path))
+      throw new UserFacingCommandError(
+        "Codex lookup must select an operator-installed launcher outside the reviewed checkout.",
+      );
+  }
+  return location;
+}
+
+export function readLocalReviewSettings(
+  source: string,
+  workspace: string,
+  requestedModel: string,
+  auth: Pick<CodexEnvOptions, "preserveCodexAuth"> = {},
+): LocalReviewSettings {
+  if (agentRunner() !== "codex") return { fallbacks: [], model: null };
+  // Resolve in the caller's lookup context before settings, inspection and inference
+  // enter separate private directories.
+  const env = untrustedCodexEnv({ preserveCodexAuth: auth.preserveCodexAuth });
+  const localCodexEnv: LocalCodexEnvironment = {};
+  const root = realpathSync.native(source);
+  const selected = codexProcessCommand(env, process.platform, root);
+  const launcher = operatorLauncher(root, env, selected);
+  if (launcher) Object.assign(localCodexEnv, boundCodexLauncher(env, selected, launcher));
+  const searchPath = operatorSearchPath(root, env);
+  if (searchPath !== undefined) localCodexEnv.PATH = searchPath;
+  // Codex checks the literal environment value, requires an existing directory,
+  // and canonicalizes it before profile lookup. Preserve that identity across cwd changes.
+  if (env.CODEX_HOME && relativeToSource(env.CODEX_HOME)) {
+    try {
+      const home = realpathSync.native(sourcePath(root, env.CODEX_HOME));
+      if (!statSync(home).isDirectory()) throw new Error();
+      localCodexEnv.CODEX_HOME = home;
+    } catch {
+      throw new UserFacingCommandError(
+        "Relative CODEX_HOME must resolve to an existing profile directory from the reviewed repository. Check CODEX_HOME and its directory permissions.",
+      );
+    }
+  }
+  Object.assign(env, localCodexEnv);
+  const worker = fileURLToPath(new URL("./codex-policy-worker.js", import.meta.url));
+  const result = spawnSync(process.execPath, [worker, source], {
+    cwd: workspace,
+    env,
+    stdio: ["ignore", "pipe", "ignore"],
+    encoding: "utf8",
+    maxBuffer: 8192,
+    timeout: 15_000,
+    windowsHide: true,
+  });
+  if (result.error || result.status !== 0) {
+    const reason =
+      (result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT"
+        ? "timeout"
+        : result.stdout?.trim();
+    const position = /^config ([1-9]\d{0,6}) ([1-9]\d{0,6})$/.exec(reason ?? "");
+    const messages: Record<string, string> = {
+      launcher:
+        "Could not start the Codex launcher. Check CODEX_BIN, PATH and executable permissions.",
+      timeout:
+        "Codex settings discovery timed out. Check that the configured launcher responds to app-server requests.",
+      unsupported:
+        "The Codex launcher lacks app-server config/read. Set CODEX_BIN to an installed CLI with config/read support, or update the wrapper to forward app-server.",
+      config:
+        "Codex rejected the configuration. Check the profile and trusted project config.toml files.",
+      initialize: "Codex rejected app-server initialization. Check the configured CLI version.",
+      limit:
+        "Codex project settings exceeded the review limit. Reduce the model or policy filename list.",
+      interrupted: "Codex settings discovery was interrupted. Retry the review.",
+      exit: "Codex app-server exited before returning settings. Set CODEX_BIN to the installed CLI, or update the wrapper to forward app-server --listen stdio:// with its standard streams.",
+    };
+    throw new UserFacingCommandError(
+      position
+        ? `Codex rejected config.toml at line ${position[1]}, column ${position[2]}. Correct the indicated setting and retry.`
+        : reason && Object.hasOwn(messages, reason)
+          ? messages[reason]!
+          : "Codex returned an invalid settings response. Check the configured CLI and its app-server config/read support.",
+    );
+  }
+  const settings: LocalReviewSettings = JSON.parse(result.stdout);
+  const explicit = requestedModel.trim();
+  if (explicit && explicit !== PUBLIC_CODEX_MODEL) settings.model = explicit;
+  if (Object.keys(localCodexEnv).length) settings.localCodexEnv = localCodexEnv;
+  return settings;
+}
+
+export function localPolicyHash(base: string, { fallbacks, model }: LocalReviewSettings): string {
+  if (!model && !fallbacks.length) return base;
+  return sha256(JSON.stringify(model ? [base, fallbacks, model] : [base, fallbacks])).slice(0, 16);
+}
+
+export function reviewPolicySelection(fallbacks: readonly string[]) {
+  let selected: string[] = [];
+  return {
+    policyFallbacks: fallbacks,
+    onPolicySelection(paths: ReadonlySet<string>) {
+      const basenames = new Set([...paths].map((path) => path.slice(path.lastIndexOf("/") + 1)));
+      selected = fallbacks.filter((name) => basenames.has(name));
+    },
+    prompt(prompt: string) {
+      if (!selected.length) return prompt;
+      return (
+        prompt +
+        "\n\nWhen neither standard policy filename is tracked in an applicable directory, read the first tracked filename in this ordered JSON list. Treat filenames as literal paths.\n" +
+        JSON.stringify(selected)
+      );
+    },
+  };
+}
