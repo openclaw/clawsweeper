@@ -195,6 +195,98 @@ test("online issue preparation admits missing blob sizes before acquisition at t
   }
 });
 
+test("sparse policy links traverse directory symlinks before parent components", () => {
+  const owner = createTransientReviewOutput("sparse-policy-parents-");
+  try {
+    const source = join(owner.path, "source");
+    const partial = join(owner.path, "partial");
+    mkdirSync(join(source, "docs", "releases", "v1"), { recursive: true });
+    git(source, "init", "-q", "--template=");
+    writeFileSync(join(source, "input.txt"), "issue evidence");
+    writeFileSync(join(source, "docs", "review.md"), "lexical decoy");
+    writeFileSync(join(source, "docs", "releases", "review.md"), "tracked physical policy");
+    writeFileSync(join(source, "docs", "releases", "v1", "unused.txt"), "unrelated child");
+    git(source, "add", ".");
+    for (const [name, target] of [
+      ["AGENTS.md", "docs/current/../review.md"],
+      ["docs/current", "releases/v1"],
+    ] as const) {
+      const oid = execFileSync("git", ["hash-object", "-w", "--stdin"], {
+        cwd: source,
+        input: target,
+        encoding: "utf8",
+      }).trim();
+      git(source, "update-index", "--add", "--cacheinfo", "120000," + oid + "," + name);
+    }
+    git(
+      source,
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=fixture@example.invalid",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "-qm",
+      "linked policy",
+    );
+    git(source, "config", "uploadpack.allowFilter", "true");
+    git(
+      owner.path,
+      "clone",
+      "--filter=blob:none",
+      "--no-checkout",
+      pathToFileURL(source).href,
+      partial,
+    );
+    const head = git(source, "rev-parse", "HEAD");
+    const oid = (path: string) => git(source, "rev-parse", head + ":" + path);
+    git(partial, "sparse-checkout", "set", "--no-cone", "/input.txt");
+    git(partial, "checkout", "--detach", head);
+    const index = readFileSync(join(partial, ".git", "index"));
+    const allowed = new Set(["AGENTS.md", "docs/current", "docs/releases/review.md"].map(oid));
+    for (const id of allowed) assert.equal(objectExistsOffline(partial, id), false);
+    const checkout = materializeLocalReviewTree(
+      partial,
+      head,
+      createTransientReviewOutput("tree-", owner),
+      {
+        evidencePaths: ["input.txt"],
+        resolveBlobSizes: (ids) =>
+          new Map(
+            ids.map((id) => {
+              assert.ok(allowed.has(id), "only governing policy blobs can be fetched");
+              return [id, Number(git(source, "cat-file", "-s", id))];
+            }),
+          ),
+      },
+    );
+    const policy = join(checkout, "AGENTS.md");
+    if (fs.lstatSync(policy).isSymbolicLink())
+      assert.equal(readFileSync(policy, "utf8"), "tracked physical policy");
+    else assert.equal(readFileSync(policy, "utf8"), "docs/current/../review.md");
+    const result = execFileSync(
+      "git",
+      ["-c", "protocol.allow=never", "cat-file", "--batch", "--follow-symlinks"],
+      {
+        cwd: checkout,
+        input: "HEAD:AGENTS.md\n",
+        encoding: "utf8",
+      },
+    );
+    assert.equal(result, oid("docs/releases/review.md") + " blob 23\ntracked physical policy\n");
+    assert.deepEqual(fs.readdirSync(join(checkout, "docs", "releases", "v1")), []);
+    for (const path of ["docs/review.md", "docs/releases/v1/unused.txt"]) {
+      assert.equal(existsSync(join(checkout, path)), false);
+      assert.equal(objectExistsOffline(partial, oid(path)), false);
+    }
+    assert.deepEqual(readFileSync(join(partial, ".git", "index")), index);
+    assert.equal(git(checkout, "status", "--porcelain"), "");
+  } finally {
+    owner.cleanup();
+  }
+});
+
 test("pathless local issues keep unrelated partial-clone blobs remote", () => {
   const owner = createTransientReviewOutput("pathless-partial-");
   try {

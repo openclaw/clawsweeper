@@ -63,7 +63,7 @@ jobs:
       - name: Exercise native policy links and verified local LFS assets
         run: |
           git lfs version
-          node --test --test-name-pattern="^(scoped review|hosted review preserves its full detached tree|local review validates only the governing tracked fallback name|local review resolves a policy chain|local reviews preserve only unchanged)" test/review-blob-hydration.test.ts
+          node --test --test-name-pattern="^(scoped review|sparse policy links traverse|hosted review preserves its full detached tree|local review validates only the governing tracked fallback name|local review resolves a policy chain|local reviews preserve only unchanged)" test/review-blob-hydration.test.ts
 
       - name: Check config discovery with the pinned Codex CLI
         shell: bash

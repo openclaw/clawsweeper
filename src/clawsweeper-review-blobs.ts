@@ -27,6 +27,7 @@ import {
   includeCheckoutWitness,
   checkoutChallengeMaxBytes,
   includePolicyTargets,
+  materializePolicyDirectories,
   reviewCheckoutScope,
   scopedBlobAvailability,
   scopedTreeListing,
@@ -1630,7 +1631,13 @@ function localPolicyExclusions(
   }
   const linkedTargets = new Set<string>();
   if (!projected && policyLinks.length > applicableLinks.length)
-    includePolicyTargets(targetDir, headSha, linkedTargets, applicableLinks);
+    includePolicyTargets(
+      targetDir,
+      headSha,
+      linkedTargets,
+      applicableLinks,
+      Date.now() + REVIEW_TREE_METADATA_DEADLINE_MS,
+    );
   return policyLinks.filter((path) => !retainedPolicyLink(path) && !linkedTargets.has(path));
 }
 
@@ -1675,6 +1682,7 @@ function materializeReviewTree(
     }
   }
   let projected = false;
+  let policyDirectories = new Set<string>();
   let metadata: ReviewTreeMetadata;
   try {
     metadata = reviewTreeMetadata(
@@ -1702,31 +1710,40 @@ function materializeReviewTree(
       .filter((path) => scope.policies.has(path));
     const deadline = Date.now() + REVIEW_TREE_METADATA_DEADLINE_MS;
     const targets = new Set<string>();
-    includePolicyTargets(targetDir, headSha, targets, links, (oid, path) => {
-      if (readReviewGit(targetDir, ["cat-file", "-e", oid], { deadlineAt: deadline })) return;
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) throw new AgentInputScanError("deadline");
-      const bytes = resolveBlobSizes?.([oid], remaining).get(oid);
-      if (bytes === undefined || !Number.isSafeInteger(bytes) || bytes < 0 || bytes > 4096) {
-        throw reviewTreeBudgetError(
+    policyDirectories = includePolicyTargets(
+      targetDir,
+      headSha,
+      targets,
+      links,
+      deadline,
+      (oid, path) => {
+        if (readReviewGit(targetDir, ["cat-file", "-e", oid], { deadlineAt: deadline })) return;
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) throw new AgentInputScanError("deadline");
+        const bytes = resolveBlobSizes?.([oid], remaining).get(oid);
+        if (bytes === undefined || !Number.isSafeInteger(bytes) || bytes < 0 || bytes > 4096) {
+          throw reviewTreeBudgetError(
+            headSha,
+            "linked policy target metadata is unavailable or exceeds 4096 bytes",
+          );
+        }
+        const store = reviewObjectStoreCapacity(targetDir, headSha);
+        assertReviewTreeDiskAdmission(
           headSha,
-          "linked policy target metadata is unavailable or exceeds 4096 bytes",
+          0n,
+          BigInt(bytes),
+          BigInt(REVIEW_TREE_DISK_RESERVE_BYTES),
+          {
+            workspaceAvailableBytes: store.availableBytes,
+            objectStoreAvailableBytes: store.availableBytes,
+            sameFileSystem: true,
+          },
         );
-      }
-      const store = reviewObjectStoreCapacity(targetDir, headSha);
-      assertReviewTreeDiskAdmission(
-        headSha,
-        0n,
-        BigInt(bytes),
-        BigInt(REVIEW_TREE_DISK_RESERVE_BYTES),
-        {
-          workspaceAvailableBytes: store.availableBytes,
-          objectStoreAvailableBytes: store.availableBytes,
-          sameFileSystem: true,
-        },
-      );
-      fetchMissingReviewTreeBlobs(targetDir, headSha, [{ objectId: oid, bytes }], deadline, [path]);
-    });
+        fetchMissingReviewTreeBlobs(targetDir, headSha, [{ objectId: oid, bytes }], deadline, [
+          path,
+        ]);
+      },
+    );
     for (const path of targets) {
       scope.paths.add(path);
       scope.hintOnly.delete(path);
@@ -1847,9 +1864,17 @@ function materializeReviewTree(
       ? metadata.paths.reduce((bytes, path) => bytes + 2 * Buffer.byteLength(path) + 4, 0)
       : 0;
   const adminBytes = local
-    ? BigInt(2 * (metadata.indexBytes ?? 0) + patternBytes + 16 * workspace.blockSize)
+    ? BigInt(
+        2 * (metadata.indexBytes ?? 0) +
+          patternBytes +
+          (16 + policyDirectories.size) * workspace.blockSize,
+      )
     : 0n;
-  if (local && workspace.availableFiles !== null && workspace.availableFiles < 16n)
+  if (
+    local &&
+    workspace.availableFiles !== null &&
+    workspace.availableFiles < BigInt(16 + policyDirectories.size)
+  )
     throw reviewTreeBudgetError(headSha, "insufficient private Git administration capacity");
   const workspaceBytes = workspace.availableBytes - adminBytes;
   const capacities = {
@@ -2027,6 +2052,7 @@ function materializeReviewTree(
         ),
         "review_checkout_failed",
       );
+      materializePolicyDirectories(worktreeDir, policyDirectories);
     }
     if (lfsPaths.length) {
       const disk = reviewTreeDiskCapacity(worktreeDir, headSha);

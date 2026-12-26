@@ -1,5 +1,5 @@
 import { join, posix } from "node:path";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, writeFileSync } from "node:fs";
 import { readReviewGit, safeReviewPath } from "./pr-review-evidence.js";
 import { AgentInputScanError } from "./agent-input-scan.js";
 import { ReviewSourcePreparationError } from "./review-source-preparation.js";
@@ -337,33 +337,70 @@ export function includePolicyTargets(
   head: string,
   selected: Set<string>,
   links: string[],
+  deadlineAt: number,
   acquire?: (oid: string, path: string) => void,
-) {
+): Set<string> {
+  const directories = new Set<string>();
   for (const policy of links) {
-    let pending = policy.split("/");
-    let prefix = "";
+    const pending = policy.split("/");
+    const parents: string[] = [];
     let hops = 0;
     while (pending.length) {
-      prefix = posix.join(prefix, pending.shift()!);
-      const row = readReviewGit(cwd, [
-        "--literal-pathspecs",
-        "ls-tree",
-        "-z",
-        head,
-        "--",
-        prefix,
-      ])?.toString();
-      if (!row?.startsWith("120000 blob ")) continue;
-      selected.add(prefix);
+      if (Date.now() >= deadlineAt) throw new AgentInputScanError("deadline");
+      const name = pending.shift()!;
+      if (!name || name === ".") continue;
+      if (name === "..") {
+        if (!parents.length) break;
+        // The filesystem must enter these tracked directories before climbing out.
+        // Keep their names alone so sparse checkout leaves unrelated children remote.
+        for (const parent of parents) directories.add(parent);
+        parents.pop();
+        continue;
+      }
+      const parent = parents.at(-1);
+      const path = parent ? parent + "/" + name : name;
+      if (!safeReviewPath(path)) break;
+      const row = readReviewGit(cwd, ["--literal-pathspecs", "ls-tree", "-z", head, "--", path], {
+        deadlineAt,
+      })?.toString();
+      if (row === undefined) throw new AgentInputScanError("incomplete_source");
+      if (row.startsWith("040000 tree ")) {
+        parents.push(path);
+        continue;
+      }
+      if (!row.startsWith("120000 blob ")) {
+        if (!pending.length && /^(100644|100755) blob /.test(row)) selected.add(path);
+        break;
+      }
+      if (++hops > 40) break;
+      selected.add(path);
       const oid = row.split(/[\t ]/)[2]!;
-      acquire?.(oid, prefix);
-      const value = readReviewGit(cwd, ["cat-file", "blob", oid], { maxBytes: 4096 })?.toString();
-      if (!value || value.startsWith("/") || ++hops > 40) break;
-      const target = posix.join(posix.dirname(prefix), value, ...pending);
-      if (!safeReviewPath(target)) break;
-      selected.add(target);
-      pending = target.split("/");
-      prefix = "";
+      acquire?.(oid, path);
+      const value = readReviewGit(cwd, ["cat-file", "blob", oid], {
+        maxBytes: 4096,
+        deadlineAt,
+      })?.toString();
+      if (!value || value.startsWith("/")) break;
+      // Git splices the link in front of the unconsumed tail. A later ".."
+      // therefore applies to the resolved directory, not the lexical spelling.
+      pending.unshift(...value.split("/"));
+    }
+  }
+  return directories;
+}
+
+export function materializePolicyDirectories(checkout: string, directories: ReadonlySet<string>) {
+  if (!directories.size) return;
+  const admin = lstatSync(join(checkout, ".git"), { bigint: true });
+  for (const directory of directories) {
+    const path = join(checkout, directory);
+    try {
+      mkdirSync(path, { mode: 0o700 });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      const existing = lstatSync(path, { bigint: true });
+      if (!existing.isDirectory() || (existing.dev === admin.dev && existing.ino === admin.ino))
+        throw new AgentInputScanError("unsafe_path");
     }
   }
 }
