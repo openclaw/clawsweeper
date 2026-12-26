@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { readReviewGit, safeReviewPath } from "./pr-review-evidence.js";
 import { AgentInputScanError } from "./agent-input-scan.js";
 
-const policyNames = ["AGENTS.override.md", "AGENTS.md"];
+export const standardPolicyNames = ["AGENTS.override.md", "AGENTS.md"];
 
 export function issueReviewPaths(title: string, body: unknown): string[] {
   // Mentions are hints. Only exact paths present in the pinned tree can be admitted.
@@ -32,6 +32,7 @@ export function reviewCheckoutScope(
   head: string,
   base?: string,
   hints: readonly string[] = [],
+  policyNames: readonly string[] = standardPolicyNames,
 ) {
   const diff = base
     ? readReviewGit(
@@ -83,9 +84,12 @@ export function reviewCheckoutScope(
     for (let dir = posix.dirname(path); dir !== "."; dir = posix.dirname(dir))
       ancestors.add(dir + "/");
   }
-  const names = new Set([...ancestors].flatMap((dir) => policyNames.map((name) => dir + name)));
+  // Stream candidate paths so large diffs do not allocate ancestors × filenames at once.
+  function* candidates() {
+    for (const dir of ancestors) for (const name of policyNames) yield dir + name;
+  }
   const tracked = new Set(
-    scopedTreeListing(cwd, head, names)
+    scopedTreeListing(cwd, head, candidates())
       .split("\0")
       .filter(Boolean)
       .map((row) => row.slice(row.indexOf("\t") + 1)),
@@ -94,7 +98,7 @@ export function reviewCheckoutScope(
     paths.add(ancestor + ".gitattributes");
     const effective = policyNames.map((name) => ancestor + name).find((path) => tracked.has(path));
     if (effective) {
-      policies.add(effective.toLowerCase());
+      policies.add(effective);
       paths.add(effective);
     }
   }
@@ -131,11 +135,7 @@ function readPathBatches(
   return output;
 }
 
-export function scopedTreeListing(
-  cwd: string,
-  head: string,
-  selected: ReadonlySet<string>,
-): string {
+export function scopedTreeListing(cwd: string, head: string, selected: Iterable<string>): string {
   // Literal non-recursive lookups keep deleted files that became directories out of the projection.
   const rows = readPathBatches(
     cwd,
@@ -179,6 +179,7 @@ export function includeCheckoutWitness(
   head: string,
   paths: Set<string>,
   listing: string,
+  policyNames: readonly string[],
   eligible: (paths: string[]) => ReadonlySet<string>,
 ) {
   const deadlineAt = Date.now() + 30_000;
@@ -240,7 +241,7 @@ export function includeCheckoutWitness(
         if (dirs.length < 32) dirs.push(path);
       } else if (
         !paths.has(path) &&
-        !policyNames.some((name) => name.toLowerCase() === posix.basename(path).toLowerCase()) &&
+        !policyNames.includes(posix.basename(path)) &&
         /\.(?:md|txt|[cm]?[jt]sx?|rs|go|py|toml|json)$/i.test(path)
       ) {
         candidates.set(path, entry[2]!);

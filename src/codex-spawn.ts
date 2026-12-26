@@ -50,7 +50,7 @@ export function codexSpawnInvocation(
   cwd = process.cwd(),
 ): CodexSpawnInvocation {
   const configuredCommand = codexProcessCommand(env, platform, cwd);
-  return resolveSpawnCommand(configuredCommand, args, {
+  return resolveSpawnCommand(env.CODEX_BIN?.trim() ? "codex" : configuredCommand, args, {
     cwd,
     env,
     missingCommandMessage: `Unable to resolve Windows Codex command: ${configuredCommand}`,

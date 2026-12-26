@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { basename, delimiter, join } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
+import { reviewPolicySelection } from "../dist/local-review-policy.js";
 import { issueReviewPaths } from "../dist/review-checkout-scope.js";
 
 import {
@@ -104,55 +105,57 @@ test(
   },
 );
 
-test("local review resolves a policy chain with core.symlinks=false", () => {
-  const owner = createTransientReviewOutput("review-emulated-policy-");
-  const repo = join(owner.path, "source");
-  try {
-    mkdirSync(repo);
-    git(repo, "init", "--template=");
-    git(repo, "config", "core.symlinks", "false");
-    writeFileSync(join(repo, "policy.md"), "committed policy");
-    git(repo, "add", "policy.md");
-    for (const [path, target] of [
-      ["AGENTS.md", "link.md"],
-      ["link.md", "policy.md"],
-    ]) {
-      const oid = execFileSync("git", ["hash-object", "-w", "--stdin"], {
-        cwd: repo,
-        input: target,
+for (const policyName of ["AGENTS.md", "Team review.md"])
+  test("local review resolves a policy chain with core.symlinks=false for " + policyName, () => {
+    const owner = createTransientReviewOutput("review-emulated-policy-");
+    const repo = join(owner.path, "source");
+    try {
+      mkdirSync(repo);
+      git(repo, "init", "--template=");
+      git(repo, "config", "core.symlinks", "false");
+      writeFileSync(join(repo, "policy.md"), "committed policy");
+      git(repo, "add", "policy.md");
+      for (const [path, target] of [
+        [policyName, "link.md"],
+        ["link.md", "policy.md"],
+      ]) {
+        const oid = execFileSync("git", ["hash-object", "-w", "--stdin"], {
+          cwd: repo,
+          input: target,
+          encoding: "utf8",
+        }).trim();
+        git(repo, "update-index", "--add", "--cacheinfo", "120000," + oid + "," + path);
+      }
+      git(
+        repo,
+        "-c",
+        "user.name=Reviewer",
+        "-c",
+        "user.email=review@example.invalid",
+        "-c",
+        "commit.gpgSign=false",
+        "commit",
+        "-qm",
+        "select policy",
+      );
+      const checkout = materializeLocalReviewTree(
+        repo,
+        git(repo, "rev-parse", "HEAD"),
+        createTransientReviewOutput("local-policy-", owner),
+        { policyFallbacks: ["Team review.md"] },
+      );
+      assert.equal(readFileSync(join(checkout, policyName), "utf8"), "link.md");
+      const policy = execFileSync("git", ["cat-file", "--batch", "--follow-symlinks"], {
+        cwd: checkout,
         encoding: "utf8",
-      }).trim();
-      git(repo, "update-index", "--add", "--cacheinfo", "120000," + oid + "," + path);
+        input: "HEAD:" + policyName + "\n",
+      });
+      assert.match(policy, / blob 16\ncommitted policy\n$/);
+      assert.equal(git(checkout, "status", "--porcelain"), "");
+    } finally {
+      owner.cleanup();
     }
-    git(
-      repo,
-      "-c",
-      "user.name=Reviewer",
-      "-c",
-      "user.email=review@example.invalid",
-      "-c",
-      "commit.gpgSign=false",
-      "commit",
-      "-qm",
-      "select policy",
-    );
-    const checkout = materializeLocalReviewTree(
-      repo,
-      git(repo, "rev-parse", "HEAD"),
-      createTransientReviewOutput("local-policy-", owner),
-    );
-    assert.equal(readFileSync(join(checkout, "AGENTS.md"), "utf8"), "link.md");
-    const policy = execFileSync("git", ["cat-file", "--batch", "--follow-symlinks"], {
-      cwd: checkout,
-      encoding: "utf8",
-      input: "HEAD:AGENTS.md\n",
-    });
-    assert.match(policy, / blob 16\ncommitted policy\n$/);
-    assert.equal(git(checkout, "status", "--porcelain"), "");
-  } finally {
-    owner.cleanup();
-  }
-});
+  });
 
 test("online issue preparation admits missing blob sizes before acquisition at the pinned revision", () => {
   const f = partialCloneFixture();
@@ -455,6 +458,8 @@ test("scoped review skips encoded witnesses and resolves literal issue paths", (
     writeFileSync(join(repo, "archive", "AGENTS.override.md"), "Archive tracked override.\n");
     writeFileSync(join(repo, "deploy", "Dockerfile"), "FROM scratch\n");
     writeFileSync(join(repo, "deploy", "config with spaces"), "file named in the issue\n");
+    writeFileSync(join(repo, "src", "Team rules.md"), "Team rule.\n");
+    writeFileSync(join(repo, "src", "second.md"), "Shadowed.\n");
     writeFileSync(join(repo, "src", "options.ts"), "x = 0\n");
     writeFileSync(join(repo, "zplain", "notes.txt"), "ordinary tracked checkout candidate\n");
     git(repo, "add", ".");
@@ -465,12 +470,19 @@ test("scoped review skips encoded witnesses and resolves literal issue paths", (
     git(repo, "commit", "-qm", "short change");
     writeFileSync(join(repo, "deploy", "AGENTS.override.md"), "operator policy");
     const head = git(repo, "rev-parse", "HEAD");
+    writeFileSync(join(repo, "src", "personal.md"), "Caller-only policy.");
+    writeFileSync(join(repo, "src", "Team rules.md"), "Changed only on disk.");
+    const selection = reviewPolicySelection(["personal.md", "Team rules.md", "second.md"]);
     const local = materializeLocalReviewTree(
       repo,
       head,
       createTransientReviewOutput("short-range-", owner),
-      { baseSha: base },
+      { ...selection, baseSha: base },
     );
+    assertPinnedCheckoutText(local, "src/Team rules.md", "Team rule.\n");
+    assert.equal(existsSync(join(local, "src", "personal.md")), false);
+    assert.equal(existsSync(join(local, "src", "second.md")), false);
+    assert.match(selection.prompt("review"), /\["Team rules.md"\]$/);
     assertPinnedCheckoutText(local, "zplain/notes.txt", "ordinary tracked checkout candidate\n");
     assert.equal(existsSync(join(local, "archive", "notes.txt")), false);
     assert.equal(existsSync(join(local, "deploy", "AGENTS.md")), false);

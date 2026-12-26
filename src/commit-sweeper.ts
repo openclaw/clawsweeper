@@ -8,6 +8,7 @@ import { argNumber, argString, parseArgs, type Args } from "./clawsweeper-args.j
 import { safeOutputTail } from "./clawsweeper-text.js";
 import { runAgentProcess } from "./agent-runner.js";
 import { localLfsEvidencePrompt } from "./clawsweeper-review-lfs.js";
+import { localPolicyFallbacks, reviewPolicySelection } from "./local-review-policy.js";
 import { materializeLocalReviewTree } from "./clawsweeper-review-blobs.js";
 import { codexEnv, codexLoginConfig, PUBLIC_CODEX_MODEL } from "./codex-env.js";
 import { codexProcessErrorCode } from "./codex-process.js";
@@ -475,7 +476,11 @@ function localReviewCommand(args: Args): void {
 
     const metadata = commitMetadata(targetDir, targetRepo, headSha, true);
     reviewWorkspace = createTransientReviewOutput("clawsweeper-commit-workspace-");
-    const reviewDir = materializeLocalReviewTree(targetDir, headSha, reviewWorkspace, { baseSha });
+    const selection = reviewPolicySelection(localPolicyFallbacks(targetDir, reviewWorkspace.path));
+    const reviewDir = materializeLocalReviewTree(targetDir, headSha, reviewWorkspace, {
+      ...selection,
+      baseSha,
+    });
 
     // Spec: unique per-run dir so concurrent retained runs never collide.
     const runDir =
@@ -493,7 +498,9 @@ function localReviewCommand(args: Args): void {
     // no cached credentials. Belt-and-suspenders with Codex's read-only sandbox.
     isolateGitHubConfigDir(runDir);
 
-    const additionalPrompt = localReviewAdditionalPrompt(baseSha, headSha, baseBranch);
+    const additionalPrompt = selection.prompt(
+      localReviewAdditionalPrompt(baseSha, headSha, baseBranch),
+    );
 
     console.error(
       `[local-review] repo=${targetRepo} profile=${profileSlug} base=${baseBranch} range=${baseSha.slice(0, 8)}..${headSha.slice(0, 8)}`,

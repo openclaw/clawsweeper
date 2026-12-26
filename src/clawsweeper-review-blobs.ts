@@ -21,6 +21,7 @@ import {
 } from "node:fs";
 import { copyVerifiedLocalLfsAssets, offlineLfsConfig } from "./clawsweeper-review-lfs.js";
 import {
+  standardPolicyNames,
   includeCheckoutWitness,
   includePolicyTargets,
   reviewCheckoutScope,
@@ -29,7 +30,7 @@ import {
   writeReviewSparsePatterns,
 } from "./review-checkout-scope.js";
 import { devNull, homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, posix, resolve } from "node:path";
+import { dirname, isAbsolute, join, posix, resolve } from "node:path";
 import { readReviewGit, reviewMergeBase, safeReviewPath } from "./pr-review-evidence.js";
 import { AgentInputScanError, MAX_SCAN_BYTES } from "./agent-input-scan.js";
 import {
@@ -68,6 +69,8 @@ interface ReviewTreeMetadata {
 }
 
 export interface ReviewTreeMaterializationOptions {
+  policyFallbacks?: readonly string[];
+  onPolicySelection?: (paths: ReadonlySet<string>) => void;
   targetDir: string;
   worktreeDir: string;
   itemNumber: number;
@@ -557,7 +560,7 @@ function assertReviewTreeDiskAdmission(
 
 class ProjectLocalCheckout extends Error {}
 
-type ReviewWorkspace = { dir: string; attributes?: Buffer };
+type ReviewWorkspace = { dir: string; attributes?: Buffer; policyBasenames: ReadonlySet<string> };
 
 // Freeze the source's effective attributes layer before sizing or writing its private
 // checkout. Conditional includes and relative paths resolve differently in scratch.
@@ -666,7 +669,10 @@ function reviewTreeMetadata(
       throw reviewTreeBudgetError(headSha, "Git returned malformed checkout size metadata");
     }
     paths.push(match[4]!);
-    if (match[1] === "120000" && /^AGENTS(?:\.override)?\.md$/i.test(basename(match[4]!))) {
+    if (
+      match[1] === "120000" &&
+      reviewWorkspace.policyBasenames.has(posix.basename(match[4]!).toLowerCase())
+    ) {
       policyLinks.push(match[4]!);
     }
     if (match[2] !== "blob") continue;
@@ -1187,6 +1193,8 @@ export function materializeLocalReviewTree(
   workspace: TransientReviewOutput,
   local: {
     baseSha?: string;
+    policyFallbacks?: readonly string[];
+    onPolicySelection?: (paths: ReadonlySet<string>) => void;
     evidencePaths?: readonly string[];
     setupPaths?: readonly string[];
     resolveBlobSizes?: NonNullable<ReviewTreeMaterializationOptions["resolveBlobSizes"]>;
@@ -1205,6 +1213,8 @@ export function materializeLocalReviewTree(
         targetDir,
         worktreeDir,
         headSha,
+        ...(local.policyFallbacks ? { policyFallbacks: local.policyFallbacks } : {}),
+        ...(local.onPolicySelection ? { onPolicySelection: local.onPolicySelection } : {}),
         ...(local.setupPaths ? { setupPaths: local.setupPaths } : {}),
         ...(local.resolveBlobSizes ? { resolveBlobSizes: local.resolveBlobSizes } : {}),
       },
@@ -1311,6 +1321,8 @@ function materializeReviewTree(
     headSha,
     resolveBlobSizes,
     setupPaths = [],
+    policyFallbacks = [],
+    onPolicySelection,
   }: Omit<ReviewTreeMaterializationOptions, "itemNumber">,
   baseSha?: string,
   local = false,
@@ -1318,14 +1330,18 @@ function materializeReviewTree(
 ): boolean {
   if (existsSync(worktreeDir)) return false;
   const lfsPaths: string[] = [];
+  const policyNames = [...standardPolicyNames, ...policyFallbacks];
   const reviewWorkspace: ReviewWorkspace = {
+    // Exclude shadow links even on case-insensitive filesystems. Effective policy
+    // selection still uses the exact path spelling recorded in the pinned tree.
+    policyBasenames: new Set(policyNames.map((name) => name.toLowerCase())),
     dir: dirname(worktreeDir),
     ...(local ? { attributes: localReviewAttributes(targetDir) } : {}),
   };
-  const scope = reviewCheckoutScope(targetDir, headSha, baseSha, evidencePaths);
+  const scope = reviewCheckoutScope(targetDir, headSha, baseSha, evidencePaths, policyNames);
+  onPolicySelection?.(scope.policies);
   // The scanner verifies changed link bytes even when an override shadows the policy.
-  const retainedPolicyLink = (path: string) =>
-    scope.changed.has(path) || scope.policies.has(path.toLowerCase());
+  const retainedPolicyLink = (path: string) => scope.changed.has(path) || scope.policies.has(path);
   for (const path of setupPaths) {
     scope.paths.add(path);
     scope.hintOnly.delete(path);
@@ -1385,7 +1401,7 @@ function materializeReviewTree(
       scope.paths.add(path);
       scope.hintOnly.delete(path);
     }
-    includeCheckoutWitness(targetDir, headSha, scope.paths, listing, (candidates) => {
+    includeCheckoutWitness(targetDir, headSha, scope.paths, listing, policyNames, (candidates) => {
       // Optional context must never force an attribute fetch. Skip subtrees with missing
       // pinned attributes before using the same transform rules as checkout admission.
       const attributes = new Set([".gitattributes"]);

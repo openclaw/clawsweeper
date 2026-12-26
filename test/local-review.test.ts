@@ -1,3 +1,4 @@
+import { policyServerFixture } from "./helpers/local-review-codex.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { useFakeScanner } from "./agent-input-scan-helpers.ts";
@@ -5,6 +6,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -81,7 +83,9 @@ ${admission === "invalid-output" ? "process.exit(183);" : ""}
       );
       try {
         git(dir, "branch", "local-base");
-        writeFileSync(join(dir, "feature.txt"), "offline proof\n");
+        mkdirSync(join(dir, "feature"));
+        writeFileSync(join(dir, "feature", "source.txt"), "offline proof\n");
+        writeFileSync(join(dir, "feature", "Team rules.md"), "tracked team policy");
         writeFileSync(join(dir, "AGENTS.md"), "committed root");
         writeFileSync(join(dir, ".gitignore"), "AGENTS.override.md\n");
         writeFileSync(join(dir, "AGENTS.override.md"), "caller only");
@@ -93,6 +97,7 @@ ${admission === "invalid-output" ? "process.exit(183);" : ""}
         writeFileSync(
           fakeCodex,
           `#!/usr/bin/env node
+if (process.argv[2] === "app-server") { ${policyServerFixture} } else {
 const fs = require("node:fs");
 const args = process.argv.slice(2);
 const tokens = [
@@ -114,6 +119,7 @@ fs.writeFileSync(process.env.LOCAL_REVIEW_PROOF_CAPTURE, JSON.stringify({
 }));
 if (args.includes("--output-last-message")) process.exit(2);
 process.stdout.write("---\\nresult: success\\n---\\n\\nOffline local review completed.\\n\\n");
+}
 `,
         );
         chmodSync(fakeCodex, 0o755);
@@ -131,6 +137,7 @@ process.stdout.write("---\\nresult: success\\n---\\n\\nOffline local review comp
           ],
           {
             CODEX_BIN: fakeCodex,
+            FIXTURE_POLICY_NAMES: JSON.stringify(["Missing policy.md", "Team rules.md"]),
             LOCAL_REVIEW_PROOF_CAPTURE: capture,
             GH_TOKEN: "must-not-reach-reviewer",
             GITHUB_TOKEN: "must-not-reach-reviewer",
@@ -161,6 +168,8 @@ process.stdout.write("---\\nresult: success\\n---\\n\\nOffline local review comp
           ghConfigDir: string;
           prompt: string;
         };
+        assert.match(recorded.prompt, /\["Team rules.md"\]/);
+        assert.doesNotMatch(recorded.prompt, /Missing policy.md/);
         assert.deepEqual(recorded.leakedTokens, []);
         assert.equal(recorded.rootPolicy, "committed root");
         assert.equal(recorded.hasPersonalOverride, false);
@@ -222,11 +231,13 @@ test(
       writeFileSync(
         fakeCodex,
         `#!/usr/bin/env node
+if (process.argv[2] === "app-server") { ${policyServerFixture} } else {
 const fs = require("node:fs");
 const args = process.argv.slice(2);
 fs.writeFileSync(process.env.LOCAL_REVIEW_PROOF_CAPTURE, process.env.GH_CONFIG_DIR);
 process.stdout.write("---\\nresult: success\\n---\\n\\nTransient local review completed.\\n\\n");
 process.exitCode = Number(process.env.LOCAL_REVIEW_EXIT_STATUS || "0");
+}
 `,
       );
       chmodSync(fakeCodex, 0o755);
@@ -317,8 +328,10 @@ test(
       writeFileSync(
         fakeCodex,
         `#!/usr/bin/env node
+if (process.argv[2] === "app-server") { ${policyServerFixture} } else {
 const fs = require("node:fs");
 process.stdout.write("x".repeat(4 * 1024 * 1024 + 1) + "\\n");
+}
 `,
         { mode: 0o755 },
       );

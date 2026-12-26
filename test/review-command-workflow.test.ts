@@ -638,6 +638,7 @@ else {
     );
 
     const dependencies = {
+      readLocalPolicyFallbacks: () => [],
       ghJson: () => (preflightCase ? preflightPull : {}),
       get activeReviewMutationRunner() {
         return activeReviewMutationRunner;

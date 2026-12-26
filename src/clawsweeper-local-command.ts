@@ -1,3 +1,8 @@
+import {
+  localPolicyFallbacks,
+  reviewPolicySelection,
+  localPolicyHash,
+} from "./local-review-policy.js";
 import { cpSync, existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { openClawCodexSetupPaths } from "./openclaw-codex-source.js";
@@ -64,7 +69,7 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
     readonlyOpenclaw,
     forcedLoginMethod,
     git,
-    reviewPolicy,
+    reviewPolicy: basePolicy,
     shardIndex,
     shardCount,
     outputSelection,
@@ -123,11 +128,21 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
     outputEmitted = true;
   };
   try {
+    const fallbacks = (dependencies.readLocalPolicyFallbacks ?? localPolicyFallbacks)(
+      openclawDir,
+      reviewWorkspace.path,
+    );
+    const selection = reviewPolicySelection(fallbacks);
+    const reviewPolicy = localPolicyHash(basePolicy, fallbacks);
     const reviewOpenclawDir = materializeLocalReviewTree(
       openclawDir,
       localRangeData.headSha,
       reviewWorkspace,
-      { baseSha: localRangeData.baseSha, setupPaths: openClawCodexSetupPaths(item.repo) },
+      {
+        ...selection,
+        baseSha: localRangeData.baseSha,
+        setupPaths: openClawCodexSetupPaths(item.repo),
+      },
     );
     const reviewTreesDir = dirname(reviewOpenclawDir);
     if (readonlyOpenclaw) dependencies.makeTreeReadOnly(reviewOpenclawDir, readonlyModeSnapshots);
@@ -189,7 +204,7 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
         sourceCheckout: openclawDir,
         reviewOpenclawDir,
         reviewTreesDir,
-        additionalPrompt,
+        additionalPrompt: selection.prompt(additionalPrompt),
         proofScratchDir,
         preparedMediaProof: { manifestPath: null, summaryPath: null, artifacts: [] },
         resolveProvenancePull: dependencies.resolveProvenancePull,

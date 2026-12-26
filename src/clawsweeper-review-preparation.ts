@@ -45,6 +45,7 @@ export function isExplicitReviewDispatch(args: Args, hasExplicitItemSelection: b
 
 export type PrepareReviewDependencies = Pick<
   CreateReviewCommandWorkflowDependencies,
+  | "readLocalPolicyFallbacks"
   | "buildLocalRangeReview"
   | "DEFAULT_PLAN_BATCH_SIZE"
   | "defaultItemsDir"

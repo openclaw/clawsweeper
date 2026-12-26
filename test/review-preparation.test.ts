@@ -533,14 +533,17 @@ for (const uncertain of [false, true])
         suppliedReviewStartLeaseFromArgs: () => null,
         targetRepo: () => "openclaw/clawsweeper",
       };
-      const localDependencies = new Proxy(dependencies, {
-        get(target, key) {
-          if (key in target) return target[key as keyof typeof target];
-          return () => {
-            throw new Error(`Unexpected review work: ${String(key)}`);
-          };
+      const localDependencies = new Proxy(
+        { ...dependencies, readLocalPolicyFallbacks: () => [] },
+        {
+          get(target, key) {
+            if (key in target) return target[key as keyof typeof target];
+            return () => {
+              throw new Error(`Unexpected review work: ${String(key)}`);
+            };
+          },
         },
-      }) as unknown as Parameters<typeof runLocalRangeReview>[1];
+      ) as unknown as Parameters<typeof runLocalRangeReview>[1];
       assert.throws(
         () =>
           runLocalRangeReview(

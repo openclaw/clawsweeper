@@ -4,6 +4,11 @@ import { runPreparedReviewItem, writePreparedReviewReport } from "./clawsweeper-
 import { issueReviewPaths } from "./review-checkout-scope.js";
 import { createTransientReviewOutput } from "./review-output-policy.js";
 import { openClawCodexSetupPaths } from "./openclaw-codex-source.js";
+import {
+  localPolicyFallbacks,
+  reviewPolicySelection,
+  localPolicyHash,
+} from "./local-review-policy.js";
 import { materializeLocalReviewTree } from "./clawsweeper-review-blobs.js";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { oversizedPrSourceSnapshot } from "./clawsweeper-oversized-pr-freshness.js";
@@ -287,7 +292,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
       suppliedReviewLease,
       forcedLoginMethod,
       loadReviewGitInfo,
-      reviewPolicy,
+      reviewPolicy: basePolicy,
       explicitDispatch,
       maintainerRequest,
       additionalPrompt,
@@ -373,6 +378,14 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
     let completed = 0;
     let cacheHits = 0;
     try {
+      const fallbacks =
+        localOnly && prAdmissionInput?.admission.admitted !== false
+          ? (dependencies.readLocalPolicyFallbacks ?? localPolicyFallbacks)(
+              openclawDir,
+              reviewWorkspaceDir,
+            )
+          : [];
+      const reviewPolicy = localPolicyHash(basePolicy, fallbacks);
       const reviewTreesDir = join(realpathSync(reviewWorkspaceDir), "review-trees");
       if (readonlyOpenclaw && !localOnly) makeTreeReadOnly(openclawDir, readonlyModeSnapshots);
       assertCurrentOutputBudget();
@@ -469,6 +482,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
         let pullRequestReviewTreeDir: string | null = null;
         let pullRequestReviewTreeSha: string | null = null;
         let issueWorkspace: ReturnType<typeof createTransientReviewOutput> | undefined;
+        const policySelection = reviewPolicySelection(fallbacks);
         let issueScope = "";
         let issueDir = "";
         const issueOrPreparedTree = (context?: ItemContext): string => {
@@ -483,7 +497,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
           }
           issueWorkspace = createTransientReviewOutput("clawsweeper-issue-", reviewWorkspace);
           issueDir = materializeLocalReviewTree(openclawDir, git.mainSha, issueWorkspace, {
-            evidencePaths: hints, setupPaths: openClawCodexSetupPaths(item.repo), resolveBlobSizes: dependencies.resolveReviewBlobSizes,
+            ...policySelection, evidencePaths: hints, setupPaths: openClawCodexSetupPaths(item.repo), resolveBlobSizes: dependencies.resolveReviewBlobSizes,
           });
           if (readonlyOpenclaw) makeTreeReadOnly(issueDir, itemReadonlyModeSnapshots);
           issueScope = scope;
@@ -559,7 +573,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
               targetDir: openclawDir,
               worktreeDir: pullRequestReviewTreeDir,
               itemNumber: item.number,
-              headSha, localOnly, setupPaths: openClawCodexSetupPaths(item.repo), ...(baseSha ? { baseSha } : {}),
+              headSha, localOnly, ...policySelection, setupPaths: openClawCodexSetupPaths(item.repo), ...(baseSha ? { baseSha } : {}),
             })
           ) {
             return false;
@@ -1446,7 +1460,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
         const { decision, runtime, codexFailure, codexFailureRetryable, snapshotHash } = runPreparedReviewItem({
           item, context, git, model, sandboxMode, localOnly, localRange: false,
           sourceCheckout: openclawDir,
-          reviewOpenclawDir, reviewTreesDir: issueWorkspace ? join(realpathSync(issueWorkspace.path), "review-trees") : reviewTreesDir, additionalPrompt, proofScratchDir,
+          reviewOpenclawDir, reviewTreesDir: issueWorkspace ? join(realpathSync(issueWorkspace.path), "review-trees") : reviewTreesDir, additionalPrompt: policySelection.prompt(additionalPrompt), proofScratchDir,
           preparedMediaProof, resolveProvenancePull, shardIndex, shardCount, timeoutMs,
           humanLocalReview, outputSelection, outputBudget, itemOutputBudget, codexWorkDir,
           forcedLoginMethod, itemCodexProfile, existingPriorReview, contextElapsedMs,

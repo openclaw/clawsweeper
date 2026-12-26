@@ -372,6 +372,14 @@ test("Codex process resolves command overrides and escaped Windows launchers", (
     command: "codex",
     args: ["exec", "-"],
   });
+  assert.deepEqual(
+    codexSpawnInvocation(
+      ["exec"],
+      { CODEX_BIN: "review-cli", CODEX_BIN_ARGS: '["--profile", "team"]' },
+      "linux",
+    ),
+    { command: "review-cli", args: ["--profile", "team", "exec"] },
+  );
   const escaped = codexSpawnInvocation(
     ["space value", "a&b"],
     {

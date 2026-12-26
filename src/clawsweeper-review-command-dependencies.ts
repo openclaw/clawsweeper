@@ -216,7 +216,10 @@ export interface CreateReviewCommandWorkflowDependencies {
     objectIds: readonly string[],
     timeoutMs: number,
   ) => ReadonlyMap<string, number>;
+  readLocalPolicyFallbacks?: (source: string, workspace: string) => string[];
   materializePullRequestReviewTree: (options: {
+    policyFallbacks?: readonly string[];
+    onPolicySelection?: (paths: ReadonlySet<string>) => void;
     targetDir: string;
     worktreeDir: string;
     itemNumber: number;

@@ -116,6 +116,7 @@ test(
       ),
     );
     assert.deepEqual(metadata.bin, { clawsweeper: "dist/clawsweeper-local.js" });
+    assert.ok(localStaged.some(({ path }) => path === "dist/codex-policy-worker.js"));
     assert.ok(localStaged.some(({ path }) => path === "dist/repair/contained-command-worker.js"));
     assert.ok(localStaged.some(({ path }) => path === "dist/clawsweeper-read-receipt/index.js"));
     assert.ok(

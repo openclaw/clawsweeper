@@ -18,6 +18,7 @@ const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const ENTRIES = [
   "dist/clawsweeper-local.js",
   "dist/codex-process-worker.js",
+  "dist/codex-policy-worker.js",
   "dist/openclaw-process-worker.js",
   // Loaded by path into the OpenClaw checkout inspection, not imported.
   "dist/clawsweeper-read-receipt/index.js",

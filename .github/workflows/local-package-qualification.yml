@@ -65,6 +65,14 @@ jobs:
           git lfs version
           node --test --test-name-pattern="^(scoped review|local review resolves a policy chain|local reviews preserve only unchanged)" test/review-blob-hydration.test.ts
 
+      - name: Check config discovery with the pinned Codex CLI
+        shell: bash
+        env:
+          CLAWSWEEPER_TEST_REAL_POLICY: "1"
+        run: |
+          version=$(node --input-type=module -e 'import { readFileSync } from "node:fs"; import { parse } from "yaml"; console.log(parse(readFileSync(".github/actions/setup-codex/action.yml", "utf8")).inputs["codex-version"].default)')
+          npm exec --yes --package="@openai/codex@$version" -- node --test test/local-policy.test.ts
+
       - name: Fetch the producer's exact envelope
         uses: actions/download-artifact@v8
         with:
