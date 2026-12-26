@@ -132,6 +132,7 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
       openclawDir,
       reviewWorkspace.path,
       model,
+      { preserveCodexAuth: true },
     );
     const selection = reviewPolicySelection(settings.fallbacks);
     const reviewPolicy = localPolicyHash(basePolicy, settings);

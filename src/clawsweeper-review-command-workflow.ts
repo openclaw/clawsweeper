@@ -387,6 +387,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
                 openclawDir,
                 reviewWorkspaceDir,
                 model,
+                { preserveCodexAuth: localOnly },
               )
             : { fallbacks: [], model: null };
         return (policy = { ...settings, hash: localPolicyHash(basePolicy, settings) });

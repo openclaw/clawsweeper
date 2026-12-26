@@ -14,7 +14,7 @@ import {
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { agentRunner } from "./agent-runner.js";
-import { codexEnv, PUBLIC_CODEX_MODEL } from "./codex-env.js";
+import { untrustedCodexEnv, PUBLIC_CODEX_MODEL, type CodexEnvOptions } from "./codex-env.js";
 import { resolveWindowsCommand, UserFacingCommandError } from "./command.js";
 import { boundCodexLauncher, codexProcessCommand } from "./codex-spawn.js";
 
@@ -126,11 +126,12 @@ export function readLocalReviewSettings(
   source: string,
   workspace: string,
   requestedModel: string,
+  auth: Pick<CodexEnvOptions, "preserveCodexAuth"> = {},
 ): LocalReviewSettings {
   if (agentRunner() !== "codex") return { fallbacks: [], model: null };
   // Resolve in the caller's lookup context before settings, inspection and inference
   // enter separate private directories.
-  const env = codexEnv();
+  const env = untrustedCodexEnv({ preserveCodexAuth: auth.preserveCodexAuth });
   const localCodexEnv: LocalCodexEnvironment = {};
   const root = realpathSync.native(source);
   const selected = codexProcessCommand(env, process.platform, root);

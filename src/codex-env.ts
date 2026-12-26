@@ -114,3 +114,12 @@ export function codexEnv(options: CodexEnvOptions = {}): NodeJS.ProcessEnv {
   env.GIT_OPTIONAL_LOCKS = "0";
   return env;
 }
+
+export function untrustedCodexEnv(options: CodexEnvOptions = {}): NodeJS.ProcessEnv {
+  const env = codexEnv(options);
+  for (const key of Object.keys(env)) {
+    if (key.startsWith("CLAWSWEEPER_ACTION_LEDGER_") || key.startsWith("EXACT_REVIEW_"))
+      delete env[key];
+  }
+  return env;
+}

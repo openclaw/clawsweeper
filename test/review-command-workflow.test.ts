@@ -638,11 +638,19 @@ else {
     );
 
     const dependencies = {
-      readLocalReviewSettings: () => ({
-        fallbacks: [],
-        model: outputCase?.localOnly ? "project-fixture" : null,
-        localCodexEnv: { CODEX_BIN: provider, CODEX_HOME: target },
-      }),
+      readLocalReviewSettings: (
+        _source: string,
+        _workspace: string,
+        _model: string,
+        auth?: { preserveCodexAuth?: boolean | undefined },
+      ) => {
+        assert.deepEqual(auth, { preserveCodexAuth: true });
+        return {
+          fallbacks: [],
+          model: outputCase?.localOnly ? "project-fixture" : null,
+          localCodexEnv: { CODEX_BIN: provider, CODEX_HOME: target },
+        };
+      },
       ghJson: () => (preflightCase ? preflightPull : {}),
       get activeReviewMutationRunner() {
         return activeReviewMutationRunner;

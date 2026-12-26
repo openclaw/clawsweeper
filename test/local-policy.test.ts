@@ -288,6 +288,45 @@ test(
   },
 );
 
+test("Codex settings preserve only the caller's opted-in local authentication", (t) => {
+  const owner = createTransientReviewOutput("settings-auth-");
+  try {
+    const source = join(owner.path, "source");
+    mkdirSync(source);
+    const launcher = writeNodeCodex(owner.path, "");
+    const script = join(owner.path, "fake-codex.mjs");
+    writeFileSync(
+      script,
+      `if (process.env.CODEX_API_KEY !== process.env.FIXTURE_AUTH_EXPECTED) process.exit(70);
+if (["GH_TOKEN", "CLAWSWEEPER_PROOF_INSPECTION_TOKEN", "EXACT_REVIEW_FIXTURE"].some(k => process.env[k])) process.exit(71);
+` + readFileSync(script, "utf8"),
+    );
+    t.mock.property(process, "env", {
+      ...process.env,
+      CLAWSWEEPER_RUNNER: "codex",
+      CODEX_BIN: launcher,
+      CODEX_BIN_ARGS: "",
+      CODEX_API_KEY: "fixture-only",
+      GH_TOKEN: "fixture-only",
+      CLAWSWEEPER_PROOF_INSPECTION_TOKEN: "fixture-only",
+      FIXTURE_POLICY_NAMES: '["TEAM.md"]',
+    });
+    delete process.env.FIXTURE_AUTH_EXPECTED;
+    delete process.env.EXACT_REVIEW_FIXTURE;
+    const read = (auth?: { preserveCodexAuth: boolean }) =>
+      readLocalReviewSettings(source, owner.path, "internal", auth);
+    assert.deepEqual(read().fallbacks, ["TEAM.md"]);
+    process.env.FIXTURE_AUTH_EXPECTED = "fixture-only";
+    assert.throws(() => read(), /exited before returning settings/);
+    process.env.EXACT_REVIEW_FIXTURE = "fixture-only";
+    const settings = read({ preserveCodexAuth: true });
+    assert.deepEqual(settings.fallbacks, ["TEAM.md"]);
+    assert.ok(!JSON.stringify(settings).includes("fixture-only"));
+  } finally {
+    owner.cleanup();
+  }
+});
+
 test("Codex settings failures identify the recovery action without exposing configuration", (t) => {
   const owner = createTransientReviewOutput("policy-diagnostic-");
   try {
