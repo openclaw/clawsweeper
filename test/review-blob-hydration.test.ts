@@ -229,38 +229,69 @@ test("pathless local issues keep unrelated partial-clone blobs remote", () => {
       pathToFileURL(source).href,
       partial,
     );
-    const head = git(source, "rev-parse", "HEAD");
+    const base = git(source, "rev-parse", "HEAD");
     for (const name of ["AGENTS.md", "README.md"]) {
       const oid = execFileSync("git", ["hash-object", "-w", "--stdin"], {
         cwd: partial,
         input: readFileSync(join(source, name)),
         encoding: "utf8",
       }).trim();
-      assert.equal(oid, git(source, "rev-parse", head + ":" + name));
+      assert.equal(oid, git(source, "rev-parse", base + ":" + name));
     }
     git(partial, "sparse-checkout", "set", "--no-cone", "/AGENTS.md", "/README.md");
-    git(partial, "-c", "protocol.allow=never", "checkout", "--detach", head);
+    git(partial, "-c", "protocol.allow=never", "checkout", "--detach", base);
+    // The caller remains on the original checkout while the review follows a newer tip.
+    const rules = "* text=auto\n";
+    writeFileSync(join(source, ".gitattributes"), rules);
+    mkdirSync(join(source, "optional"));
+    writeFileSync(join(source, "optional", ".gitattributes"), "*.md text\n");
+    git(source, "add", ".");
+    git(
+      source,
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=fixture@example.invalid",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "-q",
+      "-C",
+      "HEAD",
+    );
+    git(partial, "fetch", "--filter=blob:none", "origin", "HEAD");
+    const head = git(partial, "rev-parse", "FETCH_HEAD");
+    const attributes = git(source, "rev-parse", head + ":.gitattributes");
+    const optional = git(source, "rev-parse", head + ":optional/.gitattributes");
+    assert.equal(objectExistsOffline(partial, attributes), false);
+    assert.equal(objectExistsOffline(partial, optional), false);
     const archived = git(source, "rev-parse", head + ":archive.bin");
     assert.equal(objectExistsOffline(partial, archived), false);
     const index = readFileSync(join(partial, ".git", "index"));
     const registrations = git(partial, "worktree", "list", "--porcelain");
+    const requested: string[] = [];
     for (const body of ["Review the current behavior.", "Look for `missing/entry.ts`."]) {
       const evidencePaths = issueReviewPaths("Investigate the issue", body);
       const workspace = createTransientReviewOutput("issue-checkout-", owner);
       const checkout = materializeLocalReviewTree(partial, head, workspace, {
         evidencePaths,
-        resolveBlobSizes: () => {
-          throw new Error("Pathless issue requested unrelated blob sizes");
+        resolveBlobSizes: (ids) => {
+          assert.deepEqual(ids, [attributes]);
+          requested.push(...ids);
+          return new Map([[attributes, Buffer.byteLength(rules)]]);
         },
       });
+      assertPinnedCheckoutText(checkout, ".gitattributes", rules);
       assertPinnedCheckoutText(checkout, "AGENTS.md", policy);
       assertPinnedCheckoutText(checkout, "README.md", readme);
       assert.equal(existsSync(join(checkout, "archive.bin")), false);
       workspace.cleanup();
+      assert.equal(objectExistsOffline(partial, optional), false);
       assert.equal(objectExistsOffline(partial, archived), false);
       assert.deepEqual(readFileSync(join(partial, ".git", "index")), index);
       assert.equal(git(partial, "worktree", "list", "--porcelain"), registrations);
     }
+    assert.deepEqual(requested, [attributes]);
   } finally {
     owner.cleanup();
   }

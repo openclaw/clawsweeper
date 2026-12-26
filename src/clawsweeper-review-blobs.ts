@@ -637,6 +637,88 @@ function projectedBlobBytes(bytes: number, oid: string, ident: boolean): bigint 
   );
 }
 
+function remoteBlobSizes(
+  headSha: string,
+  objectIds: readonly string[],
+  resolveBlobSizes: ReviewTreeMaterializationOptions["resolveBlobSizes"],
+  deadlineAt: number,
+): Map<string, number> {
+  const sizes = new Map<string, number>();
+  if (objectIds.length === 0) return sizes;
+  if (!resolveBlobSizes) {
+    throw reviewTreeBudgetError(headSha, "remote blob size metadata is unavailable");
+  }
+  const timeoutMs = deadlineAt - Date.now();
+  if (timeoutMs <= 0) throw new AgentInputScanError("deadline");
+  let remoteSizes: ReadonlyMap<string, number>;
+  try {
+    remoteSizes = resolveBlobSizes(objectIds, timeoutMs);
+  } catch (error) {
+    if (error instanceof AgentInputScanError || error instanceof ReviewSourcePreparationError) {
+      throw error;
+    }
+    throw reviewTreeBudgetError(headSha, "remote blob size metadata is unavailable");
+  }
+  for (const objectId of objectIds) {
+    const bytes = remoteSizes.get(objectId);
+    if (bytes === undefined || !Number.isSafeInteger(bytes) || bytes < 0) {
+      throw reviewTreeBudgetError(headSha, "remote blob size metadata is incomplete");
+    }
+    sizes.set(objectId, bytes);
+  }
+  return sizes;
+}
+
+function hydrateReviewAttributes(
+  targetDir: string,
+  headSha: string,
+  objectIds: string[],
+  resolveBlobSizes: ReviewTreeMaterializationOptions["resolveBlobSizes"],
+  deadlineAt: number,
+  paths?: readonly string[],
+): Map<string, number> {
+  if (objectIds.length > REVIEW_ATTRIBUTE_BLOB_MAX_FILES) {
+    throw reviewTreeBudgetError(
+      headSha,
+      `${objectIds.length} missing attribute blobs exceed the ${REVIEW_ATTRIBUTE_BLOB_MAX_FILES}-file limit`,
+    );
+  }
+  const sizes = remoteBlobSizes(headSha, objectIds, resolveBlobSizes, deadlineAt);
+  const missingAttributeBlobs = [...sizes].map(([objectId, bytes]) => ({ objectId, bytes }));
+  const attributeBytes = missingAttributeBlobs.reduce((total, blob) => total + blob.bytes, 0);
+  if (attributeBytes > REVIEW_ATTRIBUTE_BLOB_MAX_BYTES) {
+    throw reviewTreeBudgetError(
+      headSha,
+      `${attributeBytes} missing attribute bytes exceed the ${REVIEW_ATTRIBUTE_BLOB_MAX_BYTES}-byte limit`,
+    );
+  }
+  if (missingAttributeBlobs.length > 0) {
+    const objectStore = reviewObjectStoreCapacity(targetDir, headSha);
+    assertReviewTreeDiskAdmission(
+      headSha,
+      0n,
+      BigInt(attributeBytes),
+      BigInt(REVIEW_TREE_DISK_RESERVE_BYTES),
+      {
+        workspaceAvailableBytes: objectStore.availableBytes,
+        objectStoreAvailableBytes: objectStore.availableBytes,
+        sameFileSystem: true,
+      },
+    );
+    fetchMissingReviewTreeBlobs(targetDir, headSha, missingAttributeBlobs, deadlineAt, paths);
+  }
+  return sizes;
+}
+
+function checkoutAttributePaths(paths: Iterable<string>): Set<string> {
+  const attributes = new Set([".gitattributes"]);
+  for (const path of paths) {
+    for (let dir = posix.dirname(path); dir !== "."; dir = posix.dirname(dir))
+      attributes.add(dir + "/.gitattributes");
+  }
+  return attributes;
+}
+
 function reviewTreeMetadata(
   targetDir: string,
   headSha: string,
@@ -766,73 +848,15 @@ function reviewTreeMetadata(
     }
   }
 
-  const resolveMissingSizes = (objectIds: readonly string[]): void => {
-    if (objectIds.length === 0) return;
-    if (!resolveBlobSizes) {
-      throw reviewTreeBudgetError(headSha, "remote blob size metadata is unavailable");
-    }
-    const timeoutMs = deadlineAt - Date.now();
-    if (timeoutMs <= 0) throw new AgentInputScanError("deadline");
-    let remoteSizes: ReadonlyMap<string, number>;
-    try {
-      remoteSizes = resolveBlobSizes(objectIds, timeoutMs);
-    } catch (error) {
-      if (error instanceof AgentInputScanError || error instanceof ReviewSourcePreparationError) {
-        throw error;
-      }
-      throw reviewTreeBudgetError(headSha, "remote blob size metadata is unavailable");
-    }
-    for (const objectId of objectIds) {
-      const bytes = remoteSizes.get(objectId);
-      if (bytes === undefined || !Number.isSafeInteger(bytes) || bytes < 0) {
-        throw reviewTreeBudgetError(headSha, "remote blob size metadata is incomplete");
-      }
-      sizes.set(objectId, bytes);
-    }
-  };
-
-  const missingAttributeBlobs = [...attributeObjectIds]
-    .filter((objectId) => missing.has(objectId))
-    .map((objectId) => ({ objectId, bytes: 0 }));
-  if (missingAttributeBlobs.length > REVIEW_ATTRIBUTE_BLOB_MAX_FILES) {
-    throw reviewTreeBudgetError(
-      headSha,
-      `${missingAttributeBlobs.length} missing attribute blobs exceed the ${REVIEW_ATTRIBUTE_BLOB_MAX_FILES}-file limit`,
-    );
-  }
-  resolveMissingSizes(missingAttributeBlobs.map(({ objectId }) => objectId));
-  let attributeBytes = 0;
-  for (const blob of missingAttributeBlobs) {
-    blob.bytes = sizes.get(blob.objectId)!;
-    attributeBytes += blob.bytes;
-  }
-  if (attributeBytes > REVIEW_ATTRIBUTE_BLOB_MAX_BYTES) {
-    throw reviewTreeBudgetError(
-      headSha,
-      `${attributeBytes} missing attribute bytes exceed the ${REVIEW_ATTRIBUTE_BLOB_MAX_BYTES}-byte limit`,
-    );
-  }
-  if (missingAttributeBlobs.length > 0) {
-    const objectStore = reviewObjectStoreCapacity(targetDir, headSha);
-    assertReviewTreeDiskAdmission(
-      headSha,
-      0n,
-      BigInt(attributeBytes),
-      BigInt(REVIEW_TREE_DISK_RESERVE_BYTES),
-      {
-        workspaceAvailableBytes: objectStore.availableBytes,
-        objectStoreAvailableBytes: objectStore.availableBytes,
-        sameFileSystem: true,
-      },
-    );
-    fetchMissingReviewTreeBlobs(
-      targetDir,
-      headSha,
-      missingAttributeBlobs,
-      deadlineAt,
-      selected ? paths : undefined,
-    );
-  }
+  const attributeSizes = hydrateReviewAttributes(
+    targetDir,
+    headSha,
+    [...attributeObjectIds].filter((oid) => missing.has(oid)),
+    resolveBlobSizes,
+    deadlineAt,
+    selected ? paths : undefined,
+  );
+  for (const [oid, bytes] of attributeSizes) sizes.set(oid, bytes);
   if (
     localLfsPaths &&
     !selected &&
@@ -874,7 +898,13 @@ function reviewTreeMetadata(
   );
 
   const remainingMissing = [...missing].filter((objectId) => !attributeObjectIds.has(objectId));
-  resolveMissingSizes(remainingMissing);
+  for (const [oid, bytes] of remoteBlobSizes(
+    headSha,
+    remainingMissing,
+    resolveBlobSizes,
+    deadlineAt,
+  ))
+    sizes.set(oid, bytes);
 
   const byteCheckedBlobs: NonNullable<ReviewTreeMetadata["byteCheckedBlobs"]> = [];
   let byteCheckBytes = 0;
@@ -1701,6 +1731,24 @@ function materializeReviewTree(
       scope.paths.add(path);
       scope.hintOnly.delete(path);
     }
+    // A required remote attribute governs resident witnesses too. Admit the pinned
+    // rules before inspecting candidates, leaving candidate-only subtrees offline.
+    const rules = scopedTreeListing(targetDir, headSha, checkoutAttributePaths(scope.paths))
+      .split("\0")
+      .flatMap((row) => {
+        const blob = /^[0-7]{6} blob ([0-9a-f]+)\t([\s\S]+)$/.exec(row);
+        return blob ? [{ oid: blob[1]!, path: blob[2]! }] : [];
+      });
+    if (rules.length) {
+      const rulePaths = rules.map((rule) => rule.path);
+      const missing = new Set(
+        scopedBlobAvailability(targetDir, headSha, rulePaths, deadline).split("\n"),
+      );
+      const oids = [...new Set(rules.map((rule) => rule.oid))].filter((oid) =>
+        missing.has("?" + oid),
+      );
+      hydrateReviewAttributes(targetDir, headSha, oids, resolveBlobSizes, deadline, rulePaths);
+    }
     withReviewAttributeIndex(targetDir, headSha, reviewWorkspace, (index) => {
       const gitDir = reviewGitPath(targetDir, headSha, ".");
       includeCheckoutWitness(
@@ -1721,11 +1769,7 @@ function materializeReviewTree(
         (candidates) => {
           // Optional context must never force an attribute fetch. Skip subtrees with missing
           // pinned attributes before using the same transform rules as checkout admission.
-          const attributes = new Set([".gitattributes"]);
-          for (const path of candidates) {
-            for (let dir = posix.dirname(path); dir !== "."; dir = posix.dirname(dir))
-              attributes.add(dir + "/.gitattributes");
-          }
+          const attributes = checkoutAttributePaths(candidates);
           const unavailable: string[] = [];
           for (const row of scopedTreeListing(targetDir, headSha, attributes).split("\0")) {
             if (!row) continue;
@@ -1752,10 +1796,7 @@ function materializeReviewTree(
           checkoutBytes(index, gitDir, path, checkoutChallengeMaxBytes, deadlineAt, inactiveDriver),
       );
     });
-    for (const path of scope.paths) {
-      for (let dir = posix.dirname(path); dir !== "."; dir = posix.dirname(dir))
-        scope.paths.add(dir + "/.gitattributes");
-    }
+    for (const path of checkoutAttributePaths(scope.paths)) scope.paths.add(path);
     metadata = reviewTreeMetadata(
       targetDir,
       headSha,
