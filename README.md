@@ -663,7 +663,8 @@ as raw link bytes when an override governs its directory, including a dangling i
 Sparse reviews materialize link targets only for selected policies. Detached OpenClaw reviews disable automatic workspace
 context injection and read the selected policy explicitly. The private checkout uses the same source
 attributes captured for admission, including repository-specific `core.attributesFile` settings. Sparse read checks
-select tracked text that passes checkout's transform rules. Local reviews reserve 1 GiB on
+share their search budget across filenames and accept tracked text with Git's bounded `ident`
+expansion. Local reviews reserve 1 GiB on
 the workspace and any volume receiving missing Git blobs. Their temporary checkout owns its Git metadata and borrows existing source objects. A fully
 hydrated source can stay read-only. Git's built-in ident expansion is included in the checkout
 size estimate, including when Git uses SHA-256 object names.

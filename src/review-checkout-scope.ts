@@ -209,28 +209,14 @@ export function includeCheckoutWitness(
     if (entry && entry[1] !== "040000") seed.set(entry[3]!, entry[2]!);
   }
   for (const path of eligible([...seed.keys()])) if (isReadable(seed.get(path)!)) return;
-  const inspected = new Set<string>();
-  const findWitness = (candidates: Map<string, string>) => {
-    for (const path of eligible([...candidates.keys()])) {
-      const oid = candidates.get(path)!;
-      if (inspected.has(oid)) continue;
-      inspected.add(oid);
-      if (isReadable(oid)) {
-        paths.add(path);
-        return true;
-      }
-      if (inspected.size === 64 || Date.now() >= deadlineAt) return true;
-    }
-    candidates.clear();
-    return false;
-  };
-  const dirs = [""];
-  let hasOtherFiles = false;
-  // Preserve the existing preference for likely text in mixed trees. Both passes
-  // share the directory, time and content budgets, and any suffix can qualify.
-  for (const preferred of [true, false]) {
-    if (!preferred && !hasOtherFiles) break;
+  function* candidatesOfType(preferred: boolean) {
+    const dirs = [""];
     const candidates = new Map<string, string>();
+    function* admitted() {
+      for (const path of eligible([...candidates.keys()]))
+        yield [path, candidates.get(path)!] as const;
+      candidates.clear();
+    }
     for (let i = 0; i < dirs.length && Date.now() < deadlineAt; i++) {
       const dir = dirs[i]!;
       const rows = readReviewGit(cwd, ["ls-tree", "-z", dir ? head + ":" + dir : head], {
@@ -243,19 +229,41 @@ export function includeCheckoutWitness(
         const path = dir ? dir + "/" + entry[3] : entry[3]!;
         if (!safeReviewPath(path)) continue;
         if (entry[1] === "040000") {
-          if (preferred && dirs.length < 32) dirs.push(path);
+          if (dirs.length < 32) dirs.push(path);
           continue;
         }
         if (paths.has(path) || policyNames.includes(posix.basename(path))) continue;
         const likelyText = /\.(?:md|txt|[cm]?[jt]sx?|rs|go|py|toml|json)$/i.test(path);
-        if (!likelyText) hasOtherFiles = true;
         if (preferred !== likelyText) continue;
         candidates.set(path, entry[2]!);
-        if (candidates.size === 256 && (Date.now() >= deadlineAt || findWitness(candidates)))
-          return;
+        if (candidates.size === 256) {
+          if (Date.now() >= deadlineAt) return;
+          yield* admitted();
+        }
       }
     }
-    if (candidates.size && Date.now() < deadlineAt && findWitness(candidates)) return;
+    if (candidates.size && Date.now() < deadlineAt) yield* admitted();
+  }
+  // Try likely text first, reserve half the content reads for other names, and
+  // resume the preferred iterator when the other group leaves budget unused.
+  const preferred = candidatesOfType(true);
+  const inspected = new Set<string>();
+  for (const [candidates, limit] of [
+    [preferred, 32],
+    [candidatesOfType(false), 64],
+    [preferred, 64],
+  ] as const) {
+    while (inspected.size < limit && Date.now() < deadlineAt) {
+      const next = candidates.next();
+      if (next.done) break;
+      const [path, oid] = next.value;
+      if (inspected.has(oid)) continue;
+      inspected.add(oid);
+      if (isReadable(oid)) {
+        paths.add(path);
+        return;
+      }
+    }
   }
 }
 

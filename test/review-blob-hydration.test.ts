@@ -827,31 +827,48 @@ test("scoped review supplies readable Swift source for a deletion-only range", (
     git(repo, "config", "user.email", "review@example.invalid");
     const input = (args: string[], data: string) =>
       execFileSync("git", args, { cwd: repo, input: data, encoding: "utf8" }).trim();
-    const text = "let answer: Int = 42\n";
+    const text = "let answer: Int = 42\n// $Id$\n";
     const oid = input(["hash-object", "-w", "--stdin"], text);
-    const rows = Array.from(
-      { length: 8193 },
-      (_, i) => "100644 blob " + oid + "\tSource" + i + ".swift\n",
+    const shortText = Array.from(
+      { length: 64 },
+      (_, i) =>
+        "100644 blob " +
+        input(["hash-object", "-w", "--stdin"], "tiny" + i + "\n") +
+        "\tDecoy" +
+        i +
+        ".txt\n",
     ).join("");
+    const rows =
+      shortText +
+      Array.from(
+        { length: 8193 },
+        (_, i) => "100644 blob " + oid + "\tSource" + i + ".swift\n",
+      ).join("");
     const base = input(
       ["commit-tree", input(["mktree"], rows + "100644 blob " + oid + "\tObsolete.swift\n")],
       "before\n",
     );
     const head = input(["commit-tree", input(["mktree"], rows), "-p", base], "delete source\n");
     git(repo, "update-ref", "HEAD", head);
-    const view = materializeLocalReviewTree(
-      repo,
-      head,
-      createTransientReviewOutput("view-", owner),
-      { baseSha: base },
-    );
-    const present = git(view, "ls-files", "-t")
-      .split("\n")
-      .filter((entry) => entry.startsWith("H "));
-    assert.equal(present.length, 1);
-    assert.match(present[0]!, /^H Source\d+\.swift$/);
-    assertPinnedCheckoutText(view, present[0]!.slice(2), text);
-    assert.equal(git(view, "status", "--porcelain"), "");
+    mkdirSync(join(repo, ".git", "info"), { recursive: true });
+    for (const ident of [false, true]) {
+      if (ident) writeFileSync(join(repo, ".git", "info", "attributes"), "*.swift ident\n");
+      const view = materializeLocalReviewTree(
+        repo,
+        head,
+        createTransientReviewOutput("view-", owner),
+        { baseSha: base },
+      );
+      const present = git(view, "ls-files", "-t")
+        .split("\n")
+        .filter((entry) => entry.startsWith("H "));
+      assert.equal(present.length, 1);
+      assert.match(present[0]!, /^H Source\d+\.swift$/);
+      const path = present[0]!.slice(2);
+      assertPinnedCheckoutText(view, path, text);
+      if (ident) assert.ok(readFileSync(join(view, path), "utf8").includes("$Id: " + oid + " $"));
+      assert.equal(git(view, "status", "--porcelain"), "");
+    }
   } finally {
     owner.cleanup();
   }

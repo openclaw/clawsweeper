@@ -1109,7 +1109,7 @@ function assertReviewTreeHasBoundedTransforms(
         const path = fields[index]!;
         const attribute = fields[index + 1]!;
         const value = fields[index + 2]!;
-        if (localLfsPaths && attribute === "ident" && !optional) {
+        if (localLfsPaths && attribute === "ident") {
           if (value === "set") identPaths?.add(path);
           continue;
         }
