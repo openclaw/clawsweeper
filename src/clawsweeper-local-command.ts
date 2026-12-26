@@ -200,6 +200,7 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
         git,
         model,
         localModel: settings.model,
+        localCodexBin: settings.localCodexBin,
         sandboxMode,
         localOnly: true,
         localRange: true,

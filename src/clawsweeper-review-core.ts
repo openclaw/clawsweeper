@@ -835,6 +835,7 @@ ${extra}
   }
 
   function runReviewCheckoutInspection(options: {
+    localCodexBin?: string | undefined;
     schemaPath?: string;
     itemNumber: number;
     openclawDir: string;
@@ -855,15 +856,17 @@ ${extra}
         stderr: "",
       };
     }
+    const env = untrustedCodexEnv({
+      ghToken: process.env.CLAWSWEEPER_PROOF_INSPECTION_TOKEN,
+      preserveCodexAuth: options.preserveCodexAuth,
+    });
+    if (options.localCodexBin) env.CODEX_BIN = options.localCodexBin;
     return runAgentCheckoutInspection({
       schemaPath: options.schemaPath ?? CLAWSWEEPER_DECISION_SCHEMA_PATH,
       scanSource: options.scanSource,
       initialPrompt: options.initialPrompt,
       cwd: options.openclawDir,
-      env: untrustedCodexEnv({
-        ghToken: process.env.CLAWSWEEPER_PROOF_INSPECTION_TOKEN,
-        preserveCodexAuth: options.preserveCodexAuth,
-      }),
+      env,
       timeoutMs: options.timeoutMs,
     });
   }
@@ -969,6 +972,7 @@ ${extra}
           }
         : { kind: "prompt", sourceCheckout: options.sourceCheckout };
     const checkoutInspection = runReviewCheckoutInspection({
+      localCodexBin: options.preserveCodexAuth ? codexEnv.CODEX_BIN : undefined,
       schemaPath,
       scanSource,
       initialPrompt: prompt,

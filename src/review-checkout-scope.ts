@@ -187,7 +187,7 @@ export function checkoutChallengeLine(text: string): boolean {
   return true;
 }
 
-export type CheckoutWitnessConversion = { key: string; inactiveDriver?: string };
+export type CheckoutWitnessConversion = { key: string; inactiveDriver?: string; ident?: boolean };
 
 // Deletions and issues may have no readable head-side seed. Select a small tracked
 // text witness from the pinned tree for the runner's physical read challenge.
@@ -197,20 +197,29 @@ export function includeCheckoutWitness(
   paths: Set<string>,
   listing: string,
   policyNames: readonly string[],
-  allowHashWitness: boolean,
+  hashWitnessCost:
+    | ((size: number, oid: string, conversion: CheckoutWitnessConversion) => bigint | undefined)
+    | undefined,
   eligible: (paths: string[]) => ReadonlyMap<string, CheckoutWitnessConversion>,
   checkoutBytes: (path: string, deadlineAt: number, inactiveDriver?: string) => Buffer | null,
 ) {
   const deadlineAt = Date.now() + 30_000;
-  let hashWitness: string | undefined;
+  let hashWitness: { path: string; cost: bigint } | undefined;
   const isReadable = (path: string, oid: string, conversion: CheckoutWitnessConversion) => {
     const size = readReviewGit(cwd, ["cat-file", "-s", oid], { deadlineAt })?.toString().trim();
-    if (!size || Number(size) > checkoutChallengeMaxBytes) return false;
+    if (!size) return false;
+    const count = Number(size);
+    if (!Number.isSafeInteger(count) || count < 0) return false;
+    // Git hashes materialized bytes without decoding them. Rank hash witnesses by
+    // their added checkout cost, without buffering a large optional blob in Node.
+    const projected = hashWitnessCost?.(count, oid, conversion);
+    if (projected !== undefined) {
+      const cost = paths.has(path) ? 0n : projected;
+      if (!hashWitness || cost < hashWitness.cost) hashWitness = { path, cost };
+    }
+    if (count > checkoutChallengeMaxBytes) return false;
     const bytes = checkoutBytes(path, deadlineAt, conversion.inactiveDriver);
     if (!bytes) return false;
-    // Codex hashes physical bytes in its sandbox. Keep a bounded regular file
-    // if the preferred OpenClaw-compatible text search finds no usable line.
-    if (allowHashWitness) hashWitness ??= path;
     try {
       return new TextDecoder("utf-8", { fatal: true })
         .decode(bytes)
@@ -287,7 +296,7 @@ export function includeCheckoutWitness(
       }
     }
   }
-  if (hashWitness) paths.add(hashWitness);
+  if (hashWitness) paths.add(hashWitness.path);
 }
 
 // Make a validated linked policy physically readable on platforms with native symlinks.

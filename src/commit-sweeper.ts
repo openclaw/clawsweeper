@@ -279,6 +279,7 @@ function runCodex(options: {
   metadata: CommitMetadata;
   model: string;
   localModel: string | null;
+  localCodexBin?: string | undefined;
   reasoningEffort: string;
   sandboxMode: string;
   serviceTier: string;
@@ -301,6 +302,8 @@ function runCodex(options: {
     ...(options.extraCodexConfig ?? []),
   ];
   if (options.serviceTier) codexConfig.unshift(`service_tier="${options.serviceTier}"`);
+  const env = codexEnv({ ghToken: process.env.COMMIT_SWEEPER_TARGET_GH_TOKEN });
+  if (options.localCodexBin) env.CODEX_BIN = options.localCodexBin;
   const result = runAgentProcess({
     scanSource: {
       kind: "committed",
@@ -325,7 +328,7 @@ function runCodex(options: {
       "-",
     ],
     cwd: options.targetDir,
-    env: codexEnv({ ghToken: process.env.COMMIT_SWEEPER_TARGET_GH_TOKEN }),
+    env,
     timeoutMs: options.timeoutMs,
     ...(options.streamFileBytes === undefined ? {} : { outputFileBytes: options.streamFileBytes }),
     outputLastMessageBytes: options.resultFileBytes,
@@ -528,6 +531,7 @@ function localReviewCommand(args: Args): void {
             metadata,
             model,
             localModel: settings.model,
+            localCodexBin: settings.localCodexBin,
             reasoningEffort: argString(
               args,
               "codex_reasoning_effort",

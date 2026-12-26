@@ -1284,13 +1284,17 @@ test("scoped review uses a binary witness only for hash-based checkout inspectio
     git(source, "config", "user.email", "review@example.invalid");
     const input = (args: string[], data: string | Buffer) =>
       execFileSync("git", args, { cwd: source, input: data, encoding: "utf8" }).trim();
-    const bytes = Buffer.from([0xff, 0, 0x80]);
+    const bytes = Buffer.alloc(300 * 1024, 0xff);
     const oid = input(["hash-object", "-w", "--stdin"], bytes);
     const text = input(["hash-object", "-w", "--stdin"], "the last readable source\n");
-    const assets = Array.from(
-      { length: 8193 },
-      (_, i) => "100644 blob " + oid + "\tasset-" + i + ".bin\n",
-    ).join("");
+    const larger = input(["hash-object", "-w", "--stdin"], Buffer.alloc(bytes.length * 2, 0xff));
+    const assets =
+      "100644 blob " +
+      larger +
+      "\tA-large.bin\n" +
+      Array.from({ length: 8193 }, (_, i) => "100644 blob " + oid + "\tasset-" + i + ".bin\n").join(
+        "",
+      );
     const baseSha = input(
       ["commit-tree", input(["mktree"], assets + "100644 blob " + text + "\tdeleted.txt\n")],
       "base\n",

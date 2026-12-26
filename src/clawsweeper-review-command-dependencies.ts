@@ -314,6 +314,7 @@ export interface CreateReviewCommandWorkflowDependencies {
   reviewPolicyHash: (options: { model?: string; sandboxMode?: string }) => string;
   reviewStructuralPullStateFromContext: (context: ItemContext) => ReviewStructuralPullState | null;
   runReviewCheckoutInspection: (options: {
+    localCodexBin?: string | undefined;
     scanSource: AgentScanSource;
     initialPrompt: string;
     itemNumber: number;

@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { spawnCodex, terminateCodexProcessTree } from "../dist/codex-spawn.js";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import test from "node:test";
 import { readLocalReviewSettings, localPolicyHash } from "../dist/local-review-policy.js";
 import { createTransientReviewOutput } from "../dist/review-output-policy.js";
@@ -42,6 +42,21 @@ test("local Codex reads only source policy names and the selected model", (t) =>
       fallbacks,
       model: "explicit-fixture",
     });
+    const launcher = process.env.CODEX_BIN!;
+    const configured = relative(source, launcher);
+    process.env.CODEX_BIN = configured;
+    assert.deepEqual(readLocalReviewSettings(source, owner.path, "internal"), {
+      fallbacks,
+      model: null,
+      localCodexBin: realpathSync(launcher),
+    });
+    assert.equal(process.env.CODEX_BIN, configured);
+    process.env.CODEX_BIN = "./" + relative(source, writeNodeCodex(source, "process.exit(1)"));
+    assert.throws(
+      () => readLocalReviewSettings(source, owner.path, "internal"),
+      /outside the reviewed checkout/,
+    );
+    process.env.CODEX_BIN = launcher;
     process.env.FIXTURE_POLICY_NAMES = '["REVIEW.md",42]';
     assert.throws(
       () => readLocalReviewSettings(source, owner.path, "internal"),

@@ -667,7 +667,7 @@ Sparse reviews materialize link targets only for selected policies. Detached Ope
 context injection and read the selected policy explicitly. The private checkout uses the same source
 attributes captured for admission, including repository-specific `core.attributesFile` settings. Sparse read checks
 share their search budget across filenames and accept tracked text with Git's bounded `ident`
-expansion. If no text line qualifies, Codex can verify a small binary file by hashing its checked-out bytes. OpenClaw requires a tracked text line. Hosted PRs use the full detached revision. Local reviews reserve 1 GiB on
+expansion. If no text line qualifies, Codex can hash a regular file within the checkout budget. OpenClaw requires a tracked text line in a file of at most 256 KiB. Hosted PRs use the full detached revision. Local reviews reserve 1 GiB on
 the workspace and any volume receiving missing Git blobs. Their temporary checkout owns its Git metadata and borrows existing source objects. A fully
 hydrated source can stay read-only. Git's built-in ident expansion is included in the checkout
 size estimate, including when Git uses SHA-256 object names.
@@ -883,7 +883,7 @@ Remove-Item Env:OPENAI_API_KEY
 advisory local run. Normal production review workers still strip Codex, OpenAI,
 and GitHub write credentials before invoking the model. Set `CODEX_BIN` to an
 absolute executable path if the desired Codex CLI is not the first spawnable
-binary on `PATH`.
+binary on `PATH`. For local reviews, an explicitly relative `CODEX_BIN` resolves from the source repository and must select an operator-installed launcher outside it. Settings discovery, checkout inspection and inference reuse that launcher from their private working directories.
 
 Apply unchanged proposals later:
 

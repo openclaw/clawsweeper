@@ -60,6 +60,7 @@ export function runPreparedReviewItem(
     git: GitInfo;
     model: string;
     localModel?: string | null;
+    localCodexBin?: string | undefined;
     sandboxMode: string;
     localOnly: boolean;
     localRange: boolean;
@@ -128,6 +129,7 @@ export function runPreparedReviewItem(
     displayDurationMs,
   } = dependencies;
   const reviewEnv = reviewEnvironment(sandboxMode, localOnly);
+  if (options.localCodexBin) reviewEnv.CODEX_BIN = options.localCodexBin;
   // The review sandbox cannot fetch old blobs: make the changed files'
   // history local first, so host blame and the reviewer both read it.
   const historyCoverage =

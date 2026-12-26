@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
@@ -138,7 +138,7 @@ process.stdout.write("---\\nresult: success\\n---\\n\\nOffline local review comp
               : []),
           ],
           {
-            CODEX_BIN: fakeCodex,
+            CODEX_BIN: admission === "clean" ? relative(dir, fakeCodex) : fakeCodex,
             FIXTURE_POLICY_MODEL: "project-fixture",
             FIXTURE_POLICY_NAMES: JSON.stringify(["Missing policy.md", "Team rules.md"]),
             LOCAL_REVIEW_PROOF_CAPTURE: capture,

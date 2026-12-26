@@ -628,6 +628,15 @@ function privateAttributesPath(dir: string, bytes: Buffer): string {
   return path;
 }
 
+function projectedBlobBytes(bytes: number, oid: string, ident: boolean): bigint {
+  const raw = BigInt(bytes);
+  // Each four-byte $Id$ can gain an object name and three delimiter bytes.
+  return (
+    raw * BigInt(REVIEW_TREE_WORKING_COPY_EXPANSION_FACTOR) +
+    (ident ? (raw / 4n) * BigInt(oid.length + 3) : 0n)
+  );
+}
+
 function reviewTreeMetadata(
   targetDir: string,
   headSha: string,
@@ -876,10 +885,7 @@ function reviewTreeMetadata(
       throw reviewTreeBudgetError(headSha, "checkout blob size metadata is incomplete");
     }
     if (blobOnly.has(path)) continue;
-    let projected = BigInt(bytes) * BigInt(REVIEW_TREE_WORKING_COPY_EXPANSION_FACTOR);
-    // Each four-byte $Id$ can gain an object name and three delimiter bytes.
-    if (regular && identPaths.has(path))
-      projected += (BigInt(bytes) / 4n) * BigInt(objectId.length + 3);
+    const projected = projectedBlobBytes(bytes, objectId, regular && identPaths.has(path));
     projectedBytes += projected;
     if (regular && byteCheckedPaths.has(path)) {
       // Limit canonical inputs before fetching. Git's actual output is bounded
@@ -1185,7 +1191,10 @@ function assertReviewTreeHasBoundedTransforms(
       const value = fields[cursor + 2]!;
       if (optional && ["ident", "text", "eol", "crlf"].includes(attribute)) {
         const witness = optional.get(path);
-        if (witness) witness.key += "\0" + value;
+        if (witness) {
+          witness.key += "\0" + value;
+          if (attribute === "ident" && value === "set") witness.ident = true;
+        }
         continue;
       }
       if (localLfsPaths && attribute === "ident") {
@@ -1698,7 +1707,15 @@ function materializeReviewTree(
         scope.paths,
         listing,
         policyNames,
-        agentRunner() === "codex",
+        agentRunner() === "codex"
+          ? (size, oid, conversion) => {
+              const cost = projectedBlobBytes(size, oid, conversion.ident === true);
+              return cost <= BigInt(REVIEW_TREE_MAX_BYTES) &&
+                (!conversion.inactiveDriver || size <= MAX_SCAN_BYTES)
+                ? cost
+                : undefined;
+            }
+          : undefined,
         (candidates) => {
           // Optional context must never force an attribute fetch. Skip subtrees with missing
           // pinned attributes before using the same transform rules as checkout admission.

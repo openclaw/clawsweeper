@@ -1,4 +1,6 @@
 import { sha256 } from "./content-hash.js";
+import { realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { agentRunner } from "./agent-runner.js";
@@ -8,6 +10,42 @@ import { UserFacingCommandError } from "./command.js";
 export interface LocalReviewSettings {
   fallbacks: string[];
   model: string | null;
+  localCodexBin?: string | undefined;
+}
+
+function relativeOperatorLauncher(
+  source: string,
+  configured: string | undefined,
+): string | undefined {
+  if (!configured || !(configured.includes("/") || configured.includes(sep))) return undefined;
+  // A rooted Windows path without a drive letter still depends on the working directory's drive.
+  if (
+    isAbsolute(configured) &&
+    !(process.platform === "win32" && parse(configured).root.length === 1)
+  )
+    return undefined;
+  const root = realpathSync(source);
+  const candidate = resolve(root, configured);
+  let location: string;
+  let executable: string;
+  try {
+    location = join(realpathSync(dirname(candidate)), basename(candidate));
+    executable = realpathSync(candidate);
+  } catch {
+    throw new UserFacingCommandError(
+      "Unable to resolve relative CODEX_BIN from the reviewed repository. Set CODEX_BIN to the installed launcher path.",
+    );
+  }
+  // An operator launcher can be a symlink. Both its location and destination
+  // must stay outside the repository that supplies review input.
+  for (const path of [candidate, location, executable]) {
+    const rel = relative(root, path);
+    if (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep))
+      throw new UserFacingCommandError(
+        "A relative CODEX_BIN must select an operator-installed launcher outside the reviewed checkout.",
+      );
+  }
+  return location;
 }
 
 export function readLocalReviewSettings(
@@ -16,12 +54,15 @@ export function readLocalReviewSettings(
   requestedModel: string,
 ): LocalReviewSettings {
   if (agentRunner() !== "codex") return { fallbacks: [], model: null };
-  // The app-server applies Codex's trust/layer rules to source. Its process and
-  // executable lookup stay in private scratch. Only the selected model and policy filenames leave the worker.
+  // Bind a configured relative launcher before changing cwd. Bare commands use
+  // the operator PATH, and the settings worker runs in private scratch.
+  const env = codexEnv();
+  const localCodexBin = relativeOperatorLauncher(source, env.CODEX_BIN?.trim());
+  if (localCodexBin) env.CODEX_BIN = localCodexBin;
   const worker = fileURLToPath(new URL("./codex-policy-worker.js", import.meta.url));
   const result = spawnSync(process.execPath, [worker, source], {
     cwd: workspace,
-    env: codexEnv(),
+    env,
     stdio: ["ignore", "pipe", "ignore"],
     encoding: "utf8",
     maxBuffer: 8192,
@@ -35,6 +76,7 @@ export function readLocalReviewSettings(
   const settings: LocalReviewSettings = JSON.parse(result.stdout);
   const explicit = requestedModel.trim();
   if (explicit && explicit !== PUBLIC_CODEX_MODEL) settings.model = explicit;
+  if (localCodexBin) settings.localCodexBin = localCodexBin;
   return settings;
 }
 

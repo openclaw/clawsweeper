@@ -641,6 +641,7 @@ else {
       readLocalReviewSettings: () => ({
         fallbacks: [],
         model: outputCase?.localOnly ? "project-fixture" : null,
+        localCodexBin: provider,
       }),
       ghJson: () => (preflightCase ? preflightPull : {}),
       get activeReviewMutationRunner() {
@@ -849,6 +850,7 @@ process.exitCode = 1;
       reviewPolicyHash: () => POLICY,
       runReviewCheckoutInspection: (options) => {
         checkoutInspectionCalls += 1;
+        assert.equal(options.localCodexBin, options.preserveCodexAuth ? provider : undefined);
         assert.equal(options.scanSource.sourceCheckout, target);
         if (localIssue) assertIssueCheckout(options.openclawDir);
         if (untimed) assert.ok(Number.isFinite(options.timeoutMs) && options.timeoutMs > 0);
@@ -920,6 +922,7 @@ process.exitCode = 1;
         const localRun = Boolean(
           preflightCase?.local || outputCase?.localOnly || (!outputCase && partialJsonFailure),
         );
+        assert.equal(reviewEnv.CODEX_BIN, localRun ? provider : undefined);
         assert.equal(extraCodexConfig?.includes("project_doc_max_bytes=0"), localRun);
         assert.equal(reasoningEffort, localRun ? "medium" : "high");
         assert.equal(serviceTier, "");
