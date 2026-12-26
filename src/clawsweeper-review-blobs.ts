@@ -1,3 +1,4 @@
+import { reviewCheckoutEnvironment } from "./command.js";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import {
   chmodSync,
@@ -18,7 +19,6 @@ import {
   includeCheckoutWitness,
   includePolicyTargets,
   reviewCheckoutScope,
-  reviewCheckoutEnvironment,
   scopedBlobAvailability,
   scopedTreeListing,
   writeReviewSparsePatterns,
@@ -58,6 +58,7 @@ interface ReviewTreeMetadata {
   policyLinks: string[];
   projectedBytes: bigint;
   indexBytes?: number;
+  blobOnly?: ReadonlySet<string>;
   missingBlobs?: ReadonlyArray<{ objectId: string; bytes: number }>;
 }
 
@@ -188,7 +189,11 @@ function fetchReviewObjects({
       ],
       {
         cwd: targetDir,
-        env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" },
+        env: {
+          ...reviewCheckoutEnvironment(process.env),
+          GIT_OPTIONAL_LOCKS: "0",
+          GIT_TERMINAL_PROMPT: "0",
+        },
         input,
         maxBuffer: MAX_GIT_OUTPUT_BYTES,
         timeoutMs: Math.min(REVIEW_FETCH_ATTEMPT_MS, remainingMs()),
@@ -257,7 +262,7 @@ function gitRepositoryIsShallow(
   const result = spawnSync(invocation.command, invocation.args, {
     cwd: targetDir,
     encoding: "utf8",
-    env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+    env: { ...reviewCheckoutEnvironment(process.env), GIT_OPTIONAL_LOCKS: "0" },
     maxBuffer: MAX_GIT_OUTPUT_BYTES,
     timeout,
     killSignal: "SIGKILL",
@@ -559,6 +564,7 @@ function reviewTreeMetadata(
   selected?: Set<string>,
   required?: ReadonlySet<string>,
   preferScopedHydration = false,
+  hintOnly?: ReadonlySet<string>,
 ): ReviewTreeMetadata {
   const deadlineAt = Date.now() + REVIEW_TREE_METADATA_DEADLINE_MS;
   const result = selected
@@ -587,6 +593,7 @@ function reviewTreeMetadata(
   const policyLinks: string[] = [];
   const blobs: Array<{ oid: string; path: string; regular: boolean }> = [];
   const identPaths = new Set<string>();
+  const blobOnly = new Set<string>();
   const attributeObjectIds = new Set<string>();
   for (const entry of entries) {
     const match = /^([0-7]{6}) (blob|commit) ([0-9a-f]{40}(?:[0-9a-f]{24})?)\t([\s\S]+)$/.exec(
@@ -751,6 +758,7 @@ function reviewTreeMetadata(
     selected ? undefined : required,
     undefined,
     identPaths,
+    hintOnly ? { paths: hintOnly, blobOnly } : undefined,
   );
 
   const remainingMissing = [...missing].filter((objectId) => !attributeObjectIds.has(objectId));
@@ -762,6 +770,7 @@ function reviewTreeMetadata(
     if (bytes === undefined) {
       throw reviewTreeBudgetError(headSha, "checkout blob size metadata is incomplete");
     }
+    if (blobOnly.has(path)) continue;
     projectedBytes += BigInt(bytes) * BigInt(REVIEW_TREE_WORKING_COPY_EXPANSION_FACTOR);
     // Each four-byte $Id$ can gain an object name and three delimiter bytes.
     if (regular && identPaths.has(path))
@@ -779,6 +788,7 @@ function reviewTreeMetadata(
     policyLinks,
     projectedBytes,
     indexBytes,
+    blobOnly,
     missingBlobs: remainingMissing.map((objectId) => ({
       objectId,
       bytes: sizes.get(objectId)!,
@@ -920,6 +930,7 @@ function assertReviewTreeHasBoundedTransforms(
   required?: ReadonlySet<string>,
   optional?: Set<string>,
   identPaths?: Set<string>,
+  hints?: { paths: ReadonlySet<string>; blobOnly: Set<string> },
 ): number {
   const workspace = reviewTreeDiskCapacity(reviewWorkspaceDir, headSha);
   assertReviewTreeDiskAdmission(
@@ -1040,6 +1051,11 @@ function assertReviewTreeHasBoundedTransforms(
         if (value !== "unspecified" && value !== "unset") {
           if (optional) {
             optional.delete(path);
+            continue;
+          }
+          if (hints?.paths.has(path)) {
+            if (required) throw new ProjectLocalCheckout();
+            hints.blobOnly.add(path);
             continue;
           }
           if (localLfsPaths && required && !required.has(path)) throw new ProjectLocalCheckout();
@@ -1228,7 +1244,10 @@ function materializeReviewTree(
   if (existsSync(worktreeDir)) return false;
   const lfsPaths: string[] = [];
   const scope = reviewCheckoutScope(targetDir, headSha, baseSha, evidencePaths);
-  for (const path of setupPaths) scope.paths.add(path);
+  for (const path of setupPaths) {
+    scope.paths.add(path);
+    scope.hintOnly.delete(path);
+  }
   let projected = false;
   let metadata: ReviewTreeMetadata;
   try {
@@ -1241,6 +1260,7 @@ function materializeReviewTree(
       undefined,
       local ? scope.paths : undefined,
       local && Boolean(baseSha || scope.hasPinnedHints),
+      local ? scope.hintOnly : undefined,
     );
   } catch (error) {
     if (!(error instanceof ProjectLocalCheckout) || !local) throw error;
@@ -1253,7 +1273,8 @@ function materializeReviewTree(
       .map((row) => row.slice(row.indexOf("\t") + 1))
       .filter((path) => scope.policies.has(path.toLowerCase()));
     const deadline = Date.now() + REVIEW_TREE_METADATA_DEADLINE_MS;
-    includePolicyTargets(targetDir, headSha, scope.paths, links, (oid, path) => {
+    const targets = new Set<string>();
+    includePolicyTargets(targetDir, headSha, targets, links, (oid, path) => {
       if (readReviewGit(targetDir, ["cat-file", "-e", oid], { deadlineAt: deadline })) return;
       const remaining = deadline - Date.now();
       if (remaining <= 0) throw new AgentInputScanError("deadline");
@@ -1278,6 +1299,10 @@ function materializeReviewTree(
       );
       fetchMissingReviewTreeBlobs(targetDir, headSha, [{ objectId: oid, bytes }], deadline, [path]);
     });
+    for (const path of targets) {
+      scope.paths.add(path);
+      scope.hintOnly.delete(path);
+    }
     includeCheckoutWitness(targetDir, headSha, scope.paths, listing, (candidates) => {
       // Optional context must never force an attribute fetch. Skip subtrees with missing
       // pinned attributes before using the same transform rules as checkout admission.
@@ -1322,6 +1347,9 @@ function materializeReviewTree(
       resolveBlobSizes,
       lfsPaths,
       scope.paths,
+      undefined,
+      false,
+      scope.hintOnly,
     );
   }
   if (metadata.paths.length > REVIEW_TREE_MAX_FILES) {
@@ -1343,6 +1371,14 @@ function materializeReviewTree(
     (total, blob) => total + BigInt(blob.bytes),
     0n,
   );
+  // Encoded issue references consume object storage even when the worktree omits them.
+  if (acquisitionBytes > BigInt(REVIEW_TREE_MAX_BYTES)) {
+    throw reviewTreeBudgetError(
+      headSha,
+      `${acquisitionBytes} missing blob bytes exceed the ${REVIEW_TREE_MAX_BYTES}-byte limit`,
+      "source_incompatible",
+    );
+  }
   const workspace = reviewTreeDiskCapacity(dirname(worktreeDir), headSha);
   const objectStore =
     !local || metadata.missingBlobs?.length
@@ -1472,7 +1508,11 @@ function materializeReviewTree(
     }
     const sparse = projected || excludedPolicies.length > 0;
     if (sparse) {
-      writeReviewSparsePatterns(worktreeDir, metadata.paths, projected ? [] : excludedPolicies);
+      writeReviewSparsePatterns(
+        worktreeDir,
+        metadata.paths.filter((path) => !metadata.blobOnly?.has(path)),
+        projected ? [] : excludedPolicies,
+      );
     }
     if (local || sparse) {
       checkedReviewGit(
@@ -1511,7 +1551,12 @@ function materializeReviewTree(
       copyVerifiedLocalLfsAssets(
         targetDir,
         worktreeDir,
-        lfsPaths.filter((path) => !scope.changed.has(path) && !excludedPolicies.includes(path)),
+        lfsPaths.filter(
+          (path) =>
+            !scope.changed.has(path) &&
+            !metadata.blobOnly?.has(path) &&
+            !excludedPolicies.includes(path),
+        ),
         {
           bytes: Number(available < remaining ? available : remaining),
           files: Math.min(
@@ -1555,7 +1600,7 @@ export function removePullRequestReviewTree({
   }
   const removed = spawnSync("git", ["worktree", "remove", "--force", worktreeDir], {
     cwd: targetDir,
-    env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+    env: { ...reviewCheckoutEnvironment(process.env), GIT_OPTIONAL_LOCKS: "0" },
     stdio: "ignore",
   });
   return !removed.error && removed.status === 0 && !existsSync(worktreeDir);

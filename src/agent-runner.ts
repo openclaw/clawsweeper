@@ -1,4 +1,5 @@
-import { checkoutChallengeLine, reviewCheckoutEnvironment } from "./review-checkout-scope.js";
+import { reviewCheckoutEnvironment } from "./command.js";
+import { checkoutChallengeLine } from "./review-checkout-scope.js";
 import { offlineLfsEnvironment } from "./clawsweeper-review-lfs.js";
 import { DEFAULT_REVIEW_CODEX_TIMEOUT_MS } from "./clawsweeper-policy.js";
 import { randomInt } from "node:crypto";
@@ -190,7 +191,7 @@ export function runAgentCheckoutInspection(options: {
     if (remaining <= 0) throw new AgentInputScanError("deadline");
     return remaining;
   };
-  const env = { ...options.env, GIT_OPTIONAL_LOCKS: "0" };
+  const env = { ...reviewCheckoutEnvironment(options.env), GIT_OPTIONAL_LOCKS: "0" };
   // Large repositories list tens of thousands of tracked paths (openclaw/openclaw
   // exceeds 3 MB); the 1 MB spawnSync default returns ENOBUFS and fails inspection.
   const trackedFiles = spawnSync("git", ["ls-files", "-t", "--stage", "-z"], {

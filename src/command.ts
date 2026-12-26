@@ -3,6 +3,31 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { delimiter, dirname, isAbsolute, join, normalize, resolve } from "node:path";
 import type { Args } from "./clawsweeper-args.js";
 
+const gitRepositorySelectors = new Set([
+  "GIT_DIR",
+  "GIT_COMMON_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_NAMESPACE",
+  "GIT_SHALLOW_FILE",
+]);
+
+export function reviewCheckoutEnvironment(parent: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  // A Git hook can export paths belonging to its caller. Checkout commands select the
+  // repository by cwd. Windows environment names are case insensitive, including after a copy.
+  return Object.fromEntries(
+    Object.entries(parent).filter(([key]) => !gitRepositorySelectors.has(key.toUpperCase())),
+  );
+}
+
+function commandEnvironment(command: string, options: Pick<RunTextOptions, "cwd" | "env">) {
+  const inherited =
+    command === "git" && options.cwd ? reviewCheckoutEnvironment(process.env) : process.env;
+  return { ...inherited, GIT_OPTIONAL_LOCKS: "0", ...options.env };
+}
+
 export const SWEEPER_COMMAND_MAX_BUFFER_BYTES = 128 * 1024 * 1024;
 
 export type RunTextOptions = {
@@ -65,7 +90,7 @@ export function runText(
     trim = "end",
   }: RunTextOptions = {},
 ): string {
-  const childEnv = { ...process.env, GIT_OPTIONAL_LOCKS: "0", ...env };
+  const childEnv = commandEnvironment(command, { cwd, env });
   const resolved = resolveCommand(command, args, childEnv);
   let text: string;
   try {
@@ -185,7 +210,7 @@ export function runTextConcurrently(
   concurrency: number,
 ): ConcurrentRunResult[] {
   const prepared = commands.map(({ command, args, options = {} }) => {
-    const env = { ...process.env, GIT_OPTIONAL_LOCKS: "0", ...options.env };
+    const env = commandEnvironment(command, options);
     return { resolved: resolveCommand(command, args, env), env, options };
   });
   const outputLimit = prepared.reduce(

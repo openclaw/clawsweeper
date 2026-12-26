@@ -3,25 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { readReviewGit, safeReviewPath } from "./pr-review-evidence.js";
 import { AgentInputScanError } from "./agent-input-scan.js";
 
-const policyNames = ["AGENTS.md", "AGENTS.override.md"];
-
-export function reviewCheckoutEnvironment(parent: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const env = { ...parent };
-  // A caller such as a Git hook can export these for its own checkout. Each
-  // review command selects its repository by cwd and owns its writable index.
-  for (const key of [
-    "GIT_DIR",
-    "GIT_COMMON_DIR",
-    "GIT_WORK_TREE",
-    "GIT_INDEX_FILE",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_NAMESPACE",
-    "GIT_SHALLOW_FILE",
-  ])
-    delete env[key];
-  return env;
-}
+const policyNames = ["AGENTS.override.md", "AGENTS.md"];
 
 export function issueReviewPaths(title: string, body: unknown): string[] {
   // Mentions are hints. Only exact paths present in the pinned tree can be admitted.
@@ -85,6 +67,14 @@ export function reviewCheckoutScope(
       .map((row) => row.slice(row.indexOf("\t") + 1)),
   ]);
   const policies = new Set<string>();
+  const hintOnly = new Set(
+    [...seeds].filter(
+      (path) =>
+        !changed.has(path) &&
+        !policyNames.includes(posix.basename(path)) &&
+        posix.basename(path) !== ".gitattributes",
+    ),
+  );
   const paths = new Set(seeds);
   const ancestors = new Set([""]);
   for (const path of seeds) {
@@ -93,14 +83,22 @@ export function reviewCheckoutScope(
     for (let dir = posix.dirname(path); dir !== "."; dir = posix.dirname(dir))
       ancestors.add(dir + "/");
   }
+  const names = new Set([...ancestors].flatMap((dir) => policyNames.map((name) => dir + name)));
+  const tracked = new Set(
+    scopedTreeListing(cwd, head, names)
+      .split("\0")
+      .filter(Boolean)
+      .map((row) => row.slice(row.indexOf("\t") + 1)),
+  );
   for (const ancestor of ancestors) {
     paths.add(ancestor + ".gitattributes");
-    for (const name of policyNames) {
-      policies.add((ancestor + name).toLowerCase());
-      paths.add(ancestor + name);
+    const effective = policyNames.map((name) => ancestor + name).find((path) => tracked.has(path));
+    if (effective) {
+      policies.add(effective.toLowerCase());
+      paths.add(effective);
     }
   }
-  return { changed, policies, paths, hasPinnedHints: Boolean(mentions) };
+  return { changed, policies, paths, hintOnly, hasPinnedHints: Boolean(mentions) };
 }
 
 function readPathBatches(
@@ -205,9 +203,11 @@ export function includeCheckoutWitness(
     rows
       .split("\0")
       .map((row) => /^(100644|100755|040000) (?:blob|tree) ([0-9a-f]+)\t([\s\S]+)$/.exec(row));
+  const seed = new Map<string, string>();
   for (const entry of entries(listing).slice(0, 64)) {
-    if (entry && entry[1] !== "040000" && isReadable(entry[2]!)) return;
+    if (entry && entry[1] !== "040000") seed.set(entry[3]!, entry[2]!);
   }
+  for (const path of eligible([...seed.keys()])) if (isReadable(seed.get(path)!)) return;
   const candidates = new Map<string, string>();
   const inspected = new Set<string>();
   const findWitness = () => {

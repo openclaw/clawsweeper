@@ -1,3 +1,4 @@
+import { reviewCheckoutEnvironment } from "./command.js";
 import { spawnSync } from "node:child_process";
 import { ReviewSourcePreparationError } from "./review-source-preparation.js";
 
@@ -25,7 +26,7 @@ export function prepareOpenClawCodexSourceForReview(options: {
   spawn?: Spawn;
 }): void {
   if (options.targetRepo.toLowerCase() !== OPENCLAW_REPOSITORY) return;
-  const env = options.env ?? process.env;
+  const env = reviewCheckoutEnvironment(options.env ?? process.env);
   const script = env.CLAWSWEEPER_OPENCLAW_CODEX_SETUP_SCRIPT;
   if (!script) return;
 

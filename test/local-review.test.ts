@@ -174,7 +174,11 @@ process.stdout.write("---\\nresult: success\\n---\\n\\nOffline local review comp
         assert.match(recorded.prompt, /do not run gh/i);
         assert.match(recorded.prompt, /do not .*network request/i);
         assert.match(recorded.prompt, /Target repo: example\/private-tool/);
-        assert.match(recorded.prompt, /read the target\s+repository's full `AGENTS\.md`/);
+        assert.match(recorded.prompt, /root and in each ancestor of a changed path, in full/);
+        assert.match(
+          recorded.prompt,
+          /select `AGENTS\.override\.md` if tracked, otherwise `AGENTS\.md` if tracked/,
+        );
         assert.match(result.out, /local-review\.md/);
       } finally {
         rmSync(dir, { recursive: true, force: true });

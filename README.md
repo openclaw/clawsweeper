@@ -651,7 +651,11 @@ actual checkout usage is capped at 200,000 files/2 GiB. Hosted checkouts reserve
 1 GiB on the workspace and Git object-store filesystems. Shared devices pay one reserve.
 Local reviews of large repositories or repositories with unrelated checkout transforms use
 a private sparse checkout of changed files, referenced issue paths and their ancestor policies.
-Issue references can be bare paths or quoted paths containing spaces. Sparse read checks
+Each directory contributes its tracked `AGENTS.override.md`, or `AGENTS.md` when no override is tracked.
+Apply policies from the root down to the reviewed path. Issue references can be bare paths or quoted paths
+containing spaces. If a referenced file uses a checkout encoding or unsupported filter, read its canonical blob
+with `git -c protocol.allow=never show HEAD:<path>`. Each local item keeps verified unchanged LFS bytes in
+its private `.git/clawsweeper-lfs/<sha256>` until checkout cleanup. Sparse read checks
 select tracked text that passes checkout's transform rules. Local reviews reserve 1 GiB on
 the workspace and any volume receiving missing Git blobs. Their temporary checkout owns its Git metadata and borrows existing source objects. A fully
 hydrated source can stay read-only. Git's built-in ident expansion is included in the checkout

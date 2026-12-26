@@ -12,7 +12,7 @@ import {
   mkdirSync,
   existsSync,
 } from "node:fs";
-import { join, dirname } from "node:path";
+import { join } from "node:path";
 import { safeReviewPath } from "./pr-review-evidence.js";
 
 // Checkout only the pointer. Git LFS assets never need a network smudge to review
@@ -33,10 +33,10 @@ export const offlineLfsEnvironment = {
 };
 
 export function localLfsEvidencePrompt(prompt: string, reviewDir: string): string {
-  if (!existsSync(join(dirname(reviewDir), "lfs-objects"))) return prompt;
+  if (!existsSync(join(reviewDir, ".git", "clawsweeper-lfs"))) return prompt;
   return (
     prompt +
-    "\n\nVerified local LFS bytes, when available, are stored beside this checkout. For a committed LFS pointer use the shell to inspect ../lfs-objects/<sha256> using its oid. Leave missing assets as pointers."
+    "\n\nVerified local LFS bytes, when available, are stored in this checkout under .git/clawsweeper-lfs. For a committed LFS pointer use the shell to inspect .git/clawsweeper-lfs/<sha256> using its oid. Leave missing assets as pointers."
   );
 }
 const MAX_LOCAL_ASSET_BYTES = 16 * 1024 * 1024;
@@ -87,7 +87,7 @@ export function copyVerifiedLocalLfsAssets(
   paths: readonly string[],
   budget: { bytes: number; files: number; blockSize: number },
 ): void {
-  const assetsDir = join(dirname(reviewDir), "lfs-objects");
+  const assetsDir = join(reviewDir, ".git", "clawsweeper-lfs");
   const source = realpathSync.native(targetDir);
   let remaining = MAX_LOCAL_LFS_BYTES;
   for (const path of paths) {
