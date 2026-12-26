@@ -90,7 +90,7 @@ export function evaluateApplyCloseReasonPolicy(
   if (phase === "before-canonical") {
     const days = inactivityWindow(closeReason, options.staleMinAgeDays);
     if (days !== undefined) {
-      const hold = dependencies.inactivityHandoffBlock(options.item, days);
+      const hold = dependencies.inactivityHandoffBlock(options.item, days, closeReason);
       if (hold) return blocked(hold.reason, false, hold.closePolicyHoldVerified);
     }
     switch (closeReason) {

@@ -68,6 +68,7 @@ test("authorization evidence is bound to the live PR, workflow and head, not rer
   const source = {
     event: "pull_request",
     workflow_id: 1,
+    id: 71,
     head_sha: "head-sha",
     pull_requests: [{ number: 7 }],
     created_at,
@@ -77,7 +78,22 @@ test("authorization evidence is bound to the live PR, workflow and head, not rer
   const activity = (runs: unknown[], total_count = runs.length) =>
     createApplyGuardActivity({
       targetRepo: () => "openclaw/openclaw",
-      ghJson: () => ({ workflow_runs: runs, total_count }),
+      ghJson: ([, path]: string[]) => {
+        if (path.includes("actions/runs?")) return { workflow_runs: runs, total_count };
+        assert.match(path, /runs\/71\/jobs[?]filter=all/);
+        const start = runs[0]?.run_attempt === 1 ? run_started_at : created_at;
+        return {
+          total_count: 1,
+          jobs: [
+            {
+              run_id: 71,
+              head_sha: "head-sha",
+              started_at: start,
+              steps: [{ status: "completed", conclusion: "success", started_at: start }],
+            },
+          ],
+        };
+      },
       ghPaged: () => assert.fail("unexpected read"),
     } as never).pullRequestHeadActivity(7, pull, [], true);
   assert.equal(activity([approval]).ciAuthorizationPending, true);
@@ -92,6 +108,81 @@ test("authorization evidence is bound to the live PR, workflow and head, not rer
   );
   assert.equal(activity([{ ...source, run_attempt: 2 }]).headActivityAtMs, Date.parse(created_at));
   assert.throws(() => activity([source], 2), /incomplete/);
+});
+
+test("pending CI without a PR number requires a unique matching source", () => {
+  const head = { ...pull.head, repo: { id: 42, full_name: "fork/project" } };
+  const run = {
+    event: "pull_request",
+    head_sha: head.sha,
+    head_branch: head.ref,
+    head_repository: head.repo,
+    created_at: "2026-01-02T00:00:00Z",
+    status: "action_required",
+    workflow_id: 8,
+    pull_requests: [],
+  };
+  const prs = [{ number: 7, head }];
+  const guard = createApplyGuardActivity({
+    targetRepo: () => "example/project",
+    ghPaged: () => assert.fail("unexpected REST timeline"),
+    ghJson: ([, path]: string[]) => {
+      if (path.includes("actions/runs?")) return { workflow_runs: [run] };
+      assert.equal(path, "repos/example/project/pulls?state=open&head=fork%3Afeature&per_page=2");
+      return prs;
+    },
+  } as never);
+  const activity = () => guard.pullRequestHeadActivity(7, { ...pull, head }, [], true);
+  assert.equal(activity().ciAuthorizationPending, true);
+  prs.push({ number: 8, head });
+  assert.throws(activity, /uniquely identify/);
+  prs.shift();
+  assert.throws(activity, /uniquely identify/);
+});
+
+test("handoff reads only label events, paginates and fails closed on partial history", () => {
+  const calls: string[][] = [];
+  const guard = createApplyGuardActivity({
+    targetRepo: () => "example/project",
+    ghPaged: () => assert.fail("unexpected REST timeline"),
+    ghJson: (args: string[]) => {
+      calls.push(args);
+      assert.ok(args.some((a) => a.includes("itemTypes:[LABELED_EVENT,UNLABELED_EVENT]")));
+      if (calls.length > 2) return { errors: [{ message: "unavailable" }] };
+      const next = args.includes("after=next");
+      return {
+        data: {
+          repository: {
+            pullRequest: {
+              timelineItems: {
+                nodes: next
+                  ? [
+                      {
+                        __typename: "UnlabeledEvent",
+                        createdAt: new Date().toISOString(),
+                        label: { name: "no-stale" },
+                      },
+                    ]
+                  : [],
+                pageInfo: { hasNextPage: !next, endCursor: "next" },
+              },
+            },
+          },
+        },
+      };
+    },
+  } as never);
+  const check = () =>
+    guard.inactivityHandoffBlock(
+      { number: 7, kind: "pull_request", labels: [] },
+      30,
+      "abandoned_pr",
+    );
+  assert.equal(check()?.closePolicyHoldVerified, true);
+  assert.equal(calls.length, 2);
+  const missing = check();
+  assert.match(missing.reason, /history unavailable/);
+  assert.equal(missing.closePolicyHoldVerified, undefined);
 });
 
 test("head activity fails closed when force-push history exceeds its read bound", () => {

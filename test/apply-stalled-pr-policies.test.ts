@@ -151,6 +151,7 @@ function stalledPrApplyGhMock(
     headCommittedAt?: string;
     sourceRunCreatedAts?: string[];
     sourceRunConclusions?: string[];
+    sharedSource?: boolean;
     handoffReleasedAt?: string;
     sourceRunHeadBranch?: string;
     sourceRunPullNumber?: number;
@@ -176,6 +177,8 @@ function stalledPrApplyGhMock(
     (created_at, index) => ({
       event: "pull_request",
       workflow_id: 7,
+      id: index + 1,
+      run_attempt: 1,
       head_sha: "head-sha",
       conclusion: options.sourceRunConclusions?.[index],
       created_at,
@@ -258,7 +261,25 @@ ${
 }
 if (args[0] === "api" && args[1] === "graphql") {
   const query = args.find(arg => arg.startsWith("query=")) || "";
-  if (query.includes("HEAD_REF_FORCE_PUSHED_EVENT")) {
+  if (query.includes("itemTypes:[LABELED_EVENT,UNLABELED_EVENT]")) {
+    const nodes = ${JSON.stringify([
+      ...[proofRequestedAt, options.proofRequestedAgainAt].filter(Boolean).map((createdAt) => ({
+        __typename: "LabeledEvent",
+        createdAt,
+        label: { name: "triage: needs-real-behavior-proof" },
+      })),
+      ...(options.handoffReleasedAt
+        ? [
+            {
+              __typename: "UnlabeledEvent",
+              createdAt: options.handoffReleasedAt,
+              label: { name: "status: ⏳ waiting on maintainer" },
+            },
+          ]
+        : []),
+    ])};
+    console.log(JSON.stringify({data:{repository:{pullRequest:{timelineItems:{nodes,pageInfo:{hasNextPage:false}}}}}}));
+  } else if (query.includes("HEAD_REF_FORCE_PUSHED_EVENT")) {
     const nodes = [{ event: "none" }${forcePushEvent}]
       .filter(event => event.event === "head_ref_force_pushed")
       .map(event => ({ createdAt: event.created_at, afterCommit: { oid: event.commit_id } }));
@@ -337,6 +358,12 @@ if (args[0] === "api" && args[1] === "graphql") {
   console.log(JSON.stringify([[]]));
 } else if (args[0] === "api" && /\\/actions\\/runs\\?/.test(path)) {
   console.log(JSON.stringify({ workflow_runs: ${JSON.stringify(sourceRuns)} }));
+} else if(path === "repos/openclaw/openclaw/pulls?state=open&head=fork%3Abranch&per_page=2") {
+  const head = {sha:"head-sha",ref:"branch",repo:{full_name:"fork/openclaw"}};
+  console.log(JSON.stringify([{number:321,head},...(${Boolean(options.sharedSource)} ? [{number:322,head}] : [])]));
+} else if(path.includes("/jobs?filter=all&")) {
+  const run = ${JSON.stringify(sourceRuns)}.find(r=>path.includes("/runs/"+r.id+"/jobs?"));
+  console.log(JSON.stringify({total_count:1,jobs:[{run_id:run.id,head_sha:run.head_sha,started_at:run.created_at,steps:[{status:"completed",conclusion:"failure",started_at:run.created_at}]}]}));
 } else if (args[0] === "api" && /\\/commits\\/head-sha\\/status(?:\\?|$)/.test(path)) {
   console.log(JSON.stringify({ state: ${JSON.stringify(combinedStatusState)}, total_count: 0, statuses: [] }));
 } else if (args[0] === "api" && /\\/commits\\/head-sha\\/check-runs(?:\\?|$)/.test(path)) {
@@ -786,6 +813,16 @@ for (const [reason, makeReport] of [
       assert.equal(result.entries[0]?.action, "kept_open", JSON.stringify(result.entries));
       assert.match(result.entries[0]?.reason ?? "", /inactivity|maintainer authorization/);
     }
+  });
+  test(reason + ": ambiguous fork authorization does not certify a hold", () => {
+    const result = runStalledPrApply({
+      report: makeReport(),
+      closeReason: reason,
+      ghOptions: { sharedSource: true, sourceRunConclusions: ["action_required"] },
+    });
+    assert.equal(result.entries[0]?.action, "kept_open");
+    assert.match(result.entries[0]?.reason ?? "", /does not uniquely identify/);
+    assert.equal(result.closedExists, false);
   });
   test(
     reason + ": superseded authorization and expired handoff do not excuse author failures",

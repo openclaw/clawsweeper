@@ -226,7 +226,11 @@ export interface CreateApplyDecisionWorkflowDependencies {
   isBulkFilerExemptAuthorAssociation: (value: unknown) => boolean;
   isExactEventSourceRevisionChange: (itemKind: Item["kind"], reason: string) => boolean;
   isMaintainerAuthorAssociation: (value: unknown) => boolean;
-  inactivityHandoffBlock: (item: Item, days: number) => ApplyCloseGuardBlock | null;
+  inactivityHandoffBlock: (
+    item: Item,
+    days: number,
+    reason: CloseReason,
+  ) => ApplyCloseGuardBlock | null;
   issueRecentHumanCommentBlockSafe: (number: number, days: number) => ApplyCloseGuardBlock | null;
   issueReviewComment: (
     number: number,

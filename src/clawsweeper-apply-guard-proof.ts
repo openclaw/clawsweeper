@@ -46,9 +46,17 @@ const STALLED_PROOF_REQUEST_LABELS = new Set([
 
 export function createApplyGuardProof(
   { ghPaged, targetRepo }: GuardReads,
-  { pullRequestHumanEngagementBlockReason, pullRequestLiveActivity }: ApplyGuardActivity,
+  {
+    pullLabelEvents,
+    pullRequestHumanEngagementBlockReason,
+    pullRequestLiveActivity,
+  }: ApplyGuardActivity,
 ) {
-  function stalledUnprovenProofRequestBlockReason(number: number, now = Date.now()): string | null {
+  function stalledUnprovenProofRequestBlockReason(
+    number: number,
+    now = Date.now(),
+    events = ghPaged<unknown>(`repos/${targetRepo()}/issues/${number}/timeline`),
+  ): string | null {
     let latestRequestAtMs: number | null = null;
     const observe = (value: unknown): void => {
       const ms = Date.parse(typeof value === "string" ? value : "");
@@ -56,7 +64,7 @@ export function createApplyGuardProof(
         latestRequestAtMs = ms;
       }
     };
-    for (const event of ghPaged<unknown>(`repos/${targetRepo()}/issues/${number}/timeline`)) {
+    for (const event of events) {
       const record = asRecord(event);
       if (record.event !== "labeled") continue;
       const labelName = asRecord(record.label).name;
@@ -95,7 +103,11 @@ export function createApplyGuardProof(
           label === normalizeLabelName(PROOF_OVERRIDE_LABEL),
       );
     if (proofLabel) return `${proofLabel} marks the requested proof as resolved`;
-    const proofRequestBlock = stalledUnprovenProofRequestBlockReason(number);
+    const proofRequestBlock = stalledUnprovenProofRequestBlockReason(
+      number,
+      Date.now(),
+      pullLabelEvents(number),
+    );
     if (proofRequestBlock) return proofRequestBlock;
     const activity = pullRequestLiveActivity(number, true);
     if (activity.ciAuthorizationPending) return "current-head CI requires maintainer authorization";

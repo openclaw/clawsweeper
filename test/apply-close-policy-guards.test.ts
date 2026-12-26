@@ -32,7 +32,11 @@ const currentItem = {
   authorAssociation: "CONTRIBUTOR",
 };
 test("inactivity windows restart on release, fail closed on missing history and exclude independent reasons", () => {
-  const subject = { ...currentItem, kind: "issue", labels: ["clawsweeper:needs-info"] } as const;
+  const subject = {
+    ...currentItem,
+    kind: "issue",
+    labels: ["clawsweeper:needs-product-decision"],
+  } as const;
   let history: unknown[] | undefined;
   const guard = createApplyGuardActivity({
     ghJson: () => assert.fail("unexpected read"),
@@ -63,6 +67,27 @@ test("inactivity windows restart on release, fail closed on missing history and 
   const held = guard.inactivityHandoffBlock(subject, inactivityWindow("stale_version_bug"));
   assert.match(held.reason, /90 days/);
   assert.equal(held.closePolicyHoldVerified, true);
+  assert.equal(guard.inactivityHandoffBlock({ ...subject, labels: [] }, 90), null);
+  for (const request of ["clawsweeper:needs-info", "clawsweeper:needs-live-repro"]) {
+    const labels = [...subject.labels, release.label.name, request];
+    history = [
+      {
+        event: "labeled",
+        label: { name: request },
+        created_at: new Date(Date.now() - 86400000).toISOString(),
+      },
+    ];
+    assert.equal(
+      guard.inactivityHandoffBlock({ ...subject, labels }, 60)?.closePolicyHoldVerified,
+      true,
+    );
+    assert.equal(
+      guard.inactivityHandoffBlock({ ...subject, labels: [release.label.name, request] }, 60),
+      null,
+    );
+    history = [{ event: "labeled", label: { name: request }, created_at: "2025-01-01T00:00:00Z" }];
+    assert.equal(guard.inactivityHandoffBlock({ ...subject, labels }, 60), null);
+  }
 });
 test("only current paired issue and authenticated PR handoffs verify policy holds", () => {
   const sha = "a".repeat(40);
@@ -86,8 +111,28 @@ test("only current paired issue and authenticated PR handoffs verify policy hold
   let timeline: unknown[] = [];
   const guard = createApplyGuardActivity({
     targetRepo: () => "example/repo",
-    ghJson: ([, path]: string[]) =>
-      path.includes("actions/runs?") ? { workflow_runs: [] } : { head: { sha: head } },
+    ghJson: ([, path, ...args]: string[]) => {
+      if (path === "graphql") {
+        assert.ok(args.some((s) => s.includes("itemTypes:[LABELED_EVENT,UNLABELED_EVENT]")));
+        return {
+          data: {
+            repository: {
+              pullRequest: {
+                timelineItems: {
+                  nodes: timeline.map((e) => ({
+                    ...e,
+                    __typename: e.event === "labeled" ? "LabeledEvent" : "UnlabeledEvent",
+                    createdAt: e.created_at,
+                  })),
+                  pageInfo: { hasNextPage: false },
+                },
+              },
+            },
+          },
+        };
+      }
+      return path.includes("actions/runs?") ? { workflow_runs: [] } : { head: { sha: head } };
+    },
     ghPaged: (path: string) =>
       path.endsWith("/timeline") ? timeline : path.endsWith("/comments") ? [comment] : [],
   } as never);
@@ -98,7 +143,29 @@ test("only current paired issue and authenticated PR handoffs verify policy hold
   assert.equal(hold([waiting, route, "clawsweeper:needs-info"], "issue"), null);
   assert.equal(hold(["no-stale"], "issue")?.closePolicyHoldVerified, true);
   assert.equal(hold([waiting])?.closePolicyHoldVerified, true);
+  const owned = comment.body;
+  const generic = owned.replace(" hold=maintainer_decision", "");
+  const verdict =
+    "<!-- clawsweeper-verdict:needs-human item=321 sha=" +
+    sha +
+    " reviewed_at=2026-01-01T00:00:00Z lease_owner=fixture lease_comment_id=8 handoff=needs_maintainer_proof_decision hold=proof findings=0 -->";
+  comment.body = [
+    verdict.replace(
+      "handoff=needs_maintainer_proof_decision hold=proof",
+      "hold=maintainer_decision",
+    ),
+    owned,
+  ].join("\n");
+  assert.equal(hold([waiting])?.closePolicyHoldVerified, true);
+  comment.body = [verdict, generic].join("\n");
   assert.equal(hold(["status: needs maintainer proof decision"])?.closePolicyHoldVerified, true);
+  assert.equal(hold([waiting]), null);
+  comment.body = [verdict.replace("lease_comment_id=8", "lease_comment_id=9"), generic].join("\n");
+  assert.equal(hold(["status: needs maintainer proof decision"]), null);
+  comment.body = generic.replace("lease_comment_id=8", "lease_comment_id=10");
+  assert.equal(hold([waiting]), null);
+  assert.equal(hold(["status: needs maintainer proof decision"]), null);
+  comment.body = owned;
   assert.equal(hold(["status: 👀 ready for maintainer look"]), null);
   head = "b".repeat(40);
   assert.equal(hold([waiting]), null);
@@ -126,13 +193,21 @@ test("policy receipts distinguish pending CI and recovered first attempts from i
     run_attempt: 2,
     conclusion: "failure",
   };
-  const first = { ...run, run_attempt: 1, run_started_at: ago(40) };
+  const job = (attempt: number, at: string) => ({
+    run_id: run.id,
+    head_sha: sha,
+    run_attempt: attempt,
+    started_at: at,
+    steps: [{ status: "completed", conclusion: "success", started_at: at }],
+  });
+  const first = job(1, ago(40));
+  const jobs = [job(2, ago(1)), first];
   const guard = createApplyGuardActivity({
     targetRepo: () => "example/repo",
     ghPaged: () => [],
     ghJson: ([, path]: string[]) =>
-      path.endsWith("/attempts/1")
-        ? first
+      path.includes("/17/jobs?filter=all")
+        ? { jobs, total_count: jobs.length }
         : path.includes("actions/runs?")
           ? { workflow_runs: [run] }
           : { head: { sha } },
@@ -150,8 +225,13 @@ test("policy receipts distinguish pending CI and recovered first attempts from i
     ).block;
   assert.equal(check(30), null);
   assert.equal(check(60)?.closePolicyHoldVerified, true);
-  first.run_started_at = "";
-  assert.match(check(60)?.reason ?? "", /first CI attempt/);
+  first.steps = [];
+  assert.equal(check(30)?.closePolicyHoldVerified, true);
+  run.run_attempt = 3;
+  jobs.push(job(3, ago(0.5)));
+  assert.equal(check(30)?.closePolicyHoldVerified, true);
+  jobs.length = 0;
+  assert.match(check(60)?.reason ?? "", /first CI execution/);
   assert.equal(check(60)?.closePolicyHoldVerified, undefined);
   run.conclusion = "action_required";
   assert.equal(check(30)?.closePolicyHoldVerified, true);

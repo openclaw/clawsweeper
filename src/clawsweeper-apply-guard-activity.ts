@@ -298,6 +298,7 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
   function inactivityHandoffBlock(
     item: Pick<Item, "kind" | "number" | "labels">,
     days: number,
+    reason?: CloseReason,
   ): ApplyCloseGuardBlock | null {
     const verified = (reason: string): ApplyCloseGuardBlock => ({
       reason,
@@ -308,17 +309,13 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
     const isPr = item.kind === "pull_request";
     const routes = [NEEDS_MAINTAINER_REVIEW_LABEL, NEEDS_PRODUCT_DECISION_LABEL];
     const waiting = MAINTAINER_HANDOFF.name;
-    const reporterWork =
-      labels.has("clawsweeper:needs-info") || labels.has("clawsweeper:needs-live-repro");
-    if (
-      !isPr &&
-      labels.has(waiting) &&
-      routes.some((name) => labels.has(name)) &&
-      !reporterWork &&
-      !labels.has("clawsweeper:queueable-fix")
-    ) {
-      return verified(waiting + " blocks inactivity auto-close");
-    }
+    const issueHeld = (state: Set<string>) =>
+      state.has(waiting) &&
+      routes.some((name) => state.has(name)) &&
+      !state.has("clawsweeper:needs-info") &&
+      !state.has("clawsweeper:needs-live-repro") &&
+      !state.has("clawsweeper:queueable-fix");
+    if (!isPr && issueHeld(labels)) return verified(waiting + " blocks inactivity auto-close");
     const statuses = PR_STATUS_LABELS.filter(
       ({ kind }) =>
         kind === "ready_for_maintainer_look" ||
@@ -330,25 +327,31 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
     const path = "repos/" + targetRepo();
     const issue = path + "/issues/" + item.number;
     try {
-      const timeline = ghPaged<unknown>(issue + "/timeline");
+      const timeline =
+        isPr && reason !== "low_signal_unmergeable_pr"
+          ? pullLabelEvents(item.number)
+          : ghPaged<unknown>(issue + "/timeline");
       const historical = new Set(labels);
       for (const entry of timeline.toReversed()) {
         const event = asRecord(entry);
         const label = asRecord(event.label).name;
         if (typeof label !== "string") continue;
         const name = normalizeLabelName(label);
+        const wasHeld = !isPr && issueHeld(historical);
         if (event.event === "labeled") historical.delete(name);
-        if (event.event !== "unlabeled") continue;
-        const lostRoute =
-          !isPr &&
-          historical.has(waiting) &&
-          routes.some((route) => route === name) &&
-          !routes.some((route) => historical.has(route));
-        historical.add(name);
-        if (!holds.has(name) && !lostRoute) continue;
+        else if (event.event === "unlabeled") historical.add(name);
+        else continue;
+        const released =
+          event.event === "unlabeled" && (name === NO_STALE_LABEL || (isPr && holds.has(name)));
+        if (!released && (isPr || wasHeld || !issueHeld(historical))) continue;
         const at = nonBlankStringOrUndefined(event.created_at);
         if (!isOlderThanDays(at, days)) {
-          const reason = "inactivity requires " + days + " days since removal of " + name;
+          const reason =
+            "inactivity requires " +
+            days +
+            " days since " +
+            (event.event === "labeled" ? "reporter handback via " : "removal of ") +
+            name;
           return at && Date.parse(at) <= Date.now() ? verified(reason) : { reason };
         }
       }
@@ -389,7 +392,9 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
         !review ||
         !activity.headSha ||
         review.headSha !== activity.headSha ||
-        review.state !== (status.kind === "ready_for_maintainer_look" ? "ready" : "blocked")
+        (status.kind === "ready_for_maintainer_look"
+          ? review.state !== "ready"
+          : review.state !== "blocked" || review.handoff !== status.kind)
       )
         return null;
       const authorWork = PR_STATUS_LABELS.filter((s) => !holds.has(s.name) && labels.has(s.name));
@@ -549,6 +554,62 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
     }
     return null;
   }
+  function pullLabelEvents(number: number): unknown[] {
+    const [owner, name] = targetRepo().split("/");
+    const events: unknown[] = [];
+    let after: string | undefined;
+    for (let page = 0; page < 10; page++) {
+      const response = ghJson<{
+        data?: {
+          repository?: {
+            pullRequest?: {
+              timelineItems?: {
+                nodes?: unknown[];
+                pageInfo?: { hasNextPage?: boolean; endCursor?: string };
+              };
+            };
+          };
+        };
+        errors?: unknown[];
+      }>([
+        "api",
+        "graphql",
+        "-f",
+        `owner=${owner}`,
+        "-f",
+        `name=${name}`,
+        "-F",
+        `number=${number}`,
+        ...(after ? ["-f", `after=${after}`] : []),
+        "-f",
+        "query=query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$number){timelineItems(itemTypes:[LABELED_EVENT,UNLABELED_EVENT],first:100,after:$after){nodes{__typename ...on LabeledEvent{createdAt label{name}} ...on UnlabeledEvent{createdAt label{name}}} pageInfo{hasNextPage endCursor}}}}}",
+      ]);
+      const connection = response.data?.repository?.pullRequest?.timelineItems;
+      if (
+        response.errors?.length ||
+        !Array.isArray(connection?.nodes) ||
+        typeof connection.pageInfo?.hasNextPage !== "boolean"
+      )
+        throw new Error("PR label history unavailable");
+      for (const node of connection.nodes) {
+        const entry = asRecord(node);
+        if (
+          (entry.__typename !== "LabeledEvent" && entry.__typename !== "UnlabeledEvent") ||
+          typeof asRecord(entry.label).name !== "string"
+        )
+          throw new Error("PR label event unavailable");
+        events.push({
+          event: entry.__typename === "LabeledEvent" ? "labeled" : "unlabeled",
+          label: entry.label,
+          created_at: entry.createdAt,
+        });
+      }
+      if (!connection.pageInfo.hasNextPage) return events;
+      after = nonBlankStringOrUndefined(connection.pageInfo.endCursor);
+      if (!after) break;
+    }
+    throw new Error("PR label history exceeds the read bound");
+  }
   // Only force-push events matter here. The REST timeline returns every
   // event (megabytes on a busy PR), so read just this type over GraphQL.
   function headRefForcePushedEvents(number: number): unknown[] {
@@ -596,6 +657,54 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
     }
     throw new Error(`force-push timeline for #${number} exceeds the read bound`);
   }
+  function firstExecution(
+    run: Record<string, unknown>,
+    headSha: string,
+    created: number,
+  ): number | undefined {
+    const id = Number(run.id);
+    if (
+      !Number.isSafeInteger(id) ||
+      id < 1 ||
+      run.head_sha !== headSha ||
+      !Number.isFinite(created)
+    )
+      throw new Error("CI execution identity is incomplete");
+    let earliest: number | undefined;
+    let count = 0;
+    for (let page = 1; page <= 10; page++) {
+      const response = ghJson<{ jobs?: unknown[]; total_count?: number }>([
+        "api",
+        `repos/${targetRepo()}/actions/runs/${id}/jobs?filter=all&per_page=100&page=${page}`,
+      ]);
+      if (!Array.isArray(response.jobs) || typeof response.total_count !== "number")
+        throw new Error("CI job history unavailable");
+      for (const job of response.jobs) {
+        const entry = asRecord(job);
+        if (entry.run_id !== id || entry.head_sha !== headSha)
+          throw new Error("CI job identity changed");
+        const start = Date.parse(nonBlankStringOrUndefined(entry.started_at) ?? "");
+        if (
+          !Array.isArray(entry.steps) ||
+          !entry.steps.some((step) => {
+            const s = asRecord(step);
+            return (
+              s.status === "completed" &&
+              (s.conclusion === "success" || s.conclusion === "failure") &&
+              Date.parse(nonBlankStringOrUndefined(s.started_at) ?? "") >= start
+            );
+          })
+        )
+          continue;
+        if (start >= created && start <= Date.now()) earliest = Math.min(earliest ?? start, start);
+      }
+      count += response.jobs.length;
+      if (count === response.total_count) return earliest;
+      if (response.jobs.length < 100) break;
+    }
+    throw new Error("CI job history incomplete");
+  }
+
   function pullRequestHeadActivity(
     number: number,
     pull: {
@@ -609,7 +718,10 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
   } {
     let firstStartAtMs: number | undefined;
     const headSha = typeof pull.head?.sha === "string" ? pull.head.sha : "";
-    const workflows = new Map<unknown, { created: number; needsApproval: boolean }>();
+    const workflows = new Map<
+      unknown,
+      { created: number; needsApproval: boolean; run: Record<string, unknown>; associated: boolean }
+    >();
     let headActivityAtMs: number | null = null;
     const observe = (value: unknown): void => {
       const ms = Date.parse(typeof value === "string" ? value : "");
@@ -663,50 +775,55 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
           if (!checkAuthorization) continue;
           const needsApproval =
             record.conclusion === "action_required" || record.status === "action_required";
-          if (
-            needsApproval &&
-            (!Number.isFinite(runCreatedAtMs) ||
-              runCreatedAtMs > Date.now() ||
-              record.head_sha !== headSha)
-          ) {
-            throw new Error("current-head CI authorization evidence is incomplete");
-          }
-          if (!needsApproval && record.conclusion !== "skipped") {
-            let started = record.run_attempt === 1 ? record.run_started_at : undefined;
-            if (Number(record.run_attempt) > 1 && Number.isSafeInteger(record.id)) {
-              const first = ghJson<Record<string, unknown>>([
-                "api",
-                `repos/${targetRepo()}/actions/runs/${Number(record.id)}/attempts/1`,
-              ]);
-              if (
-                first.id !== record.id ||
-                first.head_sha !== headSha ||
-                first.run_attempt !== 1 ||
-                typeof first.run_started_at !== "string" ||
-                !Number.isFinite(Date.parse(first.run_started_at)) ||
-                Date.parse(first.run_started_at) < runCreatedAtMs ||
-                Date.parse(first.run_started_at) > Date.now()
-              ) {
-                throw new Error("first CI attempt start is unavailable");
-              }
-              started = first.run_started_at;
-            }
-            const at = Date.parse(typeof started === "string" ? started : "");
-            if (at > runCreatedAtMs && at <= Date.now()) {
-              observe(started);
-              firstStartAtMs = Math.max(firstStartAtMs ?? 0, at);
-            }
-          }
           const workflow = record.workflow_id ?? record.path ?? record;
           const previous = workflows.get(workflow);
           if (
             !previous ||
             runCreatedAtMs > previous.created ||
-            (runCreatedAtMs === previous.created && needsApproval)
+            (runCreatedAtMs === previous.created &&
+              (Number(record.id) > Number(previous.run.id) ||
+                (record.id === previous.run.id && needsApproval)))
           ) {
-            workflows.set(workflow, { created: runCreatedAtMs, needsApproval });
+            workflows.set(workflow, {
+              created: runCreatedAtMs,
+              needsApproval,
+              run: record,
+              associated: directlyAssociated,
+            });
           }
         }
+      }
+      for (const { created, needsApproval, run, associated } of workflows.values()) {
+        if (run.conclusion === "skipped" && !needsApproval) continue;
+        if (!needsApproval && run.id === undefined && run.run_attempt === undefined) continue;
+        if (!Number.isFinite(created) || created > Date.now() || run.head_sha !== headSha)
+          throw new Error("current-head CI authorization evidence is incomplete");
+        if (!associated) {
+          const source = pull.head?.repo?.full_name;
+          const ref = pull.head?.ref;
+          if (!source || !ref) throw new Error("CI source is unconfirmed");
+          const head = encodeURIComponent(source.split("/")[0] + ":" + ref);
+          const candidates = ghJson<unknown[]>([
+            "api",
+            `repos/${targetRepo()}/pulls?state=open&head=${head}&per_page=2`,
+          ]);
+          const only = asRecord(candidates?.[0]);
+          const candidate = asRecord(only.head);
+          if (
+            !Array.isArray(candidates) ||
+            candidates.length !== 1 ||
+            only.number !== number ||
+            candidate.sha !== headSha ||
+            candidate.ref !== ref ||
+            asRecord(candidate.repo).full_name !== source
+          )
+            throw new Error("CI source does not uniquely identify this pull request");
+        }
+        if (needsApproval) continue;
+        const at = firstExecution(run, headSha, created);
+        if (at === undefined) throw new Error("first CI execution is unavailable");
+        observe(new Date(at).toISOString());
+        if (at > created) firstStartAtMs = Math.max(firstStartAtMs ?? 0, at);
       }
       for (const event of timeline ?? headRefForcePushedEvents(number)) {
         const record = asRecord(event);
@@ -850,6 +967,7 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
     issueRecentHumanCommentBlockSafe,
     pullRequestHumanEngagementBlockReason,
     pullRequestHeadActivity,
+    pullLabelEvents,
     pullRequestLiveActivity,
     defaultBranchPathMissing,
     authorOpenPullRequestCount,

@@ -575,6 +575,7 @@ export function durableReviewCausalIdentityFromBody(
   leaseOwner: string;
   leaseCommentId: number;
   state: PullRequestReviewMarkerState | null;
+  handoff?: "waiting_on_maintainer" | "needs_maintainer_proof_decision";
 } | null {
   const identity = reviewCommentMarker(number);
   const identityIndex = body.lastIndexOf(identity);
@@ -627,7 +628,33 @@ export function durableReviewCausalIdentityFromBody(
   ) {
     return null;
   }
+  const verdicts = markers.filter((marker) => marker.startsWith("<!-- clawsweeper-verdict:"));
+  const verdict = verdicts.length === 1 ? verdicts[0] : undefined;
+  const attr = (key: string) =>
+    verdict
+      ?.split(" ")
+      .find((field) => field.startsWith(key + "="))
+      ?.slice(key.length + 1);
+  const matchingVerdict =
+    verdict?.startsWith("<!-- clawsweeper-verdict:needs-human ") &&
+    attr("item") === String(number) &&
+    attr("sha") === versionHeadSha &&
+    attr("reviewed_at") === version.reviewedAt &&
+    attr("lease_owner") === leaseOwner &&
+    attr("lease_comment_id") === leaseCommentId;
+  const legacyDecision =
+    stateAttribute("hold") === "maintainer_decision" &&
+    (verdicts.length === 0 || (matchingVerdict && attr("hold") === "maintainer_decision"));
+  const handoff = legacyDecision
+    ? "waiting_on_maintainer"
+    : matchingVerdict
+      ? attr("handoff")
+      : null;
   return {
+    ...(state === "blocked" &&
+    (handoff === "waiting_on_maintainer" || handoff === "needs_maintainer_proof_decision")
+      ? { handoff }
+      : {}),
     reviewedAt: version.reviewedAt,
     headSha: versionHeadSha,
     sourceRevision: version.sourceRevision,

@@ -32,16 +32,22 @@ Both reasons below and `low_signal_unmergeable_pr` recheck these holds and
 or human restarts the reason's inactivity window: 14 days for stalled proof,
 30 for abandonment, and the larger of 30 and `--stale-min-age-days` (default
 60) for low signal. A PR status alone is not enough: the latest ClawSweeper
-review must have the matching item, lease, live head and ready or blocked state.
-Newer author work supersedes it. History read failures and undated releases
+review must have the matching item, lease, live head and state. A generic
+blocked review cannot inherit an older handoff. The typed verdict must assign
+that same wait or proof decision to the maintainer. Newer author work supersedes
+it. Stalled and abandoned checks read only label events and the separate
+force-push history, not the full PR timeline. Failed reads and undated releases
 keep the PR open without certifying a successful publication.
 Barnacle owns warnings, fresh notice grace and maintainer reminders; ClawSweeper
 does not issue a second reminder or edit human exemptions for handoffs.
 
 For current-head `pull_request` Actions runs associated with this PR, the latest
-run of each workflow can block closure with `action_required`. A delayed
-first start also gives the author a fresh window. For a rerun, use the start
-of attempt one on the same run and head, not the time of the retry. An older run
+run of each workflow can block closure with `action_required`. Without an
+explicit association, the source branch must identify one open PR with the
+same repository and head. Ambiguous matches cannot certify a hold. Use the
+earliest job start backed by an executed step across all attempts of that run:
+an approval-only attempt does not start the clock, and a later retry cannot
+restart it. Missing execution history keeps the PR open without a receipt. An older run
 superseded by a newer result does not. A failing job, timeout, arbitrary check
 name or free-text request is not proof of authorization. No new hold applies
 to independent reasons such as verified implementation or duplicate closure.

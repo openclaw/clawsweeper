@@ -1,3 +1,4 @@
+import { prStatusLabelKindFromReport } from "./clawsweeper-label-policy.js";
 import { reportReviewDecision } from "./report-review-decision.js";
 import { reportAllowsAutomation } from "./manual-publication-policy.js";
 import { validReviewLeaseIdentity, type NeedsHumanHold } from "./review-comment-markers.js";
@@ -125,8 +126,19 @@ export function reviewAutomationMarkersFromReport(
     reviewReadiness.normalizationFailed || frontMatterValue(markdown, "review_status") === "failed"
       ? 0
       : reviewed.reviewFindings.length;
+  const handoff =
+    hasDurableReviewIdentity &&
+    markerState === "blocked" &&
+    decision === "keep_open" &&
+    !reviewReadiness.normalizationFailed
+      ? prStatusLabelKindFromReport(markdown, { comments: [], timeline: [] }, [])
+      : null;
+  const handoffAttr =
+    handoff === "waiting_on_maintainer" || handoff === "needs_maintainer_proof_decision"
+      ? ` handoff=${handoff}`
+      : "";
   const needsHumanVerdict = (hold: NeedsHumanHold): string =>
-    `<!-- clawsweeper-verdict:${decision === "keep_open" && nextStepAssessments(reviewed.nextStep).some((step) => step.kind === "author_hold") ? "human-review" : "needs-human"} ${baseAttrs} hold=${hold} findings=${findingCount} -->`;
+    `<!-- clawsweeper-verdict:${decision === "keep_open" && nextStepAssessments(reviewed.nextStep).some((step) => step.kind === "author_hold") ? "human-review" : "needs-human"} ${baseAttrs}${handoffAttr} hold=${hold} findings=${findingCount} -->`;
   if (reviewReadiness.normalizationFailed) {
     return withReviewState(needsHumanVerdict("normalization_failed"));
   }

@@ -1087,7 +1087,14 @@ hands, ClawSweeper emits a human-only verdict:
 <!-- clawsweeper-verdict:needs-human item=<number> sha=<pull-head-sha> confidence=<confidence> hold=<hold> findings=<count> -->
 ```
 
-Every PR `needs-human` verdict has two typed attributes for review consumers.
+A blocked `needs-human` verdict may also carry `handoff=waiting_on_maintainer`
+or `handoff=needs_maintainer_proof_decision`. This is the review’s ownership
+assessment, not permission to merge. For inactivity decisions, match the live
+status, item, head, review timestamp and lease to the same durable review. A
+generic `blocked` marker does not assign ownership. The explicit v1
+`hold=maintainer_decision` state remains readable.
+
+Every PR `needs-human` verdict has two required typed attributes for review consumers.
 Neither attribute enrolls a repair or merge workflow.
 
 - `hold` tells why the verdict is human-only: `normalization_failed`,
