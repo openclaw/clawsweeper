@@ -1,5 +1,5 @@
 import type { WarningEvidence, RepeatedClaimItem } from "./exact-review-warning-evidence.ts";
-import type { DurableStorage } from "./durable-storage.ts";
+import { sqlColumnNames, type DurableStorage } from "./durable-storage.ts";
 import {
   EXACT_REVIEW_SOURCE_DRIFT_REQUEUE_SOURCE_ACTION,
   exactReviewDecisionHasCommandContext,
@@ -180,7 +180,7 @@ export class ExactReviewReviewLoopStore {
           `SELECT item_key FROM ${EXACT_REVIEW_SOURCE_DRIFT_LOOP_TABLE} LIMIT 0`,
         );
         this.storage.sql.exec(
-          `SELECT item_key FROM ${EXACT_REVIEW_REVIEW_GENERATION_TABLE} LIMIT 0`,
+          `SELECT head_sha FROM ${EXACT_REVIEW_REVIEW_GENERATION_TABLE} LIMIT 0`,
         );
         return;
       } catch {
@@ -204,9 +204,15 @@ export class ExactReviewReviewLoopStore {
          run_id TEXT NOT NULL,
          run_attempt INTEGER NOT NULL CHECK (run_attempt >= 0),
          claimed_at INTEGER NOT NULL,
+         head_sha TEXT,
          PRIMARY KEY (item_key, run_id, run_attempt)
        ) STRICT`,
     );
+    if (!sqlColumnNames(this.storage, EXACT_REVIEW_REVIEW_GENERATION_TABLE).has("head_sha")) {
+      this.storage.sql.exec(
+        `ALTER TABLE ${EXACT_REVIEW_REVIEW_GENERATION_TABLE} ADD COLUMN head_sha TEXT`,
+      );
+    }
     this.storage.sql.exec(
       `CREATE INDEX IF NOT EXISTS exact_review_queue_review_generations_claimed_at
          ON ${EXACT_REVIEW_REVIEW_GENERATION_TABLE} (claimed_at, item_key)`,
@@ -294,18 +300,20 @@ export class ExactReviewReviewLoopStore {
     runId: string,
     runAttempt: number | null | undefined,
     now: number,
+    headSha?: string | null,
   ) {
     if (!ITEM_KEY_PATTERN.test(itemKey) || !/^\d+$/.test(runId)) return;
     try {
       this.ensureSchemaSync();
       this.storage.sql.exec(
         `INSERT OR IGNORE INTO ${EXACT_REVIEW_REVIEW_GENERATION_TABLE}
-           (item_key, run_id, run_attempt, claimed_at)
-         VALUES (?, ?, ?, ?)`,
+           (item_key, run_id, run_attempt, claimed_at, head_sha)
+         VALUES (?, ?, ?, ?, ?)`,
         itemKey,
         runId,
         Number.isSafeInteger(runAttempt) && Number(runAttempt) > 0 ? Number(runAttempt) : 0,
         now,
+        /^[0-9a-f]{40}$/.test(headSha ?? "") ? headSha : null,
       );
       this.pruneReviewGenerationsSync(now);
     } catch (error) {
@@ -315,6 +323,10 @@ export class ExactReviewReviewLoopStore {
     }
   }
 
+  /**
+   * The first review of each head is requested work, not a loop, so only repeats
+   * count. COUNT(DISTINCT) skips NULL, so every claim without a head counts.
+   */
   runawayHealthSync(now: number, threshold: number): ExactReviewRunawayHealth {
     this.ensureSchemaSync();
     const cutoff = now - EXACT_REVIEW_RUNAWAY_WINDOW_MS;
@@ -324,7 +336,7 @@ export class ExactReviewReviewLoopStore {
            SELECT item_key FROM ${EXACT_REVIEW_REVIEW_GENERATION_TABLE}
             WHERE claimed_at > ?
             GROUP BY item_key
-           HAVING COUNT(*) > ?
+           HAVING COUNT(*) - COUNT(DISTINCT head_sha) > ?
          )`,
         cutoff,
         threshold,
@@ -334,10 +346,10 @@ export class ExactReviewReviewLoopStore {
     const samples = runawayItems
       ? (Array.from(
           this.storage.sql.exec(
-            `SELECT item_key, COUNT(*) AS reviews FROM ${EXACT_REVIEW_REVIEW_GENERATION_TABLE}
+            `SELECT item_key, COUNT(*) - COUNT(DISTINCT head_sha) AS reviews FROM ${EXACT_REVIEW_REVIEW_GENERATION_TABLE}
               WHERE claimed_at > ?
               GROUP BY item_key
-             HAVING COUNT(*) > ?
+             HAVING COUNT(*) - COUNT(DISTINCT head_sha) > ?
               ORDER BY reviews DESC, item_key
               LIMIT ?`,
             cutoff,

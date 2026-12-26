@@ -1165,7 +1165,9 @@ status at the limit. The queue records each
 newly claimed review run per item (publication and finalizer-only claims
 excluded) and reports `degraded` with reason `review_runaway` when any item
 claimed more than `EXACT_REVIEW_RUNAWAY_REVIEWS_PER_DAY` (production: 24)
-reviews in the trailing 24 hours; otherwise it is `healthy`. A failed history
+reviews in the trailing 24 hours; otherwise it is `healthy`. The first claimed
+review of each pull request head does not count, and a claim without a recorded
+head always does. Per-item evidence still shows every claim. A failed history
 read reports `unknown` with reason `telemetry_unavailable`. New snapshots declare
 `counting_basis: "claimed_review_runs"`, including cache hits, semantic no-ops,
 and failures before model execution. The alert does not count model calls.

@@ -1,0 +1,1 @@
+- Stop raising the `review_runaway` alert when a contributor asks for one review after each push; only repeat reviews of the same commit count.
