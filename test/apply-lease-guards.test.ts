@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { executeApplyClose } from "../dist/clawsweeper-apply-close-execution.js";
+import { createApplyGuardActivity } from "../dist/clawsweeper-apply-guard-activity.js";
 import { createApplyLeaseGuards } from "../dist/clawsweeper-apply-lease-guards.js";
 import { renderReviewStartStatusComment } from "../dist/clawsweeper.js";
 import { primaryBodySourceSha256 } from "../dist/clawsweeper-primary-body.js";
@@ -130,12 +131,16 @@ function strict<T extends object>(label: string, values: T): T {
 }
 
 test("apply does not close an item after it loses its lease or is locked during close execution", () => {
-  for (const [name, lostAfterChecks, expectedClosed, locked] of [
-    ["lease held", Infinity, [42], false],
-    ["lease lost after the first check", 1, [], false],
-    // Issues get no closeout comment, so the close guard's live read is the only lock check.
-    ["issue locked after review", Infinity, [], true],
-  ] as const) {
+  function run(lostAfterChecks: number, locked: boolean, missing?: "labels" | "history") {
+    const { inactivityHandoffBlock } = createApplyGuardActivity({
+      targetRepo: () => "openclaw/openclaw",
+      ghJson: () => assert.fail("unexpected PR read"),
+      ghPaged: (path: string) => {
+        assert.equal(path, "repos/openclaw/openclaw/issues/42/timeline");
+        if (missing === "history") throw new Error("history unavailable");
+        return [];
+      },
+    });
     const closed: number[] = [];
     const leaseSkips: string[] = [];
     const skips: string[] = [];
@@ -151,7 +156,12 @@ test("apply does not close an item after it loses its lease or is locked during 
     executeApplyClose(
       strict("dependency", {
         closeReasonEnabled: () => true,
-        ghJson: () => ({ body: "Please help with this issue.", locked }),
+        ghJson: () => ({
+          body: "Please help with this issue.",
+          locked,
+          ...(missing === "labels" ? {} : { labels: [] }),
+        }),
+        inactivityHandoffBlock,
         fetchIssueReviewComments: () => [],
         implementedOnMainPullRequestProvenanceApplyBlock: () => null,
         validateCloseDecision: () => ({ ok: true }),
@@ -207,6 +217,15 @@ test("apply does not close an item after it loses its lease or is locked during 
         logProgress: () => undefined,
       }) as never,
     );
+    return { closed, leaseSkips, skips };
+  }
+  for (const [name, lostAfterChecks, expectedClosed, locked] of [
+    ["lease held", Infinity, [42], false],
+    ["lease lost after the first check", 1, [], false],
+    // Issues get no closeout comment, so the close guard's live read is the only lock check.
+    ["issue locked after review", Infinity, [], true],
+  ] as const) {
+    const { closed, leaseSkips, skips } = run(lostAfterChecks, locked);
     assert.deepEqual(closed, expectedClosed, name);
     assert.deepEqual(
       leaseSkips,
@@ -214,5 +233,12 @@ test("apply does not close an item after it loses its lease or is locked during 
       name,
     );
     assert.deepEqual(skips, locked ? ["skipped_locked_conversation"] : [], name);
+  }
+  for (const missing of ["labels", "history"] as const) {
+    assert.deepEqual(
+      run(Infinity, false, missing),
+      { closed: [], leaseSkips: [], skips: ["kept_open"] },
+      missing,
+    );
   }
 });
