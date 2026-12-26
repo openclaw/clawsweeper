@@ -378,14 +378,18 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
     let completed = 0;
     let cacheHits = 0;
     try {
-      const fallbacks =
-        localOnly && prAdmissionInput?.admission.admitted !== false
-          ? (dependencies.readLocalPolicyFallbacks ?? localPolicyFallbacks)(
-              openclawDir,
-              reviewWorkspaceDir,
-            )
-          : [];
-      const reviewPolicy = localPolicyHash(basePolicy, fallbacks);
+      let policy: { fallbacks: string[]; hash: string } | undefined;
+      function selectedPolicy() {
+        if (policy) return policy;
+        const fallbacks =
+          localOnly && prAdmissionInput?.admission.admitted !== false
+            ? (dependencies.readLocalPolicyFallbacks ?? localPolicyFallbacks)(
+                openclawDir,
+                reviewWorkspaceDir,
+              )
+            : [];
+        return (policy = { fallbacks, hash: localPolicyHash(basePolicy, fallbacks) });
+      }
       const reviewTreesDir = join(realpathSync(reviewWorkspaceDir), "review-trees");
       if (readonlyOpenclaw && !localOnly) makeTreeReadOnly(openclawDir, readonlyModeSnapshots);
       assertCurrentOutputBudget();
@@ -395,7 +399,11 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
         shardIndex,
         shardCount,
         itemsDir,
-        reviewPolicy,
+        // Scans need the policy hash to select due items. Exact selection needs only
+        // GitHub state, so a closed target can be reported without starting Codex.
+        get reviewPolicy() {
+          return selectedPolicy().hash;
+        },
       };
       if (itemNumber) selectionOptions.itemNumber = itemNumber;
       if (itemNumbers) selectionOptions.itemNumbers = itemNumbers;
@@ -444,6 +452,9 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
           `[review] ${new Date().toISOString()} shard=${shardIndex}/${shardCount} selected=${candidates.length} scanned_pages=${scannedPages}`,
         );
       }
+      const { fallbacks, hash: reviewPolicy } = candidates.length
+        ? selectedPolicy()
+        : (policy ?? { fallbacks: [], hash: basePolicy });
       writeOutputMetadata(
         join(artifactDir, "selection.json"),
         JSON.stringify({ shardIndex, shardCount, scannedPages, candidates, reviewPolicy }, null, 2),
