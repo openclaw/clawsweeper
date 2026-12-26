@@ -138,8 +138,6 @@ export function readLocalReviewSettings(
   if (launcher) Object.assign(localCodexEnv, boundCodexLauncher(env, selected, launcher));
   const searchPath = operatorSearchPath(root, env);
   if (searchPath !== undefined) localCodexEnv.PATH = searchPath;
-  // Settings applies configured prefix args only with an explicit operator override.
-  if (!env.CODEX_BIN?.trim()) delete env.CODEX_BIN_ARGS;
   // Codex checks the literal environment value, requires an existing directory,
   // and canonicalizes it before profile lookup. Preserve that identity across cwd changes.
   if (env.CODEX_HOME && relativeToSource(env.CODEX_HOME)) {

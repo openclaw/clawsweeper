@@ -168,7 +168,14 @@ test("bare Codex launchers bind to the operator PATH before entering scratch", (
       localCodexEnv: { CODEX_BIN: realpathSync.native(alias), PATH: expectedPath },
     });
     delete process.env.CODEX_BIN;
-    process.env.CODEX_BIN_ARGS = '["unused-without-override"]';
+    const server = join(helpers, "fake-codex.mjs");
+    writeFileSync(
+      server,
+      'if (process.argv[2] !== "--operator-profile") process.exit(73);\n' +
+        "process.argv.splice(2, 1);\n" +
+        readFileSync(server, "utf8"),
+    );
+    process.env.CODEX_BIN_ARGS = '["--operator-profile"]';
     assert.deepEqual(settings(), {
       fallbacks: ["TEAM.md"],
       model: null,
