@@ -48,7 +48,7 @@ test("local Codex reads only source policy names and the selected model", (t) =>
     assert.deepEqual(readLocalReviewSettings(source, owner.path, "internal"), {
       fallbacks,
       model: null,
-      localCodexBin: realpathSync(launcher),
+      localCodexBin: realpathSync.native(launcher),
     });
     assert.equal(process.env.CODEX_BIN, configured);
     if (process.platform !== "win32") {
@@ -63,7 +63,7 @@ test("local Codex reads only source policy names and the selected model", (t) =>
       assert.deepEqual(readLocalReviewSettings(source, owner.path, "internal"), {
         fallbacks,
         model: null,
-        localCodexBin: realpathSync(physical),
+        localCodexBin: realpathSync.native(physical),
       });
     }
     process.env.CODEX_BIN = "./" + relative(source, writeNodeCodex(source, "process.exit(1)"));
