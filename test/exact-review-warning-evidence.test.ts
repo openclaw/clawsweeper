@@ -168,3 +168,45 @@ test("SQLite claim history counts actual run attempts, prunes window and never i
     db.close();
   }
 });
+
+test("runaway health counts repeat reviews of a head, not one review per push", () => {
+  const db = new DatabaseSync(":memory:");
+  const storage: any = {
+    sql: {
+      exec(query: string, ...args: any[]) {
+        const statement = db.prepare(query);
+        return /^\s*(SELECT|WITH|PRAGMA)/i.test(query)
+          ? statement.all(...args)
+          : (statement.run(...args), []);
+      },
+    },
+  };
+  try {
+    // The table as deployed before head_sha, with claims already recorded.
+    db.exec(`CREATE TABLE exact_review_queue_review_generations (
+      item_key TEXT NOT NULL, run_id TEXT NOT NULL,
+      run_attempt INTEGER NOT NULL CHECK (run_attempt >= 0), claimed_at INTEGER NOT NULL,
+      PRIMARY KEY (item_key, run_id, run_attempt)) STRICT`);
+    for (let i = 0; i < 4; i++) {
+      db.prepare("INSERT INTO exact_review_queue_review_generations VALUES (?, ?, 1, ?)").run(
+        repo + "#1",
+        String(100 + i),
+        now - 1000,
+      );
+    }
+    const store = new ExactReviewReviewLoopStore(storage);
+    const head = (value: number) => value.toString(16).padStart(40, "0");
+    for (let i = 0; i < 30; i++) {
+      store.recordReviewGenerationSafely(repo + "#2", String(200 + i), 1, now - 1000, head(i));
+      store.recordReviewGenerationSafely(repo + "#3", String(300 + i), 1, now - 1000, head(1));
+      store.recordReviewGenerationSafely(repo + "#4", String(400 + i), 1, now - 1000);
+    }
+    const health = store.runawayHealthSync(now, 24);
+    assert.equal(health.status, "degraded");
+    assert.deepEqual(health.sample_item_keys, [repo + "#4", repo + "#3"]);
+    // Claims recorded before the upgrade have no head and still count.
+    assert.ok(store.runawayHealthSync(now, 3).sample_item_keys.includes(repo + "#1"));
+  } finally {
+    db.close();
+  }
+});

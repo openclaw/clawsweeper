@@ -396,7 +396,8 @@ The same queue keeps a trailing 24-hour history of claimed review runs per item
 (`exact_review_queue_review_generations`, keyed by item, run ID, and attempt;
 publication and finalizer-only claims are excluded). An item with more than
 `EXACT_REVIEW_RUNAWAY_REVIEWS_PER_DAY` (production: 24) claimed reviews in that
-window is a runaway. `review_runaway_health` reports `degraded` with reason
+window is a runaway. The first claimed review of each pull request head does not
+count; a claim without a recorded head always counts. `review_runaway_health` reports `degraded` with reason
 `review_runaway`, the runaway count, and up to five verified-public sample keys;
 the dashboard health summary raises it amber. This alert observes; it never
 changes admission. Its `counting_basis: "claimed_review_runs"` includes cache
