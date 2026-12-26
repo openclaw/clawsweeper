@@ -448,17 +448,36 @@ function structuralRelationTarget(value: unknown): unknown {
   };
 }
 
-function relatedItemReference(value: unknown, repo: string, currentNumber: number): boolean {
-  if (typeof value !== "string" || !value.trim()) return false;
+const relatedItemPatterns = new Map<string, RegExp>();
+
+function relatedItemPattern(repo: string): RegExp | null {
+  const cached = relatedItemPatterns.get(repo);
+  if (cached) return cached;
   const [owner, name] = repo.split("/");
-  if (!owner || !name) return false;
+  if (!owner || !name) return null;
   const escapedRepo = `${escapeRegExp(owner)}\\/${escapeRegExp(name)}`;
-  for (const match of value.matchAll(
-    new RegExp(
-      `github\\.com\\/${escapedRepo}\\/(?:issues|pull)\\/(\\d+)|(?<![\\w/])#(\\d+)\\b`,
-      "g",
-    ),
-  )) {
+  const pattern = new RegExp(
+    `github\\.com\\/${escapedRepo}\\/(?:issues|pull)\\/(\\d+)|(?<![\\w/])#(\\d+)\\b`,
+    "g",
+  );
+  if (relatedItemPatterns.size >= 64) relatedItemPatterns.clear();
+  relatedItemPatterns.set(repo, pattern);
+  return pattern;
+}
+
+function relatedItemReference(value: unknown, repo: string, currentNumber: number): boolean {
+  if (
+    typeof value !== "string" ||
+    (!value.includes("#") && !value.includes("/issues/") && !value.includes("/pull/"))
+  ) {
+    return false;
+  }
+  const pattern = relatedItemPattern(repo);
+  if (!pattern) return false;
+  // A previous scan may have returned early after a match.
+  pattern.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(value)) !== null) {
     const number = Number(match[1] ?? match[2]);
     if (Number.isInteger(number) && number > 0 && number !== currentNumber) return true;
   }
