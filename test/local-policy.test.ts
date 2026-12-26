@@ -3,8 +3,15 @@ import { createInterface } from "node:readline";
 import { once } from "node:events";
 import { spawnCodex, terminateCodexProcessTree } from "../dist/codex-spawn.js";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import {
+  copyFileSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, delimiter, isAbsolute, join, relative } from "node:path";
 import test from "node:test";
 import { readLocalReviewSettings, localPolicyHash } from "../dist/local-review-policy.js";
 import { createTransientReviewOutput } from "../dist/review-output-policy.js";
@@ -112,6 +119,49 @@ test("local Codex reads only source policy names and the selected model", (t) =>
   }
 });
 
+test("bare Codex launchers bind to the operator PATH before entering scratch", (t) => {
+  const owner = createTransientReviewOutput("bare-launcher-");
+  try {
+    const source = join(owner.path, "source");
+    const tools = join(owner.path, "tools", "bin");
+    const workspace = join(owner.path, "scratch", "settings");
+    for (const dir of [source, tools, workspace]) mkdirSync(dir, { recursive: true });
+    const alias = writeNodeCodex(tools, "process.exit(72)");
+    const defaultCli = join(tools, process.platform === "win32" ? "codex.cmd" : "codex");
+    copyFileSync(alias, defaultCli);
+    t.mock.property(process, "env", {
+      ...Object.fromEntries(
+        Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "PATH"),
+      ),
+      CLAWSWEEPER_RUNNER: "codex",
+      CODEX_BIN: "fake-codex",
+      PATH: ["../tools/bin", process.env.PATH].join(delimiter),
+      FIXTURE_POLICY_SOURCE: source,
+      FIXTURE_POLICY_NAMES: '["TEAM.md"]',
+    });
+    delete process.env.CODEX_BIN_ARGS;
+    const settings = () => readLocalReviewSettings(source, workspace, "internal");
+    assert.deepEqual(settings(), {
+      fallbacks: ["TEAM.md"],
+      model: null,
+      localCodexEnv: { CODEX_BIN: realpathSync.native(alias) },
+    });
+    delete process.env.CODEX_BIN;
+    process.env.CODEX_BIN_ARGS = '["unused-without-override"]';
+    assert.deepEqual(settings(), {
+      fallbacks: ["TEAM.md"],
+      model: null,
+      localCodexEnv: { CODEX_BIN: realpathSync.native(defaultCli) },
+    });
+    copyFileSync(alias, join(source, basename(alias)));
+    process.env.CODEX_BIN = "fake-codex";
+    process.env.PATH = "." + delimiter + process.env.PATH;
+    assert.throws(settings, /outside the reviewed checkout/);
+  } finally {
+    owner.cleanup();
+  }
+});
+
 test("Codex settings failures identify the recovery action without exposing configuration", (t) => {
   const owner = createTransientReviewOutput("policy-diagnostic-");
   try {
@@ -210,10 +260,17 @@ test(
         process.platform === "win32"
           ? ["TEAM.md", "Project rules.md"]
           : ["Optional\\rules.md", "TEAM.md", "Project rules.md"];
-      assert.deepEqual(readLocalReviewSettings(source, workspace, "internal"), {
-        fallbacks,
-        model: "project-fixture",
-      });
+      const { localCodexEnv, ...projectSettings } = readLocalReviewSettings(
+        source,
+        workspace,
+        "internal",
+      );
+      assert.deepEqual(projectSettings, { fallbacks, model: "project-fixture" });
+      if (localCodexEnv?.CODEX_BIN) {
+        assert.ok(isAbsolute(localCodexEnv.CODEX_BIN));
+        // The remaining protocol checks reuse the executable that served config/read.
+        process.env.CODEX_BIN = localCodexEnv.CODEX_BIN;
+      }
       const scratch = join(workspace, "settings");
       mkdirSync(scratch);
       const relativeHome = relative(source, home);

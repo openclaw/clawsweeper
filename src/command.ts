@@ -355,7 +355,7 @@ export function envArgs(name: string, env: NodeJS.ProcessEnv = process.env): str
   return parsed;
 }
 
-function resolveWindowsCommand(
+export function resolveWindowsCommand(
   command: string,
   env: NodeJS.ProcessEnv,
   cwd: string,

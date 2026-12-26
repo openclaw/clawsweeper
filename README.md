@@ -884,7 +884,7 @@ Remove-Item Env:OPENAI_API_KEY
 advisory local run. Normal production review workers still strip Codex, OpenAI,
 and GitHub write credentials before invoking the model. Set `CODEX_BIN` to an
 absolute executable path if the desired Codex CLI is not the first spawnable
-binary on `PATH`. For local reviews, an explicitly relative `CODEX_BIN` resolves from the source repository and must select an operator-installed launcher outside it. Settings discovery, checkout inspection and inference reuse that launcher from their private working directories.
+binary on `PATH`. For local reviews, bare commands on `PATH` and relative `CODEX_BIN` paths resolve from the source repository and must select an operator-installed launcher outside it. Settings discovery, checkout inspection and inference reuse that launcher from their private working directories.
 
 Local Codex reviews require an executable that supports `app-server --listen stdio://` and the `config/read` method. ClawSweeper asks Codex for the trusted project’s policy filenames and model before constructing the checkout. CI exercises Codex 0.179.0. If your wrapper forwards only `sandbox` and `exec`, set `CODEX_BIN` to the installed Codex executable or extend the wrapper to forward `app-server` as well. Forward the full argument list, standard streams and exit status for each command.
 

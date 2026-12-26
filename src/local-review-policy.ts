@@ -1,11 +1,22 @@
 import { sha256 } from "./content-hash.js";
-import { realpathSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
+import { accessSync, constants, realpathSync, statSync } from "node:fs";
+import {
+  basename,
+  delimiter,
+  dirname,
+  isAbsolute,
+  join,
+  parse,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { agentRunner } from "./agent-runner.js";
 import { codexEnv, PUBLIC_CODEX_MODEL } from "./codex-env.js";
-import { UserFacingCommandError } from "./command.js";
+import { resolveWindowsCommand, UserFacingCommandError } from "./command.js";
+import { codexProcessCommand } from "./codex-spawn.js";
 
 export type LocalCodexEnvironment = {
   CODEX_BIN?: string | undefined;
@@ -27,15 +38,35 @@ function sourcePath(source: string, path: string) {
   return process.platform === "win32" ? resolve(source, path) : source + "/" + path;
 }
 
-function relativeOperatorLauncher(
-  source: string,
-  configured: string | undefined,
-): string | undefined {
-  if (!configured || !(configured.includes("/") || configured.includes(sep))) return undefined;
-  // A rooted Windows path without a drive letter still depends on the working directory's drive.
-  if (!relativeToSource(configured)) return undefined;
+function operatorLauncher(source: string, env: NodeJS.ProcessEnv): string | undefined {
+  const command = codexProcessCommand(env, process.platform, source);
+  const pathLike = command.includes("/") || command.includes(sep);
+  if (env.CODEX_BIN?.trim() && pathLike && !relativeToSource(command)) return undefined;
   const root = realpathSync.native(source);
-  const candidate = sourcePath(root, configured);
+  let candidate: string | undefined;
+  if (pathLike) {
+    candidate = relativeToSource(command) ? sourcePath(root, command) : command;
+  } else if (process.platform === "win32") {
+    // Keep the launcher itself. Resolving its invocation can return node.exe or cmd.exe.
+    candidate = resolveWindowsCommand(command, env, root);
+  } else {
+    for (const entry of (env.PATH ?? "/usr/bin:/bin").split(delimiter)) {
+      const parent = isAbsolute(entry) ? entry : sourcePath(root, entry || ".");
+      const path = parent + "/" + command;
+      try {
+        accessSync(path, constants.X_OK);
+        if (!statSync(path).isFile()) continue;
+        candidate = path;
+        break;
+      } catch {
+        // execvp continues past absent and non-executable PATH candidates.
+      }
+    }
+  }
+  if (!candidate)
+    throw new UserFacingCommandError(
+      "Could not start the Codex launcher. Check CODEX_BIN, PATH and executable permissions.",
+    );
   let location: string;
   let executable: string;
   try {
@@ -52,7 +83,7 @@ function relativeOperatorLauncher(
     const rel = relative(root, path);
     if (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep))
       throw new UserFacingCommandError(
-        "A relative CODEX_BIN must select an operator-installed launcher outside the reviewed checkout.",
+        "Codex lookup must select an operator-installed launcher outside the reviewed checkout.",
       );
   }
   return location;
@@ -64,11 +95,13 @@ export function readLocalReviewSettings(
   requestedModel: string,
 ): LocalReviewSettings {
   if (agentRunner() !== "codex") return { fallbacks: [], model: null };
-  // Bind a configured relative launcher before changing cwd. Bare commands use
-  // the operator PATH, and the settings worker runs in private scratch.
+  // Resolve in the caller's lookup context before settings, inspection and inference
+  // enter separate private directories.
   const env = codexEnv();
   const localCodexEnv: LocalCodexEnvironment = {};
-  const launcher = relativeOperatorLauncher(source, env.CODEX_BIN?.trim());
+  const launcher = operatorLauncher(source, env);
+  // Settings applies configured prefix args only with an explicit operator override.
+  if (!env.CODEX_BIN?.trim()) delete env.CODEX_BIN_ARGS;
   if (launcher) localCodexEnv.CODEX_BIN = launcher;
   // Codex checks the literal environment value, requires an existing directory,
   // and canonicalizes it before profile lookup. Preserve that identity across cwd changes.
