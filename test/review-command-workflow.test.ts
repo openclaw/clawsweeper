@@ -71,7 +71,6 @@ const LEASE_COMMENT_ID = 456;
 const PRIOR_ACTIVITY_AT = "2026-08-07T10:00:00Z";
 const RESERVED_AT = "2026-08-07T10:05:00Z";
 const HELD_LEASE_EXPIRES_AT = "2026-08-07T11:00:00Z";
-const CURRENT_TARGET_SHA = "a".repeat(40);
 const REVIEWED_TARGET_SHA = "b".repeat(40);
 
 function digest(value: string): string {
@@ -297,7 +296,7 @@ function testScheduledCacheScenario(
       : null;
     const changedPr = scenario.startsWith("changed-pr-");
     const isPullRequest = changedPr || cacheRecovery || Boolean(preflightCase);
-    const fresh = scenario === "fresh-refusal" || changedPr;
+    const fresh = scenario.startsWith("fresh-") || changedPr;
     const publicationCacheMiss = publicationCase?.compatible === false;
     const contentPath = scenario.startsWith("content-");
     const hydrated =
@@ -339,6 +338,7 @@ function testScheduledCacheScenario(
     const tools = join(root, "tools");
     if (mediaCase) {
       mkdirSync(tools);
+      writeFileSync(join(tools, "package.json"), '{"type":"commonjs"}');
       const tool = `#!${process.execPath}
 const fs = require("node:fs");
 const name = require("node:path").basename(process.argv[1]);
@@ -379,13 +379,26 @@ else {
     git("config", "user.email", "cache@example.invalid");
     git("config", "commit.gpgsign", "false");
     writeFileSync(join(target, "value.ts"), "const value = 1;\n");
+    const localIssue = !isPullRequest && (untimed || outputCase?.localOnly);
+    if (localIssue) {
+      writeFileSync(join(target, "AGENTS.md"), "selected issue policy");
+      writeFileSync(join(target, ".gitignore"), "AGENTS.override.md\n");
+      writeFileSync(join(target, "AGENTS.override.md"), "caller only");
+    }
     git("add", ".");
     git("commit", "-qm", "base");
     const baseSha = git("rev-parse", "HEAD");
     writeFileSync(join(target, "value.ts"), "const value = 2; // sensitive-comment-marker\n");
+    if (localIssue) writeFileSync(join(target, "AGENTS.md"), "different branch policy");
     git("add", ".");
     git("commit", "-qm", "change");
     const headSha = git("rev-parse", "HEAD");
+    const callerWorktrees = localIssue ? git("worktree", "list", "--porcelain") : undefined;
+    const assertIssueCheckout = (dir: string) => {
+      assert.notEqual(dir, target);
+      assert.equal(readFileSync(join(dir, "AGENTS.md"), "utf8"), "selected issue policy");
+      assert.equal(existsSync(join(dir, "AGENTS.override.md")), false);
+    };
     const preflightPull = {
       number: ITEM_NUMBER,
       state: "open",
@@ -625,6 +638,7 @@ else {
     );
 
     const dependencies = {
+      readLocalPolicyFallbacks: () => [],
       ghJson: () => (preflightCase ? preflightPull : {}),
       get activeReviewMutationRunner() {
         return activeReviewMutationRunner;
@@ -748,7 +762,7 @@ process.exitCode = 1;
         ];
       },
       gitInfo: () => ({
-        mainSha: CURRENT_TARGET_SHA,
+        mainSha: localIssue ? baseSha : headSha,
         releaseStateComplete: true,
         latestRelease: null,
       }),
@@ -832,6 +846,8 @@ process.exitCode = 1;
       reviewPolicyHash: () => POLICY,
       runReviewCheckoutInspection: (options) => {
         checkoutInspectionCalls += 1;
+        assert.equal(options.scanSource.sourceCheckout, target);
+        if (localIssue) assertIssueCheckout(options.openclawDir);
         if (untimed) assert.ok(Number.isFinite(options.timeoutMs) && options.timeoutMs > 0);
         inspectedPrompt = options.initialPrompt;
         if (refuseScan)
@@ -874,9 +890,11 @@ process.exitCode = 1;
       },
       runCodex: ({
         item: reviewItem,
+        sourceCheckout,
         openclawDir,
         reviewTreeRoot,
         reviewEnv,
+        extraCodexConfig,
         prompt,
         reasoningEffort,
         serviceTier,
@@ -886,12 +904,18 @@ process.exitCode = 1;
           "Review the current item.",
           "workflow supplies the runtime prompt; media fallback is unreachable",
         );
+        assert.equal(sourceCheckout, target);
         assert.equal(reviewEnv.GH_TOKEN, "synthetic-inspection-token");
+        if (localIssue) {
+          assertIssueCheckout(openclawDir);
+          assert.equal(reviewTreeRoot, realpathSync(dirname(openclawDir)));
+        }
         // Every author gets one profile: hosted runs default to high reasoning on
         // standard service; local runs keep the local medium profile.
         const localRun = Boolean(
           preflightCase?.local || outputCase?.localOnly || (!outputCase && partialJsonFailure),
         );
+        assert.equal(extraCodexConfig?.includes("project_doc_max_bytes=0"), localRun);
         assert.equal(reasoningEffort, localRun ? "medium" : "high");
         assert.equal(serviceTier, "");
         if (writeAccessAuthor) {
@@ -949,7 +973,7 @@ process.exitCode = 1;
           throw new Error("generic second-item failure");
         }
         assert.ok(
-          isPullRequest || publicationCacheMiss || targetDriftExpired,
+          fresh || isPullRequest || publicationCacheMiss || targetDriftExpired,
           "compatible unchanged input must use the cache",
         );
         return closeDecision({
@@ -1601,6 +1625,10 @@ process.exitCode = 1;
           );
         }
         assert.equal(existsSync(join(target, "value.ts")), true, "sibling target remains intact");
+        if (localIssue) {
+          assert.equal(git("worktree", "list", "--porcelain"), callerWorktrees);
+          assert.equal(readFileSync(join(target, "AGENTS.override.md"), "utf8"), "caller only");
+        }
       } finally {
         if (settlementFailure)
           for (const privateRoot of privateReviewRoots)
@@ -1662,6 +1690,11 @@ for (const retention of ["none", "summary", "debug"] as const) {
 }
 testScheduledCacheScenario("changed-pr-clean", undefined, {
   surface: "cumulative",
+  retention: "none",
+  localOnly: true,
+});
+testScheduledCacheScenario("fresh-issue-clean", undefined, {
+  surface: "report",
   retention: "none",
   localOnly: true,
 });

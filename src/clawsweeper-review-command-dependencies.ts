@@ -212,11 +212,21 @@ export interface CreateReviewCommandWorkflowDependencies {
   ) => boolean;
   localExactReviewHistoryPath: (artifactDir: string, repo: string, itemNumber: number) => string;
   makeTreeReadOnly: (path: string, snapshots?: FileModeSnapshot[]) => FileModeSnapshot[];
+  resolveReviewBlobSizes: (
+    objectIds: readonly string[],
+    timeoutMs: number,
+  ) => ReadonlyMap<string, number>;
+  readLocalPolicyFallbacks?: (source: string, workspace: string) => string[];
   materializePullRequestReviewTree: (options: {
+    policyFallbacks?: readonly string[];
+    onPolicySelection?: (paths: ReadonlySet<string>) => void;
     targetDir: string;
     worktreeDir: string;
     itemNumber: number;
     headSha: string;
+    baseSha?: string;
+    localOnly?: boolean;
+    setupPaths?: readonly string[];
     resolveBlobSizes?: (
       objectIds: readonly string[],
       timeoutMs: number,
@@ -263,7 +273,11 @@ export interface CreateReviewCommandWorkflowDependencies {
     missingReasonCode?: ActionEventReasonCode;
     retryable?: boolean;
   }) => ActionEvent | null;
-  removePullRequestReviewTree: (options: { targetDir: string; worktreeDir: string }) => boolean;
+  removePullRequestReviewTree: (options: {
+    targetDir: string;
+    worktreeDir: string;
+    localOnly?: boolean;
+  }) => boolean;
   renderReviewCommentFromReport: (
     markdown: string,
     reason: "none",
@@ -314,6 +328,7 @@ export interface CreateReviewCommandWorkflowDependencies {
     model: string;
     openclawDir: string;
     reviewTreeRoot?: string;
+    sourceCheckout?: string;
     reasoningEffort: string;
     sandboxMode: string;
     serviceTier: string;

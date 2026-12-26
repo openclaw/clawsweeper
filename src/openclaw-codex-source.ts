@@ -1,3 +1,4 @@
+import { reviewCheckoutEnvironment } from "./command.js";
 import { spawnSync } from "node:child_process";
 import { ReviewSourcePreparationError } from "./review-source-preparation.js";
 
@@ -10,6 +11,13 @@ type Spawn = (
 ) => { error?: Error; status: number | null; stderr: string };
 
 export const OPENCLAW_CODEX_SOURCE_INCOMPATIBLE_EXIT_CODE = 80;
+export function openClawCodexSetupPaths(targetRepo: string): string[] {
+  return targetRepo.toLowerCase() === OPENCLAW_REPOSITORY &&
+    process.env.CLAWSWEEPER_OPENCLAW_CODEX_SETUP_SCRIPT
+    ? ["extensions/codex/package.json"]
+    : [];
+}
+
 export function prepareOpenClawCodexSourceForReview(options: {
   targetRepo: string;
   reviewDir: string;
@@ -18,7 +26,7 @@ export function prepareOpenClawCodexSourceForReview(options: {
   spawn?: Spawn;
 }): void {
   if (options.targetRepo.toLowerCase() !== OPENCLAW_REPOSITORY) return;
-  const env = options.env ?? process.env;
+  const env = reviewCheckoutEnvironment(options.env ?? process.env);
   const script = env.CLAWSWEEPER_OPENCLAW_CODEX_SETUP_SCRIPT;
   if (!script) return;
 

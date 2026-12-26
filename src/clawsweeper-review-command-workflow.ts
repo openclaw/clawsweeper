@@ -1,6 +1,15 @@
 import { DEFAULT_REVIEW_CODEX_TIMEOUT_MS } from "./clawsweeper-policy.js";
 import { localReviewCommand } from "./clawsweeper-local-composition.js";
 import { runPreparedReviewItem, writePreparedReviewReport } from "./clawsweeper-review-item.js";
+import { issueReviewPaths } from "./review-checkout-scope.js";
+import { createTransientReviewOutput } from "./review-output-policy.js";
+import { openClawCodexSetupPaths } from "./openclaw-codex-source.js";
+import {
+  localPolicyFallbacks,
+  reviewPolicySelection,
+  localPolicyHash,
+} from "./local-review-policy.js";
+import { materializeLocalReviewTree } from "./clawsweeper-review-blobs.js";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { oversizedPrSourceSnapshot } from "./clawsweeper-oversized-pr-freshness.js";
 import { reportReviewDecision } from "./report-review-decision.js";
@@ -264,6 +273,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
       humanLocalReview,
       openclawDir,
       artifactDir,
+      reviewWorkspace,
       reviewWorkspaceDir,
       itemsDir,
       batchSize,
@@ -282,7 +292,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
       suppliedReviewLease,
       forcedLoginMethod,
       loadReviewGitInfo,
-      reviewPolicy,
+      reviewPolicy: basePolicy,
       explicitDispatch,
       maintainerRequest,
       additionalPrompt,
@@ -368,8 +378,20 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
     let completed = 0;
     let cacheHits = 0;
     try {
+      let policy: { fallbacks: string[]; hash: string } | undefined;
+      function selectedPolicy() {
+        if (policy) return policy;
+        const fallbacks =
+          localOnly && prAdmissionInput?.admission.admitted !== false
+            ? (dependencies.readLocalPolicyFallbacks ?? localPolicyFallbacks)(
+                openclawDir,
+                reviewWorkspaceDir,
+              )
+            : [];
+        return (policy = { fallbacks, hash: localPolicyHash(basePolicy, fallbacks) });
+      }
       const reviewTreesDir = join(realpathSync(reviewWorkspaceDir), "review-trees");
-      if (readonlyOpenclaw) makeTreeReadOnly(openclawDir, readonlyModeSnapshots);
+      if (readonlyOpenclaw && !localOnly) makeTreeReadOnly(openclawDir, readonlyModeSnapshots);
       assertCurrentOutputBudget();
       const selectionOptions: Parameters<typeof selectCandidates>[0] = {
         batchSize,
@@ -377,7 +399,11 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
         shardIndex,
         shardCount,
         itemsDir,
-        reviewPolicy,
+        // Scans need the policy hash to select due items. Exact selection needs only
+        // GitHub state, so a closed target can be reported without starting Codex.
+        get reviewPolicy() {
+          return selectedPolicy().hash;
+        },
       };
       if (itemNumber) selectionOptions.itemNumber = itemNumber;
       if (itemNumbers) selectionOptions.itemNumbers = itemNumbers;
@@ -426,6 +452,9 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
           `[review] ${new Date().toISOString()} shard=${shardIndex}/${shardCount} selected=${candidates.length} scanned_pages=${scannedPages}`,
         );
       }
+      const { fallbacks, hash: reviewPolicy } = candidates.length
+        ? selectedPolicy()
+        : (policy ?? { fallbacks: [], hash: basePolicy });
       writeOutputMetadata(
         join(artifactDir, "selection.json"),
         JSON.stringify({ shardIndex, shardCount, scannedPages, candidates, reviewPolicy }, null, 2),
@@ -463,6 +492,28 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
         let reviewOpenclawDir = openclawDir;
         let pullRequestReviewTreeDir: string | null = null;
         let pullRequestReviewTreeSha: string | null = null;
+        let issueWorkspace: ReturnType<typeof createTransientReviewOutput> | undefined;
+        const policySelection = reviewPolicySelection(fallbacks);
+        let issueScope = "";
+        let issueDir = "";
+        const issueOrPreparedTree = (context?: ItemContext): string => {
+          if (!localOnly || item.kind !== "issue") return reviewOpenclawDir;
+          const hints = issueReviewPaths(item.title, asRecord(context?.issue).body);
+          const scope = JSON.stringify(hints);
+          if (issueWorkspace && scope === issueScope) return issueDir;
+          if (issueWorkspace) {
+            restoreTreeModes(itemReadonlyModeSnapshots);
+            itemReadonlyModeSnapshots.length = 0;
+            issueWorkspace.cleanup();
+          }
+          issueWorkspace = createTransientReviewOutput("clawsweeper-issue-", reviewWorkspace);
+          issueDir = materializeLocalReviewTree(openclawDir, git.mainSha, issueWorkspace, {
+            ...policySelection, evidencePaths: hints, setupPaths: openClawCodexSetupPaths(item.repo), resolveBlobSizes: dependencies.resolveReviewBlobSizes,
+          });
+          if (readonlyOpenclaw) makeTreeReadOnly(issueDir, itemReadonlyModeSnapshots);
+          issueScope = scope;
+          return issueDir;
+        };
         let diagnosticPrompt = "";
         let diagnosticSourceSha = process.env.EXACT_REVIEW_SOURCE_HEAD_SHA;
         const codexWorkDir = join(artifactDir, "codex");
@@ -505,17 +556,20 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
         };
         let cachePreflightState: "not_run" | "passed" | "failed" = "not_run";
         let structuralScanIdentity: { baseSha: string; headSha: string } | null = null;
-        const preparePullRequestReviewTree = (headSha: string): boolean => {
+        let preparedBase: string | undefined;
+        const preparePullRequestReviewTree = (headSha: string, context?: ItemContext): boolean => {
+          const base = asRecord(asRecord(context?.pullRequest).base).sha ?? (structuralScanIdentity?.headSha === headSha ? structuralScanIdentity.baseSha : undefined);
+          const baseSha = typeof base === "string" && base ? base : undefined;
           if (item.kind !== "pull_request") return true;
           diagnosticSourceSha = headSha;
-          if (pullRequestReviewTreeDir && pullRequestReviewTreeSha === headSha) return true;
-          if (pullRequestReviewTreeDir) {
+          if (pullRequestReviewTreeDir && pullRequestReviewTreeSha === headSha && preparedBase === baseSha) return true;
+          if (pullRequestReviewTreeDir && (!localOnly || pullRequestReviewTreeSha !== null)) {
             restoreTreeModes(itemReadonlyModeSnapshots);
             itemReadonlyModeSnapshots.length = 0;
             if (
               !removePullRequestReviewTree({
                 targetDir: openclawDir,
-                worktreeDir: pullRequestReviewTreeDir,
+                worktreeDir: pullRequestReviewTreeDir, localOnly,
               })
             ) {
               return false;
@@ -530,13 +584,14 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
               targetDir: openclawDir,
               worktreeDir: pullRequestReviewTreeDir,
               itemNumber: item.number,
-              headSha,
+              headSha, localOnly, ...policySelection, setupPaths: openClawCodexSetupPaths(item.repo), ...(baseSha ? { baseSha } : {}),
             })
           ) {
             return false;
           }
           reviewOpenclawDir = pullRequestReviewTreeDir;
           pullRequestReviewTreeSha = headSha;
+          preparedBase = baseSha;
           if (readonlyOpenclaw) {
             makeTreeReadOnly(reviewOpenclawDir, itemReadonlyModeSnapshots);
           }
@@ -544,7 +599,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
         };
         const cachePreflightPasses = (headSha: string | null, context?: ItemContext): boolean => {
           if (cachePreflightState !== "not_run") return cachePreflightState === "passed";
-          if (item.kind === "pull_request" && (!headSha || !preparePullRequestReviewTree(headSha))) {
+          if (item.kind === "pull_request" && (!headSha || !preparePullRequestReviewTree(headSha, context))) {
             cachePreflightState = "failed";
           } else {
             const base = asRecord(asRecord(context?.pullRequest).base);
@@ -565,10 +620,10 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
                 gitMetadata,
               ),
               scanSource: item.kind === "pull_request"
-                ? { kind: "committed", baseSha: typeof baseSha === "string" ? baseSha : "", headSha: headSha ?? "", gitMetadata }
-                : { kind: "prompt" },
+                ? { kind: "committed", sourceCheckout: openclawDir, baseSha: typeof baseSha === "string" ? baseSha : "", headSha: headSha ?? "", gitMetadata }
+                : { kind: "prompt", sourceCheckout: openclawDir },
               itemNumber: item.number,
-              openclawDir: reviewOpenclawDir,
+              openclawDir: issueOrPreparedTree(context),
               preserveCodexAuth: localOnly,
               timeoutMs: timeoutMs === 0 ? DEFAULT_REVIEW_CODEX_TIMEOUT_MS : timeoutMs,
             });
@@ -1080,7 +1135,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
           : context.sourceRevision ?? diagnosticSourceSha;
         if (item.kind === "pull_request") {
           const headSha = pullHeadShaFromContext(context);
-          if (!headSha || !preparePullRequestReviewTree(headSha)) {
+          if (!headSha || !preparePullRequestReviewTree(headSha, context)) {
             throw new ReviewSourcePreparationError(
               "review_checkout_unavailable",
               "Could not prepare the pinned review checkout.",
@@ -1412,9 +1467,11 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
           reviewOutputMediaLimits(outputBudget, proofScratchDir), writeOutputMetadata,
         );
         const usageLedger = reviewLedger;
+        reviewOpenclawDir = issueOrPreparedTree(context);
         const { decision, runtime, codexFailure, codexFailureRetryable, snapshotHash } = runPreparedReviewItem({
           item, context, git, model, sandboxMode, localOnly, localRange: false,
-          reviewOpenclawDir, reviewTreesDir, additionalPrompt, proofScratchDir,
+          sourceCheckout: openclawDir,
+          reviewOpenclawDir, reviewTreesDir: issueWorkspace ? join(realpathSync(issueWorkspace.path), "review-trees") : reviewTreesDir, additionalPrompt: policySelection.prompt(additionalPrompt), proofScratchDir,
           preparedMediaProof, resolveProvenancePull, shardIndex, shardCount, timeoutMs,
           humanLocalReview, outputSelection, outputBudget, itemOutputBudget, codexWorkDir,
           forcedLoginMethod, itemCodexProfile, existingPriorReview, contextElapsedMs,
@@ -1517,12 +1574,14 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
               dependencies.activeReviewMutationRunner = previousReviewMutationRunner;
             } finally {
               restoreTreeModes(itemReadonlyModeSnapshots);
+              issueWorkspace?.cleanup();
               if (
                 pullRequestReviewTreeDir &&
+                (!localOnly || pullRequestReviewTreeSha !== null) &&
                 !itemRecoveryRequired &&
                 !removePullRequestReviewTree({
                   targetDir: openclawDir,
-                  worktreeDir: pullRequestReviewTreeDir,
+                  worktreeDir: pullRequestReviewTreeDir, localOnly,
                 })
               ) {
                 const detail = [

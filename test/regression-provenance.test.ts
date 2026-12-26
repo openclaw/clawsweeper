@@ -1,3 +1,4 @@
+import { writeNodeCodex } from "./helpers/local-review-codex.ts";
 import { assertChildExited } from "./helpers/assert-child-exited.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -669,10 +670,8 @@ test("local review publishes host facts through the report and public comment ro
   useFakeScanner(t);
   const f = historyFixture();
   try {
-    const fakeCodexScript = join(f.root, "fake-codex.mjs");
-    const fakeCodex = join(f.root, process.platform === "win32" ? "fake-codex.cmd" : "fake-codex");
-    writeFileSync(
-      fakeCodexScript,
+    const fakeCodex = writeNodeCodex(
+      f.root,
       `import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 const args = process.argv.slice(2);
@@ -685,13 +684,6 @@ if (args[0] === 'sandbox') {
 fs.readFileSync(0, 'utf8');
 process.stdout.write(fs.readFileSync(process.env.FIXTURE_DECISION, 'utf8') + '\\n');
 `,
-    );
-    writeFileSync(
-      fakeCodex,
-      process.platform === "win32"
-        ? `@echo off\r\n"${process.execPath}" "${fakeCodexScript}" %*\r\n`
-        : `#!/bin/sh\nexec "${process.execPath}" "${fakeCodexScript}" "$@"\n`,
-      { mode: 0o755 },
     );
     const decisionFile = join(f.root, "decision.json");
     const runReview = (checkout: string, owners: unknown[], name: string) => {

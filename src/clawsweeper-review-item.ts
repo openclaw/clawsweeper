@@ -1,3 +1,4 @@
+import { localLfsEvidencePrompt } from "./clawsweeper-review-lfs.js";
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { requiredDocsSources } from "./issue-docs-close-evidence.js";
@@ -9,7 +10,10 @@ import { AgentInputScanError } from "./agent-input-scan.js";
 import { reviewNetworkCapability } from "./agent-runner.js";
 import { mediaProofRuntimeHints } from "./clawsweeper-media-proof.js";
 import { PUBLIC_CODEX_MODEL } from "./codex-env.js";
-import { LOCAL_REVIEW_WEB_SEARCH_CONFIG } from "./commit-sweeper.js";
+import {
+  LOCAL_REVIEW_PROJECT_DOC_CONFIG,
+  LOCAL_REVIEW_WEB_SEARCH_CONFIG,
+} from "./commit-sweeper.js";
 import { pullRequestHistoryCoverage } from "./pr-review-history.js";
 import { pullRequestProvenanceEvidence, type CommitPullResolver } from "./pr-review-provenance.js";
 import { produceReviewOutput, type configureReviewOutputItems } from "./review-output-policy.js";
@@ -58,6 +62,7 @@ export function runPreparedReviewItem(
     sandboxMode: string;
     localOnly: boolean;
     localRange: boolean;
+    sourceCheckout: string;
     reviewOpenclawDir: string;
     reviewTreesDir: string;
     additionalPrompt: string;
@@ -126,7 +131,11 @@ export function runPreparedReviewItem(
   // history local first, so host blame and the reviewer both read it.
   const historyCoverage =
     item.kind === "pull_request"
-      ? pullRequestHistoryCoverage({ targetDir: reviewOpenclawDir, context, mainSha: git.mainSha })
+      ? pullRequestHistoryCoverage({
+          targetDir: localOnly ? options.sourceCheckout : reviewOpenclawDir,
+          context,
+          mainSha: git.mainSha,
+        })
       : undefined;
   if (historyCoverage) {
     console.error(
@@ -143,14 +152,22 @@ export function runPreparedReviewItem(
           resolvePull: resolveProvenancePull,
         })
       : undefined;
-  const prompt = buildReviewPrompt(item, context, git, additionalPrompt, {
-    localRange,
-    ...mediaProofRuntimeHints(proofScratchDir, preparedMediaProof),
-    targetDir: reviewOpenclawDir,
-    ...reviewNetworkCapability(sandboxMode, reviewEnv),
-    ...(provenanceEvidence ? { provenanceEvidence } : {}),
-    ...(historyCoverage ? { historyCoverage } : {}),
-  });
+  const prompt = buildReviewPrompt(
+    item,
+    context,
+    git,
+    localOnly && options.sourceCheckout !== reviewOpenclawDir
+      ? localLfsEvidencePrompt(additionalPrompt, reviewOpenclawDir)
+      : additionalPrompt,
+    {
+      localRange,
+      ...mediaProofRuntimeHints(proofScratchDir, preparedMediaProof),
+      targetDir: reviewOpenclawDir,
+      ...reviewNetworkCapability(sandboxMode, reviewEnv),
+      ...(provenanceEvidence ? { provenanceEvidence } : {}),
+      ...(historyCoverage ? { historyCoverage } : {}),
+    },
+  );
   onPrompt?.(prompt.text);
   const snapshotHash = itemSnapshotHash(item, context);
   let decision: Decision;
@@ -193,6 +210,7 @@ export function runPreparedReviewItem(
           git,
           model,
           openclawDir: reviewOpenclawDir,
+          sourceCheckout: options.sourceCheckout,
           reviewTreeRoot: reviewTreesDir,
           reasoningEffort: itemCodexProfile.reasoningEffort,
           sandboxMode,
@@ -210,7 +228,10 @@ export function runPreparedReviewItem(
           streamFileBytes: itemOutputBudget.streamFileBytes,
           quietLogs: humanLocalReview,
           ...(options.onUsage ? { onUsage: options.onUsage } : {}),
-          ...(localRange ? { extraCodexConfig: [LOCAL_REVIEW_WEB_SEARCH_CONFIG] } : {}),
+          extraCodexConfig: [
+            ...(localRange ? [LOCAL_REVIEW_WEB_SEARCH_CONFIG] : []),
+            ...(localOnly ? [LOCAL_REVIEW_PROJECT_DOC_CONFIG] : []),
+          ],
         }),
     );
   } catch (error) {

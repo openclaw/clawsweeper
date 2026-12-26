@@ -1,3 +1,4 @@
+import { offlineLfsEnvironment } from "./clawsweeper-review-lfs.js";
 import { isRecord } from "./value-coerce.js";
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -13,7 +14,7 @@ const OPENCLAW_PROCESS_WORKER_PATH = fileURLToPath(
 );
 const OPENCLAW_READ_RECEIPT_PLUGIN_ID = "clawsweeper-read-receipt";
 const OPENCLAW_READ_RECEIPT_PLUGIN_PATH = fileURLToPath(
-  new URL(`./${OPENCLAW_READ_RECEIPT_PLUGIN_ID}.js`, import.meta.url),
+  new URL(`./${OPENCLAW_READ_RECEIPT_PLUGIN_ID}/`, import.meta.url),
 );
 const STDERR_FAILURE_TAIL_BYTES = 8 * 1024;
 
@@ -37,6 +38,7 @@ export interface OpenClawProcessOptions {
   outputFileBytes?: number;
   stdoutPath?: string;
   stderrPath?: string;
+  detached?: boolean;
   checkoutInspection?: { expectedText: string; expectedPath: string };
 }
 
@@ -51,14 +53,10 @@ export function runOpenclawProcess(options: OpenClawProcessOptions): CodexProces
   const receiptPath = join(stateDir, "read-receipt.jsonl");
   try {
     const timeoutSeconds = Math.max(1, Math.ceil(options.timeoutMs / 1_000));
-    writeFileSync(
-      configPath,
-      `${JSON.stringify(openclawConfig(options.env, timeoutSeconds, Boolean(options.checkoutInspection)))}\n`,
-      {
-        encoding: "utf8",
-        mode: 0o600,
-      },
-    );
+    writeFileSync(configPath, `${JSON.stringify(openclawConfig(options, timeoutSeconds))}\n`, {
+      encoding: "utf8",
+      mode: 0o600,
+    });
     writeFileSync(promptPath, options.prompt, { encoding: "utf8", mode: 0o600 });
     const sessionId = openclawSessionId(options.label);
     const args = [
@@ -86,6 +84,7 @@ export function runOpenclawProcess(options: OpenClawProcessOptions): CodexProces
     // subprocesses via its proxy auth mode.
     const childEnv: NodeJS.ProcessEnv = {
       ...pickEnv(options.env, OPENCLAW_CHILD_ENV_ALLOWLIST),
+      ...(options.detached ? offlineLfsEnvironment : {}),
       OPENCLAW_STATE_DIR: stateDir,
       OPENCLAW_CONFIG_PATH: configPath,
       OPENCLAW_WORKSPACE_DIR: options.cwd,
@@ -181,14 +180,16 @@ export function parseOpenclawJsonEnvelope(
 }
 
 function openclawConfig(
-  env: NodeJS.ProcessEnv,
+  { env, detached, checkoutInspection }: OpenClawProcessOptions,
   timeoutSeconds: number,
-  checkoutInspection: boolean,
 ): Record<string, unknown> {
   const config: Record<string, unknown> = {
     agents: {
       defaults: {
         skipBootstrap: true,
+        // Review policy is selected from pinned Git. Automatic workspace injection
+        // would add a shadowed root AGENTS.md before the review or read challenge.
+        ...(detached || checkoutInspection ? { contextInjection: "never" } : {}),
         sandbox: { mode: "off" },
         timeoutSeconds,
       },

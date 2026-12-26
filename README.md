@@ -647,9 +647,29 @@ allowance for bounded EOL expansion. Active filters, working-tree encodings, and
 ident expansion are refused through a bounded private Git index compatible with
 Git 2.39. That index reserves at most two files/128 MiB plus the workspace disk
 reserve before creation and is removed after inspection. Checkout hooks are disabled. Projected and
-actual checkout usage is capped at 200,000 files/2 GiB, and 1 GiB remains
-reserved on each filesystem used for checkout materialization or missing Git
-object acquisition; a shared filesystem is charged once. Media proof downloads
+actual checkout usage is capped at 200,000 files/2 GiB. Hosted checkouts reserve
+1 GiB on the workspace and Git object-store filesystems. Shared devices pay one reserve.
+Local reviews of large repositories or repositories with unrelated checkout transforms use
+a private sparse checkout of changed files, referenced issue paths and their ancestor policies.
+Each directory contributes its tracked `AGENTS.override.md`, or `AGENTS.md` when no override is tracked.
+For local Codex reviews, when neither standard name is tracked, the first tracked name in
+Codex’s configured `project_doc_fallback_filenames` wins. ClawSweeper resolves these settings for
+the source repository and reads policy contents from the selected commit.
+Apply policies from the root down to the reviewed path. Issue references can be bare paths or quoted paths
+containing spaces. If a referenced file uses a checkout encoding or unsupported filter, read its canonical blob
+with `git -c protocol.allow=never show HEAD:<path>`. Each local item keeps verified unchanged LFS bytes in
+its private `.git/clawsweeper-lfs/<sha256>` until checkout cleanup. A changed policy link remains available
+as raw link bytes when an override governs its directory, including a dangling in-tree link.
+Sparse reviews materialize link targets only for selected policies. Detached OpenClaw reviews disable automatic workspace
+context injection and read the selected policy explicitly. The private checkout uses the same source
+attributes captured for admission, including repository-specific `core.attributesFile` settings. Sparse read checks
+share their search budget across filenames and accept tracked text with Git's bounded `ident`
+expansion. Local reviews reserve 1 GiB on
+the workspace and any volume receiving missing Git blobs. Their temporary checkout owns its Git metadata and borrows existing source objects. A fully
+hydrated source can stay read-only. Git's built-in ident expansion is included in the checkout
+size estimate, including when Git uses SHA-256 object names.
+The full index stays pinned. Use `git -c protocol.allow=never show HEAD:<path>` to read
+other locally available committed context. Media proof downloads
 use at most 64 MiB per debug item and derived metadata/contact sheets at most
 16 MiB, subject to the remaining run byte and file allowances. Non-debug items
 use at most 32 MiB and 8 MiB respectively. Media admission reserves the non-media
@@ -733,10 +753,13 @@ publication and cache metrics stay in the hosted command. This is a source
 checkout entrypoint, not an installable package. Diagnostics integration remains
 separate; `codex:local:check` still invokes its existing model smoke test.
 
-Without `--target-dir`, `--local-range` reviews the checkout where the command
-was invoked. The review, input scan and artifact staging use the Git worktree
-root even from a subdirectory. Pass `--target-dir <path>` when invoking ClawSweeper from a
-different checkout. Local range review accepts unlisted and private repositories
+Without `--target-dir`, `--local-range` selects the Git worktree containing the
+current directory. Pass `--target-dir <path>` to select a different checkout.
+The reviewer reads the selected commit in a temporary checkout. Ignored files
+and working-copy policy overrides stay in the caller's checkout. Artifact
+staging uses the caller's worktree root even from a subdirectory. Codex can
+still load global instructions from its configured login profile.
+Local range review accepts unlisted and private repositories
 without central registration. `--target-repo owner/repo` overrides the existing
 `CLAWSWEEPER_TARGET_REPO` / `TARGET_REPO` selectors; otherwise the checkout's
 GitHub `origin` supplies its identity. For a checkout without a GitHub origin,
@@ -747,11 +770,10 @@ or apply. The range is `merge-base(<base>, HEAD)..HEAD`, includes
 committed work only, and refuses a dirty working tree. `--body-file` can supply
 the proposed PR body and `--additional-policy` can layer an extra local policy.
 
-This mode withholds GitHub token variables, points `gh` at an empty config
-directory inside private run scratch, disables Codex web search, skips host-side
-URL/media preprocessing, and makes no GitHub reads or writes. It is not
-air-gapped: the Codex model invocation still uses its configured network
-service.
+Reviewer tools receive an empty `gh` config and no GitHub token variables.
+Local range reviews disable Codex web search and skip URL/media preprocessing.
+Host-side provenance can query GitHub, history preparation can fetch missing
+blobs, and inference uses the configured model service.
 
 To keep local follow-up context without retaining reports or debug artifacts,
 pass `--local-history` on the first `--local-range` or `--local-only` review

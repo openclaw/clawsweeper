@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import type { TestContext } from "node:test";
 import { windowsSystemExecutable } from "../dist/command.js";
@@ -139,7 +139,8 @@ ${body}
 }
 
 export function useFakeScanner(t: TestContext, body = ""): string {
-  const bin = mkdtempSync(join(tmpdir(), "clawsweeper-scan-tool-test-"));
+  // The scanner must live outside both checkouts. A runner can keep its temp directory in the repo.
+  const bin = mkdtempSync(join(homedir(), ".clawsweeper-scan-tool-test-"));
   writeFakeScanner(bin, body);
   const previousPath = process.env.PATH;
   process.env.PATH = `${bin}${delimiter}${previousPath ?? ""}`;

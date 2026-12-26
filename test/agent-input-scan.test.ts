@@ -584,14 +584,36 @@ test("checkout-controlled scanner is never executed", (t) => {
   assert.equal(existsSync(f.calls), false);
 });
 
+test("detached review excludes the caller checkout from scanner discovery", (t) => {
+  const f = fixture(t);
+  const sourceCheckout = join(f.root, "caller");
+  mkdirSync(sourceCheckout);
+  writeFileSync(
+    join(sourceCheckout, process.platform === "win32" ? "trufflehog.exe" : "trufflehog"),
+    "",
+    { mode: 0o755 },
+  );
+  disableManagedScanner(t);
+  const previousPath = process.env.PATH;
+  process.env.PATH = sourceCheckout;
+  t.after(() => {
+    process.env.PATH = previousPath;
+  });
+  assert.throws(() => f.run({ kind: "prompt", sourceCheckout }), /scanner_unavailable/);
+  assert.equal(existsSync(f.calls), false);
+});
+
 test("managed scanner cache roots inside either checkout refuse before bootstrap writes", (t) => {
   const f = fixture(t);
+  const source = join(f.root, "source");
+  mkdirSync(source);
   for (const root of [
+    join(source, "managed-scanner-cache"),
     join(f.cwd, "managed-scanner-cache"),
     join(process.cwd(), `.managed-scanner-cache-${Date.now()}`),
   ]) {
     assert.throws(
-      () => managedScannerCacheRoot({ CLAWSWEEPER_REVIEW_TOOLS_DIR: root }, f.cwd, f.cwd),
+      () => managedScannerCacheRoot({ CLAWSWEEPER_REVIEW_TOOLS_DIR: root }, f.cwd, f.cwd, source),
       /unsafe_path/,
     );
     assert.equal(existsSync(root), false, "rejected cache roots must not be created");

@@ -1,5 +1,12 @@
-import { cpSync, existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
-import { join, relative } from "node:path";
+import {
+  localPolicyFallbacks,
+  reviewPolicySelection,
+  localPolicyHash,
+} from "./local-review-policy.js";
+import { cpSync, existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
+import { openClawCodexSetupPaths } from "./openclaw-codex-source.js";
+import { materializeLocalReviewTree } from "./clawsweeper-review-blobs.js";
 import { boolArg, stringArg, type Args } from "./clawsweeper-args.js";
 import { agentInputScanFailureExitCode } from "./agent-input-scan.js";
 import { LOCAL_CODEX_PROFILE } from "./codex-item-profile.js";
@@ -53,8 +60,8 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
     localRangeData,
     openclawDir,
     artifactDir,
+    reviewWorkspace,
     stagedDestination,
-    reviewWorkspaceDir,
     model,
     sandboxMode,
     timeoutMs,
@@ -62,7 +69,7 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
     readonlyOpenclaw,
     forcedLoginMethod,
     git,
-    reviewPolicy,
+    reviewPolicy: basePolicy,
     shardIndex,
     shardCount,
     outputSelection,
@@ -121,8 +128,24 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
     outputEmitted = true;
   };
   try {
-    const reviewTreesDir = join(realpathSync(reviewWorkspaceDir), "review-trees");
-    if (readonlyOpenclaw) dependencies.makeTreeReadOnly(openclawDir, readonlyModeSnapshots);
+    const fallbacks = (dependencies.readLocalPolicyFallbacks ?? localPolicyFallbacks)(
+      openclawDir,
+      reviewWorkspace.path,
+    );
+    const selection = reviewPolicySelection(fallbacks);
+    const reviewPolicy = localPolicyHash(basePolicy, fallbacks);
+    const reviewOpenclawDir = materializeLocalReviewTree(
+      openclawDir,
+      localRangeData.headSha,
+      reviewWorkspace,
+      {
+        ...selection,
+        baseSha: localRangeData.baseSha,
+        setupPaths: openClawCodexSetupPaths(item.repo),
+      },
+    );
+    const reviewTreesDir = dirname(reviewOpenclawDir);
+    if (readonlyOpenclaw) dependencies.makeTreeReadOnly(reviewOpenclawDir, readonlyModeSnapshots);
     assertCurrentOutputBudget();
     const itemOutputBudget = configureReviewOutputItems(outputBudget, 1);
     assertReviewOutputFilePeak(outputSelection.retention, 1);
@@ -178,9 +201,10 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
         sandboxMode,
         localOnly: true,
         localRange: true,
-        reviewOpenclawDir: openclawDir,
+        sourceCheckout: openclawDir,
+        reviewOpenclawDir,
         reviewTreesDir,
-        additionalPrompt,
+        additionalPrompt: selection.prompt(additionalPrompt),
         proofScratchDir,
         preparedMediaProof: { manifestPath: null, summaryPath: null, artifacts: [] },
         resolveProvenancePull: dependencies.resolveProvenancePull,

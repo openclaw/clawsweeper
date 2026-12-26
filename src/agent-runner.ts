@@ -1,3 +1,6 @@
+import { reviewCheckoutEnvironment } from "./command.js";
+import { checkoutChallengeLine } from "./review-checkout-scope.js";
+import { offlineLfsEnvironment } from "./clawsweeper-review-lfs.js";
 import { DEFAULT_REVIEW_CODEX_TIMEOUT_MS } from "./clawsweeper-policy.js";
 import { randomInt } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -65,6 +68,9 @@ export function reviewNetworkCapability(
 export function runAgentProcess(options: RunAgentProcessOptions): CodexProcessResult {
   if (options.diagnosticPromptPath) rmSync(options.diagnosticPromptPath, { force: true });
   const runner = agentRunner(options.env);
+  const detached = Boolean(
+    options.scanSource.sourceCheckout && options.scanSource.sourceCheckout !== options.cwd,
+  );
   if (runner === "openclaw") {
     if (options.timeoutMs === null) throw new Error("An untimed review requires Codex.");
     openclawModel(options.env);
@@ -111,7 +117,9 @@ export function runAgentProcess(options: RunAgentProcessOptions): CodexProcessRe
     return runCodexProcess({
       args: managedOutput ? managedCodexStdoutArgs(args) : args,
       cwd: options.cwd,
-      env: options.env,
+      env: detached
+        ? { ...reviewCheckoutEnvironment(options.env), ...offlineLfsEnvironment }
+        : options.env,
       input: prompt,
       timeoutMs: options.timeoutMs === null ? null : remainingMs,
       ...(options.tailBytes === undefined ? {} : { tailBytes: options.tailBytes }),
@@ -132,6 +140,7 @@ export function runAgentProcess(options: RunAgentProcessOptions): CodexProcessRe
 
   const model = openclawModel(options.env);
   const rawResult = runOpenclawProcess({
+    detached,
     label: options.label,
     prompt,
     model,
@@ -182,10 +191,10 @@ export function runAgentCheckoutInspection(options: {
     if (remaining <= 0) throw new AgentInputScanError("deadline");
     return remaining;
   };
-  const env = { ...options.env, GIT_OPTIONAL_LOCKS: "0" };
+  const env = { ...reviewCheckoutEnvironment(options.env), GIT_OPTIONAL_LOCKS: "0" };
   // Large repositories list tens of thousands of tracked paths (openclaw/openclaw
   // exceeds 3 MB); the 1 MB spawnSync default returns ENOBUFS and fails inspection.
-  const trackedFiles = spawnSync("git", ["ls-files", "--stage", "-z"], {
+  const trackedFiles = spawnSync("git", ["ls-files", "-t", "--stage", "-z"], {
     cwd: options.cwd,
     encoding: "utf8",
     env,
@@ -198,7 +207,7 @@ export function runAgentCheckoutInspection(options: {
     if (separator < 0) return [];
     const metadata = entry.slice(0, separator);
     const path = entry.slice(separator + 1);
-    return /^(?:100644|100755) [0-9a-f]{40,64} 0$/.test(metadata) && path ? [path] : [];
+    return /^H (?:100644|100755) [0-9a-f]{40,64} 0$/.test(metadata) && path ? [path] : [];
   });
   const start = candidates.length > 0 ? randomInt(candidates.length) : 0;
   const orderedCandidates = [...candidates.slice(start), ...candidates.slice(0, start)];
@@ -304,7 +313,7 @@ function selectOpenclawCheckoutChallenge(
       for (let offset = 0; offset < lines.length; offset += 1) {
         const lineNumber = ((start + offset) % lines.length) + 1;
         const text = lines[lineNumber - 1]?.trim() ?? "";
-        if (text.length >= 16 && text.length <= 512 && !hasDisallowedControlCharacter(text)) {
+        if (checkoutChallengeLine(text)) {
           return { path, lineNumber, text };
         }
       }
@@ -313,14 +322,6 @@ function selectOpenclawCheckoutChallenge(
     }
   }
   return undefined;
-}
-
-function hasDisallowedControlCharacter(value: string): boolean {
-  for (let index = 0; index < value.length; index += 1) {
-    const codeUnit = value.charCodeAt(index);
-    if (codeUnit < 32 || codeUnit === 127) return true;
-  }
-  return false;
 }
 
 function failedCheckoutInspection(error: unknown): CodexProcessResult {

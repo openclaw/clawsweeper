@@ -12,7 +12,6 @@ import {
   mkdtempSync,
   renameSync,
   readFileSync,
-  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -839,19 +838,34 @@ test("--local-range failure emits one JSON result and removes default scratch", 
   const fakeCodex = writeNodeCodex(
     codexDir,
     `import fs from "node:fs";
-fs.writeFileSync(process.env.FAKE_CODEX_MARKER, process.cwd() + "\\n" + process.env.GH_CONFIG_DIR + "\\n");
+fs.writeFileSync(process.env.FAKE_CODEX_MARKER, JSON.stringify({
+  cwd: process.cwd(), ghConfigDir: process.env.GH_CONFIG_DIR,
+  rootPolicy: fs.readFileSync("AGENTS.md", "utf8"),
+  scopedPolicy: fs.readFileSync("src/AGENTS.md", "utf8"),
+  hasPersonalOverride: fs.existsSync("AGENTS.override.md"),
+}));
 process.exit(1);
 `,
   );
   try {
     writeFileSync(join(dir, "a.txt"), "base\n");
-    git(dir, "add", "a.txt");
+    mkdirSync(join(dir, "src"));
+    writeFileSync(join(dir, "AGENTS.md"), "committed root");
+    writeFileSync(join(dir, "src", "AGENTS.md"), "committed scoped");
+    mkdirSync(join(dir, "visible"));
+    writeFileSync(join(dir, "visible", "normal.txt"), "ordinary source");
+    writeFileSync(join(dir, ".gitignore"), "AGENTS.override.md\n");
+    writeFileSync(join(dir, "AGENTS.override.md"), "caller only");
+    git(dir, "add", ".");
     git(dir, "commit", "-q", "-m", "init");
     git(dir, "branch", "base-ref");
     writeFileSync(join(dir, "a.txt"), "base\nfeature\n");
     git(dir, "add", "a.txt");
     git(dir, "commit", "-q", "-m", "feat: local range");
 
+    git(dir, "sparse-checkout", "set", "--cone", "visible");
+    const sparseIndex = git(dir, "ls-files", "-t");
+    assert.equal(existsSync(join(dir, "src", "AGENTS.md")), false);
     const result = spawnReview(
       CLI,
       [
@@ -878,8 +892,17 @@ process.exit(1);
     );
 
     assert.notEqual(result.status, 0, "fake Codex should make the review fail after setup");
-    const [codexCwd, ghConfigDir] = readFileSync(fakeCodexMarker, "utf8").trim().split("\n");
-    assert.equal(realpathSync(codexCwd ?? ""), realpathSync(dir));
+    const { cwd, ghConfigDir, rootPolicy, scopedPolicy, hasPersonalOverride } = JSON.parse(
+      readFileSync(fakeCodexMarker, "utf8"),
+    );
+    assert.equal(rootPolicy, "committed root");
+    assert.equal(scopedPolicy, "committed scoped");
+    assert.equal(hasPersonalOverride, false);
+    assert.equal(git(dir, "ls-files", "-t"), sparseIndex);
+    assert.equal(existsSync(join(dir, "src", "AGENTS.md")), false);
+    assert.equal(basename(cwd), "0");
+    assert.equal(existsSync(cwd), false);
+    assert.ok(!git(dir, "worktree", "list", "--porcelain").includes(cwd));
     assert.equal(basename(ghConfigDir ?? ""), ".gh-empty");
     assert.match(basename(dirname(ghConfigDir ?? "")), /^clawsweeper-review-/);
     assert.equal(existsSync(dirname(ghConfigDir ?? "")), false);

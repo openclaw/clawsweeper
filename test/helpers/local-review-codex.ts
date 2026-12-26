@@ -1,11 +1,37 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+// Shared with the CommonJS commit-review fixtures. The app-server keeps stdin
+// open until it has answered config/read, just like the genuine executable.
+export const policyServerFixture = `let pending = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (data) => {
+  pending += data;
+  const lines = pending.split("\\n");
+  pending = lines.pop();
+  for (const line of lines) {
+    const request = JSON.parse(line);
+    if (request.method === "initialized") continue;
+    const config = { project_doc_fallback_filenames: JSON.parse(process.env.FIXTURE_POLICY_NAMES || "[]") };
+    if (request.method === "config/read" && process.env.FIXTURE_POLICY_SOURCE && request.params.cwd !== process.env.FIXTURE_POLICY_SOURCE) process.exit(7);
+    const result = request.method === "initialize" ? { userAgent: "fixture" } : { config };
+    process.stdout.write(JSON.stringify({ id: request.id, result }) + "\\n");
+  }
+});`;
+
 export function writeNodeCodex(harness: string, script: string): string {
   const fakeCodexScript = join(harness, "fake-codex.mjs");
   const fakeCodex =
     process.platform === "win32" ? join(harness, "fake-codex.cmd") : join(harness, "fake-codex");
-  writeFileSync(fakeCodexScript, script);
+  writeFileSync(
+    fakeCodexScript,
+    `if (process.argv[2] === "app-server") {
+${policyServerFixture}
+await new Promise(resolve => process.stdin.once("end", resolve));
+process.exit(0);
+}
+${script}`,
+  );
   if (process.platform === "win32") {
     writeFileSync(fakeCodex, `@echo off\r\n"${process.execPath}" "${fakeCodexScript}" %*\r\n`);
   } else {

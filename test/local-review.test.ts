@@ -1,3 +1,4 @@
+import { policyServerFixture } from "./helpers/local-review-codex.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { useFakeScanner } from "./agent-input-scan-helpers.ts";
@@ -5,6 +6,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -13,7 +15,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
   commitMetadata,
@@ -81,15 +83,21 @@ ${admission === "invalid-output" ? "process.exit(183);" : ""}
       );
       try {
         git(dir, "branch", "local-base");
-        writeFileSync(join(dir, "feature.txt"), "offline proof\n");
-        git(dir, "add", "feature.txt");
+        mkdirSync(join(dir, "feature"));
+        writeFileSync(join(dir, "feature", "source.txt"), "offline proof\n");
+        writeFileSync(join(dir, "feature", "Team rules.md"), "tracked team policy");
+        writeFileSync(join(dir, "AGENTS.md"), "committed root");
+        writeFileSync(join(dir, ".gitignore"), "AGENTS.override.md\n");
+        writeFileSync(join(dir, "AGENTS.override.md"), "caller only");
+        git(dir, "add", ".");
         git(dir, "commit", "-q", "-m", "feat: preserve offline local review");
 
         const capture = join(harness, "capture.json");
-        const fakeCodex = join(harness, "codex");
+        const fakeCodex = join(harness, "codex.cjs");
         writeFileSync(
           fakeCodex,
           `#!/usr/bin/env node
+if (process.argv[2] === "app-server") { ${policyServerFixture} } else {
 const fs = require("node:fs");
 const args = process.argv.slice(2);
 const tokens = [
@@ -102,12 +110,16 @@ const tokens = [
 ];
 fs.writeFileSync(process.env.LOCAL_REVIEW_PROOF_CAPTURE, JSON.stringify({
   args,
+  cwd: process.cwd(),
+  rootPolicy: fs.readFileSync("AGENTS.md", "utf8"),
+  hasPersonalOverride: fs.existsSync("AGENTS.override.md"),
   leakedTokens: tokens.filter((name) => Boolean(process.env[name])),
   ghConfigDir: process.env.GH_CONFIG_DIR,
   prompt: fs.readFileSync(0, "utf8"),
 }));
 if (args.includes("--output-last-message")) process.exit(2);
 process.stdout.write("---\\nresult: success\\n---\\n\\nOffline local review completed.\\n\\n");
+}
 `,
         );
         chmodSync(fakeCodex, 0o755);
@@ -125,6 +137,7 @@ process.stdout.write("---\\nresult: success\\n---\\n\\nOffline local review comp
           ],
           {
             CODEX_BIN: fakeCodex,
+            FIXTURE_POLICY_NAMES: JSON.stringify(["Missing policy.md", "Team rules.md"]),
             LOCAL_REVIEW_PROOF_CAPTURE: capture,
             GH_TOKEN: "must-not-reach-reviewer",
             GITHUB_TOKEN: "must-not-reach-reviewer",
@@ -148,11 +161,21 @@ process.stdout.write("---\\nresult: success\\n---\\n\\nOffline local review comp
         assert.equal(result.status, 0, result.out);
         const recorded = JSON.parse(readFileSync(capture, "utf8")) as {
           args: string[];
+          cwd: string;
+          rootPolicy: string;
+          hasPersonalOverride: boolean;
           leakedTokens: string[];
           ghConfigDir: string;
           prompt: string;
         };
+        assert.match(recorded.prompt, /\["Team rules.md"\]/);
+        assert.doesNotMatch(recorded.prompt, /Missing policy.md/);
         assert.deepEqual(recorded.leakedTokens, []);
+        assert.equal(recorded.rootPolicy, "committed root");
+        assert.equal(recorded.hasPersonalOverride, false);
+        assert.equal(existsSync(recorded.cwd), false);
+        assert.ok(!git(dir, "worktree", "list", "--porcelain").includes(recorded.cwd));
+        assert.ok(recorded.args.includes("project_doc_max_bytes=0"));
         assert.ok(existsSync(recorded.ghConfigDir));
         assert.ok(recorded.args.includes('web_search="disabled"'));
         const sandboxIndex = recorded.args.indexOf("--sandbox");
@@ -160,7 +183,11 @@ process.stdout.write("---\\nresult: success\\n---\\n\\nOffline local review comp
         assert.match(recorded.prompt, /do not run gh/i);
         assert.match(recorded.prompt, /do not .*network request/i);
         assert.match(recorded.prompt, /Target repo: example\/private-tool/);
-        assert.match(recorded.prompt, /read the target\s+repository's full `AGENTS\.md`/);
+        assert.match(recorded.prompt, /root and in each ancestor of a changed path, in full/);
+        assert.match(
+          recorded.prompt,
+          /select `AGENTS\.override\.md` if tracked, otherwise `AGENTS\.md` if tracked/,
+        );
         assert.match(result.out, /local-review\.md/);
       } finally {
         rmSync(dir, { recursive: true, force: true });
@@ -200,23 +227,39 @@ test(
     try {
       git(dir, "branch", "local-base");
       git(dir, "commit", "-q", "--allow-empty", "-m", "test: empty local review");
-      const fakeCodex = join(harness, "codex");
+      const fakeCodex = join(harness, "codex.cjs");
       writeFileSync(
         fakeCodex,
         `#!/usr/bin/env node
+if (process.argv[2] === "app-server") { ${policyServerFixture} } else {
 const fs = require("node:fs");
 const args = process.argv.slice(2);
 fs.writeFileSync(process.env.LOCAL_REVIEW_PROOF_CAPTURE, process.env.GH_CONFIG_DIR);
 process.stdout.write("---\\nresult: success\\n---\\n\\nTransient local review completed.\\n\\n");
 process.exitCode = Number(process.env.LOCAL_REVIEW_EXIT_STATUS || "0");
+}
 `,
       );
       chmodSync(fakeCodex, 0o755);
 
-      for (const [format, exitStatus] of [
+      const cleanupProbe = join(harness, "cleanup-probe.mjs");
+      writeFileSync(
+        cleanupProbe,
+        `import fs from 'node:fs';
+import { basename } from 'node:path';
+import { syncBuiltinESMExports } from 'node:module';
+const rm = fs.rmSync;
+fs.rmSync = (path, options) => {
+  rm(path, options);
+  if (basename(String(path)).startsWith('clawsweeper-commit-workspace-')) throw Error('fixture checkout cleanup failed');
+};
+syncBuiltinESMExports();`,
+      );
+      for (const [format, exitStatus, cleanupFailure] of [
         ["text", 0],
         ["json", 0],
         ["json", 7],
+        ["json", 0, true],
       ] as const) {
         const capture = join(harness, `${format}-${exitStatus}.txt`);
         const result = runLocalReview(
@@ -233,8 +276,17 @@ process.exitCode = Number(process.env.LOCAL_REVIEW_EXIT_STATUS || "0");
             CODEX_BIN: fakeCodex,
             LOCAL_REVIEW_PROOF_CAPTURE: capture,
             LOCAL_REVIEW_EXIT_STATUS: String(exitStatus),
+            ...(cleanupFailure
+              ? { NODE_OPTIONS: "--import=" + pathToFileURL(cleanupProbe).href }
+              : {}),
           },
         );
+        if (cleanupFailure) {
+          assert.equal(result.status, 1, result.out);
+          assert.equal(JSON.parse(result.stdout).status, "failed");
+          assert.equal(existsSync(readFileSync(capture, "utf8")), false);
+          continue;
+        }
         assert.equal(result.status, 0, result.out);
         const ghConfigDir = readFileSync(capture, "utf8");
         assert.equal(existsSync(ghConfigDir), false);
@@ -272,12 +324,14 @@ test(
     try {
       git(dir, "branch", "local-base");
       git(dir, "commit", "-q", "--allow-empty", "-m", "test: oversized review output");
-      const fakeCodex = join(harness, "codex");
+      const fakeCodex = join(harness, "codex.cjs");
       writeFileSync(
         fakeCodex,
         `#!/usr/bin/env node
+if (process.argv[2] === "app-server") { ${policyServerFixture} } else {
 const fs = require("node:fs");
 process.stdout.write("x".repeat(4 * 1024 * 1024 + 1) + "\\n");
+}
 `,
         { mode: 0o755 },
       );

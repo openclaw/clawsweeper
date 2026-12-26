@@ -45,6 +45,7 @@ export function isExplicitReviewDispatch(args: Args, hasExplicitItemSelection: b
 
 export type PrepareReviewDependencies = Pick<
   CreateReviewCommandWorkflowDependencies,
+  | "readLocalPolicyFallbacks"
   | "buildLocalRangeReview"
   | "DEFAULT_PLAN_BATCH_SIZE"
   | "defaultItemsDir"
@@ -135,8 +136,11 @@ export function prepareReviewCommand(args: Args, dependencies: PrepareReviewDepe
       recovery.retain([reviewWorkspace.path, ...(transientOutput ? [transientOutput.path] : [])]);
       return;
     }
-    reviewWorkspace.cleanup();
-    transientOutput?.cleanup();
+    try {
+      reviewWorkspace.cleanup();
+    } finally {
+      transientOutput?.cleanup();
+    }
   };
   let retainedReviewOutput: ReturnType<typeof prepareRetainedReviewOutput> | null = null;
   try {
@@ -388,6 +392,7 @@ export function prepareReviewCommand(args: Args, dependencies: PrepareReviewDepe
       humanLocalReview,
       openclawDir,
       artifactDir,
+      reviewWorkspace,
       stagedDestination,
       reviewWorkspaceDir: reviewWorkspace.path,
       itemsDir,
