@@ -187,6 +187,10 @@ test("runaway health counts repeat reviews of a head, not one review per push", 
       item_key TEXT NOT NULL, run_id TEXT NOT NULL,
       run_attempt INTEGER NOT NULL CHECK (run_attempt >= 0), claimed_at INTEGER NOT NULL,
       PRIMARY KEY (item_key, run_id, run_attempt)) STRICT`);
+    // Both tables predate the upgrade, so a rollback removes only the column.
+    db.exec(`CREATE TABLE exact_review_queue_source_drift_loops (
+      item_key TEXT PRIMARY KEY, consecutive INTEGER NOT NULL CHECK (consecutive >= 0),
+      updated_at INTEGER NOT NULL) STRICT`);
     for (let i = 0; i < 4; i++) {
       db.prepare("INSERT INTO exact_review_queue_review_generations VALUES (?, ?, 1, ?)").run(
         repo + "#1",
