@@ -70,8 +70,23 @@ export function redactInternalCodexModel(
   );
 }
 
+export function copyCodexEnvironment(
+  env: NodeJS.ProcessEnv,
+  platform = process.platform,
+): NodeJS.ProcessEnv {
+  if (platform !== "win32") return { ...env };
+  // A plain object loses Windows' case-insensitive lookup. Node passes the
+  // lexicographically first spelling to the child when several names collide.
+  const copy: NodeJS.ProcessEnv = {};
+  for (const key of Object.keys(env).sort()) {
+    const name = key.toUpperCase();
+    if (!Object.hasOwn(copy, name)) copy[name] = env[key];
+  }
+  return copy;
+}
+
 export function codexEnv(options: CodexEnvOptions = {}): NodeJS.ProcessEnv {
-  const env = { ...process.env };
+  const env = copyCodexEnvironment(process.env);
   const ghToken = options.ghToken?.trim();
   delete env.GH_TOKEN;
   delete env.GITHUB_TOKEN;

@@ -6,6 +6,7 @@ import {
 } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { copyCodexEnvironment } from "./codex-env.js";
 import { signalProcessGroup } from "./process-group.js";
 import {
   resolveSpawnCommand,
@@ -22,6 +23,18 @@ export function codexProcessCommand(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
   cwd = process.cwd(),
+): string {
+  return selectCodexCommand(
+    platform === "win32" ? copyCodexEnvironment(env, platform) : env,
+    platform,
+    cwd,
+  );
+}
+
+function selectCodexCommand(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+  cwd: string,
 ): string {
   const configured = env.CODEX_BIN?.trim();
   if (configured) return configured;
@@ -61,7 +74,8 @@ export function codexSpawnInvocation(
   platform: NodeJS.Platform = process.platform,
   cwd = process.cwd(),
 ): CodexSpawnInvocation {
-  const configuredCommand = codexProcessCommand(env, platform, cwd);
+  if (platform === "win32") env = copyCodexEnvironment(env, platform);
+  const configuredCommand = selectCodexCommand(env, platform, cwd);
   return resolveSpawnCommand(env.CODEX_BIN?.trim() ? "codex" : configuredCommand, args, {
     cwd,
     env,

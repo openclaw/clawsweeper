@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { createInterface } from "node:readline";
 import { once } from "node:events";
 import { runCodexProcess } from "../dist/codex-process.js";
-import { spawnCodex, terminateCodexProcessTree } from "../dist/codex-spawn.js";
+import {
+  codexSpawnInvocation,
+  spawnCodex,
+  terminateCodexProcessTree,
+} from "../dist/codex-spawn.js";
 import { execFileSync } from "node:child_process";
 import {
   copyFileSync,
@@ -179,8 +183,26 @@ test("bare Codex launchers bind to the operator PATH before entering scratch", (
   }
 });
 
+test("Codex launcher environment uses native spelling precedence and literal values", () => {
+  const first = join(process.cwd(), "first.exe");
+  const env = {
+    codex_bin: join(process.cwd(), "later.exe"),
+    Codex_Bin: first,
+    codex_bin_args: '["later"]',
+    Codex_Bin_Args: '[" first "]',
+  };
+  assert.deepEqual(codexSpawnInvocation(["exec"], env, "win32"), {
+    command: first,
+    args: [" first ", "exec"],
+  });
+  assert.deepEqual(codexSpawnInvocation(["exec"], env, "linux"), {
+    command: "codex",
+    args: ["exec"],
+  });
+});
+
 test(
-  "automatic Windows Desktop selection keeps inherited prefix arguments inert",
+  "automatic Windows Desktop selection keeps mixed-case profile and argument settings",
   {
     skip: process.platform !== "win32",
   },
@@ -191,22 +213,31 @@ test(
       const scratch = join(owner.path, "settings");
       const bin = join(owner.path, "OpenAI", "Codex", "bin");
       const empty = join(owner.path, "empty");
-      for (const dir of [source, scratch, bin, empty]) mkdirSync(dir, { recursive: true });
+      const profile = join(owner.path, "profile with space");
+      for (const dir of [source, scratch, bin, empty, profile]) mkdirSync(dir, { recursive: true });
       const desktop = join(bin, "codex.exe");
       copyFileSync(process.execPath, desktop);
-      writeFileSync(join(scratch, "app-server"), policyServerFixture);
+      writeFileSync(
+        join(scratch, "app-server"),
+        "if (process.env.CODEX_HOME !== process.env.FIXTURE_PROFILE) process.exit(9);\n" +
+          policyServerFixture,
+      );
       const inherited = Object.fromEntries(
         Object.entries(process.env).filter(
           ([key]) =>
-            !["PATH", "LOCALAPPDATA", "CODEX_BIN", "CODEX_BIN_ARGS"].includes(key.toUpperCase()),
+            !["PATH", "LOCALAPPDATA", "CODEX_BIN", "CODEX_HOME", "CODEX_BIN_ARGS"].includes(
+              key.toUpperCase(),
+            ),
         ),
       );
       const prefix = "--invalid-desktop-fixture-option";
       t.mock.property(process, "env", {
         ...inherited,
-        LOCALAPPDATA: owner.path,
-        PATH: empty,
-        CODEX_BIN_ARGS: JSON.stringify([prefix]),
+        LocalAppData: owner.path,
+        Path: empty,
+        Codex_Bin_Args: JSON.stringify([prefix]),
+        Codex_Home: relative(source, profile),
+        FIXTURE_PROFILE: realpathSync.native(profile),
         CLAWSWEEPER_RUNNER: "codex",
         FIXTURE_POLICY_SOURCE: source,
         FIXTURE_POLICY_NAMES: '["TEAM.md"]',
@@ -214,6 +245,8 @@ test(
       const settings = readLocalReviewSettings(source, scratch, "internal");
       assert.deepEqual(settings.fallbacks, ["TEAM.md"]);
       assert.equal(settings.localCodexEnv?.CODEX_BIN, realpathSync.native(desktop));
+      assert.equal(settings.localCodexEnv?.CODEX_HOME, realpathSync.native(profile));
+      assert.equal(settings.localCodexEnv?.CODEX_BIN_ARGS, "");
       const run = (env: NodeJS.ProcessEnv) =>
         runCodexProcess({
           args: [
@@ -233,9 +266,15 @@ test(
         assert.equal(result.status, 0, result.stderr);
         assert.equal(result.stdout, '["fixture"]');
       }
-      const explicit = run({ ...process.env, CODEX_BIN: desktop });
+      const explicit = run({ ...process.env, Codex_Bin: desktop });
       assert.notEqual(explicit.status, 0);
       assert.ok(explicit.stderr.includes(prefix));
+      process.env.Codex_Bin = relative(source, desktop);
+      process.env.Codex_Bin_Args = "[]";
+      assert.equal(
+        readLocalReviewSettings(source, scratch, "internal").localCodexEnv?.CODEX_BIN,
+        realpathSync.native(desktop),
+      );
     } finally {
       owner.cleanup();
     }

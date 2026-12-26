@@ -15,11 +15,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { agentRunner } from "./agent-runner.js";
 import { codexEnv, PUBLIC_CODEX_MODEL } from "./codex-env.js";
-import {
-  resolveWindowsCommand,
-  windowsEnvironmentValue,
-  UserFacingCommandError,
-} from "./command.js";
+import { resolveWindowsCommand, UserFacingCommandError } from "./command.js";
 import { boundCodexLauncher, codexProcessCommand } from "./codex-spawn.js";
 
 export type LocalCodexEnvironment = {
@@ -50,7 +46,7 @@ function outsideSource(root: string, path: string): boolean {
 }
 
 function operatorSearchPath(root: string, env: NodeJS.ProcessEnv): string | undefined {
-  const path = process.platform === "win32" ? windowsEnvironmentValue(env, "PATH") : env.PATH;
+  const path = env.PATH;
   if (path === undefined) return undefined;
   const entries: string[] = [];
   for (const entry of path.split(delimiter)) {
