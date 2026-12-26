@@ -737,7 +737,14 @@ test("scoped review freezes the effective source attributes for admission and pr
       head,
       createTransientReviewOutput("empty-attributes-", owner),
     );
-    assert.deepEqual(readFileSync(join(empty, "task.ps1")), Buffer.from("echo '$Id$'\n"));
+    assert.equal(
+      git(empty, "check-attr", "working-tree-encoding", "--", "task.ps1"),
+      "task.ps1: working-tree-encoding: unspecified",
+    );
+    assert.deepEqual(
+      readFileSync(join(empty, "task.ps1")),
+      execFileSync("git", ["cat-file", "--filters", "HEAD:task.ps1"], { cwd: repo }),
+    );
     assert.equal(git(empty, "status", "--porcelain"), "");
   } finally {
     if (previous === undefined) delete process.env.GIT_CONFIG_GLOBAL;
