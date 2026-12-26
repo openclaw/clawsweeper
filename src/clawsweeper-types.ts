@@ -1232,6 +1232,7 @@ export interface PullRequestLiveActivity {
   headActivityAtMs: number | null;
   headStatusActivityAtMs: number | null;
   headChecksFailing: boolean;
+  ciAuthorizationPending?: boolean;
   headConflicted: boolean;
 }
 
@@ -1358,6 +1359,8 @@ export interface FileModeSnapshot {
 }
 
 export interface IssueAdvisoryLabelState {
+  maintainerOnly: boolean;
+  ownsQueueableExemption?: boolean;
   type: string | undefined;
   itemCategory: string | undefined;
   reproductionStatus: string | undefined;

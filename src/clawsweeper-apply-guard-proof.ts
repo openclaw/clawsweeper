@@ -97,7 +97,8 @@ export function createApplyGuardProof(
     if (proofLabel) return `${proofLabel} marks the requested proof as resolved`;
     const proofRequestBlock = stalledUnprovenProofRequestBlockReason(number);
     if (proofRequestBlock) return proofRequestBlock;
-    const activity = pullRequestLiveActivity(number);
+    const activity = pullRequestLiveActivity(number, true);
+    if (activity.ciAuthorizationPending) return "current-head CI requires maintainer authorization";
     if (activity.draft)
       return "draft PR is handled by the abandoned-PR policy, not stalled-unproven";
     if (
@@ -132,7 +133,8 @@ export function createApplyGuardProof(
     if (ageBlock) return ageBlock;
     const exemptLabel = prAutoCloseExemptLabel(item.labels);
     if (exemptLabel) return `${exemptLabel} exempts this PR from abandoned-PR auto-close`;
-    const activity = pullRequestLiveActivity(number);
+    const activity = pullRequestLiveActivity(number, true);
+    if (activity.ciAuthorizationPending) return "current-head CI requires maintainer authorization";
     if (
       activity.headActivityAtMs === null ||
       Date.now() - activity.headActivityAtMs <= ABANDONED_PR_MIN_INACTIVE_DAYS * DAY_MS

@@ -32,6 +32,7 @@ import type {
 import { asRecord, nonBlankStringOrUndefined } from "./value-coerce.js";
 import { parseIsoMs } from "./iso-time.js";
 import { nextStepAssessments } from "./clawsweeper-next-step.js";
+import { reviewedRequiredChecks } from "./required-check-readiness.js";
 import { frontMatterStringArray, frontMatterValue } from "./report-front-matter.js";
 
 export function shouldApplyFeatureShowcaseLabel(options: {
@@ -105,9 +106,9 @@ export function prStatusLabelKind(options: {
   if (options.hasRecentReReviewRequest) return "re_review_loop";
   if (options.hasRecentAuthorActivity && unresolvedWork) return "actively_grinding";
   if (options.proofPolicy.needsContributorAction) return "needs_proof";
-  if (options.proofPolicy.blocksMerge) return "needs_maintainer_proof_decision";
   if (options.reviewFailed) return null;
   if (unresolvedWork) return "waiting_on_author";
+  if (options.proofPolicy.blocksMerge) return "needs_maintainer_proof_decision";
   if (options.beforeMergeItems.length === 0) {
     return options.maintainerDecisionPending
       ? "waiting_on_maintainer"
@@ -217,7 +218,7 @@ export function prStatusLabelKindFromReport(
   const decision = reportReviewDecision(markdown);
   const readiness = pullRequestReviewReadinessFromReport(markdown);
   const proof = reportRealBehaviorProofPolicy(markdown);
-  return prStatusLabelKind({
+  const status = prStatusLabelKind({
     reviewFailed: frontMatterValue(markdown, "review_status") === "failed",
     proofPolicy: {
       blocksMerge: proof.proofBlocksMerge,
@@ -237,6 +238,12 @@ export function prStatusLabelKindFromReport(
       author: frontMatterValue(markdown, "author"),
     }),
   });
+  if (
+    (status === "waiting_on_maintainer" || status === "needs_maintainer_proof_decision") &&
+    reviewedRequiredChecks(markdown)?.length !== 0
+  )
+    return null;
+  return status;
 }
 
 export const reviewActionText = {

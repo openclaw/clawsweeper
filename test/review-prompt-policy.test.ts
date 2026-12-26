@@ -80,7 +80,13 @@ test("review prompt and generation schema deliver explicit next-step presentatio
   assert.deepEqual(none.properties.text.enum, [""]);
   assert.deepEqual(required.properties.kind.enum, ["required", "maintainer", "author_hold"]);
   assert.deepEqual(list, { type: "array", minItems: 1, items: required });
-  assert.equal(JSON.parse(reviewDecisionSchemaText("issue")).properties.nextStep, undefined);
+  const issue = JSON.parse(reviewDecisionSchemaText("issue"));
+  assert.ok(issue.required.includes("nextStep"));
+  assert.match(issue.properties.nextStep.description, /nothing left for the reporter/);
+  assert.deepEqual(
+    issue.properties.nextStep.anyOf.map((branch) => branch.properties.kind.enum),
+    [["none"], ["required", "maintainer"]],
+  );
   const pattern = new RegExp(required.properties.text.pattern);
   for (const text of ["", " ", "\n", " Owner approval.", "Owner approval. "])
     assert.equal(pattern.test(text), false);

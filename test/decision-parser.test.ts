@@ -46,7 +46,7 @@ test("PR model output has no classification ownership; issue and stored fields r
 
 test("issue replies omit patch judgments but persist a full version-one decision", () => {
   const subject = item({ kind: "issue" });
-  const source = closeDecision();
+  const source = closeDecision({ nextStep: { kind: "required", text: "Provide a reproduction." } });
   const { reason: _reason, ...owner } = source.likelyOwners[0]!;
   const raw = {
     ...source,
@@ -63,6 +63,7 @@ test("issue replies omit patch judgments but persist a full version-one decision
   assertMatchesJsonSchema(reply, schema);
   assert.equal(decisionOutputError(JSON.stringify(reply), subject), undefined);
   const parsed = parseDecision(reply, subject);
+  assert.deepEqual(parsed.nextStep, source.nextStep);
   assert.deepEqual(parsed.testingReview, source.testingReview);
   assert.equal(parsed.prRating.overallTier, "NA");
   assert.equal(parsed.overallCorrectness, "not a patch");

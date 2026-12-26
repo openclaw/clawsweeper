@@ -5,6 +5,10 @@ import test from "node:test";
 
 import { createApplyCloseGuards } from "../dist/clawsweeper-apply-close-guards.js";
 import {
+  createApplyGuardActivity,
+  inactivityWindow,
+} from "../dist/clawsweeper-apply-guard-activity.js";
+import {
   evaluateApplyClosePolicy,
   evaluateApplyCloseReasonPolicy,
   liveApplyCloseReasonPolicyBlock,
@@ -27,6 +31,34 @@ const currentItem = {
   author: "reporter",
   authorAssociation: "CONTRIBUTOR",
 };
+test("inactivity windows restart on release, fail closed on missing history and exclude independent reasons", () => {
+  const subject = { ...currentItem, kind: "issue", labels: ["clawsweeper:needs-info"] } as const;
+  let history: unknown[] | undefined;
+  const guard = createApplyGuardActivity({
+    ghJson: () => assert.fail("unexpected read"),
+    targetRepo: () => currentItem.repo,
+    ghPaged: () => {
+      if (!history) throw new Error("history unavailable");
+      return history;
+    },
+  } as never);
+  assert.equal(inactivityWindow("implemented_on_main"), undefined);
+  assert.equal(inactivityWindow("duplicate_or_superseded"), undefined);
+  assert.equal(inactivityWindow("low_signal_unmergeable_pr"), 30);
+  assert.match(guard.inactivityHandoffBlock(subject, 60), /history unavailable/);
+  const release = { event: "unlabeled", label: { name: "status: ⏳ waiting on maintainer" } };
+  history = [release];
+  assert.match(guard.inactivityHandoffBlock(subject, 60), /60 days/);
+  history = [{ ...release, created_at: new Date(Date.now() - 70 * 86400000).toISOString() }];
+  assert.equal(
+    guard.inactivityHandoffBlock(subject, inactivityWindow("stale_insufficient_info")),
+    null,
+  );
+  assert.match(
+    guard.inactivityHandoffBlock(subject, inactivityWindow("stale_version_bug")),
+    /90 days/,
+  );
+});
 const currentMarkdown = withReviewRecord(
   reviewReportFrontMatter({
     repository: currentItem.repo,
@@ -81,6 +113,7 @@ function counterpartAdmission(
         duplicateCanonicalPullRequestBlockReason: () => null,
         fetchItem: () => ({ item: { ...counterpartItem, locked: liveLocked }, state: liveState }),
         isMaintainerAuthorAssociation: () => false,
+        inactivityHandoffBlock: () => null,
         issueRecentHumanCommentBlockSafe: () => {
           throw new Error("counterpart policy must reuse the complete comment read");
         },
@@ -200,6 +233,7 @@ test("terminal reason policy bypasses an unchanged live-read generation", () => 
       }
     },
     closeReasonEnabled: () => true,
+    inactivityHandoffBlock: () => null,
     ghJson: () => ({}),
   } as never;
   const policy = {

@@ -1,8 +1,15 @@
 import { isGitHubNotFoundError } from "./github-retry.js";
 import {
+  ABANDONED_PR_MIN_INACTIVE_DAYS,
   DAY_MS,
   LOW_SIGNAL_UNMERGEABLE_PR_MIN_INACTIVE_DAYS,
+  MAINTAINER_HANDOFF,
+  NO_STALE_LABEL,
   PR_AUTO_CLOSE_EXEMPT_LABELS,
+  PR_STATUS_LABELS,
+  STALE_INSUFFICIENT_INFO_MIN_INACTIVE_DAYS,
+  STALE_VERSION_BUG_MIN_INACTIVE_DAYS,
+  STALLED_UNPROVEN_PR_MIN_INACTIVE_DAYS,
   STALLED_UNPROVEN_PROOF_STATUSES,
 } from "./clawsweeper-policy.js";
 import type {
@@ -254,6 +261,18 @@ export function authorPrBudgetSignalBlockReason(markdown: string): string | null
 
 const FAILING_CHECK_RUN_CONCLUSIONS = new Set(["failure", "timed_out"]);
 
+const inactivityWindows: Partial<Record<CloseReason, number>> = {
+  stale_insufficient_info: STALE_INSUFFICIENT_INFO_MIN_INACTIVE_DAYS,
+  stale_version_bug: STALE_VERSION_BUG_MIN_INACTIVE_DAYS,
+  stalled_unproven_pr: STALLED_UNPROVEN_PR_MIN_INACTIVE_DAYS,
+  abandoned_pr: ABANDONED_PR_MIN_INACTIVE_DAYS,
+  low_signal_unmergeable_pr: LOW_SIGNAL_UNMERGEABLE_PR_MIN_INACTIVE_DAYS,
+};
+
+export function inactivityWindow(reason: CloseReason): number | undefined {
+  return inactivityWindows[reason];
+}
+
 // Guard reads go through this context. The apply guards give it a memo cache.
 export interface GuardReads {
   ghJson: <T>(args: string[]) => T;
@@ -271,6 +290,42 @@ export type PullRequestHeadActivityReader = (
 ) => Pick<PullRequestLiveActivity, "headSha" | "headActivityAtMs">;
 
 export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardReads) {
+  function inactivityHandoffBlock(
+    item: Pick<Item, "kind" | "number" | "labels">,
+    days: number,
+  ): string | null {
+    const holds = new Set<string>([NO_STALE_LABEL, MAINTAINER_HANDOFF.name]);
+    if (item.kind === "pull_request") {
+      for (const status of PR_STATUS_LABELS) {
+        if (
+          status.kind === "ready_for_maintainer_look" ||
+          status.kind === "needs_maintainer_proof_decision"
+        ) {
+          holds.add(status.name);
+        }
+      }
+    }
+    const active = item.labels.find((label) => holds.has(normalizeLabelName(label)));
+    if (active) return `${active} blocks inactivity auto-close`;
+    try {
+      const timeline = ghPaged<unknown>(`repos/${targetRepo()}/issues/${item.number}/timeline`);
+      for (const entry of timeline) {
+        const event = asRecord(entry);
+        if (event.event !== "unlabeled") continue;
+        const name = asRecord(event.label).name;
+        if (typeof name !== "string" || !holds.has(normalizeLabelName(name))) continue;
+        if (!isOlderThanDays(nonBlankStringOrUndefined(event.created_at), days)) {
+          return `inactivity requires ${days} days since removal of ${name}`;
+        }
+      }
+      return null;
+    } catch (error) {
+      return (
+        "cannot verify inactivity handoff history: " +
+        (error instanceof Error ? error.message : String(error))
+      );
+    }
+  }
   function issueRecentHumanCommentBlock(number: number, days: number): ApplyCloseGuardBlock | null {
     return issueRecentHumanCommentBlockFromComments(
       ghPaged<unknown>(`repos/${targetRepo()}/issues/${number}/comments`),
@@ -449,8 +504,10 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
       head?: { ref?: string; repo?: { full_name?: string; id?: unknown }; sha?: string };
     },
     timeline: readonly unknown[] | null = null,
-  ): Pick<PullRequestLiveActivity, "headSha" | "headActivityAtMs"> {
+    checkAuthorization = false,
+  ): Pick<PullRequestLiveActivity, "headSha" | "headActivityAtMs" | "ciAuthorizationPending"> {
     const headSha = typeof pull.head?.sha === "string" ? pull.head.sha : "";
+    const workflows = new Map<unknown, { created: number; needsApproval: boolean }>();
     let headActivityAtMs: number | null = null;
     const observe = (value: unknown): void => {
       const ms = Date.parse(typeof value === "string" ? value : "");
@@ -459,12 +516,21 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
       }
     };
     if (headSha) {
-      const sourceRuns = ghJson<{ workflow_runs?: unknown[] }>([
+      const sourceRuns = ghJson<{ workflow_runs?: unknown[]; total_count?: number }>([
         "api",
         `repos/${targetRepo()}/actions/runs?head_sha=${encodeURIComponent(headSha)}&event=pull_request&per_page=100`,
       ]);
+      if (
+        checkAuthorization &&
+        (!Array.isArray(sourceRuns.workflow_runs) ||
+          (sourceRuns.total_count ?? 0) > sourceRuns.workflow_runs.length)
+      ) {
+        throw new Error("current-head workflow run inventory is incomplete");
+      }
       for (const run of sourceRuns.workflow_runs ?? []) {
         const record = asRecord(run);
+        if (checkAuthorization && record.head_sha !== undefined && record.head_sha !== headSha)
+          continue;
         const directlyAssociated = Array.isArray(record.pull_requests)
           ? record.pull_requests.some((pull) => Number(asRecord(pull).number) === number)
           : false;
@@ -483,8 +549,27 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
           Number.isFinite(pullCreatedAtMs) &&
           Number.isFinite(runCreatedAtMs) &&
           runCreatedAtMs >= pullCreatedAtMs;
-        if (record.event === "pull_request" && (directlyAssociated || sameSourceBranch)) {
+        if (
+          record.event === "pull_request" &&
+          (directlyAssociated ||
+            (sameSourceBranch &&
+              (!checkAuthorization ||
+                !Array.isArray(record.pull_requests) ||
+                record.pull_requests.length === 0)))
+        ) {
           observe(record.created_at);
+          if (!checkAuthorization) continue;
+          if (record.run_attempt === 1) observe(record.run_started_at);
+          const workflow = record.workflow_id ?? record.path ?? record;
+          const previous = workflows.get(workflow);
+          const needsApproval = record.conclusion === "action_required";
+          if (
+            !previous ||
+            runCreatedAtMs > previous.created ||
+            (runCreatedAtMs === previous.created && needsApproval)
+          ) {
+            workflows.set(workflow, { created: runCreatedAtMs, needsApproval });
+          }
         }
       }
       for (const event of timeline ?? headRefForcePushedEvents(number)) {
@@ -496,9 +581,18 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
         }
       }
     }
-    return { headSha, headActivityAtMs };
+    return {
+      headSha,
+      headActivityAtMs,
+      ...([...workflows.values()].some((run) => run.needsApproval)
+        ? { ciAuthorizationPending: true }
+        : {}),
+    };
   }
-  function pullRequestLiveActivity(number: number): PullRequestLiveActivity {
+  function pullRequestLiveActivity(
+    number: number,
+    checkAuthorization = false,
+  ): PullRequestLiveActivity {
     const pull = ghJson<{
       created_at?: string;
       draft?: boolean;
@@ -510,7 +604,12 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
       requested_teams?: unknown[];
       head?: { ref?: string; repo?: { full_name?: string; id?: unknown }; sha?: string };
     }>(["api", `repos/${targetRepo()}/pulls/${number}`]);
-    const { headSha, headActivityAtMs } = pullRequestHeadActivity(number, pull);
+    const { headSha, headActivityAtMs, ciAuthorizationPending } = pullRequestHeadActivity(
+      number,
+      pull,
+      null,
+      checkAuthorization,
+    );
     let headChecksFailing = false;
     let headStatusActivityAtMs: number | null = null;
     const observeStatusActivity = (value: unknown): void => {
@@ -566,6 +665,7 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
       headActivityAtMs,
       headStatusActivityAtMs,
       headChecksFailing,
+      ciAuthorizationPending: ciAuthorizationPending === true,
       headConflicted,
     };
   }
@@ -608,6 +708,7 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
   }
 
   return {
+    inactivityHandoffBlock,
     issueRecentHumanCommentBlock,
     issueRecentHumanCommentBlockSafe,
     pullRequestHumanEngagementBlockReason,

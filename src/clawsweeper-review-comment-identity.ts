@@ -2,6 +2,7 @@ import {
   IMPACT_LABEL_NAMES,
   MATURITY_LABEL_NAMES,
   PRIORITY_LABEL_NAMES,
+  PR_STATUS_LABEL_NAMES,
   REVIEW_COMMENT_MARKER_PREFIX,
 } from "./clawsweeper-policy.js";
 import type { ItemContext, StalePullRequestReviewHead } from "./clawsweeper-types.js";
@@ -102,7 +103,7 @@ function isStalePullRequestReviewLabel(label: string): boolean {
     !PRIORITY_LABEL_NAMES.has(label) &&
     !IMPACT_LABEL_NAMES.has(label) &&
     !MATURITY_LABEL_NAMES.has(label) &&
-    !isIssueAdvisoryLabel(label)
+    (PR_STATUS_LABEL_NAMES.has(label) || !isIssueAdvisoryLabel(label))
   );
 }
 

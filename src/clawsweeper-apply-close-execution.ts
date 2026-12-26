@@ -2,6 +2,7 @@ import { sha256 } from "./content-hash.js";
 import {
   applyBlockingProtectedLabels,
   isOpenClawStalePr,
+  labelNames,
   scheduledAdvisoryLabelHold,
 } from "./clawsweeper-item-policy.js";
 import {
@@ -19,6 +20,7 @@ import {
 import type { CreateApplyDecisionWorkflowDependencies } from "./clawsweeper-apply-dependencies.js";
 import { validateReportClose } from "./clawsweeper-apply-close-decision.js";
 import { liveApplyCloseReasonPolicyBlock } from "./clawsweeper-apply-close-policies.js";
+import { inactivityWindow } from "./clawsweeper-apply-guard-activity.js";
 import { closeReasonText } from "./clawsweeper-close-reasons.js";
 import { linkedIssueNumbersForImplementationProvenance } from "./clawsweeper-status-context.js";
 import {
@@ -78,6 +80,7 @@ type ApplyCloseExecutionDependencies = Pick<
   | "GitHubRuntimeBudgetError"
   | "ghJson"
   | "implementedOnMainPullRequestProvenanceApplyBlock"
+  | "inactivityHandoffBlock"
   | "issueRecentHumanCommentBlockSafe"
   | "lowSignalUnmergeablePrApplyBlockReasonSafe"
   | "normalizeLabelName"
@@ -531,12 +534,20 @@ export function executeApplyClose(
       );
     const security = hiddenPayloadSecurityReview(source.body, comments);
     if (security) return { actionTaken: "kept_open", reason: security.summary };
+    let policyItem = item;
+    if (mutationNumber === number && inactivityWindow(closeReason) !== undefined) {
+      const labels = labelNames(source.labels);
+      if (!Array.isArray(source.labels) || labels.length !== source.labels.length) {
+        return { actionTaken: "kept_open", reason: "cannot verify current inactivity holds" };
+      }
+      policyItem = { ...item, labels };
+    }
     const policy = liveApplyCloseReasonPolicyBlock(dependencies, {
       closeReason,
       currentAuthorPrBudgetApplyGate,
       currentObsoleteFixPrBlock,
       currentStaleVersionBugBlock,
-      item,
+      item: policyItem,
       markdown: getMarkdown(),
       number,
       storedUpdatedAt: frontMatterValue(getMarkdown(), "item_updated_at"),

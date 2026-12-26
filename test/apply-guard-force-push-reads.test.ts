@@ -62,6 +62,38 @@ test("head activity pages back through force pushes to find the head's push", ()
   assert.ok(graphqlReads[0]!.includes("number=7"));
 });
 
+test("authorization evidence is bound to the live PR, workflow and head, not rerun time", () => {
+  const created_at = "2026-01-02T00:00:00Z";
+  const run_started_at = "2026-02-20T00:00:00Z";
+  const source = {
+    event: "pull_request",
+    workflow_id: 1,
+    head_sha: "head-sha",
+    pull_requests: [{ number: 7 }],
+    created_at,
+    run_started_at,
+  };
+  const approval = { ...source, conclusion: "action_required" };
+  const activity = (runs: unknown[], total_count = runs.length) =>
+    createApplyGuardActivity({
+      targetRepo: () => "openclaw/openclaw",
+      ghJson: () => ({ workflow_runs: runs, total_count }),
+      ghPaged: () => assert.fail("unexpected read"),
+    } as never).pullRequestHeadActivity(7, pull, [], true);
+  assert.equal(activity([approval]).ciAuthorizationPending, true);
+  assert.equal(activity([{ ...approval, head_sha: "old" }]).ciAuthorizationPending, undefined);
+  assert.equal(
+    activity([{ ...approval, pull_requests: [{ number: 8 }] }]).ciAuthorizationPending,
+    undefined,
+  );
+  assert.equal(
+    activity([{ ...source, run_attempt: 1 }]).headActivityAtMs,
+    Date.parse(run_started_at),
+  );
+  assert.equal(activity([{ ...source, run_attempt: 2 }]).headActivityAtMs, Date.parse(created_at));
+  assert.throws(() => activity([source], 2), /incomplete/);
+});
+
 test("head activity fails closed when force-push history exceeds its read bound", () => {
   const { activity } = guardWithForcePushPages(
     Array.from({ length: 11 }, (_, index) => ({ nodes: [], startCursor: `cursor-${index}` })),

@@ -197,6 +197,14 @@ function runStaleVersionApply(options: RunOptions = {}) {
   }
 }
 
+test("stale version cannot close a confirmed maintainer handoff", () => {
+  const result = runStaleVersionApply({
+    labels: ["status: ⏳ waiting on maintainer", "clawsweeper:needs-product-decision"],
+  });
+  assert.equal(result.entries[0]?.action, "kept_open");
+  assert.match(result.entries[0]?.reason ?? "", /blocks inactivity/);
+});
+
 test("stale-version bug apply is default-off", () => {
   const result = runStaleVersionApply({ enabled: false });
   assert.equal(result.entries[0]?.action, "kept_open");

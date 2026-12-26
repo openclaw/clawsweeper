@@ -1036,6 +1036,16 @@ test("host blockers name the real owner and reason", () => {
   );
 });
 
+test("failed and unknown required checks block readiness without asserting a maintainer handoff", () => {
+  for (const failed of [true, null]) {
+    const report = reviewReport({
+      reviewed_required_checks: JSON.stringify([{ name: "approval needed", failed }]),
+    });
+    assertReadiness(report, "blocked");
+    assert.equal(prStatusLabelKindFromReport(report, { comments: [], timeline: [] }, []), null);
+  }
+});
+
 test("legacy reports remain readable and invalid or withdrawn check receipts hold readiness", () => {
   const ready = reviewReport();
   assertReadiness(ready, "ready");

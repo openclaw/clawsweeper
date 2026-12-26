@@ -150,6 +150,8 @@ function stalledPrApplyGhMock(
     draft?: boolean;
     headCommittedAt?: string;
     sourceRunCreatedAts?: string[];
+    sourceRunConclusions?: string[];
+    handoffReleasedAt?: string;
     sourceRunHeadBranch?: string;
     sourceRunPullNumber?: number;
     combinedStatusState?: string;
@@ -170,14 +172,19 @@ function stalledPrApplyGhMock(
 ): string {
   const draft = options.draft === true;
   const headCommittedAt = options.headCommittedAt ?? "2026-05-01T00:00:00Z";
-  const sourceRuns = (options.sourceRunCreatedAts ?? [headCommittedAt]).map((created_at) => ({
-    event: "pull_request",
-    created_at,
-    head_branch: options.sourceRunHeadBranch ?? "branch",
-    head_repository: { full_name: "fork/openclaw", id: 99 },
-    pull_requests:
-      options.sourceRunPullNumber === undefined ? [] : [{ number: options.sourceRunPullNumber }],
-  }));
+  const sourceRuns = (options.sourceRunCreatedAts ?? [headCommittedAt]).map(
+    (created_at, index) => ({
+      event: "pull_request",
+      workflow_id: 7,
+      head_sha: "head-sha",
+      conclusion: options.sourceRunConclusions?.[index],
+      created_at,
+      head_branch: options.sourceRunHeadBranch ?? "branch",
+      head_repository: { full_name: "fork/openclaw", id: 99 },
+      pull_requests:
+        options.sourceRunPullNumber === undefined ? [] : [{ number: options.sourceRunPullNumber }],
+    }),
+  );
   const proofRequestedAt = options.proofRequestedAt ?? "2026-05-10T00:00:00Z";
   const combinedStatusState = options.combinedStatusState ?? "failure";
   const checkRunConclusion =
@@ -284,7 +291,7 @@ if (args[0] === "api" && args[1] === "graphql") {
     event: "labeled",
     label: { name: "triage: needs-real-behavior-proof" },
     created_at: ${JSON.stringify(proofRequestedAt)}
-  }${forcePushEvent}${newProofRequest}]]));
+  }${forcePushEvent}${newProofRequest}, ...${JSON.stringify(options.handoffReleasedAt ? [{ event: "unlabeled", label: { name: "status: ⏳ waiting on maintainer" }, created_at: options.handoffReleasedAt, actor: { type: "Bot" } }] : [])}]]));
 } else if (args[0] === "api" && /\\/issues\\/321$/.test(path)) {
   console.log(JSON.stringify({
     number: 321,
@@ -766,6 +773,35 @@ for (const [reason, makeReport] of [
   ["abandoned_pr", abandonedCloseReport],
   ["stalled_unproven_pr", stalledUnprovenCloseReport],
 ] as const) {
+  test(reason + ": maintainer handoffs and CI authorization stop stale closure", () => {
+    for (const ghOptions of [
+      { labels: ["status: 👀 ready for maintainer look"] },
+      { labels: ["status: ⏳ waiting on maintainer"] },
+      { labels: ["status: needs maintainer proof decision"] },
+      { labels: ["no-stale"] },
+      { sourceRunConclusions: ["action_required"] },
+      { handoffReleasedAt: new Date().toISOString(), labels: ["status: ⏳ waiting on author"] },
+    ]) {
+      const result = runStalledPrApply({ report: makeReport(), closeReason: reason, ghOptions });
+      assert.equal(result.entries[0]?.action, "kept_open", JSON.stringify(result.entries));
+      assert.match(result.entries[0]?.reason ?? "", /inactivity|maintainer authorization/);
+    }
+  });
+  test(
+    reason + ": superseded authorization and expired handoff do not excuse author failures",
+    () => {
+      const result = runStalledPrApply({
+        report: makeReport(),
+        closeReason: reason,
+        ghOptions: {
+          handoffReleasedAt: "2026-05-03T00:00:00Z",
+          sourceRunCreatedAts: ["2026-05-04T00:00:00Z", "2026-05-02T00:00:00Z"],
+          sourceRunConclusions: ["failure", "action_required"],
+        },
+      });
+      assert.equal(result.entries[0]?.action, "closed", JSON.stringify(result.entries));
+    },
+  );
   test(`${reason}: the boundary label alone does not veto the ordinary apply decision`, () => {
     for (const { policy, labels } of [
       { policy: undefined, labels: [] },
@@ -817,6 +853,7 @@ for (const [reason, makeReport] of [
   test(`${reason}: a hold added after the closeout comment prevents the close write`, () => {
     for (const lateHold of [
       { labelAfterCloseout: "security" },
+      { labelAfterCloseout: "status: 👀 ready for maintainer look" },
       { labelAfterCloseout: "no-stale" },
       { securityMarkerAfterCloseout: true },
     ]) {

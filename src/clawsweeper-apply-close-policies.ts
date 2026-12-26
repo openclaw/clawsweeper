@@ -20,7 +20,10 @@ import type {
   Item,
 } from "./clawsweeper-types.js";
 import { frontMatterValue } from "./report-front-matter.js";
-import { issueRecentHumanCommentBlockFromComments } from "./clawsweeper-apply-guard-activity.js";
+import {
+  inactivityWindow,
+  issueRecentHumanCommentBlockFromComments,
+} from "./clawsweeper-apply-guard-activity.js";
 
 type ApplyClosePolicyDependencies = Pick<
   CreateApplyDecisionWorkflowDependencies,
@@ -28,6 +31,7 @@ type ApplyClosePolicyDependencies = Pick<
   | "applyAuthorPrBudgetStateToReport"
   | "closeReasonEnabled"
   | "ghJson"
+  | "inactivityHandoffBlock"
   | "issueRecentHumanCommentBlockSafe"
   | "stalledUnprovenPrApplyBlockReasonSafe"
   | "unconfirmedProductDirectionApplyBlockSafe"
@@ -83,6 +87,11 @@ export function evaluateApplyCloseReasonPolicy(
   if (managedReason) return blocked(managedReason);
 
   if (phase === "before-canonical") {
+    const days = inactivityWindow(closeReason);
+    if (days !== undefined) {
+      const hold = dependencies.inactivityHandoffBlock(options.item, days);
+      if (hold) return blocked(hold);
+    }
     switch (closeReason) {
       case "oversized_pull_request": {
         if (!oversizedPrCloseEnabled())

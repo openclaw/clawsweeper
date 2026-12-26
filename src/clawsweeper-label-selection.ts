@@ -4,6 +4,7 @@ import {
   IMPACT_LABEL_NAMES,
   ISSUE_ADVISORY_LABELS,
   ISSUE_ADVISORY_LABEL_NAMES,
+  MAINTAINER_HANDOFF,
   MATURITY_LABELS,
   MATURITY_LABEL_NAMES,
   MERGE_RISK_LABELS,
@@ -21,6 +22,7 @@ import {
 import type {
   ImpactLabelName,
   IssueAdvisoryLabelState,
+  ItemContext,
   MaturityLabelName,
   RealBehaviorProof,
   TriagePriority,
@@ -33,6 +35,8 @@ import {
 } from "./repair/exact-review-guard-labels.js";
 import { hasNormalizedLabel, protectedLabels } from "./clawsweeper-item-policy.js";
 import { frontMatterValue } from "./report-front-matter.js";
+import { asRecord } from "./value-coerce.js";
+import { CLAWSWEEPER_APP_BOT_LOGINS } from "./clawsweeper-bot-identity.js";
 import { isSecurityLabel } from "./repair/security-signals.js";
 import type { ReportReviewDecision } from "./report-review-decision.js";
 import { reviewDecisionParser } from "./clawsweeper-decision-parser.js";
@@ -229,6 +233,16 @@ export function wantedIssueAdvisoryLabels(
   if (state.requiresProductDecision) {
     labels.add(NEEDS_PRODUCT_DECISION_LABEL);
   }
+  if (
+    state.maintainerOnly &&
+    (state.workCandidate === "manual_review" || state.requiresProductDecision) &&
+    state.workCandidate !== "queue_fix_pr" &&
+    !labels.has("clawsweeper:needs-info") &&
+    !labels.has("clawsweeper:needs-live-repro")
+  ) {
+    labels.add(NEEDS_MAINTAINER_REVIEW_LABEL);
+    labels.add(MAINTAINER_HANDOFF.name);
+  }
   if (state.itemCategory === "security" || state.securityReviewStatus === "needs_attention") {
     labels.add(NEEDS_SECURITY_REVIEW_LABEL);
   }
@@ -260,13 +274,30 @@ export function issueAdvisoryStateNeedsStaleProtection(
 export function issueAdvisoryLabelsHadQueueableProtection(labels: readonly string[]): boolean {
   return labels.some((label) => label.toLowerCase() === QUEUEABLE_FIX_LABEL);
 }
+export function ownsQueueableExemption(context: Pick<ItemContext, "timeline" | "counts">): boolean {
+  if (context.counts?.timelineTruncated) return false;
+  const last = context.timeline
+    .map(asRecord)
+    .findLast(
+      (entry) =>
+        (entry.event === "labeled" || entry.event === "unlabeled") &&
+        typeof entry.label === "string" &&
+        entry.label.toLowerCase() === NO_STALE_LABEL,
+    );
+  return (
+    last?.event === "labeled" &&
+    typeof last.actor === "string" &&
+    CLAWSWEEPER_APP_BOT_LOGINS.has(last.actor.toLowerCase())
+  );
+}
 export function nextIssueAdvisoryLabels(
   labels: readonly string[],
   state: IssueAdvisoryLabelState,
 ): string[] {
   const wantedLabels = wantedIssueAdvisoryLabels(state, labels);
   const needsStaleProtection = issueAdvisoryStateNeedsStaleProtection(state, labels);
-  const hadQueueableProtection = issueAdvisoryLabelsHadQueueableProtection(labels);
+  const hadQueueableProtection =
+    state.ownsQueueableExemption && issueAdvisoryLabelsHadQueueableProtection(labels);
   const nextLabels = labels.filter(
     (label) =>
       !isIssueAdvisoryLabel(label) &&
@@ -299,6 +330,11 @@ export function issueAdvisoryLabelState(
 ): IssueAdvisoryLabelState {
   const workPrompt = decision.workPrompt.trim();
   return {
+    maintainerOnly:
+      decision.decision === "keep_open" &&
+      frontMatterValue(markdown, "review_status") === "complete" &&
+      !Array.isArray(decision.nextStep) &&
+      decision.nextStep?.kind === "maintainer",
     type: frontMatterValue(markdown, "type"),
     itemCategory: decision.itemCategory,
     reproductionStatus: decision.reproductionStatus,

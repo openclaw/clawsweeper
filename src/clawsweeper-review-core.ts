@@ -296,6 +296,9 @@ export function createReviewCoreRuntime({
       nextStep.anyOf.push({ type: "array", minItems: 1, items: action });
       nextStep.description +=
         " Use author_hold for an active author pause. Return a list for multiple independent actions.";
+    } else {
+      schema.properties.nextStep.description =
+        "Issue next action from workReason: required if any reporter evidence or action remains, maintainer only for a verified manual review or product decision with nothing left for the reporter, otherwise none. Labels, reviewer requests and claims of waiting are not evidence.";
     }
     if (kind === "issue" && hasLinkedDocs) {
       schema.properties.incidentalDocsPages = {

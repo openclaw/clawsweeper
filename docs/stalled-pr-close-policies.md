@@ -15,6 +15,32 @@ there is no additional maintainer approval. A current-head security finding,
 independent protected label, or ordinary stale-policy hold still keeps it open.
 This exception grants no merge or repair permission.
 
+## Maintainer handoffs
+
+The existing PR status queue is exclusive: `status: 👀 ready for maintainer look`,
+`status: ⏳ waiting on maintainer` or `status: needs maintainer proof decision`.
+Filter open PRs by these labels for review, decision or proof work. They do
+not authorize merge. A contributor blocker takes precedence over a maintainer
+proof decision. Status sync replaces the previous status on return to the
+author and removes all three on a stale head. An unchanged status does not
+get a new label event. Consumers should match the trusted [review-state
+marker](pr-review-comments.md) to the PR number and current head, and reject
+superseding author work. A review request alone is not a published handoff.
+
+Both reasons below and `low_signal_unmergeable_pr` recheck these holds and
+`no-stale` at apply, including immediately before closing. A removal by a bot
+or human restarts the reason's inactivity window (14, 30 or 30 days,
+respectively). History read failures and undated releases keep the PR open.
+Barnacle owns warnings, fresh notice grace and maintainer reminders; ClawSweeper
+does not issue a second reminder or edit human exemptions for handoffs.
+
+For current-head `pull_request` Actions runs associated with this PR, the latest
+run of each workflow can block closure with `action_required`. A delayed
+first start also gives the author a fresh window; reruns do not. An older run
+superseded by a newer result does not. A failing job, timeout, arbitrary check
+name or free-text request is not proof of authorization. No new hold applies
+to independent reasons such as verified implementation or duplicate closure.
+
 ## `stalled_unproven_pr`
 
 An external PR was asked for real-behavior proof, the ask expired, and the

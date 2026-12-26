@@ -201,7 +201,7 @@ function labelTransitionReason(
       ? `Overall readiness is ${themedRatingName(rating.overallTier)}.`
       : `Current PR rating is ${inlineCode(current)}, so this older rating label is no longer current.`;
   }
-  if (PR_STATUS_LABEL_NAMES.has(label)) {
+  if (isPullRequest && PR_STATUS_LABEL_NAMES.has(label)) {
     const statusKind = options.prStatusKind ?? prStatusLabelKindFromReportLabels(markdown);
     return action === "add" && statusKind
       ? prStatusLabelForKind(statusKind).description
