@@ -39,6 +39,7 @@ export interface OpenClawProcessOptions {
   stdoutPath?: string;
   stderrPath?: string;
   detached?: boolean;
+  localReview?: boolean;
   checkoutInspection?: { expectedText: string; expectedPath: string };
 }
 
@@ -180,16 +181,16 @@ export function parseOpenclawJsonEnvelope(
 }
 
 function openclawConfig(
-  { env, detached, checkoutInspection }: OpenClawProcessOptions,
+  { env, localReview, checkoutInspection }: OpenClawProcessOptions,
   timeoutSeconds: number,
 ): Record<string, unknown> {
   const config: Record<string, unknown> = {
     agents: {
       defaults: {
         skipBootstrap: true,
-        // Review policy is selected from pinned Git. Automatic workspace injection
-        // would add a shadowed root AGENTS.md before the review or read challenge.
-        ...(detached || checkoutInspection ? { contextInjection: "never" } : {}),
+        // Local policy comes from pinned Git; challenges verify a specific read.
+        // Hosted inference still needs its normal bootstrap in a detached PR checkout.
+        ...(localReview || checkoutInspection ? { contextInjection: "never" } : {}),
         sandbox: { mode: "off" },
         timeoutSeconds,
       },

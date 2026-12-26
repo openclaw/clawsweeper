@@ -1,3 +1,4 @@
+import type { LocalCodexEnvironment } from "./local-review-policy.js";
 import type { RequiredDocsSources } from "./issue-docs-close-evidence.js";
 import type { ActionEvent } from "./action-ledger.js";
 import type { ActionEventReasonCode, ActionEventStatus } from "./action-ledger.js";
@@ -314,7 +315,7 @@ export interface CreateReviewCommandWorkflowDependencies {
   reviewPolicyHash: (options: { model?: string; sandboxMode?: string }) => string;
   reviewStructuralPullStateFromContext: (context: ItemContext) => ReviewStructuralPullState | null;
   runReviewCheckoutInspection: (options: {
-    localCodexBin?: string | undefined;
+    localCodexEnv?: LocalCodexEnvironment | undefined;
     scanSource: AgentScanSource;
     initialPrompt: string;
     itemNumber: number;
@@ -323,6 +324,7 @@ export interface CreateReviewCommandWorkflowDependencies {
     timeoutMs: number;
   }) => CodexProcessResult;
   runCodex: (options: {
+    localReview?: boolean;
     item: Item;
     context: ItemContext;
     git: GitInfo;

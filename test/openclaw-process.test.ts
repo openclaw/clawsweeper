@@ -118,6 +118,34 @@ if (databaseMessages) {
   return binary;
 }
 
+test("detached local and hosted OpenClaw reviews select their own workspace bootstrap", () => {
+  const root = mkdtempSync(join(tmpdir(), "clawsweeper-bootstrap-"));
+  try {
+    const binary = fakeOpenclaw(root);
+    const recordPath = join(root, "record.json");
+    for (const localReview of [false, true]) {
+      const result = runOpenclawProcess({
+        label: "review",
+        prompt: "Inspect this patch.",
+        model: "fixture/model",
+        cwd: root,
+        timeoutMs: 10_000,
+        detached: true,
+        localReview,
+        env: { ...process.env, CLAWSWEEPER_OPENCLAW_BIN: binary, OPENCLAW_TEST_RECORD: recordPath },
+      });
+      assert.equal(result.status, 0, result.stderr);
+      const record = JSON.parse(readFileSync(recordPath, "utf8"));
+      assert.equal(
+        record.config.agents.defaults.contextInjection,
+        localReview ? "never" : undefined,
+      );
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("OpenClaw process emits isolated config and invocation, joins payloads, and cleans state", () => {
   const root = mkdtempSync(join(tmpdir(), "clawsweeper-openclaw-test-"));
   const recordPath = join(root, "record.json");

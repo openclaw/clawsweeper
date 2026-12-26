@@ -1,3 +1,4 @@
+import type { LocalCodexEnvironment } from "./local-review-policy.js";
 import { localLfsEvidencePrompt } from "./clawsweeper-review-lfs.js";
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
@@ -60,7 +61,7 @@ export function runPreparedReviewItem(
     git: GitInfo;
     model: string;
     localModel?: string | null;
-    localCodexBin?: string | undefined;
+    localCodexEnv?: LocalCodexEnvironment | undefined;
     sandboxMode: string;
     localOnly: boolean;
     localRange: boolean;
@@ -129,7 +130,7 @@ export function runPreparedReviewItem(
     displayDurationMs,
   } = dependencies;
   const reviewEnv = reviewEnvironment(sandboxMode, localOnly);
-  if (options.localCodexBin) reviewEnv.CODEX_BIN = options.localCodexBin;
+  Object.assign(reviewEnv, options.localCodexEnv);
   // The review sandbox cannot fetch old blobs: make the changed files'
   // history local first, so host blame and the reviewer both read it.
   const historyCoverage =
@@ -221,6 +222,7 @@ export function runPreparedReviewItem(
           serviceTier: itemCodexProfile.serviceTier,
           forcedLoginMethod,
           preserveCodexAuth: localOnly,
+          localReview: localOnly,
           timeoutMs: localOnly && timeoutMs === 0 ? null : timeoutMs,
           workDir: codexWorkDir,
           additionalPrompt,

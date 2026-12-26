@@ -48,7 +48,7 @@ test("local Codex reads only source policy names and the selected model", (t) =>
     assert.deepEqual(readLocalReviewSettings(source, owner.path, "internal"), {
       fallbacks,
       model: null,
-      localCodexBin: realpathSync.native(launcher),
+      localCodexEnv: { CODEX_BIN: realpathSync.native(launcher) },
     });
     assert.equal(process.env.CODEX_BIN, configured);
     if (process.platform !== "win32") {
@@ -60,10 +60,16 @@ test("local Codex reads only source policy names and the selected model", (t) =>
       symlinkSync(join(release, "current"), join(tools, "current"));
       const physical = writeNodeCodex(join(release, "bin"), "process.exit(1)");
       process.env.CODEX_BIN = "../tools/current/../bin/fake-codex";
+      const profile = join(release, "profile with space ");
+      mkdirSync(profile);
+      process.env.CODEX_HOME = "../tools/current/../profile with space ";
       assert.deepEqual(readLocalReviewSettings(source, owner.path, "internal"), {
         fallbacks,
         model: null,
-        localCodexBin: realpathSync.native(physical),
+        localCodexEnv: {
+          CODEX_BIN: realpathSync.native(physical),
+          CODEX_HOME: realpathSync.native(profile),
+        },
       });
     }
     process.env.CODEX_BIN = "./" + relative(source, writeNodeCodex(source, "process.exit(1)"));
@@ -196,6 +202,27 @@ test(
         fallbacks,
         model: "project-fixture",
       });
+      const scratch = join(workspace, "settings");
+      mkdirSync(scratch);
+      const relativeHome = relative(source, home);
+      process.env.CODEX_HOME = relativeHome;
+      assert.deepEqual(readLocalReviewSettings(source, scratch, "internal"), {
+        fallbacks,
+        model: "project-fixture",
+        localCodexEnv: { CODEX_HOME: realpathSync.native(home) },
+      });
+      assert.equal(process.env.CODEX_HOME, relativeHome);
+      process.env.CODEX_HOME = relative(source, join(home, "absent"));
+      assert.throws(
+        () => readLocalReviewSettings(source, scratch, "internal"),
+        /existing profile directory/,
+      );
+      process.env.CODEX_HOME = relative(source, join(home, "config.toml"));
+      assert.throws(
+        () => readLocalReviewSettings(source, scratch, "internal"),
+        /existing profile directory/,
+      );
+      process.env.CODEX_HOME = home;
       assert.deepEqual(readLocalReviewSettings(source, workspace, "explicit-fixture"), {
         fallbacks,
         model: "explicit-fixture",

@@ -8,7 +8,11 @@ import { argNumber, argString, parseArgs, type Args } from "./clawsweeper-args.j
 import { safeOutputTail } from "./clawsweeper-text.js";
 import { runAgentProcess } from "./agent-runner.js";
 import { localLfsEvidencePrompt } from "./clawsweeper-review-lfs.js";
-import { readLocalReviewSettings, reviewPolicySelection } from "./local-review-policy.js";
+import {
+  readLocalReviewSettings,
+  reviewPolicySelection,
+  type LocalCodexEnvironment,
+} from "./local-review-policy.js";
 import { materializeLocalReviewTree } from "./clawsweeper-review-blobs.js";
 import { codexEnv, codexLoginConfig, PUBLIC_CODEX_MODEL } from "./codex-env.js";
 import { codexProcessErrorCode } from "./codex-process.js";
@@ -279,7 +283,7 @@ function runCodex(options: {
   metadata: CommitMetadata;
   model: string;
   localModel: string | null;
-  localCodexBin?: string | undefined;
+  localCodexEnv?: LocalCodexEnvironment | undefined;
   reasoningEffort: string;
   sandboxMode: string;
   serviceTier: string;
@@ -303,8 +307,9 @@ function runCodex(options: {
   ];
   if (options.serviceTier) codexConfig.unshift(`service_tier="${options.serviceTier}"`);
   const env = codexEnv({ ghToken: process.env.COMMIT_SWEEPER_TARGET_GH_TOKEN });
-  if (options.localCodexBin) env.CODEX_BIN = options.localCodexBin;
+  Object.assign(env, options.localCodexEnv);
   const result = runAgentProcess({
+    localReview: true,
     scanSource: {
       kind: "committed",
       baseSha: options.baseSha,
@@ -531,7 +536,7 @@ function localReviewCommand(args: Args): void {
             metadata,
             model,
             localModel: settings.model,
-            localCodexBin: settings.localCodexBin,
+            localCodexEnv: settings.localCodexEnv,
             reasoningEffort: argString(
               args,
               "codex_reasoning_effort",

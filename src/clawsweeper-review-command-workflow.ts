@@ -456,11 +456,11 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
       const {
         fallbacks,
         model: localModel,
-        localCodexBin,
+        localCodexEnv,
         hash: reviewPolicy,
       } = candidates.length
         ? selectedPolicy()
-        : (policy ?? { fallbacks: [], model: null, localCodexBin: undefined, hash: basePolicy });
+        : (policy ?? { fallbacks: [], model: null, localCodexEnv: undefined, hash: basePolicy });
       writeOutputMetadata(
         join(artifactDir, "selection.json"),
         JSON.stringify({ shardIndex, shardCount, scannedPages, candidates, reviewPolicy }, null, 2),
@@ -631,7 +631,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
               itemNumber: item.number,
               openclawDir: issueOrPreparedTree(context),
               preserveCodexAuth: localOnly,
-              localCodexBin,
+              localCodexEnv,
               timeoutMs: timeoutMs === 0 ? DEFAULT_REVIEW_CODEX_TIMEOUT_MS : timeoutMs,
             });
             cachePreflightState =
@@ -1476,7 +1476,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
         const usageLedger = reviewLedger;
         reviewOpenclawDir = issueOrPreparedTree(context);
         const { decision, runtime, codexFailure, codexFailureRetryable, snapshotHash } = runPreparedReviewItem({
-          item, context, git, model, localModel, localCodexBin, sandboxMode, localOnly, localRange: false,
+          item, context, git, model, localModel, localCodexEnv, sandboxMode, localOnly, localRange: false,
           sourceCheckout: openclawDir,
           reviewOpenclawDir, reviewTreesDir: issueWorkspace ? join(realpathSync(issueWorkspace.path), "review-trees") : reviewTreesDir, additionalPrompt: policySelection.prompt(additionalPrompt), proofScratchDir,
           preparedMediaProof, resolveProvenancePull, shardIndex, shardCount, timeoutMs,

@@ -1,5 +1,5 @@
 import { sha256 } from "./content-hash.js";
-import { realpathSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -7,10 +7,24 @@ import { agentRunner } from "./agent-runner.js";
 import { codexEnv, PUBLIC_CODEX_MODEL } from "./codex-env.js";
 import { UserFacingCommandError } from "./command.js";
 
+export type LocalCodexEnvironment = {
+  CODEX_BIN?: string | undefined;
+  CODEX_HOME?: string | undefined;
+};
+
 export interface LocalReviewSettings {
   fallbacks: string[];
   model: string | null;
-  localCodexBin?: string | undefined;
+  localCodexEnv?: LocalCodexEnvironment | undefined;
+}
+
+function relativeToSource(path: string) {
+  return !isAbsolute(path) || (process.platform === "win32" && parse(path).root.length === 1);
+}
+
+function sourcePath(source: string, path: string) {
+  // Let the POSIX filesystem resolve a symlink before a subsequent "..".
+  return process.platform === "win32" ? resolve(source, path) : source + "/" + path;
 }
 
 function relativeOperatorLauncher(
@@ -19,16 +33,9 @@ function relativeOperatorLauncher(
 ): string | undefined {
   if (!configured || !(configured.includes("/") || configured.includes(sep))) return undefined;
   // A rooted Windows path without a drive letter still depends on the working directory's drive.
-  if (
-    isAbsolute(configured) &&
-    !(process.platform === "win32" && parse(configured).root.length === 1)
-  )
-    return undefined;
+  if (!relativeToSource(configured)) return undefined;
   const root = realpathSync.native(source);
-  // POSIX resolves each symlink before a following "..". Joining or resolving
-  // here would select a different launcher before the filesystem sees it.
-  const candidate =
-    process.platform === "win32" ? resolve(root, configured) : root + "/" + configured;
+  const candidate = sourcePath(root, configured);
   let location: string;
   let executable: string;
   try {
@@ -60,8 +67,23 @@ export function readLocalReviewSettings(
   // Bind a configured relative launcher before changing cwd. Bare commands use
   // the operator PATH, and the settings worker runs in private scratch.
   const env = codexEnv();
-  const localCodexBin = relativeOperatorLauncher(source, env.CODEX_BIN?.trim());
-  if (localCodexBin) env.CODEX_BIN = localCodexBin;
+  const localCodexEnv: LocalCodexEnvironment = {};
+  const launcher = relativeOperatorLauncher(source, env.CODEX_BIN?.trim());
+  if (launcher) localCodexEnv.CODEX_BIN = launcher;
+  // Codex checks the literal environment value, requires an existing directory,
+  // and canonicalizes it before profile lookup. Preserve that identity across cwd changes.
+  if (env.CODEX_HOME && relativeToSource(env.CODEX_HOME)) {
+    try {
+      const home = realpathSync.native(sourcePath(realpathSync.native(source), env.CODEX_HOME));
+      if (!statSync(home).isDirectory()) throw new Error();
+      localCodexEnv.CODEX_HOME = home;
+    } catch {
+      throw new UserFacingCommandError(
+        "Relative CODEX_HOME must resolve to an existing profile directory from the reviewed repository. Check CODEX_HOME and its directory permissions.",
+      );
+    }
+  }
+  Object.assign(env, localCodexEnv);
   const worker = fileURLToPath(new URL("./codex-policy-worker.js", import.meta.url));
   const result = spawnSync(process.execPath, [worker, source], {
     cwd: workspace,
@@ -104,7 +126,7 @@ export function readLocalReviewSettings(
   const settings: LocalReviewSettings = JSON.parse(result.stdout);
   const explicit = requestedModel.trim();
   if (explicit && explicit !== PUBLIC_CODEX_MODEL) settings.model = explicit;
-  if (localCodexBin) settings.localCodexBin = localCodexBin;
+  if (launcher || localCodexEnv.CODEX_HOME) settings.localCodexEnv = localCodexEnv;
   return settings;
 }
 

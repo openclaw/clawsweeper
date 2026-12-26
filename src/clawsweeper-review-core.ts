@@ -1,3 +1,4 @@
+import type { LocalCodexEnvironment } from "./local-review-policy.js";
 import { offlineLfsConfig } from "./clawsweeper-review-lfs.js";
 import {
   chmodSync,
@@ -835,7 +836,7 @@ ${extra}
   }
 
   function runReviewCheckoutInspection(options: {
-    localCodexBin?: string | undefined;
+    localCodexEnv?: LocalCodexEnvironment | undefined;
     schemaPath?: string;
     itemNumber: number;
     openclawDir: string;
@@ -860,7 +861,7 @@ ${extra}
       ghToken: process.env.CLAWSWEEPER_PROOF_INSPECTION_TOKEN,
       preserveCodexAuth: options.preserveCodexAuth,
     });
-    if (options.localCodexBin) env.CODEX_BIN = options.localCodexBin;
+    Object.assign(env, options.localCodexEnv);
     return runAgentCheckoutInspection({
       schemaPath: options.schemaPath ?? CLAWSWEEPER_DECISION_SCHEMA_PATH,
       scanSource: options.scanSource,
@@ -890,6 +891,7 @@ ${extra}
     git: GitInfo;
     model: string;
     localModel?: string | null;
+    localReview?: boolean;
     openclawDir: string;
     reviewTreeRoot?: string;
     sourceCheckout?: string;
@@ -972,7 +974,9 @@ ${extra}
           }
         : { kind: "prompt", sourceCheckout: options.sourceCheckout };
     const checkoutInspection = runReviewCheckoutInspection({
-      localCodexBin: options.preserveCodexAuth ? codexEnv.CODEX_BIN : undefined,
+      localCodexEnv: options.preserveCodexAuth
+        ? { CODEX_HOME: codexEnv.CODEX_HOME, CODEX_BIN: codexEnv.CODEX_BIN }
+        : undefined,
       schemaPath,
       scanSource,
       initialPrompt: prompt,
@@ -1026,6 +1030,7 @@ ${extra}
     const processStartedAt = Date.now();
     const result = runAgentProcess({
       scanSource,
+      localReview: options.localReview === true,
       ...(options.promptFileBytes === 0 ? {} : { diagnosticPromptPath: promptPath }),
       label: `review-${options.item.number}-attempt-1`,
       prompt,

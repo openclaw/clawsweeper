@@ -26,6 +26,7 @@ export interface RunAgentProcessOptions {
   scanSource: AgentScanSource;
   model: string;
   localModel?: string | null;
+  localReview?: boolean;
   reasoningEffort?: string;
   cwd: string;
   env: NodeJS.ProcessEnv;
@@ -138,13 +139,14 @@ export function runAgentProcess(options: RunAgentProcessOptions): CodexProcessRe
       ...(options.decisionRepair ? { decisionRepair: options.decisionRepair } : {}),
     });
     return options.localModel && options.localModel !== PUBLIC_CODEX_MODEL
-      ? redactModelFailure(result, options.localModel)
+      ? redactModelFailure(result, options.localModel, options.env.CODEX_HOME)
       : result;
   }
 
   const model = openclawModel(options.env);
   const rawResult = runOpenclawProcess({
     detached,
+    localReview: options.localReview === true,
     label: options.label,
     prompt,
     model,
@@ -368,9 +370,12 @@ function spawnResult(result: ReturnType<typeof spawnSync>): CodexProcessResult {
   };
 }
 
-function redactModelFailure(result: CodexProcessResult, model: string): CodexProcessResult {
-  const redact = (value: string): string =>
-    redactInternalCodexModel(value).replaceAll(model, "[REDACTED_INTERNAL_MODEL]");
+function redactModelFailure(
+  result: CodexProcessResult,
+  model: string,
+  codexHome?: string,
+): CodexProcessResult {
+  const redact = (value: string): string => redactInternalCodexModel(value, codexHome, [model]);
   const failed = Boolean(result.error) || result.status !== 0;
   return {
     ...result,
