@@ -45,19 +45,119 @@ test("inactivity windows restart on release, fail closed on missing history and 
   assert.equal(inactivityWindow("implemented_on_main"), undefined);
   assert.equal(inactivityWindow("duplicate_or_superseded"), undefined);
   assert.equal(inactivityWindow("low_signal_unmergeable_pr"), 30);
-  assert.match(guard.inactivityHandoffBlock(subject, 60), /history unavailable/);
+  assert.equal(inactivityWindow("low_signal_unmergeable_pr", 60), 60);
+  assert.equal(inactivityWindow("low_signal_unmergeable_pr", 10), 30);
+  const unavailable = guard.inactivityHandoffBlock(subject, 60);
+  assert.match(unavailable.reason, /history unavailable/);
+  assert.equal(unavailable.closePolicyHoldVerified, undefined);
   const release = { event: "unlabeled", label: { name: "status: ⏳ waiting on maintainer" } };
   history = [release];
-  assert.match(guard.inactivityHandoffBlock(subject, 60), /60 days/);
+  const undated = guard.inactivityHandoffBlock(subject, 60);
+  assert.match(undated.reason, /60 days/);
+  assert.equal(undated.closePolicyHoldVerified, undefined);
   history = [{ ...release, created_at: new Date(Date.now() - 70 * 86400000).toISOString() }];
   assert.equal(
     guard.inactivityHandoffBlock(subject, inactivityWindow("stale_insufficient_info")),
     null,
   );
-  assert.match(
-    guard.inactivityHandoffBlock(subject, inactivityWindow("stale_version_bug")),
-    /90 days/,
-  );
+  const held = guard.inactivityHandoffBlock(subject, inactivityWindow("stale_version_bug"));
+  assert.match(held.reason, /90 days/);
+  assert.equal(held.closePolicyHoldVerified, true);
+});
+test("only current paired issue and authenticated PR handoffs verify policy holds", () => {
+  const sha = "a".repeat(40);
+  const waiting = "status: ⏳ waiting on maintainer";
+  const route = "clawsweeper:needs-product-decision";
+  const author = "status: ⏳ waiting on author";
+  const recent = new Date(Date.now() - 86400000).toISOString();
+  const comment = {
+    user: { login: "clawsweeper[bot]", type: "Bot" },
+    body: [
+      "<!-- clawsweeper-review-state:blocked item=321 sha=" +
+        sha +
+        " v=1 hold=maintainer_decision -->",
+      "<!-- clawsweeper-review-version item=321 reviewed_at=2026-01-01T00:00:00Z sha=" +
+        sha +
+        " lease_owner=fixture lease_comment_id=8 v=1 -->",
+      "<!-- clawsweeper-review item=321 -->",
+    ].join("\n"),
+  };
+  let head = sha;
+  let timeline: unknown[] = [];
+  const guard = createApplyGuardActivity({
+    targetRepo: () => "example/repo",
+    ghJson: ([, path]: string[]) =>
+      path.includes("actions/runs?") ? { workflow_runs: [] } : { head: { sha: head } },
+    ghPaged: (path: string) =>
+      path.endsWith("/timeline") ? timeline : path.endsWith("/comments") ? [comment] : [],
+  } as never);
+  const hold = (labels: string[], kind = "pull_request") =>
+    guard.inactivityHandoffBlock({ number: 321, labels, kind }, 60);
+  assert.equal(hold([waiting], "issue"), null);
+  assert.equal(hold([waiting, route], "issue")?.closePolicyHoldVerified, true);
+  assert.equal(hold([waiting, route, "clawsweeper:needs-info"], "issue"), null);
+  assert.equal(hold(["no-stale"], "issue")?.closePolicyHoldVerified, true);
+  assert.equal(hold([waiting])?.closePolicyHoldVerified, true);
+  assert.equal(hold(["status: needs maintainer proof decision"])?.closePolicyHoldVerified, true);
+  assert.equal(hold(["status: 👀 ready for maintainer look"]), null);
+  head = "b".repeat(40);
+  assert.equal(hold([waiting]), null);
+  head = sha;
+  comment.user.login = "contributor";
+  assert.equal(hold([waiting]), null);
+  comment.user.login = "clawsweeper[bot]";
+  timeline = [{ event: "labeled", label: { name: author }, created_at: recent }];
+  assert.match(hold([waiting, author])?.reason ?? "", /return to author/);
+  timeline = [{ event: "unlabeled", label: { name: route }, created_at: recent }];
+  assert.equal(hold([waiting], "issue")?.closePolicyHoldVerified, true);
+});
+
+test("policy receipts distinguish pending CI and recovered first attempts from incomplete reads", () => {
+  const sha = "b".repeat(40);
+  const ago = (days: number) => new Date(Date.now() - days * 86400000).toISOString();
+  const run = {
+    id: 17,
+    workflow_id: 10,
+    event: "pull_request",
+    head_sha: sha,
+    pull_requests: [{ number: 321 }],
+    created_at: ago(90),
+    run_started_at: ago(1),
+    run_attempt: 2,
+    conclusion: "failure",
+  };
+  const first = { ...run, run_attempt: 1, run_started_at: ago(40) };
+  const guard = createApplyGuardActivity({
+    targetRepo: () => "example/repo",
+    ghPaged: () => [],
+    ghJson: ([, path]: string[]) =>
+      path.endsWith("/attempts/1")
+        ? first
+        : path.includes("actions/runs?")
+          ? { workflow_runs: [run] }
+          : { head: { sha } },
+  } as never);
+  const check = (staleMinAgeDays: number) =>
+    evaluateApplyCloseReasonPolicy(
+      guard as never,
+      {
+        item: { ...currentItem, repo: "example/repo", labels: [] },
+        number: 321,
+        phase: "before-canonical",
+        closeReason: "low_signal_unmergeable_pr",
+        staleMinAgeDays,
+      } as never,
+    ).block;
+  assert.equal(check(30), null);
+  assert.equal(check(60)?.closePolicyHoldVerified, true);
+  first.run_started_at = "";
+  assert.match(check(60)?.reason ?? "", /first CI attempt/);
+  assert.equal(check(60)?.closePolicyHoldVerified, undefined);
+  run.conclusion = "action_required";
+  assert.equal(check(30)?.closePolicyHoldVerified, true);
+  run.created_at = "";
+  assert.match(check(30)?.reason ?? "", /authorization evidence is incomplete/);
+  assert.equal(check(30)?.closePolicyHoldVerified, undefined);
 });
 const currentMarkdown = withReviewRecord(
   reviewReportFrontMatter({

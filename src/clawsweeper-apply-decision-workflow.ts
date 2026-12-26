@@ -1775,6 +1775,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           number,
           phase,
           state,
+          staleMinAgeDays,
           storedUpdatedAt,
           syncCommentsOnly,
         });

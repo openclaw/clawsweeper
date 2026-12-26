@@ -1,3 +1,9 @@
+import { durableReviewCausalIdentity } from "./clawsweeper-review-comment-state.js";
+import { CLAWSWEEPER_APP_BOT_LOGINS } from "./clawsweeper-bot-identity.js";
+import {
+  NEEDS_MAINTAINER_REVIEW_LABEL,
+  NEEDS_PRODUCT_DECISION_LABEL,
+} from "./repair/exact-review-guard-labels.js";
 import { isGitHubNotFoundError } from "./github-retry.js";
 import {
   ABANDONED_PR_MIN_INACTIVE_DAYS,
@@ -158,13 +164,7 @@ export function lowSignalUnmergeablePrAuthorActivityBlockReason(options: {
     return "low_signal_unmergeable_pr requires dated author and current-head activity evidence";
   }
   const now = options.now ?? Date.now();
-  const configuredInactiveDays = Number.isFinite(options.staleMinAgeDays)
-    ? Math.max(0, options.staleMinAgeDays)
-    : LOW_SIGNAL_UNMERGEABLE_PR_MIN_INACTIVE_DAYS;
-  const minimumInactiveDays = Math.max(
-    LOW_SIGNAL_UNMERGEABLE_PR_MIN_INACTIVE_DAYS,
-    configuredInactiveDays,
-  );
+  const minimumInactiveDays = lowSignalWindow(options.staleMinAgeDays);
   if (now - latestActivityAtMs <= minimumInactiveDays * DAY_MS) {
     return `low_signal_unmergeable_pr requires ${minimumInactiveDays} days without author comments or head activity`;
   }
@@ -266,11 +266,16 @@ const inactivityWindows: Partial<Record<CloseReason, number>> = {
   stale_version_bug: STALE_VERSION_BUG_MIN_INACTIVE_DAYS,
   stalled_unproven_pr: STALLED_UNPROVEN_PR_MIN_INACTIVE_DAYS,
   abandoned_pr: ABANDONED_PR_MIN_INACTIVE_DAYS,
-  low_signal_unmergeable_pr: LOW_SIGNAL_UNMERGEABLE_PR_MIN_INACTIVE_DAYS,
 };
 
-export function inactivityWindow(reason: CloseReason): number | undefined {
-  return inactivityWindows[reason];
+function lowSignalWindow(days: number): number {
+  return Math.max(LOW_SIGNAL_UNMERGEABLE_PR_MIN_INACTIVE_DAYS, Number.isFinite(days) ? days : 0);
+}
+
+export function inactivityWindow(reason: CloseReason, staleMinAgeDays = 0): number | undefined {
+  return reason === "low_signal_unmergeable_pr"
+    ? lowSignalWindow(staleMinAgeDays)
+    : inactivityWindows[reason];
 }
 
 // Guard reads go through this context. The apply guards give it a memo cache.
@@ -293,37 +298,131 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
   function inactivityHandoffBlock(
     item: Pick<Item, "kind" | "number" | "labels">,
     days: number,
-  ): string | null {
-    const holds = new Set<string>([NO_STALE_LABEL, MAINTAINER_HANDOFF.name]);
-    if (item.kind === "pull_request") {
-      for (const status of PR_STATUS_LABELS) {
-        if (
-          status.kind === "ready_for_maintainer_look" ||
-          status.kind === "needs_maintainer_proof_decision"
-        ) {
-          holds.add(status.name);
-        }
-      }
+  ): ApplyCloseGuardBlock | null {
+    const verified = (reason: string): ApplyCloseGuardBlock => ({
+      reason,
+      closePolicyHoldVerified: true,
+    });
+    const labels = new Set(item.labels.map(normalizeLabelName));
+    if (labels.has(NO_STALE_LABEL)) return verified("no-stale blocks inactivity auto-close");
+    const isPr = item.kind === "pull_request";
+    const routes = [NEEDS_MAINTAINER_REVIEW_LABEL, NEEDS_PRODUCT_DECISION_LABEL];
+    const waiting = MAINTAINER_HANDOFF.name;
+    const reporterWork =
+      labels.has("clawsweeper:needs-info") || labels.has("clawsweeper:needs-live-repro");
+    if (
+      !isPr &&
+      labels.has(waiting) &&
+      routes.some((name) => labels.has(name)) &&
+      !reporterWork &&
+      !labels.has("clawsweeper:queueable-fix")
+    ) {
+      return verified(waiting + " blocks inactivity auto-close");
     }
-    const active = item.labels.find((label) => holds.has(normalizeLabelName(label)));
-    if (active) return `${active} blocks inactivity auto-close`;
+    const statuses = PR_STATUS_LABELS.filter(
+      ({ kind }) =>
+        kind === "ready_for_maintainer_look" ||
+        kind === "needs_maintainer_proof_decision" ||
+        kind === "waiting_on_maintainer",
+    );
+    const holds = new Set<string>([NO_STALE_LABEL, waiting]);
+    if (isPr) for (const status of statuses) holds.add(status.name);
+    const path = "repos/" + targetRepo();
+    const issue = path + "/issues/" + item.number;
     try {
-      const timeline = ghPaged<unknown>(`repos/${targetRepo()}/issues/${item.number}/timeline`);
-      for (const entry of timeline) {
+      const timeline = ghPaged<unknown>(issue + "/timeline");
+      const historical = new Set(labels);
+      for (const entry of timeline.toReversed()) {
         const event = asRecord(entry);
+        const label = asRecord(event.label).name;
+        if (typeof label !== "string") continue;
+        const name = normalizeLabelName(label);
+        if (event.event === "labeled") historical.delete(name);
         if (event.event !== "unlabeled") continue;
-        const name = asRecord(event.label).name;
-        if (typeof name !== "string" || !holds.has(normalizeLabelName(name))) continue;
-        if (!isOlderThanDays(nonBlankStringOrUndefined(event.created_at), days)) {
-          return `inactivity requires ${days} days since removal of ${name}`;
+        const lostRoute =
+          !isPr &&
+          historical.has(waiting) &&
+          routes.some((route) => route === name) &&
+          !routes.some((route) => historical.has(route));
+        historical.add(name);
+        if (!holds.has(name) && !lostRoute) continue;
+        const at = nonBlankStringOrUndefined(event.created_at);
+        if (!isOlderThanDays(at, days)) {
+          const reason = "inactivity requires " + days + " days since removal of " + name;
+          return at && Date.parse(at) <= Date.now() ? verified(reason) : { reason };
         }
       }
-      return null;
+      if (!isPr) return null;
+      const pull = ghJson<Parameters<typeof pullRequestHeadActivity>[1]>([
+        "api",
+        path + "/pulls/" + item.number,
+      ]);
+      const activity = pullRequestHeadActivity(item.number, pull, timeline, true);
+      if (activity.ciAuthorizationPending)
+        return verified("current-head CI requires maintainer authorization");
+      if (
+        activity.firstStartAtMs !== undefined &&
+        Date.now() - activity.firstStartAtMs <= days * DAY_MS
+      ) {
+        return verified("inactivity requires " + days + " days since first CI execution");
+      }
+      const active = statuses.filter((status) => labels.has(status.name));
+      const [status] = active;
+      if (!status || active.length !== 1) return null;
+      if (!/^[a-f0-9]{40}$/i.test(activity.headSha))
+        return { reason: "cannot verify inactivity handoff head" };
+      const comments = ghPaged<Record<string, unknown>>(issue + "/comments");
+      const latest = comments
+        .filter(
+          (comment) =>
+            CLAWSWEEPER_APP_BOT_LOGINS.has(login(comment.user)?.toLowerCase() ?? "") &&
+            typeof comment.body === "string" &&
+            comment.body.includes("<!-- clawsweeper-review-state:"),
+        )
+        .sort(
+          (a, b) =>
+            (githubActivityTimestampMs(b) ?? 0) - (githubActivityTimestampMs(a) ?? 0) ||
+            Number(b.id) - Number(a.id),
+        )[0];
+      const review = durableReviewCausalIdentity(latest, item.number);
+      if (
+        !review ||
+        !activity.headSha ||
+        review.headSha !== activity.headSha ||
+        review.state !== (status.kind === "ready_for_maintainer_look" ? "ready" : "blocked")
+      )
+        return null;
+      const authorWork = PR_STATUS_LABELS.filter((s) => !holds.has(s.name) && labels.has(s.name));
+      const reviewedAt = Date.parse(review.reviewedAt);
+      for (const authorStatus of authorWork) {
+        const added = timeline
+          .map(asRecord)
+          .findLast((e) => e.event === "labeled" && asRecord(e.label).name === authorStatus.name);
+        const at = githubActivityTimestampMs(added);
+        if (!at) return null;
+        if (at > reviewedAt)
+          return Date.now() - at <= days * DAY_MS
+            ? verified("inactivity requires " + days + " days since return to author")
+            : null;
+      }
+      const reviews = ghPaged<Record<string, unknown>>(path + "/pulls/" + item.number + "/reviews");
+      if (
+        reviews.some(
+          (r) =>
+            r.state === "CHANGES_REQUESTED" &&
+            r.commit_id === activity.headSha &&
+            isMaintainerAuthorAssociation(r.author_association) &&
+            (githubActivityTimestampMs(r) ?? 0) > reviewedAt,
+        )
+      )
+        return null;
+      return verified(status.name + " blocks inactivity auto-close");
     } catch (error) {
-      return (
-        "cannot verify inactivity handoff history: " +
-        (error instanceof Error ? error.message : String(error))
-      );
+      return {
+        reason:
+          "cannot verify inactivity handoff history: " +
+          (error instanceof Error ? error.message : String(error)),
+      };
     }
   }
   function issueRecentHumanCommentBlock(number: number, days: number): ApplyCloseGuardBlock | null {
@@ -505,7 +604,10 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
     },
     timeline: readonly unknown[] | null = null,
     checkAuthorization = false,
-  ): Pick<PullRequestLiveActivity, "headSha" | "headActivityAtMs" | "ciAuthorizationPending"> {
+  ): Pick<PullRequestLiveActivity, "headSha" | "headActivityAtMs" | "ciAuthorizationPending"> & {
+    firstStartAtMs?: number;
+  } {
+    let firstStartAtMs: number | undefined;
     const headSha = typeof pull.head?.sha === "string" ? pull.head.sha : "";
     const workflows = new Map<unknown, { created: number; needsApproval: boolean }>();
     let headActivityAtMs: number | null = null;
@@ -559,10 +661,44 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
         ) {
           observe(record.created_at);
           if (!checkAuthorization) continue;
-          if (record.run_attempt === 1) observe(record.run_started_at);
+          const needsApproval =
+            record.conclusion === "action_required" || record.status === "action_required";
+          if (
+            needsApproval &&
+            (!Number.isFinite(runCreatedAtMs) ||
+              runCreatedAtMs > Date.now() ||
+              record.head_sha !== headSha)
+          ) {
+            throw new Error("current-head CI authorization evidence is incomplete");
+          }
+          if (!needsApproval && record.conclusion !== "skipped") {
+            let started = record.run_attempt === 1 ? record.run_started_at : undefined;
+            if (Number(record.run_attempt) > 1 && Number.isSafeInteger(record.id)) {
+              const first = ghJson<Record<string, unknown>>([
+                "api",
+                `repos/${targetRepo()}/actions/runs/${Number(record.id)}/attempts/1`,
+              ]);
+              if (
+                first.id !== record.id ||
+                first.head_sha !== headSha ||
+                first.run_attempt !== 1 ||
+                typeof first.run_started_at !== "string" ||
+                !Number.isFinite(Date.parse(first.run_started_at)) ||
+                Date.parse(first.run_started_at) < runCreatedAtMs ||
+                Date.parse(first.run_started_at) > Date.now()
+              ) {
+                throw new Error("first CI attempt start is unavailable");
+              }
+              started = first.run_started_at;
+            }
+            const at = Date.parse(typeof started === "string" ? started : "");
+            if (at > runCreatedAtMs && at <= Date.now()) {
+              observe(started);
+              firstStartAtMs = Math.max(firstStartAtMs ?? 0, at);
+            }
+          }
           const workflow = record.workflow_id ?? record.path ?? record;
           const previous = workflows.get(workflow);
-          const needsApproval = record.conclusion === "action_required";
           if (
             !previous ||
             runCreatedAtMs > previous.created ||
@@ -584,6 +720,7 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
     return {
       headSha,
       headActivityAtMs,
+      ...(firstStartAtMs !== undefined ? { firstStartAtMs } : {}),
       ...([...workflows.values()].some((run) => run.needsApproval)
         ? { ciAuthorizationPending: true }
         : {}),

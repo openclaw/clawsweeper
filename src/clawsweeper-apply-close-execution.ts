@@ -548,6 +548,7 @@ export function executeApplyClose(
       currentObsoleteFixPrBlock,
       currentStaleVersionBugBlock,
       item: policyItem,
+      staleMinAgeDays,
       markdown: getMarkdown(),
       number,
       storedUpdatedAt: frontMatterValue(getMarkdown(), "item_updated_at"),

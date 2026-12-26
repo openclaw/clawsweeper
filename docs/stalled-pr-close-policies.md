@@ -29,14 +29,19 @@ superseding author work. A review request alone is not a published handoff.
 
 Both reasons below and `low_signal_unmergeable_pr` recheck these holds and
 `no-stale` at apply, including immediately before closing. A removal by a bot
-or human restarts the reason's inactivity window (14, 30 or 30 days,
-respectively). History read failures and undated releases keep the PR open.
+or human restarts the reason's inactivity window: 14 days for stalled proof,
+30 for abandonment, and the larger of 30 and `--stale-min-age-days` (default
+60) for low signal. A PR status alone is not enough: the latest ClawSweeper
+review must have the matching item, lease, live head and ready or blocked state.
+Newer author work supersedes it. History read failures and undated releases
+keep the PR open without certifying a successful publication.
 Barnacle owns warnings, fresh notice grace and maintainer reminders; ClawSweeper
 does not issue a second reminder or edit human exemptions for handoffs.
 
 For current-head `pull_request` Actions runs associated with this PR, the latest
 run of each workflow can block closure with `action_required`. A delayed
-first start also gives the author a fresh window; reruns do not. An older run
+first start also gives the author a fresh window. For a rerun, use the start
+of attempt one on the same run and head, not the time of the retry. An older run
 superseded by a newer result does not. A failing job, timeout, arbitrary check
 name or free-text request is not proof of authorization. No new hold applies
 to independent reasons such as verified implementation or duplicate closure.

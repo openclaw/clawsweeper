@@ -52,6 +52,7 @@ interface ApplyClosePolicyOptions {
   number: number;
   phase: "before-canonical" | "after-canonical";
   state: string;
+  staleMinAgeDays: number;
   storedUpdatedAt: string | undefined;
   syncCommentsOnly: boolean;
 }
@@ -87,10 +88,10 @@ export function evaluateApplyCloseReasonPolicy(
   if (managedReason) return blocked(managedReason);
 
   if (phase === "before-canonical") {
-    const days = inactivityWindow(closeReason);
+    const days = inactivityWindow(closeReason, options.staleMinAgeDays);
     if (days !== undefined) {
       const hold = dependencies.inactivityHandoffBlock(options.item, days);
-      if (hold) return blocked(hold);
+      if (hold) return blocked(hold.reason, false, hold.closePolicyHoldVerified);
     }
     switch (closeReason) {
       case "oversized_pull_request": {

@@ -68,7 +68,9 @@ unchanged labels are not reapplied. ClawSweeper does not send reminders or
 write `no-stale` for handoffs. Barnacle owns notices and their full grace period.
 
 ClawSweeper also rechecks live holds and removal history before an inactivity
-close. Removing a handoff or `no-stale` restarts the 60-day `stale_insufficient_info`
+close. A wait without a review or product route, or with outstanding reporter
+work, does not establish a maintainer handoff. Removing the last route while
+the wait remains, the wait itself, or `no-stale` restarts the 60-day `stale_insufficient_info`
 or 90-day `stale_version_bug` window, including bot removals. Missing history
 or an unreadable release date keeps the issue open. Independent close reasons
 retain their existing rules. See [PR handoffs](stalled-pr-close-policies.md).
