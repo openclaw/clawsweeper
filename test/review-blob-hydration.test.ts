@@ -1349,28 +1349,62 @@ test("scoped review reaches tracked files beneath a wide directory tree", (t) =>
       { length: 31 },
       (_, i) => "040000 tree " + subtree + "\tproject-" + i + "\n",
     ).join("");
-    const baseSha = input(
-      ["commit-tree", input(["mktree"], rows + "100644 blob " + blob + "\tdeleted.txt\n")],
-      "before\n",
+    const binary = input(["hash-object", "-w", "--stdin"], "\0binary\n");
+    const assets = input(
+      ["mktree"],
+      Array.from(
+        { length: 274 },
+        (_, i) => "100644 blob " + binary + "\tasset-" + i + ".bin\n",
+      ).join(""),
     );
-    const head = input(["commit-tree", input(["mktree"], rows), "-p", baseSha], "delete source\n");
-    git(source, "update-ref", "HEAD", head);
+    const wide = input(
+      ["mktree"],
+      Array.from({ length: 30 }, (_, i) => "040000 tree " + assets + "\tbucket-" + i + "\n").join(
+        "",
+      ),
+    );
+    const readme = input(["mktree"], "100644 blob " + blob + "\tREADME.md\n");
+    const filler = input(["mktree"], "100644 blob " + binary + "\tonly.bin\n");
+    const siblings =
+      "040000 tree " +
+      wide +
+      "\ta-assets\n" +
+      Array.from({ length: 29 }, (_, i) => "040000 tree " + filler + "\tmiddle-" + i + "\n").join(
+        "",
+      ) +
+      "040000 tree " +
+      readme +
+      "\tzz-docs\n";
     t.mock.property(process, "env", { ...process.env });
-    for (const runner of ["codex", "openclaw"]) {
-      process.env.CLAWSWEEPER_RUNNER = runner;
-      const view = materializeLocalReviewTree(
-        source,
-        head,
-        createTransientReviewOutput("view-", owner),
-        { baseSha },
+    for (const [forest, expected] of [
+      [rows, /^project-\d+\/src\/file-\d+\.txt$/],
+      [siblings, /^zz-docs\/README\.md$/],
+    ] as const) {
+      const baseSha = input(
+        ["commit-tree", input(["mktree"], forest + "100644 blob " + blob + "\tdeleted.txt\n")],
+        "before\n",
       );
-      const present = git(view, "ls-files", "-t")
-        .split("\n")
-        .filter((line) => line.startsWith("H "));
-      assert.equal(present.length, 1);
-      const path = present[0]!.slice(2);
-      assert.match(path, /^project-\d+\/src\/file-\d+\.txt$/);
-      assertPinnedCheckoutText(view, path, content);
+      const head = input(
+        ["commit-tree", input(["mktree"], forest), "-p", baseSha],
+        "delete source\n",
+      );
+      git(source, "update-ref", "HEAD", head);
+      for (const runner of ["codex", "openclaw"]) {
+        process.env.CLAWSWEEPER_RUNNER = runner;
+        const view = materializeLocalReviewTree(
+          source,
+          head,
+          createTransientReviewOutput("view-", owner),
+          { baseSha },
+        );
+        const present = git(view, "ls-files", "-t")
+          .split("\n")
+          .filter((line) => line.startsWith("H "));
+        assert.equal(present.length, 1);
+        const path = present[0]!.slice(2);
+        assert.match(path, expected);
+        assertPinnedCheckoutText(view, path, content);
+      }
     }
   } finally {
     owner.cleanup();

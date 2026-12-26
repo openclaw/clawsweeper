@@ -72,10 +72,35 @@ export function readLocalReviewSettings(
     timeout: 15_000,
     windowsHide: true,
   });
-  if (result.error || result.status !== 0)
+  if (result.error || result.status !== 0) {
+    const reason =
+      (result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT"
+        ? "timeout"
+        : result.stdout?.trim();
+    const position = /^config ([1-9]\d{0,6}) ([1-9]\d{0,6})$/.exec(reason ?? "");
+    const messages: Record<string, string> = {
+      launcher:
+        "Could not start the Codex launcher. Check CODEX_BIN, PATH and executable permissions.",
+      timeout:
+        "Codex settings discovery timed out. Check that the configured launcher responds to app-server requests.",
+      unsupported:
+        "The Codex launcher does not support the requested app-server method. Use a CLI with config/read support.",
+      config:
+        "Codex rejected the configuration. Check the profile and trusted project config.toml files.",
+      initialize: "Codex rejected app-server initialization. Check the configured CLI version.",
+      limit:
+        "Codex project settings exceeded the review limit. Reduce the model or policy filename list.",
+      interrupted: "Codex settings discovery was interrupted. Retry the review.",
+      exit: "Codex app-server exited before returning settings. Check that the configured launcher can start.",
+    };
     throw new UserFacingCommandError(
-      "Unable to read Codex project policy settings. Check that the configured Codex CLI supports app-server config/read and that its configuration is valid.",
+      position
+        ? `Codex rejected config.toml at line ${position[1]}, column ${position[2]}. Correct the indicated setting and retry.`
+        : reason && Object.hasOwn(messages, reason)
+          ? messages[reason]!
+          : "Codex returned an invalid settings response. Check the configured CLI and its app-server config/read support.",
     );
+  }
   const settings: LocalReviewSettings = JSON.parse(result.stdout);
   const explicit = requestedModel.trim();
   if (explicit && explicit !== PUBLIC_CODEX_MODEL) settings.model = explicit;

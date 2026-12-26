@@ -106,6 +106,58 @@ test("local Codex reads only source policy names and the selected model", (t) =>
   }
 });
 
+test("Codex settings failures identify the recovery action without exposing configuration", (t) => {
+  const owner = createTransientReviewOutput("policy-diagnostic-");
+  try {
+    const fixture = writeNodeCodex(owner.path, "");
+    t.mock.property(process, "env", {
+      ...process.env,
+      CLAWSWEEPER_RUNNER: "codex",
+      CODEX_BIN: join(owner.path, "missing-codex"),
+    });
+    const read = () => readLocalReviewSettings(owner.path, owner.path, "internal");
+    assert.throws(read, /Could not start the Codex launcher/);
+    process.env.CODEX_BIN = fixture;
+    const script = join(owner.path, "fake-codex.mjs");
+    for (const [error, expected] of [
+      [{ code: -32601, message: "secret-fixture" }, /Use a CLI with config\/read support/],
+      [
+        {
+          code: -32603,
+          message:
+            "failed to read configuration layers: secret-fixture/config.toml:7:11: secret-fixture",
+        },
+        /line 7, column 11/,
+      ],
+      [
+        {
+          code: -32603,
+          message: "failed to read configuration layers\nsecret-fixture config.toml:7:11:",
+        },
+        /Check the profile and trusted project config\.toml/,
+      ],
+    ] as const) {
+      writeFileSync(
+        script,
+        `import {createInterface} from "node:readline";
+        for await (const line of createInterface({input:process.stdin})) {
+          const {id} = JSON.parse(line);
+          if (id) console.log(JSON.stringify(id === 1 ? {id,result:{}} : {id,error:${JSON.stringify(error)}}));
+        }`,
+      );
+      assert.throws(read, (e: Error) => {
+        assert.match(e.message, expected);
+        assert.doesNotMatch(e.message, /secret-fixture/);
+        return true;
+      });
+    }
+    writeFileSync(script, "process.stdin.resume();");
+    assert.throws(read, /settings discovery timed out/);
+  } finally {
+    owner.cleanup();
+  }
+});
+
 test(
   "genuine Codex resolves trusted project overrides independently of the review workspace",
   {
@@ -223,6 +275,32 @@ test(
         readFileSync(config, "utf8").replace('trust_level="trusted"', 'trust_level="untrusted"'),
       );
       assert.deepEqual(readLocalReviewSettings(source, workspace, "internal"), profile);
+      writeFileSync(
+        config,
+        'model="profile-fixture"\n[projects.' +
+          JSON.stringify(source) +
+          ']\ntrust_level="trusted"\n',
+      );
+      writeFileSync(projectConfig, 'model="test"\nbroken=secret-fixture-value\n');
+      assert.throws(
+        () => readLocalReviewSettings(source, workspace, "internal"),
+        (error: Error) => {
+          assert.match(error.message, /line 2, column \d+/);
+          assert.doesNotMatch(error.message, /secret-fixture-value/);
+          assert.ok(!error.message.includes(source));
+          return true;
+        },
+      );
+      writeFileSync(config, 'model="test"\nbroken=private-profile-fixture\n');
+      assert.throws(
+        () => readLocalReviewSettings(workspace, workspace, "internal"),
+        (error: Error) => {
+          assert.match(error.message, /line 2, column \d+/);
+          assert.doesNotMatch(error.message, /private-profile-fixture/);
+          assert.ok(!error.message.includes(home));
+          return true;
+        },
+      );
     } finally {
       owner.cleanup();
     }

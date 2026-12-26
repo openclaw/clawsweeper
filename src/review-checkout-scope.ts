@@ -239,63 +239,90 @@ export function includeCheckoutWitness(
   }
   for (const [path, conversion] of eligible([...seed.keys()]))
     if (isReadable(path, seed.get(path)!, conversion)) return;
-  function* candidatesOfType(preferred: boolean) {
-    let dirs = [""];
-    const candidates = new Map<string, string>();
-    function* admitted() {
-      for (const [path, conversion] of eligible([...candidates.keys()]))
-        yield [path, candidates.get(path)!, conversion] as const;
-      candidates.clear();
+  type Witness = readonly [path: string, oid: string, conversion: CheckoutWitnessConversion];
+  function* candidates(): Generator<Witness> {
+    // The former two filename scans could each list 32 trees. Share those reads:
+    // rotate between the oldest pending directory and a newly discovered branch.
+    let oldest = [""],
+      deepest = [""];
+    const batch = new Map<string, string>();
+    function* admitted(): Generator<Witness> {
+      for (const [path, conversion] of eligible([...batch.keys()]))
+        yield [path, batch.get(path)!, conversion];
+      batch.clear();
     }
-    // Charge the budget for directories actually read. Descend ahead of pending
-    // siblings so a wide root cannot spend all of it without reaching a file.
-    for (let remaining = 32; remaining > 0 && dirs.length && Date.now() < deadlineAt; remaining--) {
-      const dir = dirs.shift()!;
-      const children: string[] = [];
+    for (let read = 0; read < 64 && Date.now() < deadlineAt; read++) {
+      const dir = (read % 2 === 0 ? oldest[0] : deepest[0]) ?? oldest[0] ?? deepest[0];
+      if (dir === undefined) break;
+      oldest = oldest.filter((path) => path !== dir);
+      deepest = deepest.filter((path) => path !== dir);
       const rows = readReviewGit(cwd, ["ls-tree", "-z", dir ? head + ":" + dir : head], {
         maxBytes: 2 * 1024 * 1024,
         deadlineAt,
       });
       if (!rows) continue;
+      const children: string[] = [];
+      const remaining = 63 - read;
       for (const entry of entries(rows.toString())) {
         if (!entry) continue;
         const path = dir ? dir + "/" + entry[3] : entry[3]!;
         if (!safeReviewPath(path)) continue;
         if (entry[1] === "040000") {
-          if (children.length < remaining - 1) children.push(path);
-          continue;
-        }
-        if (paths.has(path) || policyNames.includes(posix.basename(path))) continue;
-        const likelyText = /\.(?:md|txt|[cm]?[jt]sx?|rs|go|py|toml|json)$/i.test(path);
-        if (preferred !== likelyText) continue;
-        candidates.set(path, entry[2]!);
-        if (candidates.size === 256) {
-          if (Date.now() >= deadlineAt) return;
-          yield* admitted();
+          if (children.length < remaining) children.push(path);
+        } else if (!paths.has(path) && !policyNames.includes(posix.basename(path))) {
+          batch.set(path, entry[2]!);
+          if (batch.size === 256) {
+            if (Date.now() >= deadlineAt) return;
+            yield* admitted();
+          }
         }
       }
-      dirs = children.concat(dirs).slice(0, remaining - 1);
+      oldest = oldest.concat(children).slice(0, remaining);
+      deepest = children.concat(deepest).slice(0, remaining);
     }
-    if (candidates.size && Date.now() < deadlineAt) yield* admitted();
+    if (batch.size && Date.now() < deadlineAt) yield* admitted();
   }
-  // Try likely text first, reserve half the content reads for other names, and
-  // resume the preferred iterator when the other group leaves budget unused.
-  const preferred = candidatesOfType(true);
+  // Reserve half of the content probes for each filename class. Keep a
+  // readable nonstandard file while looking for likely text; a later deadline
+  // must not discard a witness whose checkout bytes already passed inspection.
   const inspected = new Set<string>();
-  for (const [candidates, limit] of [
-    [preferred, 32],
-    [candidatesOfType(false), 64],
-    [preferred, 64],
-  ] as const) {
-    while (inspected.size < limit && Date.now() < deadlineAt) {
-      const next = candidates.next();
-      if (next.done) break;
-      const [path, oid, conversion] = next.value;
-      const key = oid + conversion.key;
+  const likely = { remaining: 32, extra: new Map<string, Witness>() };
+  const other = { remaining: 32, extra: new Map<string, Witness>() };
+  let readableOther: { path: string; key: string } | undefined;
+  for (const witness of candidates()) {
+    if (Date.now() >= deadlineAt) break;
+    const [path, oid, conversion] = witness;
+    const key = oid + conversion.key;
+    const group = /\.(?:md|txt|[cm]?[jt]sx?|rs|go|py|toml|json)$/i.test(path) ? likely : other;
+    if (group === likely && key === readableOther?.key) {
+      paths.add(path);
+      return;
+    }
+    if (inspected.has(key) || (group === other && readableOther)) continue;
+    if (group.remaining > 0) {
+      group.remaining--;
+      inspected.add(key);
+      if (isReadable(...witness)) {
+        if (group === likely) {
+          paths.add(path);
+          return;
+        }
+        readableOther = { path, key };
+      }
+    } else if (group.extra.size < 32 && !group.extra.has(key)) group.extra.set(key, witness);
+    if (!likely.remaining && (!other.remaining || readableOther)) break;
+  }
+  if (readableOther) {
+    paths.add(readableOther.path);
+    return;
+  }
+  for (const group of [other, likely]) {
+    for (const [key, witness] of group.extra) {
+      if (inspected.size >= 64 || Date.now() >= deadlineAt) break;
       if (inspected.has(key)) continue;
       inspected.add(key);
-      if (isReadable(path, oid, conversion)) {
-        paths.add(path);
+      if (isReadable(...witness)) {
+        paths.add(witness[0]);
         return;
       }
     }
