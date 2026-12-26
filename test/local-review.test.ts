@@ -133,10 +133,13 @@ process.stdout.write("---\\nresult: success\\n---\\n\\nOffline local review comp
             "local-base",
             "--report-dir",
             reportDir,
-            ...(admission === "untimed" ? ["--codex-timeout-ms", "0"] : []),
+            ...(admission === "untimed"
+              ? ["--codex-timeout-ms", "0", "--codex-model", "explicit-fixture"]
+              : []),
           ],
           {
             CODEX_BIN: fakeCodex,
+            FIXTURE_POLICY_MODEL: "project-fixture",
             FIXTURE_POLICY_NAMES: JSON.stringify(["Missing policy.md", "Team rules.md"]),
             LOCAL_REVIEW_PROOF_CAPTURE: capture,
             GH_TOKEN: "must-not-reach-reviewer",
@@ -175,6 +178,10 @@ process.stdout.write("---\\nresult: success\\n---\\n\\nOffline local review comp
         assert.equal(recorded.hasPersonalOverride, false);
         assert.equal(existsSync(recorded.cwd), false);
         assert.ok(!git(dir, "worktree", "list", "--porcelain").includes(recorded.cwd));
+        assert.equal(
+          recorded.args[recorded.args.indexOf("--model") + 1],
+          admission === "untimed" ? "explicit-fixture" : "project-fixture",
+        );
         assert.ok(recorded.args.includes("project_doc_max_bytes=0"));
         assert.ok(existsSync(recorded.ghConfigDir));
         assert.ok(recorded.args.includes('web_search="disabled"'));

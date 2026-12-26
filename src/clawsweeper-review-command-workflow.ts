@@ -5,7 +5,7 @@ import { issueReviewPaths } from "./review-checkout-scope.js";
 import { createTransientReviewOutput } from "./review-output-policy.js";
 import { openClawCodexSetupPaths } from "./openclaw-codex-source.js";
 import {
-  localPolicyFallbacks,
+  readLocalReviewSettings,
   reviewPolicySelection,
   localPolicyHash,
 } from "./local-review-policy.js";
@@ -378,17 +378,18 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
     let completed = 0;
     let cacheHits = 0;
     try {
-      let policy: { fallbacks: string[]; hash: string } | undefined;
+      let policy: (ReturnType<typeof readLocalReviewSettings> & { hash: string }) | undefined;
       function selectedPolicy() {
         if (policy) return policy;
-        const fallbacks =
+        const settings =
           localOnly && prAdmissionInput?.admission.admitted !== false
-            ? (dependencies.readLocalPolicyFallbacks ?? localPolicyFallbacks)(
+            ? (dependencies.readLocalReviewSettings ?? readLocalReviewSettings)(
                 openclawDir,
                 reviewWorkspaceDir,
+                model,
               )
-            : [];
-        return (policy = { fallbacks, hash: localPolicyHash(basePolicy, fallbacks) });
+            : { fallbacks: [], model: null };
+        return (policy = { ...settings, hash: localPolicyHash(basePolicy, settings) });
       }
       const reviewTreesDir = join(realpathSync(reviewWorkspaceDir), "review-trees");
       if (readonlyOpenclaw && !localOnly) makeTreeReadOnly(openclawDir, readonlyModeSnapshots);
@@ -452,9 +453,13 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
           `[review] ${new Date().toISOString()} shard=${shardIndex}/${shardCount} selected=${candidates.length} scanned_pages=${scannedPages}`,
         );
       }
-      const { fallbacks, hash: reviewPolicy } = candidates.length
+      const {
+        fallbacks,
+        model: localModel,
+        hash: reviewPolicy,
+      } = candidates.length
         ? selectedPolicy()
-        : (policy ?? { fallbacks: [], hash: basePolicy });
+        : (policy ?? { fallbacks: [], model: null, hash: basePolicy });
       writeOutputMetadata(
         join(artifactDir, "selection.json"),
         JSON.stringify({ shardIndex, shardCount, scannedPages, candidates, reviewPolicy }, null, 2),
@@ -1469,7 +1474,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
         const usageLedger = reviewLedger;
         reviewOpenclawDir = issueOrPreparedTree(context);
         const { decision, runtime, codexFailure, codexFailureRetryable, snapshotHash } = runPreparedReviewItem({
-          item, context, git, model, sandboxMode, localOnly, localRange: false,
+          item, context, git, model, localModel, sandboxMode, localOnly, localRange: false,
           sourceCheckout: openclawDir,
           reviewOpenclawDir, reviewTreesDir: issueWorkspace ? join(realpathSync(issueWorkspace.path), "review-trees") : reviewTreesDir, additionalPrompt: policySelection.prompt(additionalPrompt), proofScratchDir,
           preparedMediaProof, resolveProvenancePull, shardIndex, shardCount, timeoutMs,

@@ -654,7 +654,9 @@ a private sparse checkout of changed files, referenced issue paths and their anc
 Each directory contributes its tracked `AGENTS.override.md`, or `AGENTS.md` when no override is tracked.
 For local Codex reviews, when neither standard name is tracked, the first tracked name in
 Codex’s configured `project_doc_fallback_filenames` wins. ClawSweeper resolves these settings for
-the source repository and reads policy contents from the selected commit.
+the source repository and reads policy contents from the selected commit. Local Codex inference uses
+the model resolved for the trusted project unless you specify `--codex-model`. The reviewer profile
+still supplies its provider and login.
 Apply policies from the root down to the reviewed path. Issue references can be bare paths or quoted paths
 containing spaces. If a referenced file uses a checkout encoding or unsupported filter, read its canonical blob
 with `git -c protocol.allow=never show HEAD:<path>`. Each local item keeps verified unchanged LFS bytes in

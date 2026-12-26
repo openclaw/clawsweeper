@@ -1,5 +1,5 @@
 import {
-  localPolicyFallbacks,
+  readLocalReviewSettings,
   reviewPolicySelection,
   localPolicyHash,
 } from "./local-review-policy.js";
@@ -128,12 +128,13 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
     outputEmitted = true;
   };
   try {
-    const fallbacks = (dependencies.readLocalPolicyFallbacks ?? localPolicyFallbacks)(
+    const settings = (dependencies.readLocalReviewSettings ?? readLocalReviewSettings)(
       openclawDir,
       reviewWorkspace.path,
+      model,
     );
-    const selection = reviewPolicySelection(fallbacks);
-    const reviewPolicy = localPolicyHash(basePolicy, fallbacks);
+    const selection = reviewPolicySelection(settings.fallbacks);
+    const reviewPolicy = localPolicyHash(basePolicy, settings);
     const reviewOpenclawDir = materializeLocalReviewTree(
       openclawDir,
       localRangeData.headSha,
@@ -198,6 +199,7 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
         context,
         git,
         model,
+        localModel: settings.model,
         sandboxMode,
         localOnly: true,
         localRange: true,

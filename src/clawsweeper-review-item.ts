@@ -59,6 +59,7 @@ export function runPreparedReviewItem(
     context: ItemContext;
     git: GitInfo;
     model: string;
+    localModel?: string | null;
     sandboxMode: string;
     localOnly: boolean;
     localRange: boolean;
@@ -209,6 +210,7 @@ export function runPreparedReviewItem(
           context,
           git,
           model,
+          ...(options.localModel ? { localModel: options.localModel } : {}),
           openclawDir: reviewOpenclawDir,
           sourceCheckout: options.sourceCheckout,
           reviewTreeRoot: reviewTreesDir,

@@ -8,7 +8,7 @@ import { argNumber, argString, parseArgs, type Args } from "./clawsweeper-args.j
 import { safeOutputTail } from "./clawsweeper-text.js";
 import { runAgentProcess } from "./agent-runner.js";
 import { localLfsEvidencePrompt } from "./clawsweeper-review-lfs.js";
-import { localPolicyFallbacks, reviewPolicySelection } from "./local-review-policy.js";
+import { readLocalReviewSettings, reviewPolicySelection } from "./local-review-policy.js";
 import { materializeLocalReviewTree } from "./clawsweeper-review-blobs.js";
 import { codexEnv, codexLoginConfig, PUBLIC_CODEX_MODEL } from "./codex-env.js";
 import { codexProcessErrorCode } from "./codex-process.js";
@@ -278,6 +278,7 @@ function runCodex(options: {
   baseSha: string;
   metadata: CommitMetadata;
   model: string;
+  localModel: string | null;
   reasoningEffort: string;
   sandboxMode: string;
   serviceTier: string;
@@ -310,6 +311,7 @@ function runCodex(options: {
     label: `commit-review-${options.sha}`,
     prompt: localLfsEvidencePrompt(promptForCommit(options), options.targetDir),
     model: options.model,
+    localModel: options.localModel,
     reasoningEffort: options.reasoningEffort,
     codexExtraArgs: [
       ...codexConfig.flatMap((config) => ["-c", config]),
@@ -476,7 +478,9 @@ function localReviewCommand(args: Args): void {
 
     const metadata = commitMetadata(targetDir, targetRepo, headSha, true);
     reviewWorkspace = createTransientReviewOutput("clawsweeper-commit-workspace-");
-    const selection = reviewPolicySelection(localPolicyFallbacks(targetDir, reviewWorkspace.path));
+    const model = argString(args, "codex_model", DEFAULT_CODEX_MODEL);
+    const settings = readLocalReviewSettings(targetDir, reviewWorkspace.path, model);
+    const selection = reviewPolicySelection(settings.fallbacks);
     const reviewDir = materializeLocalReviewTree(targetDir, headSha, reviewWorkspace, {
       ...selection,
       baseSha,
@@ -522,7 +526,8 @@ function localReviewCommand(args: Args): void {
             sha: headSha,
             baseSha,
             metadata,
-            model: argString(args, "codex_model", DEFAULT_CODEX_MODEL),
+            model,
+            localModel: settings.model,
             reasoningEffort: argString(
               args,
               "codex_reasoning_effort",

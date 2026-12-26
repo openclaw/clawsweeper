@@ -886,6 +886,7 @@ ${extra}
     context: ItemContext;
     git: GitInfo;
     model: string;
+    localModel?: string | null;
     openclawDir: string;
     reviewTreeRoot?: string;
     sourceCheckout?: string;
@@ -1025,6 +1026,7 @@ ${extra}
       label: `review-${options.item.number}-attempt-1`,
       prompt,
       model: options.model,
+      ...(options.localModel ? { localModel: options.localModel } : {}),
       reasoningEffort: options.reasoningEffort,
       codexExtraArgs: [
         ...codexConfig.flatMap((config) => ["-c", config]),

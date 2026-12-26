@@ -638,7 +638,10 @@ else {
     );
 
     const dependencies = {
-      readLocalPolicyFallbacks: () => [],
+      readLocalReviewSettings: () => ({
+        fallbacks: [],
+        model: outputCase?.localOnly ? "project-fixture" : null,
+      }),
       ghJson: () => (preflightCase ? preflightPull : {}),
       get activeReviewMutationRunner() {
         return activeReviewMutationRunner;
@@ -890,6 +893,7 @@ process.exitCode = 1;
       },
       runCodex: ({
         item: reviewItem,
+        localModel,
         sourceCheckout,
         openclawDir,
         reviewTreeRoot,
@@ -907,6 +911,7 @@ process.exitCode = 1;
         assert.equal(sourceCheckout, target);
         assert.equal(reviewEnv.GH_TOKEN, "synthetic-inspection-token");
         if (localIssue) {
+          if (outputCase?.localOnly) assert.equal(localModel, "project-fixture");
           assertIssueCheckout(openclawDir);
           assert.equal(reviewTreeRoot, realpathSync(dirname(openclawDir)));
         }

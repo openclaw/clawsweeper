@@ -2,13 +2,22 @@ import { sha256 } from "./content-hash.js";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { agentRunner } from "./agent-runner.js";
-import { codexEnv } from "./codex-env.js";
+import { codexEnv, PUBLIC_CODEX_MODEL } from "./codex-env.js";
 import { UserFacingCommandError } from "./command.js";
 
-export function localPolicyFallbacks(source: string, workspace: string): string[] {
-  if (agentRunner() !== "codex") return [];
+export interface LocalReviewSettings {
+  fallbacks: string[];
+  model: string | null;
+}
+
+export function readLocalReviewSettings(
+  source: string,
+  workspace: string,
+  requestedModel: string,
+): LocalReviewSettings {
+  if (agentRunner() !== "codex") return { fallbacks: [], model: null };
   // The app-server applies Codex's trust/layer rules to source. Its process and
-  // executable lookup stay in private scratch. Only validated filenames leave the worker.
+  // executable lookup stay in private scratch. Only the selected model and policy filenames leave the worker.
   const worker = fileURLToPath(new URL("./codex-policy-worker.js", import.meta.url));
   const result = spawnSync(process.execPath, [worker, source], {
     cwd: workspace,
@@ -23,11 +32,15 @@ export function localPolicyFallbacks(source: string, workspace: string): string[
     throw new UserFacingCommandError(
       "Unable to read Codex project policy settings. Check that the configured Codex CLI supports app-server config/read and that its configuration is valid.",
     );
-  return JSON.parse(result.stdout);
+  const settings: LocalReviewSettings = JSON.parse(result.stdout);
+  const explicit = requestedModel.trim();
+  if (explicit && explicit !== PUBLIC_CODEX_MODEL) settings.model = explicit;
+  return settings;
 }
 
-export function localPolicyHash(base: string, names: readonly string[]): string {
-  return names.length ? sha256(JSON.stringify([base, names])).slice(0, 16) : base;
+export function localPolicyHash(base: string, { fallbacks, model }: LocalReviewSettings): string {
+  if (!model && !fallbacks.length) return base;
+  return sha256(JSON.stringify(model ? [base, fallbacks, model] : [base, fallbacks])).slice(0, 16);
 }
 
 export function reviewPolicySelection(fallbacks: readonly string[]) {

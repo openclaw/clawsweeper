@@ -216,7 +216,7 @@ export interface CreateReviewCommandWorkflowDependencies {
     objectIds: readonly string[],
     timeoutMs: number,
   ) => ReadonlyMap<string, number>;
-  readLocalPolicyFallbacks?: (source: string, workspace: string) => string[];
+  readLocalReviewSettings?: typeof import("./local-review-policy.js").readLocalReviewSettings;
   materializePullRequestReviewTree: (options: {
     policyFallbacks?: readonly string[];
     onPolicySelection?: (paths: ReadonlySet<string>) => void;
@@ -326,6 +326,7 @@ export interface CreateReviewCommandWorkflowDependencies {
     context: ItemContext;
     git: GitInfo;
     model: string;
+    localModel?: string | null;
     openclawDir: string;
     reviewTreeRoot?: string;
     sourceCheckout?: string;

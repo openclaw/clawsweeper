@@ -12,7 +12,7 @@ process.stdin.on("data", (data) => {
   for (const line of lines) {
     const request = JSON.parse(line);
     if (request.method === "initialized") continue;
-    const config = { project_doc_fallback_filenames: JSON.parse(process.env.FIXTURE_POLICY_NAMES || "[]") };
+    const config = { model: process.env.FIXTURE_POLICY_MODEL ?? null, project_doc_fallback_filenames: JSON.parse(process.env.FIXTURE_POLICY_NAMES || "[]") };
     if (request.method === "config/read" && process.env.FIXTURE_POLICY_SOURCE && request.params.cwd !== process.env.FIXTURE_POLICY_SOURCE) process.exit(7);
     const result = request.method === "initialize" ? { userAgent: "fixture" } : { config };
     process.stdout.write(JSON.stringify({ id: request.id, result }) + "\\n");

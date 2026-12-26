@@ -6,7 +6,7 @@ import { randomInt } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { lstatSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { codexModelArgs, redactInternalCodexModel } from "./codex-env.js";
+import { codexModelArgs, PUBLIC_CODEX_MODEL, redactInternalCodexModel } from "./codex-env.js";
 import { runCodexProcess, type CodexProcessResult } from "./codex-process.js";
 import { runOpenclawProcess } from "./openclaw-process.js";
 import { AgentInputScanError, scanAgentInput, type AgentScanSource } from "./agent-input-scan.js";
@@ -25,6 +25,7 @@ export interface RunAgentProcessOptions {
   diagnosticPromptPath?: string;
   scanSource: AgentScanSource;
   model: string;
+  localModel?: string | null;
   reasoningEffort?: string;
   cwd: string;
   env: NodeJS.ProcessEnv;
@@ -114,7 +115,7 @@ export function runAgentProcess(options: RunAgentProcessOptions): CodexProcessRe
   if (runner === "codex") {
     const args = codexAgentArgs(options);
     const managedOutput = options.outputLastMessageBytes !== undefined && outputPath !== undefined;
-    return runCodexProcess({
+    const result = runCodexProcess({
       args: managedOutput ? managedCodexStdoutArgs(args) : args,
       cwd: options.cwd,
       env: detached
@@ -136,6 +137,9 @@ export function runAgentProcess(options: RunAgentProcessOptions): CodexProcessRe
       ...(options.stderrPath ? { stderrPath: options.stderrPath } : {}),
       ...(options.decisionRepair ? { decisionRepair: options.decisionRepair } : {}),
     });
+    return options.localModel && options.localModel !== PUBLIC_CODEX_MODEL
+      ? redactModelFailure(result, options.localModel)
+      : result;
   }
 
   const model = openclawModel(options.env);
@@ -153,7 +157,7 @@ export function runAgentProcess(options: RunAgentProcessOptions): CodexProcessRe
     ...(options.stdoutPath ? { stdoutPath: options.stdoutPath } : {}),
     ...(options.stderrPath ? { stderrPath: options.stderrPath } : {}),
   });
-  const result = redactOpenclawFailure(rawResult, model);
+  const result = redactModelFailure(rawResult, model);
   if (!result.error && result.status === 0 && outputPath) {
     if (
       options.outputLastMessageBytes !== undefined &&
@@ -364,7 +368,7 @@ function spawnResult(result: ReturnType<typeof spawnSync>): CodexProcessResult {
   };
 }
 
-function redactOpenclawFailure(result: CodexProcessResult, model: string): CodexProcessResult {
+function redactModelFailure(result: CodexProcessResult, model: string): CodexProcessResult {
   const redact = (value: string): string =>
     redactInternalCodexModel(value).replaceAll(model, "[REDACTED_INTERNAL_MODEL]");
   const failed = Boolean(result.error) || result.status !== 0;
@@ -391,9 +395,13 @@ export function codexAgentArgs(options: RunAgentProcessOptions): string[] {
     /^model_reasoning_effort\s*=/.test(value),
   );
   const reasoningEffort = options.reasoningEffort?.trim();
+  // A detached checkout cannot discover the trusted source project’s model.
+  const modelArgs = options.localModel
+    ? ["--model", options.localModel]
+    : codexModelArgs(options.model);
   return [
     "exec",
-    ...(hasOrderedModelArgs ? [] : codexModelArgs(options.model)),
+    ...(hasOrderedModelArgs ? [] : modelArgs),
     ...(reasoningEffort && !hasOrderedReasoningConfig
       ? ["-c", `model_reasoning_effort=${JSON.stringify(reasoningEffort)}`]
       : []),

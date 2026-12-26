@@ -534,7 +534,7 @@ for (const uncertain of [false, true])
         targetRepo: () => "openclaw/clawsweeper",
       };
       const localDependencies = new Proxy(
-        { ...dependencies, readLocalPolicyFallbacks: () => [] },
+        { ...dependencies, readLocalReviewSettings: () => ({ fallbacks: [], model: null }) },
         {
           get(target, key) {
             if (key in target) return target[key as keyof typeof target];

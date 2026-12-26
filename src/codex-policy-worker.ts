@@ -9,7 +9,7 @@ const child = spawnCodex(["app-server", "--listen", "stdio://"], {
 });
 const lines = createInterface({ input: child.stdout });
 let phase: "initialize" | "config" | "done" = "initialize";
-let names: string[] | undefined;
+let settings: { fallbacks: string[]; model: string | null } | undefined;
 let failed = false;
 const stop = () => {
   if (failed) return;
@@ -51,7 +51,7 @@ lines.on("line", (line) => {
       const values = config.project_doc_fallback_filenames ?? [];
       if (!Array.isArray(values) || !values.every((value) => typeof value === "string"))
         return stop();
-      names = [...new Set<string>(values)].filter(
+      const names = [...new Set<string>(values)].filter(
         (name) =>
           name !== "" &&
           name !== "." &&
@@ -68,6 +68,13 @@ lines.on("line", (line) => {
         Buffer.byteLength(JSON.stringify(names)) > 4096
       )
         return stop();
+      const model = config.model ?? null;
+      if (
+        model !== null &&
+        (typeof model !== "string" || model.includes("\0") || Buffer.byteLength(model) > 1024)
+      )
+        return stop();
+      settings = { fallbacks: names, model: model?.trim() || null };
       phase = "done";
       // Closing stdin before this reply races the app-server's asynchronous dispatcher.
       child.stdin.end();
@@ -79,7 +86,7 @@ lines.on("line", (line) => {
 child.on("close", (code) => {
   clearTimeout(timeout);
   if (failed || code !== 0 || phase !== "done") process.exitCode = 1;
-  else process.stdout.write(JSON.stringify(names));
+  else process.stdout.write(JSON.stringify(settings));
 });
 send({
   id: 1,
