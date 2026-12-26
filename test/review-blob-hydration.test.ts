@@ -916,7 +916,8 @@ test("scoped review supplies readable Swift source for a deletion-only range", (
     git(repo, "update-ref", "HEAD", head);
     mkdirSync(join(repo, ".git", "info"), { recursive: true });
     for (const [attributes, expected, content] of [
-      ["", "A0.swift", almostFull],
+      ["*.swift text eol=lf\n", "A0.swift", almostFull],
+      ["*.swift text eol=crlf\n", "A1.swift", nearLimit],
       ["*.swift ident\nA2.swift -ident\n", "A2.swift", nearLimit],
       ["*.swift ident\n", "Source0.swift", text],
     ] as const) {
