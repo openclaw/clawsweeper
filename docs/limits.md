@@ -618,8 +618,9 @@ These limits are owned by `dashboard/exact-review-queue.ts`, implemented in
   source-drift review generations an item may use before it parks as
   `source_drift_loop`; the default and production value is 3, `0` disables the
   breaker, and the maximum is 100.
-- `EXACT_REVIEW_RUNAWAY_REVIEWS_PER_DAY` sets the claimed-review count per item in
-  a trailing 24 hours above which queue health reports `review_runaway`; the
+- `EXACT_REVIEW_RUNAWAY_REVIEWS_PER_DAY` sets the claimed-review count per item,
+  excluding the first review of each pull request head, in a trailing 24 hours
+  above which queue health reports `review_runaway`; the
   default and production value is 24.
 - `EXACT_REVIEW_TARGET_RATE_PER_HOUR` sets the fleet-wide scheduled admission
   refill target; the source fallback is 60 and production sets 220. Claimed

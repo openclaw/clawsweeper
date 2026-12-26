@@ -3270,7 +3270,7 @@ export class ExactReviewQueue {
           runId,
           runAttempt,
           now,
-          item.decision.sourceHeadSha,
+          item.leaseDecision.sourceHeadSha,
         );
       }
       await this.scheduleNext(state, now);

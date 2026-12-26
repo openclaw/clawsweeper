@@ -180,7 +180,7 @@ export class ExactReviewReviewLoopStore {
           `SELECT item_key FROM ${EXACT_REVIEW_SOURCE_DRIFT_LOOP_TABLE} LIMIT 0`,
         );
         this.storage.sql.exec(
-          `SELECT item_key FROM ${EXACT_REVIEW_REVIEW_GENERATION_TABLE} LIMIT 0`,
+          `SELECT head_sha FROM ${EXACT_REVIEW_REVIEW_GENERATION_TABLE} LIMIT 0`,
         );
         return;
       } catch {

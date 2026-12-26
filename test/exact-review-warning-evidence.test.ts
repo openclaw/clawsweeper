@@ -195,6 +195,10 @@ test("runaway health counts repeat reviews of a head, not one review per push", 
       );
     }
     const store = new ExactReviewReviewLoopStore(storage);
+    // A rolled-back migration is repaired on the next access.
+    db.exec("BEGIN");
+    store.ensureSchemaSync();
+    db.exec("ROLLBACK");
     const head = (value: number) => value.toString(16).padStart(40, "0");
     for (let i = 0; i < 30; i++) {
       store.recordReviewGenerationSafely(repo + "#2", String(200 + i), 1, now - 1000, head(i));

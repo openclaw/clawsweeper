@@ -891,7 +891,7 @@ instead of spending another review. The producer still receives a successful
 dedupe. A newer scheduled offer releases one review but keeps the count, because
 ClawSweeper's own post-review writes can feed hot intake. Separately, `review_runaway_health` alerts when
 any item claims more than `EXACT_REVIEW_RUNAWAY_REVIEWS_PER_DAY` reviews in a
-trailing day. [Automation limits](limits.md) owns both rules.
+trailing day, not counting the first review of each pull request head. [Automation limits](limits.md) owns both rules.
 
 Three deterministic no-ops are held instead of re-offered. Scheduled planning
 skips open-but-locked conversations, because their review run can only

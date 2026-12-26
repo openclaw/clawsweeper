@@ -27,7 +27,7 @@ const timingObserved = timingDays.filter(day => day.reviewP50 !== null || day.re
       sub={failures ? `${int(failures.terminal_attempts)} terminal · ${int(failures.retryable_attempts)} retryable` : 'Telemetry unavailable'}
       tip="Counts failed attempts, not distinct reviews or a failure rate. One target may fail more than once. Terminal attempts will not retry on their own." />
     <Kpi label={runaway ? `Repeated claims · ${runaway.window_hours}h` : 'Repeated claims'} value={runaway ? int(runaway.runaway_items) : '–'}
-      sub={runaway ? `items with >${runaway.threshold_reviews_per_day} claims` : 'Telemetry unavailable'}
+      sub={runaway ? `items with >${runaway.threshold_reviews_per_day} repeat claims` : 'Telemetry unavailable'}
       tip="Targets above the review-claim threshold. A claim may end before model execution; revisions and triggers are not attributed." />
   </div>
 
