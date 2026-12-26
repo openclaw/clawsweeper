@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { basename, delimiter, join } from "node:path";
+import { basename, delimiter, join, normalize } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 import { reviewPolicySelection } from "../dist/local-review-policy.js";
@@ -495,8 +495,14 @@ test("scoped review skips encoded witnesses and resolves literal issue paths", (
     assert.equal(existsSync(join(local, "src", "second.md")), false);
     assert.match(selection.prompt("review"), /\["Team rules.md"\]$/);
     const link = join(local, "src", "current");
+    if (fs.lstatSync(link).isSymbolicLink())
+      assert.equal(fs.readlinkSync(link), normalize(targetName));
+    else assert.equal(readFileSync(link, "utf8"), targetName);
     assert.equal(
-      fs.lstatSync(link).isSymbolicLink() ? fs.readlinkSync(link) : readFileSync(link, "utf8"),
+      execFileSync("git", ["cat-file", "blob", "HEAD:src/current"], {
+        cwd: local,
+        encoding: "utf8",
+      }),
       targetName,
     );
     assertPinnedCheckoutText(local, "zplain/notes.txt", "ordinary tracked checkout candidate\n");
