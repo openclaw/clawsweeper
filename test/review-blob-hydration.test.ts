@@ -817,6 +817,102 @@ test("scoped review freezes the effective source attributes for admission and pr
   }
 });
 
+test("scoped review checks encoded changes against their pinned blob before checkout", () => {
+  const owner = createTransientReviewOutput("review-identity-encoding-");
+  const repo = join(owner.path, "source");
+  const path = "draft.legacy";
+  try {
+    mkdirSync(repo);
+    git(repo, "init", "--template=");
+    git(repo, "config", "user.name", "Reviewer");
+    git(repo, "config", "user.email", "review@example.invalid");
+    git(repo, "config", "commit.gpgSign", "false");
+    writeFileSync(
+      join(repo, ".gitattributes"),
+      "*.legacy text eol=lf working-tree-encoding=ISO-8859-1\n",
+    );
+    writeFileSync(join(repo, path), "previous source\n");
+    writeFileSync(join(repo, "unrelated.txt"), "unrelated context stays in the promisor store\n");
+    git(repo, "add", ".");
+    git(repo, "commit", "-qm", "base");
+    const baseSha = git(repo, "rev-parse", "HEAD");
+    const changed = "review the changed ASCII source $Id$\n";
+    writeFileSync(join(repo, path), changed);
+    git(repo, "add", path);
+    git(repo, "commit", "-qm", "change encoded source");
+    const head = git(repo, "rev-parse", "HEAD");
+    const callerIndex = readFileSync(join(repo, ".git", "index"));
+    const callerWorktrees = git(repo, "worktree", "list", "--porcelain");
+    const checkout = () =>
+      materializeLocalReviewTree(repo, head, createTransientReviewOutput("encoded-view-", owner), {
+        baseSha,
+      });
+    const view = checkout();
+    assertPinnedCheckoutText(view, path, changed);
+    assert.equal(git(view, "status", "--porcelain"), "");
+
+    git(repo, "config", "uploadpack.allowFilter", "true");
+    const partial = join(owner.path, "partial");
+    git(
+      owner.path,
+      "clone",
+      "--no-checkout",
+      "--filter=blob:none",
+      pathToFileURL(repo).href,
+      partial,
+    );
+    const unrelated = git(repo, "rev-parse", head + ":unrelated.txt");
+    assert.throws(
+      () =>
+        materializeLocalReviewTree(partial, head, createTransientReviewOutput("offline-", owner), {
+          baseSha,
+        }),
+      /metadata is unavailable/,
+    );
+    const hydrated = materializeLocalReviewTree(
+      partial,
+      head,
+      createTransientReviewOutput("online-", owner),
+      {
+        baseSha,
+        resolveBlobSizes: resolveFixtureBlobSizes(repo),
+      },
+    );
+    assertPinnedCheckoutText(hydrated, path, changed);
+    assert.equal(objectExistsOffline(partial, unrelated), false);
+    const admin = join(repo, ".git", "info");
+    mkdirSync(admin, { recursive: true });
+    for (const attr of [
+      "ident",
+      "text eol=crlf",
+      "working-tree-encoding=UTF-16LE",
+      "working-tree-encoding=unknown-test-charset",
+      "filter=lfs",
+    ]) {
+      writeFileSync(join(admin, "attributes"), "*.legacy " + attr + "\n");
+      assert.throws(checkout, /working-tree-encoding|LFS filter/);
+    }
+    rmSync(join(admin, "attributes"));
+    assert.deepEqual(readFileSync(join(repo, ".git", "index")), callerIndex);
+    assert.equal(git(repo, "worktree", "list", "--porcelain"), callerWorktrees);
+    writeFileSync(join(repo, path), Buffer.from("caf\xe9\n", "latin1"));
+    git(repo, "add", path);
+    git(repo, "commit", "-qm", "change physical representation");
+    assert.throws(
+      () =>
+        materializeLocalReviewTree(
+          repo,
+          git(repo, "rev-parse", "HEAD"),
+          createTransientReviewOutput("nonidentity-", owner),
+          { baseSha: head },
+        ),
+      /working-tree-encoding/,
+    );
+  } finally {
+    owner.cleanup();
+  }
+});
+
 test("scoped review preserves branches and annotated tags in Git’s selected ref store", (t) => {
   const owner = createTransientReviewOutput("review-ref-store-");
   const repo = join(owner.path, "source");
@@ -1515,7 +1611,7 @@ test("ref and pinned-object acquisition share the original absolute deadline", (
 
 function objectExistsOffline(cwd: string, sha: string): boolean {
   return (
-    spawnSync("git", ["cat-file", "-e", sha], {
+    spawnSync("git", ["-c", "protocol.allow=never", "cat-file", "-e", sha], {
       cwd,
       env: { ...process.env, GIT_NO_LAZY_FETCH: "1" },
       stdio: "ignore",

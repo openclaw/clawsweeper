@@ -8,7 +8,6 @@ import {
   fstatSync,
   openSync,
   readSync,
-  readFileSync,
   writeFileSync,
   existsSync,
   lstatSync,
@@ -34,7 +33,7 @@ import {
 import { devNull, homedir } from "node:os";
 import { dirname, isAbsolute, join, posix, resolve } from "node:path";
 import { readReviewGit, reviewMergeBase, safeReviewPath } from "./pr-review-evidence.js";
-import { AgentInputScanError, MAX_SCAN_BYTES } from "./agent-input-scan.js";
+import { AgentInputScanError, gitBlobOid, MAX_SCAN_BYTES } from "./agent-input-scan.js";
 import {
   ReviewSourcePreparationError,
   type ReviewCommitAcquisitionDiagnostic,
@@ -66,6 +65,7 @@ interface ReviewTreeMetadata {
   policyLinks: string[];
   projectedBytes: bigint;
   indexBytes?: number;
+  encodedChanges?: Array<{ path: string; oid: string; bytes: number }>;
   blobOnly?: ReadonlySet<string>;
   missingBlobs?: ReadonlyArray<{ objectId: string; bytes: number }>;
 }
@@ -562,7 +562,12 @@ function assertReviewTreeDiskAdmission(
 
 class ProjectLocalCheckout extends Error {}
 
-type ReviewWorkspace = { dir: string; attributes?: Buffer; policyBasenames: ReadonlySet<string> };
+type ReviewWorkspace = {
+  dir: string;
+  attributes?: Buffer;
+  policyBasenames: ReadonlySet<string>;
+  changed?: ReadonlySet<string>;
+};
 
 // Freeze the source's effective attributes layer before sizing or writing its private
 // checkout. Conditional includes and relative paths resolve differently in scratch.
@@ -820,21 +825,29 @@ function reviewTreeMetadata(
       REVIEW_TREE_MAX_BYTES
   )
     throw new ProjectLocalCheckout();
+  const changed = reviewWorkspace.changed;
+  const encodedPaths = new Set<string>();
   const indexBytes = withReviewAttributeIndex(
     targetDir,
     headSha,
     reviewWorkspace,
     (index, bytes) => {
-      assertReviewTreeHasBoundedTransforms(
-        index,
-        headSha,
-        paths,
+      assertReviewTreeHasBoundedTransforms(index, headSha, paths, {
         localLfsPaths,
-        selected ? undefined : required,
-        undefined,
+        required: selected ? undefined : required,
         identPaths,
-        hintOnly ? { paths: hintOnly, blobOnly } : undefined,
-      );
+        hints: hintOnly ? { paths: hintOnly, blobOnly } : undefined,
+        encodings: changed
+          ? {
+              changed: new Set(
+                blobs
+                  .filter((blob) => blob.regular && changed.has(blob.path))
+                  .map((blob) => blob.path),
+              ),
+              paths: encodedPaths,
+            }
+          : undefined,
+      });
       return bytes;
     },
   );
@@ -842,11 +855,19 @@ function reviewTreeMetadata(
   const remainingMissing = [...missing].filter((objectId) => !attributeObjectIds.has(objectId));
   resolveMissingSizes(remainingMissing);
 
+  const encodedChanges: NonNullable<ReviewTreeMetadata["encodedChanges"]> = [];
+  let encodingBytes = 0;
   let projectedBytes = 0n;
   for (const { oid: objectId, path, regular } of blobs) {
     const bytes = sizes.get(objectId);
     if (bytes === undefined) {
       throw reviewTreeBudgetError(headSha, "checkout blob size metadata is incomplete");
+    }
+    if (regular && encodedPaths.has(path)) {
+      encodingBytes += bytes;
+      if (encodingBytes > MAX_SCAN_BYTES)
+        throw reviewTreeBudgetError(headSha, "encoded changes exceed the committed input limit");
+      encodedChanges.push({ path, oid: objectId, bytes });
     }
     if (blobOnly.has(path)) continue;
     projectedBytes += BigInt(bytes) * BigInt(REVIEW_TREE_WORKING_COPY_EXPANSION_FACTOR);
@@ -867,6 +888,7 @@ function reviewTreeMetadata(
     projectedBytes,
     indexBytes,
     blobOnly,
+    encodedChanges,
     missingBlobs: remainingMissing.map((objectId) => ({
       objectId,
       bytes: sizes.get(objectId)!,
@@ -1011,15 +1033,11 @@ function withReviewAttributeIndex<T>(
   headSha: string,
   reviewWorkspace: ReviewWorkspace,
   inspect: (index: ReviewAttributeIndex, indexBytes: number) => T,
-  previewBytes = 0,
 ): T {
-  const files = REVIEW_ATTRIBUTE_INDEX_MAX_FILES + (previewBytes ? 2 : 0);
   const workspace = reviewTreeDiskCapacity(reviewWorkspace.dir, headSha);
   assertReviewTreeDiskAdmission(
     headSha,
-    BigInt(
-      REVIEW_ATTRIBUTE_INDEX_MAX_BYTES + (reviewWorkspace.attributes?.length ?? 0) + previewBytes,
-    ),
+    BigInt(REVIEW_ATTRIBUTE_INDEX_MAX_BYTES + (reviewWorkspace.attributes?.length ?? 0)),
     0n,
     BigInt(REVIEW_TREE_DISK_RESERVE_BYTES),
     {
@@ -1028,10 +1046,13 @@ function withReviewAttributeIndex<T>(
       sameFileSystem: true,
     },
   );
-  if (workspace.availableFiles !== null && workspace.availableFiles < BigInt(files)) {
+  if (
+    workspace.availableFiles !== null &&
+    workspace.availableFiles < BigInt(REVIEW_ATTRIBUTE_INDEX_MAX_FILES)
+  ) {
     throw reviewTreeBudgetError(
       headSha,
-      `${workspace.availableFiles} workspace files cannot admit the ${files}-file attribute inspection`,
+      `${workspace.availableFiles} workspace files cannot admit the ${REVIEW_ATTRIBUTE_INDEX_MAX_FILES}-file attribute index`,
     );
   }
   const indexDir = mkdtempSync(join(reviewWorkspace.dir, ".clawsweeper-attributes-"));
@@ -1085,11 +1106,21 @@ function assertReviewTreeHasBoundedTransforms(
   index: ReviewAttributeIndex,
   headSha: string,
   paths: readonly string[],
-  localLfsPaths?: string[],
-  required?: ReadonlySet<string>,
-  optional?: Map<string, string>,
-  identPaths?: Set<string>,
-  hints?: { paths: ReadonlySet<string>; blobOnly: Set<string> },
+  {
+    localLfsPaths,
+    required,
+    optional,
+    identPaths,
+    hints,
+    encodings,
+  }: {
+    localLfsPaths?: string[] | undefined;
+    required?: ReadonlySet<string> | undefined;
+    optional?: Map<string, string>;
+    identPaths?: Set<string>;
+    hints?: { paths: ReadonlySet<string>; blobOnly: Set<string> } | undefined;
+    encodings?: { changed: ReadonlySet<string>; paths?: Set<string> } | undefined;
+  },
 ): void {
   const { targetDir, env, gitConfig } = index;
   for (let offset = 0; offset < paths.length; offset += REVIEW_ATTRIBUTE_PATH_BATCH_SIZE) {
@@ -1148,6 +1179,10 @@ function assertReviewTreeHasBoundedTransforms(
         continue;
       }
       if (value !== "unspecified" && value !== "unset") {
+        if (attribute === "working-tree-encoding" && encodings?.changed.has(path)) {
+          encodings.paths?.add(path);
+          continue;
+        }
         if (optional) {
           optional.delete(path);
           continue;
@@ -1165,6 +1200,41 @@ function assertReviewTreeHasBoundedTransforms(
       }
     }
   }
+}
+
+function checkoutBytes(
+  index: ReviewAttributeIndex,
+  gitDir: string,
+  path: string,
+  limit: number,
+  deadlineAt: number,
+): Buffer | null {
+  const remaining = deadlineAt - Date.now();
+  if (remaining <= 0) throw new AgentInputScanError("deadline");
+  // Resolving stage zero loads the pinned index, including its attributes, on Git 2.39.
+  // A bare OID can instead ignore tracked attributes in this empty worktree.
+  const result = spawnSync(
+    "git",
+    [
+      "--git-dir=" + gitDir,
+      "--work-tree=" + index.indexDir,
+      "-c",
+      "protocol.allow=never",
+      ...index.gitConfig,
+      "cat-file",
+      "--filters",
+      "--path=" + path,
+      ":0:" + path,
+    ],
+    { cwd: index.indexDir, env: index.env, timeout: remaining, maxBuffer: Math.max(1, limit) },
+  );
+  // Git can diagnose an invalid encoding on stderr and still return the original bytes.
+  return !result.error &&
+    result.status === 0 &&
+    !result.stderr.length &&
+    result.stdout.length <= limit
+    ? result.stdout
+    : null;
 }
 
 function reviewTreeTotals(
@@ -1374,14 +1444,15 @@ function materializeReviewTree(
   if (existsSync(worktreeDir)) return false;
   const lfsPaths: string[] = [];
   const policyNames = [...standardPolicyNames, ...policyFallbacks];
+  const scope = reviewCheckoutScope(targetDir, headSha, baseSha, evidencePaths, policyNames);
   const reviewWorkspace: ReviewWorkspace = {
     // Exclude shadow links even on case-insensitive filesystems. Effective policy
     // selection still uses the exact path spelling recorded in the pinned tree.
     policyBasenames: new Set(policyNames.map((name) => name.toLowerCase())),
     dir: dirname(worktreeDir),
-    ...(local ? { attributes: localReviewAttributes(targetDir) } : {}),
+    ...(local ? { attributes: localReviewAttributes(targetDir), changed: scope.changed } : {}),
   };
-  const scope = reviewCheckoutScope(targetDir, headSha, baseSha, evidencePaths, policyNames);
+
   onPolicySelection?.(scope.policies);
   // The scanner verifies changed link bytes even when an override shadows the policy.
   const retainedPolicyLink = (path: string) => scope.changed.has(path) || scope.policies.has(path);
@@ -1444,102 +1515,48 @@ function materializeReviewTree(
       scope.paths.add(path);
       scope.hintOnly.delete(path);
     }
-    // At most one working file exists alongside the index. Bound CRLF and one ident per four bytes.
-    const previewBytes =
-      checkoutChallengeMaxBytes * REVIEW_TREE_WORKING_COPY_EXPANSION_FACTOR +
-      (checkoutChallengeMaxBytes / 4) * (headSha.length + 3);
-    withReviewAttributeIndex(
-      targetDir,
-      headSha,
-      reviewWorkspace,
-      (index) => {
-        const gitDir = reviewGitPath(targetDir, headSha, ".");
-        const preview = join(index.indexDir, "preview");
-        mkdirSync(preview, { mode: 0o700 });
-        includeCheckoutWitness(
-          targetDir,
-          headSha,
-          scope.paths,
-          listing,
-          policyNames,
-          (candidates) => {
-            // Optional context must never force an attribute fetch. Skip subtrees with missing
-            // pinned attributes before using the same transform rules as checkout admission.
-            const attributes = new Set([".gitattributes"]);
-            for (const path of candidates) {
-              for (let dir = posix.dirname(path); dir !== "."; dir = posix.dirname(dir))
-                attributes.add(dir + "/.gitattributes");
-            }
-            const unavailable: string[] = [];
-            for (const row of scopedTreeListing(targetDir, headSha, attributes).split("\0")) {
-              if (!row) continue;
-              const [entry, path] = row.split("\t");
-              if (
-                entry?.startsWith("100") &&
-                !readReviewGit(targetDir, ["cat-file", "-e", entry.split(" ")[2]!])
-              )
-                unavailable.push(path!.slice(0, -".gitattributes".length));
-            }
-            const allowed = new Map(
-              candidates
-                .filter((path) => !unavailable.some((prefix) => path.startsWith(prefix)))
-                .map((path) => [path, ""] as const),
-            );
-            if (allowed.size)
-              assertReviewTreeHasBoundedTransforms(
-                index,
-                headSha,
-                [...allowed.keys()],
-                [],
-                undefined,
-                allowed,
-              );
-            return allowed;
-          },
-          (path, deadlineAt) => {
-            // checkout-index reads attributes from the pinned index in the empty scratch worktree.
-            // Only built-in conversions admitted above may run, and its temporary file is private.
-            const remaining = deadlineAt - Date.now();
-            if (remaining <= 0) return null;
-            const result = spawnSync(
-              "git",
-              [
-                "--git-dir=" + gitDir,
-                "--work-tree=" + preview,
-                "-c",
-                "protocol.allow=never",
-                ...index.gitConfig,
-                "checkout-index",
-                "--temp",
-                "--ignore-skip-worktree-bits",
-                "-z",
-                "--",
-                path,
-              ],
-              {
-                cwd: preview,
-                env: index.env,
-                encoding: "utf8",
-                timeout: remaining,
-                maxBuffer: MAX_GIT_OUTPUT_BYTES,
-              },
-            );
-            if (result.error || result.status !== 0) return null;
-            const suffix = "\t" + path + "\0";
-            const name = result.stdout.slice(0, -suffix.length);
-            if (!result.stdout.endsWith(suffix) || !safeReviewPath(name) || name.includes("/"))
-              throw new AgentInputScanError("incomplete_source");
-            const file = join(preview, name);
-            try {
-              return lstatSync(file).size <= checkoutChallengeMaxBytes ? readFileSync(file) : null;
-            } finally {
-              rmSync(file);
-            }
-          },
-        );
-      },
-      previewBytes,
-    );
+    withReviewAttributeIndex(targetDir, headSha, reviewWorkspace, (index) => {
+      const gitDir = reviewGitPath(targetDir, headSha, ".");
+      includeCheckoutWitness(
+        targetDir,
+        headSha,
+        scope.paths,
+        listing,
+        policyNames,
+        (candidates) => {
+          // Optional context must never force an attribute fetch. Skip subtrees with missing
+          // pinned attributes before using the same transform rules as checkout admission.
+          const attributes = new Set([".gitattributes"]);
+          for (const path of candidates) {
+            for (let dir = posix.dirname(path); dir !== "."; dir = posix.dirname(dir))
+              attributes.add(dir + "/.gitattributes");
+          }
+          const unavailable: string[] = [];
+          for (const row of scopedTreeListing(targetDir, headSha, attributes).split("\0")) {
+            if (!row) continue;
+            const [entry, path] = row.split("\t");
+            if (
+              entry?.startsWith("100") &&
+              !readReviewGit(targetDir, ["cat-file", "-e", entry.split(" ")[2]!])
+            )
+              unavailable.push(path!.slice(0, -".gitattributes".length));
+          }
+          const allowed = new Map(
+            candidates
+              .filter((path) => !unavailable.some((prefix) => path.startsWith(prefix)))
+              .map((path) => [path, ""] as const),
+          );
+          if (allowed.size)
+            assertReviewTreeHasBoundedTransforms(index, headSha, [...allowed.keys()], {
+              localLfsPaths: [],
+              optional: allowed,
+            });
+          return allowed;
+        },
+        (path, deadlineAt) =>
+          checkoutBytes(index, gitDir, path, checkoutChallengeMaxBytes, deadlineAt),
+      );
+    });
     for (const path of scope.paths) {
       for (let dir = posix.dirname(path); dir !== "."; dir = posix.dirname(dir))
         scope.paths.add(dir + "/.gitattributes");
@@ -1689,6 +1706,39 @@ function materializeReviewTree(
           (capacities.sameFileSystem ? acquisitionBytes : 0n),
         reviewWorkspace.attributes!,
       );
+      const encoded = metadata.encodedChanges ?? [];
+      if (encoded.length)
+        withReviewAttributeIndex(worktreeDir, headSha, reviewWorkspace, (index) => {
+          const deadline = Date.now() + REVIEW_TREE_METADATA_DEADLINE_MS;
+          const paths = encoded.map((entry) => entry.path);
+          const lfs: string[] = [];
+          const changed = new Set(paths);
+          assertReviewTreeHasBoundedTransforms(index, headSha, paths, {
+            localLfsPaths: lfs,
+            encodings: { changed },
+          });
+          if (lfs.length)
+            throw reviewTreeBudgetError(headSha, "encoded changes cannot enable an LFS filter");
+          for (const entry of encoded) {
+            const bytes = checkoutBytes(
+              index,
+              join(worktreeDir, ".git"),
+              entry.path,
+              entry.bytes,
+              deadline,
+            );
+            if (
+              !bytes ||
+              bytes.length !== entry.bytes ||
+              gitBlobOid(bytes, entry.oid.length) !== entry.oid
+            )
+              throw reviewTreeBudgetError(
+                headSha,
+                JSON.stringify(entry.path) +
+                  " working-tree-encoding must preserve the pinned blob bytes for local review",
+              );
+          }
+        });
     } else {
       const worktree = spawnSync(
         "git",

@@ -313,6 +313,13 @@ function normalizedScanView(bytes: Buffer) {
   return text || undefined;
 }
 
+export function gitBlobOid(bytes: Buffer, hexLength: number): string {
+  return createHash(hexLength === 64 ? "sha256" : "sha1")
+    .update(`blob ${bytes.length}\0`)
+    .update(bytes)
+    .digest("hex");
+}
+
 export function scanAgentInput(options: {
   cwd: string;
   prompt: string;
@@ -412,11 +419,6 @@ export function scanAgentInput(options: {
       if (mergeBase.status !== "verified") throw new AgentInputScanError("incomplete_source");
       const currentFiles: Array<{ path: string; mode: string; oid: string }> = [];
       const rawIdentities = new Map<string, string>();
-      const hash = (bytes: Buffer, length: number) =>
-        createHash(length === 64 ? "sha256" : "sha1")
-          .update(`blob ${bytes.length}\0`)
-          .update(bytes)
-          .digest("hex");
       // Git's built-in text conversion runs only in a private repository with no
       // target config or filter commands. The raw bytes are still scanned below.
       const canonicalOid = (entry: (typeof currentFiles)[number], bytes: Buffer) => {
@@ -568,7 +570,7 @@ export function scanAgentInput(options: {
                 closeSync(fd);
               }
             }
-            const oid = hash(bytes, entry.oid.length);
+            const oid = gitBlobOid(bytes, entry.oid.length);
             const previous = rawIdentities.get(entry.path);
             if (previous !== undefined) {
               if (previous !== oid) throw new AgentInputScanError("source_drift");
