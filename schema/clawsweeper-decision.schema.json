@@ -877,7 +877,7 @@
     },
     "reviewFindings": {
       "type": "array",
-      "description": "Bugs the patch introduces; [] for issues, closes, or no discrete bug.",
+      "description": "Bugs introduced by the patch and evidence-backed P3 advice. Return [] for issues, closes, or neither.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -898,7 +898,7 @@
           },
           "body": {
             "type": "string",
-            "description": "The concrete bug and why it breaks."
+            "description": "Explain the bug and its effect, or for P3 advice, the observation and a concrete improvement."
           },
           "priority": {
             "type": "integer",

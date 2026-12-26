@@ -68,7 +68,7 @@ export interface CreateReviewCommandWorkflowDependencies {
     targetDir: string,
     repo: string,
     baseRef: string,
-  ) => { item: Item; context: ItemContext; baseSha: string; headSha: string };
+  ) => { item: Item; context: ItemContext; baseSha: string; headSha: string; worktreeRoot: string };
   buildReviewPrompt: (
     item: Item,
     context: ItemContext,

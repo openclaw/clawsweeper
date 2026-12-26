@@ -17,9 +17,15 @@ import {
   regressionProvenancePublicLine,
 } from "./clawsweeper-regression-provenance.js";
 import { renderDecisionPacketPublicBlock } from "./decision-packets.js";
+import { reviewActionFromReport, reviewActionText } from "./clawsweeper-label-policy.js";
 import { reportAllowsAutomation } from "./manual-publication-policy.js";
 import { reportReviewDecision } from "./report-review-decision.js";
-import { neutralizeReviewControlMarkers, renderReviewHistorySection } from "./review-history.js";
+import {
+  MAX_REVIEW_HISTORY_CYCLES,
+  publicationRecheckPriority,
+  neutralizeReviewControlMarkers,
+  renderReviewHistorySection,
+} from "./review-history.js";
 import {
   labelJustificationsFromPublicReport,
   labelJustificationsMarkdown,
@@ -66,6 +72,7 @@ import { hostedPreflightSource } from "./review-preflight-display.js";
 import {
   closeEvidenceLine,
   confidenceText,
+  isBlockingFinding,
   isReportNoneList,
   likelyOwnerLines,
   publicConditionalProofRequest,
@@ -180,7 +187,7 @@ function publicFindingsBlock(
   maintainerDecisionPending: boolean,
 ): string {
   const blocks: string[] = [];
-  const advice = reviewFindings.filter((finding) => finding.priority === 3).slice(0, 3);
+  const advice = reviewFindings.filter((finding) => !isBlockingFinding(finding)).slice(0, 3);
   if (advice.length) blocks.push(advice.map(reviewFindingSummaryLine).join("\n"));
   const provenanceLines = provenance
     .filter((entry) => entry.verdict === "overrides_without_reason" || entry.verdict === "unknown")
@@ -234,14 +241,42 @@ function renderKeepOpenCommentFromReport(
     ? reviewDecision.realBehaviorProof
     : proofPolicy.assessment;
   const proofSummary = isPullRequest ? scoreProof.summary : "";
-  const evidence = reviewDecision.evidence
-    .filter(
-      (entry) =>
-        !proofSummary ||
-        Boolean(entry.file || entry.sha || entry.command) ||
-        /https?:\/\//i.test(entry.detail) ||
-        !publicReviewTextIsSame(entry.detail, proofSummary),
-    )
+  const reviewHistory = reviewHistoryForRender(
+    markdown,
+    options.previousReviewCommentBody,
+    options.destination,
+  );
+  const priority = isPullRequest
+    ? publicationRecheckPriority(
+        options.compactHistory
+          ? reviewHistory.cycles.slice(1 - MAX_REVIEW_HISTORY_CYCLES)
+          : reviewHistory.cycles,
+        frontMatterValue(markdown, "repository") ?? "",
+        Number(frontMatterValue(markdown, "number")),
+        frontMatterValue(markdown, "main_sha"),
+      )
+    : undefined;
+  const rechecks = [];
+  const otherRechecks = [];
+  const supporting = [];
+  for (const entry of reviewDecision.evidence) {
+    const rank = priority?.(entry);
+    if (rank === "retained") {
+      rechecks.push(entry);
+    } else if (rank === "other") {
+      otherRechecks.push(entry);
+    } else if (
+      !proofSummary ||
+      entry.file ||
+      entry.sha ||
+      entry.command ||
+      /https?:\/\//i.test(entry.detail) ||
+      !publicReviewTextIsSame(entry.detail, proofSummary)
+    ) {
+      supporting.push(entry);
+    }
+  }
+  const evidence = [...rechecks, ...otherRechecks, ...supporting]
     .slice(0, 6)
     .map((entry) => closeEvidenceLine(entry, profile));
   const likelyOwners = likelyOwnerLines(reviewDecision.likelyOwners, profile);
@@ -342,11 +377,6 @@ function renderKeepOpenCommentFromReport(
               : isPullRequest
                 ? "Codex review: needs maintainer review before merge."
                 : "Codex review: this still needs some work.";
-  const reviewHistory = reviewHistoryForRender(
-    markdown,
-    options.previousReviewCommentBody,
-    options.destination,
-  );
   const revision = reviewHistory.totalCompletedCycles + 1;
   const lines = [verdictLine, ""];
   const prSurface = renderOpenClawPrSurfaceFromReport(markdown);
@@ -480,6 +510,10 @@ function renderKeepOpenCommentFromReport(
             pullHeadShaFromReport(markdown) ?? "",
           ),
     );
+    if (!reviewFailed) {
+      const action = reviewActionFromReport(markdown, reviewReadiness);
+      lines.push("", `**Next action:** ${reviewActionText[action]}`);
+    }
     if (decisionPacketBlock) {
       appendHeadingSection(lines, "Decision needed", decisionPacketBlock);
     }

@@ -666,7 +666,33 @@ temporarily exceed their requested limits, and arbitrary model-written files
 are not quota-controlled. Oversized managed media output is discarded.
 Existing or unrelated retained runs are
 never pruned automatically.
-`--result-format json` returns the same result as valid JSON. For a committed-range
+For local PR reviews, read `review_action` on stderr or
+`reports[].review_action` with `--result-format json`. Command `status: completed`
+and report `review_status: complete` describe execution, not readiness.
+
+| Action | What to do for the reviewed revision |
+| --- | --- |
+| `hand_off` | Stop iterating. Hand off for maintainer review, not merge. P3 findings and rating guidance alone do not require another review. |
+| `fix_blockers` | Address the contributor blockers together, including required D/F patch remediation. |
+| `provide_proof` | Supply requested runtime or upgrade evidence in the PR body. |
+| `ask_maintainer` / `wait_for_author` | Wait for the named person rather than starting another repair round. |
+| `blocked` | Inspect the hold; do not infer a code fix. |
+| `review_incomplete` | No current verdict. Check the failure or changed source and obtain a complete review. |
+
+The action summarizes the next step, not every outstanding requirement. An explicit
+author hold takes precedence without waiving missing proof or fixes. Proof of a
+proposed approach waits for the maintainer’s choice. Independent fixes stay
+actionable while a maintainer decides on the approach or the proof. Separate
+upgrade evidence is still due even when runtime proof is on hold. Check the
+full report and current head, proof, body and CI separately. Local ranges recheck
+the head, merge base and clean worktree before publishing to new or empty
+in-checkout debug directories or new summary directories. Those files can make the next run dirty: use an ignored destination
+or one outside the target for repeated runs. Exact-item results describe the
+reviewed snapshot, not later GitHub activity. Never hand off on a nonzero exit,
+missing report, absent or unknown action, or stale evidence. Metadata-only oversized
+PR reports, issue reports and the separate commit reviewer do not emit PR actions.
+
+For a committed-range
 review, add `--preflight` to generate a bounded advisory PR-body block in that
 JSON without another model call or GitHub write. See the
 [local preflight summary](docs/portable-review-receipt.md) for source checks and
@@ -714,10 +740,11 @@ publication and cache metrics stay in the hosted command. This is a source
 checkout entrypoint, not an installable package. Diagnostics integration remains
 separate; `codex:local:check` still invokes its existing model smoke test.
 
-Without `--target-dir`, `--local-range` selects the branch where the command
-was invoked. Pass `--target-dir <path>` to select a different checkout.
+Without `--target-dir`, `--local-range` selects the Git worktree containing the
+current directory. Pass `--target-dir <path>` to select a different checkout.
 The reviewer reads the selected commit in a temporary checkout. Ignored files
-and working-copy policy overrides stay in the caller's checkout. Codex can
+and working-copy policy overrides stay in the caller's checkout. Artifact
+staging uses the caller's worktree root even from a subdirectory. Codex can
 still load global instructions from its configured login profile.
 Local range review accepts unlisted and private repositories
 without central registration. `--target-repo owner/repo` overrides the existing
@@ -746,8 +773,11 @@ remove existing files or suppress the GitHub discussion on an exact-item review.
 
 The separate private `clawsweeper-local-history.json` file under
 `git rev-parse --absolute-git-dir` holds up to eight recent scopes (512 KiB total),
-with at most eight cycles each: reviewed SHA, time, verdict, cycle count and up to
-six finding titles per cycle. Titles can contain sensitive text. No finding bodies,
+with at most eight cycles each: reviewed SHA, time, verdict, cycle count,
+bounded finding titles and known omission/shortening counts. Up to 16 short
+titles fit the previous six-long-title budget; higher priorities get space first.
+[Review history](docs/pr-review-comments.md#review-history-ledger) explains how
+the reviewer checks earlier observations. Titles can contain sensitive text. No finding bodies,
 reports, prompts or logs are saved there. Delete that file to clear history and
 disable automatic reuse. Ranges match by repository, resolved merge base and
 ancestry. Overlapping compact saves keep both ancestor and descendant reviews

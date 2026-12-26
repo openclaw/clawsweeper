@@ -186,6 +186,12 @@ Check `reports[].local_history` or `local-history=` on stderr on that same run:
 - `disabled` means opted out. If history was expected but `unavailable`,
   `invalid` or `unrelated`, report the limit rather than forcing reuse.
 
+For PRs, read `reports[].review_action` in JSON or `review_action=` on stderr.
+Only `hand_off` on a successful, current review means stop iterating and hand
+off for maintainer review, not merge. Do not request another review just for P3
+findings or rating guidance. Respect proof, author and maintainer holds. A
+failed, incomplete or stale run cannot establish readiness.
+
 Summarize:
 
 - `review_status`
@@ -211,6 +217,6 @@ Before reporting success:
 - Confirm the command used `review --local-only` or `review --local-range`.
 - Confirm no GitHub comments, labels, merges, or apply commands were run.
 - Confirm the target checkout is still clean.
-- If findings exist, list the actionable items and the next local fix/test step.
+- Separate advisory findings from blockers. Give the next fix/test step only for actionable work.
 - If no blockers exist, say the local ClawSweeper review found no blockers
   and include the reviewed `main_sha` and PR head SHA when available.

@@ -97,7 +97,27 @@ jobs:
           QUEUE_URL: ${{ vars.CLAWSWEEPER_EXACT_REVIEW_QUEUE_URL || 'https://clawsweeper.openclaw.ai' }}
         run: |
           set -euo pipefail
-          curl -fsSL --retry 3 --retry-all-errors --retry-connrefused "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_SHA}/src/repair/exact-review-queue-reconcile.ts" -o "$RUNNER_TEMP/exact-review-queue-reconcile.mts"
+          # Runs before checkout. Fetch the pinned files over git: 503s from
+          # raw.githubusercontent.com can outlast its retries.
+          source_dir="$RUNNER_TEMP/control-plane-source"
+          fetch_source() {
+            rm -rf "$source_dir" &&
+              git init --quiet "$source_dir" &&
+              git -C "$source_dir" config http.lowSpeedLimit 1 &&
+              git -C "$source_dir" config http.lowSpeedTime 20 &&
+              git -C "$source_dir" remote add origin "https://github.com/${GITHUB_REPOSITORY}" &&
+              git -C "$source_dir" fetch --quiet --depth=1 --filter=blob:none origin "$GITHUB_SHA" &&
+              git -C "$source_dir" checkout --quiet FETCH_HEAD -- "$@"
+          }
+          for delay in 2 4 8 16 fail; do
+            if fetch_source src/repair/exact-review-queue-reconcile.ts; then break; fi
+            if [ "$delay" = fail ]; then
+              echo "::error::Could not fetch the pinned control-plane source" >&2
+              exit 1
+            fi
+            sleep "$delay"
+          done
+          cp "$source_dir/src/repair/exact-review-queue-reconcile.ts" "$RUNNER_TEMP/exact-review-queue-reconcile.mts"
           node "$RUNNER_TEMP/exact-review-queue-reconcile.mts" sweep
 
       - uses: actions/checkout@v7

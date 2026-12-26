@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { emitReviewOutput } from "../dist/review-output-policy.js";
 import { renderReviewCommentFromReport } from "../dist/clawsweeper-report-comment-presentation.js";
 import { syncApplyPullRequestLabels } from "../dist/clawsweeper-apply-pull-request-labels.js";
 import { createLabelMutationOperations } from "../dist/clawsweeper-label-mutations.js";
@@ -29,9 +30,11 @@ import {
 } from "../dist/clawsweeper-policy.js";
 import {
   canonicalPullRequestClusterForTest,
+  closeDecision,
   detailsBody,
   item,
   realBehaviorProofReportSection,
+  reviewFinding,
   reviewReportFrontMatter,
   withReviewRecord,
 } from "./helpers.ts";
@@ -305,7 +308,10 @@ test("P3 findings stay visible but never block readiness", () => {
     reviewFindings: [finding],
   });
   assert.equal(pullRequestReviewReadinessFromReport(typed).state, "ready");
-  assert.match(renderReviewCommentFromReport(typed, "none"), /Advisory finding/);
+  const comment = renderReviewCommentFromReport(typed, "none");
+  assert.match(comment, /Advisory finding/);
+  assert.match(comment, /P3 findings are advisory/);
+  assert.doesNotMatch(comment, /1 actionable review finding/);
   const blocking = withReviewRecord(report, {
     ...readyDecision,
     overallCorrectness: "patch is incorrect",
@@ -313,6 +319,158 @@ test("P3 findings stay visible but never block readiness", () => {
     reviewFindings: [{ ...finding, priority: 2 as const }],
   });
   assert.equal(pullRequestReviewReadinessFromReport(blocking).state, "needs-changes");
+});
+
+test("local PR actions and hosted guidance agree without treating completion as a pass", (t) => {
+  const report = replaceFrontMatterValue(pullRequestReport(), "pull_head_sha", "a".repeat(40));
+  const finding = reviewFinding({
+    title: "Share optional test setup",
+    body: "Consider a fixture.",
+    priority: 3,
+  });
+  const hold = { kind: "author_hold", text: "Wait for the author." };
+  const { maintainerDecision } = closeDecision({ closeReason: "unconfirmed_product_direction" });
+  const blocker = reviewFinding({ title: "Fix missing input", priority: 2 });
+  const missingProof = {
+    status: "missing",
+    summary: "Show the command.",
+    evidenceKind: "none",
+    needsContributorAction: true,
+  };
+  const heldProof = { ...missingProof, status: "insufficient", needsContributorAction: false };
+  const upgradeProof = { ...heldProof, dataModelCompatibility: "insufficient" };
+  const combinedProof = {
+    maintainerDecision,
+    realBehaviorProof: { ...missingProof, dataModelCompatibility: "insufficient" },
+    prRating: {
+      ...readyDecision.prRating,
+      patchTier: "D",
+      nextSteps: ["Add data-model compatibility proof"],
+    },
+  };
+  const selection = {
+    retention: "none",
+    resultFormat: "json",
+    explicitDestination: false,
+    compatibilityRetention: false,
+  } as const;
+  const stdout = t.mock.method(console, "log", () => {});
+  const stderr = t.mock.method(console, "error", () => {});
+  for (const [expected, changes] of [
+    ["hand_off", {}],
+    [
+      "hand_off",
+      {
+        reviewFindings: [finding],
+        overallCorrectness: "patch is incorrect",
+        workCandidate: "queue_fix_pr",
+      },
+    ],
+    ["hand_off", { prRating: { ...readyDecision.prRating, nextSteps: ["Shorten the example."] } }],
+    ...[0, 1, 2].map(
+      (priority) =>
+        [
+          "fix_blockers",
+          { reviewFindings: [finding, { ...finding, title: "Fix missing input", priority }] },
+        ] as const,
+    ),
+    [
+      "fix_blockers",
+      {
+        prRating: {
+          ...readyDecision.prRating,
+          patchTier: "D",
+          nextSteps: ["Restore compatibility."],
+        },
+      },
+    ],
+    ["provide_proof", { realBehaviorProof: missingProof }],
+    ["ask_maintainer", { maintainerDecision, realBehaviorProof: missingProof }],
+    [
+      "fix_blockers",
+      { maintainerDecision, realBehaviorProof: missingProof, reviewFindings: [blocker] },
+    ],
+    ["ask_maintainer", combinedProof],
+    ["fix_blockers", { ...combinedProof, reviewFindings: [blocker] }],
+    ["provide_proof", { realBehaviorProof: upgradeProof }],
+    [
+      "provide_proof",
+      {
+        realBehaviorProof: {
+          ...readyDecision.realBehaviorProof,
+          dataModelCompatibility: "insufficient",
+        },
+      },
+    ],
+    ["fix_blockers", { realBehaviorProof: upgradeProof, reviewFindings: [blocker] }],
+    ["ask_maintainer", { realBehaviorProof: heldProof }],
+    ["fix_blockers", { realBehaviorProof: heldProof, reviewFindings: [blocker] }],
+    ["ask_maintainer", { nextStep: { kind: "maintainer", text: "Choose a product direction." } }],
+    ["wait_for_author", { nextStep: hold }],
+    ["wait_for_author", { nextStep: [hold], realBehaviorProof: missingProof }],
+    ["blocked", { confidence: "medium" }],
+  ] as const) {
+    const markdown = withReviewRecord(report, { ...readyDecision, ...changes });
+    const results = [{ itemNumber: 74461, path: null, markdown }];
+    emitReviewOutput(selection, "completed", results);
+    const output = JSON.parse(String(stdout.mock.calls.at(-1)!.arguments[0]));
+    assert.equal(output.reports[0].review_action, expected);
+    emitReviewOutput({ ...selection, resultFormat: "text" }, "completed", results);
+    assert.equal(stdout.mock.calls.at(-1)!.arguments[0], markdown.trimEnd());
+    const guidance = String(stderr.mock.calls.at(-1)!.arguments[0]).split(
+      "review_action=" + expected + ": ",
+    )[1];
+    assert.ok(guidance);
+    const comment = renderReviewCommentFromReport(markdown, "none");
+    assert.ok(comment.includes("**Next action:** " + guidance));
+    if ("maintainerDecision" in changes)
+      assert.match(comment, /After the maintainer chooses an approach/);
+    if (
+      "realBehaviorProof" in changes &&
+      changes.realBehaviorProof === combinedProof.realBehaviorProof
+    )
+      assert.match(comment, /Show runtime behavior and upgrade compatibility/);
+    if ("realBehaviorProof" in changes && changes.realBehaviorProof === upgradeProof) {
+      assert.match(comment, /Resolve real behavior proof assessment/);
+      assert.match(comment, /Add data-model compatibility proof/);
+    }
+    if ("realBehaviorProof" in changes && changes.realBehaviorProof === heldProof)
+      assert.match(comment, /Resolve real behavior proof assessment/);
+    if (expected === "wait_for_author" && "realBehaviorProof" in changes)
+      assert.match(comment, /Add real behavior proof/);
+    if ("reviewFindings" in changes && changes.reviewFindings.length === 2)
+      assert.match(comment, /1 actionable review finding remains/);
+  }
+});
+
+test("failed, stale or malformed local reviews never hand off a clean-looking report", (t) => {
+  const clean = withReviewRecord(
+    replaceFrontMatterValue(pullRequestReport(), "pull_head_sha", "a".repeat(40)),
+    readyDecision,
+  );
+  const stdout = t.mock.method(console, "log", () => {});
+  for (const [status, markdown, preflight] of [
+    ["failed", clean],
+    ["completed", clean, { block: null, error: "Source changed" }],
+    ["completed", replaceFrontMatterValue(clean, "review_status", "failed")],
+    ["completed", replaceFrontMatterValue(clean, "review_status", "pending")],
+    ["completed", replaceFrontMatterValue(clean, "review_record", "invalid")],
+  ] as const) {
+    emitReviewOutput(
+      {
+        retention: "none",
+        resultFormat: "json",
+        explicitDestination: false,
+        compatibilityRetention: false,
+      },
+      status,
+      [{ itemNumber: 74461, path: null, markdown }],
+      preflight,
+    );
+    const output = JSON.parse(String(stdout.mock.calls.at(-1)!.arguments[0]));
+    assert.equal(output.status, status);
+    assert.equal(output.reports[0].review_action, "review_incomplete");
+  }
 });
 
 test("host proof rules retain overrides, author exemptions, empty summaries and authority markers", () => {

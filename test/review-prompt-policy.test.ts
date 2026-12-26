@@ -231,6 +231,9 @@ test("runtime prompt renders only the applicable PR review instructions", () => 
   assert.doesNotMatch(firstReview, /exempt from the contributor proof requirement/);
   assert.match(firstReview, /For this external PR, real-behavior proof gates merge/);
   assert.doesNotMatch(firstReview, /This PR is maintainer-authored|Re-review: when the context/);
+  assert.match(firstReview, /Trace new or expanded test setup through helpers/);
+  assert.match(firstReview, /report all supported independent defects together/);
+  assert.doesNotMatch(firstReview, /Limit test setup advice|Reconcile prior advice/);
   assert.match(firstReview, /Authority chain, inside the existing outputs/);
   assert.match(firstReview, /Keep repository-managed locale PRs open/);
   assert.doesNotMatch(firstReview, /<!-- \/?review-section/);
@@ -244,6 +247,52 @@ test("runtime prompt renders only the applicable PR review instructions", () => 
   assert.match(followUp, /This PR is maintainer-authored/);
   assert.match(followUp, /exempt from the contributor proof requirement/);
   assert.match(followUp, /Re-review: when the context/);
+  assert.match(followUp, /Verify fixes, regressions and missed blockers/);
+  assert.match(followUp, /Report a test that passes despite a concrete fault/);
+  assert.doesNotMatch(followUp, /Trace new or expanded test setup through helpers/);
+  const sha = "a".repeat(40);
+  const coverage = { completedContext: "current_completed_comment", completedCycle: { sha } };
+  const prior = { status: "passed.", reviewedSha: sha, coverage };
+  const withPrior = (previousClawSweeperReview: unknown) =>
+    reviewPromptForTest(
+      item({ kind: "pull_request" }),
+      { ...context, previousClawSweeperReview },
+      git,
+    );
+  const comparable = withPrior(prior);
+  for (const prompt of [followUp, comparable]) {
+    assert.match(prompt, /Report all current blockers together, even on unchanged code/);
+    assert.match(
+      prompt,
+      /`coverage[.]findings[.]status` is `truncated`.*Report the blocker without a late label/,
+    );
+    assert.match(
+      prompt,
+      /P3 advice and optional rank-ups only for a specific new or worsened issue/,
+    );
+  }
+  assert.match(comparable, /Trace new or expanded test setup through helpers/);
+  assert.match(
+    comparable,
+    /Limit test setup advice .*`previousClawSweeperReview\.coverage\.completedCycle\.sha`/,
+  );
+  assert.match(
+    comparable,
+    /replace the costly steps, not the test\.[^\n]*\n- Limit test setup advice .*A new test does not reopen unchanged fixtures/,
+  );
+  for (const unavailable of [
+    { ...prior, status: "publication failed closed." },
+    {
+      ...prior,
+      coverage: { ...coverage, completedContext: "history_only", history: { status: "malformed" } },
+    },
+    { ...prior, reviewedSha: "b".repeat(40) },
+  ]) {
+    const prompt = withPrior(unavailable);
+    assert.doesNotMatch(prompt, /Trace new or expanded test setup through helpers/);
+    assert.match(prompt, /Verify fixes, regressions and missed blockers/);
+    assert.match(prompt, /omit the suggestion everywhere, including rank-ups/);
+  }
   assert.doesNotMatch(followUp, /For this external PR, real-behavior proof gates merge/);
   assert.doesNotMatch(followUp, /<!-- \/?review-section/);
 

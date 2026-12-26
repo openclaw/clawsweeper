@@ -352,6 +352,7 @@ export function writePreparedReviewReport(
   if (completed && (itemLocalReviewHistoryPath || options.stageHistory)) {
     const nextLocalReviewCommentBody = renderReviewCommentFromReport(reportMarkdown, "none", {
       destination: "local-history",
+      compactHistory: Boolean(options.stageHistory),
       pullChecks: context.pullChecks,
       previousReviewCommentBody: previousLocalReviewCommentBody,
     });

@@ -1133,7 +1133,8 @@ test("native local-range entrypoints retain contributor proof and unverified ide
         );
         assert.ifError(result.error);
         assert.equal(result.status, 0, result.stderr);
-        const report = JSON.parse(result.stdout).reports[0].report;
+        const { report, review_action } = JSON.parse(result.stdout).reports[0];
+        assert.equal(review_action, "provide_proof");
         assert.match(report, /^review_origin: local_range$/m);
         assert.match(report, /unverified local Git display name/);
         assert.match(report, /synthetic contributor proof context; GitHub role is unverified/);
@@ -1463,6 +1464,7 @@ test("--local-range preserves native history and exports current preflight summa
     }
     const output = JSON.parse(result.stdout);
     assert.ok(output.reports[0].report);
+    if (shouldFail) assert.equal(output.reports[0].review_action, "review_incomplete");
     assert.equal(output.reports[0].artifact_path, join(artifactDir, "0.md"));
     assert.ok(output.preflight.block);
     const preflight = JSON.parse(output.preflight.block.split("\n")[1]);
