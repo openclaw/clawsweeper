@@ -388,7 +388,7 @@ Full review comments:
   assert.doesNotMatch(markers, /clawsweeper-verdict:needs-human/);
 });
 
-test("a capped PR rating explains the lower overall score even without a reviewer summary", () => {
+test("PR ratings explain what usually lowers readiness even without a reviewer summary", () => {
   const report = reportFrontMatter(
     { type: "pull_request", review_status: "complete" },
     { prRating: { ...normalRating, overallTier: "C", summary: "" } },
@@ -396,11 +396,11 @@ test("a capped PR rating explains the lower overall score even without a reviewe
   const comment = renderReviewCommentFromReport(report, "none");
   assert.match(
     comment,
-    /### Rating scale\n\n.*1\/6 🧂 unranked krab\..*lower of the proof and patch scores\..*capped at 3\/6.*fix is partial.*product decision is still open/,
+    /### Rating scale\n\n.*1\/6 🧂 unranked krab\..*The reviewer weighs both proof and patch quality\. Partial fixes.*unresolved product decisions.*usually keep overall readiness at 3\/6 or below/,
   );
   assert.match(
     comment,
-    /\| \*\*Overall readiness\*\* \| [^|]*\(3\/6\)[^|]* \| [^|]*capped at 3\/6/,
+    /\| \*\*Overall readiness\*\* \| [^|]*\(3\/6\)[^|]* \| [^|]*usually keep overall readiness at 3\/6 or below/,
   );
 });
 

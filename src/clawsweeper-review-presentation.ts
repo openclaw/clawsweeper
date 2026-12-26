@@ -379,7 +379,7 @@ function publicProofMeaning(
 }
 
 const overallReadinessExplanation =
-  "Overall readiness starts with the lower of the proof and patch scores. It is capped at 3/6 if the fix is partial, the change offers little benefit, a product decision is still open, or the PR reverses an earlier decision without saying why.";
+  "The reviewer weighs both proof and patch quality. Partial fixes, limited benefits, unresolved product decisions, and unexplained reversals of earlier decisions usually keep overall readiness at 3/6 or below.";
 
 export function publicRankScaleLine(): string {
   const tiers: readonly PrRatingTier[] = ["S", "A", "B", "C", "D", "F"];
