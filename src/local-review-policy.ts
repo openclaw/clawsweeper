@@ -24,13 +24,16 @@ function relativeOperatorLauncher(
     !(process.platform === "win32" && parse(configured).root.length === 1)
   )
     return undefined;
-  const root = realpathSync(source);
-  const candidate = resolve(root, configured);
+  const root = realpathSync.native(source);
+  // POSIX resolves each symlink before a following "..". Joining or resolving
+  // here would select a different launcher before the filesystem sees it.
+  const candidate =
+    process.platform === "win32" ? resolve(root, configured) : root + "/" + configured;
   let location: string;
   let executable: string;
   try {
-    location = join(realpathSync(dirname(candidate)), basename(candidate));
-    executable = realpathSync(candidate);
+    location = join(realpathSync.native(dirname(candidate)), basename(candidate));
+    executable = realpathSync.native(candidate);
   } catch {
     throw new UserFacingCommandError(
       "Unable to resolve relative CODEX_BIN from the reviewed repository. Set CODEX_BIN to the installed launcher path.",

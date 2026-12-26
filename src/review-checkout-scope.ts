@@ -240,15 +240,18 @@ export function includeCheckoutWitness(
   for (const [path, conversion] of eligible([...seed.keys()]))
     if (isReadable(path, seed.get(path)!, conversion)) return;
   function* candidatesOfType(preferred: boolean) {
-    const dirs = [""];
+    let dirs = [""];
     const candidates = new Map<string, string>();
     function* admitted() {
       for (const [path, conversion] of eligible([...candidates.keys()]))
         yield [path, candidates.get(path)!, conversion] as const;
       candidates.clear();
     }
-    for (let i = 0; i < dirs.length && Date.now() < deadlineAt; i++) {
-      const dir = dirs[i]!;
+    // Charge the budget for directories actually read. Descend ahead of pending
+    // siblings so a wide root cannot spend all of it without reaching a file.
+    for (let remaining = 32; remaining > 0 && dirs.length && Date.now() < deadlineAt; remaining--) {
+      const dir = dirs.shift()!;
+      const children: string[] = [];
       const rows = readReviewGit(cwd, ["ls-tree", "-z", dir ? head + ":" + dir : head], {
         maxBytes: 2 * 1024 * 1024,
         deadlineAt,
@@ -259,7 +262,7 @@ export function includeCheckoutWitness(
         const path = dir ? dir + "/" + entry[3] : entry[3]!;
         if (!safeReviewPath(path)) continue;
         if (entry[1] === "040000") {
-          if (dirs.length < 32) dirs.push(path);
+          if (children.length < remaining - 1) children.push(path);
           continue;
         }
         if (paths.has(path) || policyNames.includes(posix.basename(path))) continue;
@@ -271,6 +274,7 @@ export function includeCheckoutWitness(
           yield* admitted();
         }
       }
+      dirs = children.concat(dirs).slice(0, remaining - 1);
     }
     if (candidates.size && Date.now() < deadlineAt) yield* admitted();
   }

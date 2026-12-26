@@ -3,7 +3,7 @@ import { createInterface } from "node:readline";
 import { once } from "node:events";
 import { spawnCodex, terminateCodexProcessTree } from "../dist/codex-spawn.js";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import test from "node:test";
 import { readLocalReviewSettings, localPolicyHash } from "../dist/local-review-policy.js";
@@ -51,11 +51,35 @@ test("local Codex reads only source policy names and the selected model", (t) =>
       localCodexBin: realpathSync(launcher),
     });
     assert.equal(process.env.CODEX_BIN, configured);
+    if (process.platform !== "win32") {
+      const tools = join(owner.path, "tools");
+      const release = join(owner.path, "release");
+      mkdirSync(tools);
+      mkdirSync(join(release, "current"), { recursive: true });
+      mkdirSync(join(release, "bin"));
+      symlinkSync(join(release, "current"), join(tools, "current"));
+      const physical = writeNodeCodex(join(release, "bin"), "process.exit(1)");
+      process.env.CODEX_BIN = "../tools/current/../bin/fake-codex";
+      assert.deepEqual(readLocalReviewSettings(source, owner.path, "internal"), {
+        fallbacks,
+        model: null,
+        localCodexBin: realpathSync(physical),
+      });
+    }
     process.env.CODEX_BIN = "./" + relative(source, writeNodeCodex(source, "process.exit(1)"));
     assert.throws(
       () => readLocalReviewSettings(source, owner.path, "internal"),
       /outside the reviewed checkout/,
     );
+    if (process.platform !== "win32") {
+      const projectLink = join(owner.path, "tools", "project");
+      symlinkSync(source, projectLink);
+      process.env.CODEX_BIN = "../tools/project/fake-codex";
+      assert.throws(
+        () => readLocalReviewSettings(source, owner.path, "internal"),
+        /outside the reviewed checkout/,
+      );
+    }
     process.env.CODEX_BIN = launcher;
     process.env.FIXTURE_POLICY_NAMES = '["REVIEW.md",42]';
     assert.throws(

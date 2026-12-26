@@ -1328,6 +1328,56 @@ test("scoped review uses a binary witness only for hash-based checkout inspectio
   }
 });
 
+test("scoped review reaches tracked files beneath a wide directory tree", (t) => {
+  const owner = createTransientReviewOutput("wide-checkout-witness-");
+  const source = join(owner.path, "source");
+  try {
+    mkdirSync(source);
+    git(source, "init", "--template=");
+    git(source, "config", "user.name", "Reviewer");
+    git(source, "config", "user.email", "review@example.invalid");
+    const input = (args: string[], data: string) =>
+      execFileSync("git", args, { cwd: source, input: data, encoding: "utf8" }).trim();
+    const content = "a tracked nested checkout witness\n";
+    const blob = input(["hash-object", "-w", "--stdin"], content);
+    const files = Array.from(
+      { length: 265 },
+      (_, i) => "100644 blob " + blob + "\tfile-" + i + ".txt\n",
+    ).join("");
+    const subtree = input(["mktree"], "040000 tree " + input(["mktree"], files) + "\tsrc\n");
+    const rows = Array.from(
+      { length: 31 },
+      (_, i) => "040000 tree " + subtree + "\tproject-" + i + "\n",
+    ).join("");
+    const baseSha = input(
+      ["commit-tree", input(["mktree"], rows + "100644 blob " + blob + "\tdeleted.txt\n")],
+      "before\n",
+    );
+    const head = input(["commit-tree", input(["mktree"], rows), "-p", baseSha], "delete source\n");
+    git(source, "update-ref", "HEAD", head);
+    t.mock.property(process, "env", { ...process.env });
+    for (const runner of ["codex", "openclaw"]) {
+      process.env.CLAWSWEEPER_RUNNER = runner;
+      const view = materializeLocalReviewTree(
+        source,
+        head,
+        createTransientReviewOutput("view-", owner),
+        { baseSha },
+      );
+      const present = git(view, "ls-files", "-t")
+        .split("\n")
+        .filter((line) => line.startsWith("H "));
+      assert.equal(present.length, 1);
+      const path = present[0]!.slice(2);
+      assert.match(path, /^project-\d+\/src\/file-\d+\.txt$/);
+      assert.equal(readFileSync(join(view, path), "utf8"), content);
+      assert.equal(git(view, "hash-object", "--no-filters", "--", path), blob);
+    }
+  } finally {
+    owner.cleanup();
+  }
+});
+
 test("scoped review admits a small change in a tree above both whole-checkout limits", () => {
   const owner = createTransientReviewOutput("large-local-review-");
   const repo = join(owner.path, "repo");
