@@ -564,7 +564,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
         let preparedBase: string | undefined;
         const preparePullRequestReviewTree = (headSha: string, context?: ItemContext): boolean => {
           const base = asRecord(asRecord(context?.pullRequest).base).sha ?? (structuralScanIdentity?.headSha === headSha ? structuralScanIdentity.baseSha : undefined);
-          const baseSha = typeof base === "string" && base ? base : undefined;
+          const baseSha = localOnly && typeof base === "string" && base ? base : undefined;
           if (item.kind !== "pull_request") return true;
           diagnosticSourceSha = headSha;
           if (pullRequestReviewTreeDir && pullRequestReviewTreeSha === headSha && preparedBase === baseSha) return true;
@@ -589,7 +589,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
               targetDir: openclawDir,
               worktreeDir: pullRequestReviewTreeDir,
               itemNumber: item.number,
-              headSha, localOnly, ...policySelection, setupPaths: openClawCodexSetupPaths(item.repo), ...(baseSha ? { baseSha } : {}),
+              headSha, localOnly, ...(localOnly ? { ...policySelection, setupPaths: openClawCodexSetupPaths(item.repo) } : {}), ...(baseSha ? { baseSha } : {}),
             })
           ) {
             return false;

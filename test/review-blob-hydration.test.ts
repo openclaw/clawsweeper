@@ -659,6 +659,72 @@ for (const format of ["sha1", "sha256"]) {
   });
 }
 
+test("hosted review preserves its full detached tree when a local policy is dangling", () => {
+  const owner = createTransientReviewOutput("hosted-policy-links-");
+  const source = join(owner.path, "source");
+  try {
+    mkdirSync(source);
+    git(source, "init", "--template=");
+    git(source, "config", "user.name", "Reviewer");
+    git(source, "config", "user.email", "review@example.invalid");
+    git(source, "config", "commit.gpgSign", "false");
+    git(source, "config", "core.symlinks", "false");
+    writeFileSync(join(source, "input.txt"), "previous input\n");
+    git(source, "add", "input.txt");
+    for (const [name, target] of [
+      ["AGENTS.override.md", "missing.md"],
+      ["AGENTS.md", "input.txt"],
+    ] as const) {
+      const oid = execFileSync("git", ["hash-object", "-w", "--stdin"], {
+        cwd: source,
+        input: target,
+        encoding: "utf8",
+      }).trim();
+      git(source, "update-index", "--add", "--cacheinfo", "120000," + oid + "," + name);
+    }
+    git(source, "commit", "-qm", "tracked policies");
+    const baseSha = git(source, "rev-parse", "HEAD");
+    writeFileSync(join(source, "input.txt"), "new input\n");
+    git(source, "add", "input.txt");
+    git(source, "commit", "-qm", "update source");
+    const worktreeDir = join(owner.path, "hosted");
+    const options = {
+      targetDir: source,
+      worktreeDir,
+      itemNumber: 1,
+      headSha: git(source, "rev-parse", "HEAD"),
+      baseSha,
+    };
+    const before = git(source, "worktree", "list", "--porcelain");
+    let selected = false;
+    assert.ok(
+      materializePullRequestReviewTree({
+        ...options,
+        onPolicySelection: () => {
+          selected = true;
+        },
+      }),
+    );
+    assert.equal(selected, false);
+    for (const file of ["AGENTS.md", "AGENTS.override.md", "input.txt"]) {
+      assert.equal(git(worktreeDir, "ls-files", "-t", "--", file), "H " + file);
+      assert.equal(
+        readFileSync(join(worktreeDir, file), "utf8").trim(),
+        git(worktreeDir, "cat-file", "blob", "HEAD:" + file),
+      );
+    }
+    assert.equal(git(worktreeDir, "status", "--porcelain"), "");
+    assert.ok(removePullRequestReviewTree(options));
+    assert.throws(
+      () => materializePullRequestReviewTree({ ...options, localOnly: true }),
+      /must point to a tracked file/,
+    );
+    assert.equal(git(source, "worktree", "list", "--porcelain"), before);
+  } finally {
+    owner.cleanup();
+  }
+});
+
 test("scoped review names the applicable dangling policy after a valid link", () => {
   const owner = createTransientReviewOutput("review-policy-diagnostic-");
   try {
@@ -1201,6 +1267,56 @@ test("scoped review supplies readable Swift source for a deletion-only range", (
       if (expected === "Source0.swift")
         assert.ok(readFileSync(join(view, expected), "utf8").includes("$Id: " + oid + " $"));
       assert.equal(git(view, "status", "--porcelain"), "");
+    }
+  } finally {
+    owner.cleanup();
+  }
+});
+
+test("scoped review uses a binary witness only for hash-based checkout inspection", (t) => {
+  const owner = createTransientReviewOutput("binary-checkout-witness-");
+  const source = join(owner.path, "source");
+  try {
+    mkdirSync(source);
+    git(source, "init", "--template=");
+    git(source, "config", "user.name", "Reviewer");
+    git(source, "config", "user.email", "review@example.invalid");
+    const input = (args: string[], data: string | Buffer) =>
+      execFileSync("git", args, { cwd: source, input: data, encoding: "utf8" }).trim();
+    const bytes = Buffer.from([0xff, 0, 0x80]);
+    const oid = input(["hash-object", "-w", "--stdin"], bytes);
+    const text = input(["hash-object", "-w", "--stdin"], "the last readable source\n");
+    const assets = Array.from(
+      { length: 8193 },
+      (_, i) => "100644 blob " + oid + "\tasset-" + i + ".bin\n",
+    ).join("");
+    const baseSha = input(
+      ["commit-tree", input(["mktree"], assets + "100644 blob " + text + "\tdeleted.txt\n")],
+      "base\n",
+    );
+    const head = input(
+      ["commit-tree", input(["mktree"], assets), "-p", baseSha],
+      "delete last text file\n",
+    );
+    git(source, "update-ref", "HEAD", head);
+    t.mock.property(process, "env", { ...process.env });
+    for (const runner of ["codex", "openclaw"]) {
+      process.env.CLAWSWEEPER_RUNNER = runner;
+      const view = materializeLocalReviewTree(
+        source,
+        head,
+        createTransientReviewOutput("view-", owner),
+        { baseSha },
+      );
+      const present = git(view, "ls-files", "-t")
+        .split("\n")
+        .filter((line) => line.startsWith("H "));
+      if (runner === "codex") {
+        assert.equal(present.length, 1);
+        const path = present[0]!.slice(2);
+        assert.deepEqual(readFileSync(join(view, path)), bytes);
+        assert.equal(git(view, "hash-object", "--no-filters", "--", path), oid);
+      } else assert.deepEqual(present, []);
     }
   } finally {
     owner.cleanup();

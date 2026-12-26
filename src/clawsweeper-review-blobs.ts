@@ -19,6 +19,7 @@ import {
   statfsSync,
   statSync,
 } from "node:fs";
+import { agentRunner } from "./agent-runner.js";
 import { copyVerifiedLocalLfsAssets, offlineLfsConfig } from "./clawsweeper-review-lfs.js";
 import {
   type CheckoutWitnessConversion,
@@ -567,7 +568,7 @@ class ProjectLocalCheckout extends Error {}
 type ReviewWorkspace = {
   dir: string;
   attributes?: Buffer;
-  policyBasenames: ReadonlySet<string>;
+  policyBasenames?: ReadonlySet<string>;
   changed?: ReadonlySet<string>;
 };
 
@@ -680,7 +681,7 @@ function reviewTreeMetadata(
     paths.push(match[4]!);
     if (
       match[1] === "120000" &&
-      reviewWorkspace.policyBasenames.has(posix.basename(match[4]!).toLowerCase())
+      reviewWorkspace.policyBasenames?.has(posix.basename(match[4]!).toLowerCase())
     ) {
       // An unselected nonportable fallback link cannot become an exclusion
       // pattern. Project just the required paths so the shadow link stays absent.
@@ -1358,11 +1359,12 @@ export function materializePullRequestReviewTree(
   options: ReviewTreeMaterializationOptions,
 ): boolean {
   if (!ensurePullRequestReviewHead(options)) return false;
+  if (!options.localOnly) return materializeReviewTree(options);
   const baseSha = options.baseSha
     ? reviewMergeBase(options.targetDir, options.baseSha, options.headSha).sha
     : undefined;
   if (options.baseSha && !baseSha) throw new AgentInputScanError("incomplete_source");
-  return materializeReviewTree(options, baseSha ?? undefined, options.localOnly);
+  return materializeReviewTree(options, baseSha ?? undefined, true);
 }
 
 export function materializeLocalReviewTree(
@@ -1529,6 +1531,70 @@ function initializePrivateCheckout(
   return metadataRoom;
 }
 
+function localPolicyExclusions(
+  targetDir: string,
+  headSha: string,
+  policyLinks: string[],
+  scope: ReturnType<typeof reviewCheckoutScope>,
+  projected: boolean,
+) {
+  // The scanner verifies changed link bytes even when an override shadows the policy.
+  const retainedPolicyLink = (path: string) => scope.changed.has(path) || scope.policies.has(path);
+  // Resolve against the selected Git tree, including on Windows where a link
+  // can be checked out as a regular file containing its target name.
+  const applicableLinks = policyLinks.filter((path) => scope.policies.has(path));
+  const retainedLinks = policyLinks.filter(retainedPolicyLink);
+  if (retainedLinks.length) {
+    const records = checkedReviewGit(
+      spawnSync(
+        "git",
+        [
+          "cat-file",
+          "-z",
+          "--batch-check=%(objectname) %(objecttype) %(objectsize)",
+          "--follow-symlinks",
+        ],
+        {
+          cwd: targetDir,
+          env: localReviewGitEnv({ GIT_NO_REPLACE_OBJECTS: "1" }),
+          input: retainedLinks.map((path) => headSha + ":" + path + "\0").join(""),
+          encoding: "utf8",
+          maxBuffer: MAX_REVIEW_TREE_LIST_BYTES,
+        },
+      ),
+      "review_git_inspection_failed",
+    )
+      .replace(/\n$/, "")
+      .split("\n");
+    let row = 0;
+    const invalid = retainedLinks.find((path) => {
+      const record = records[row++] ?? "";
+      if (/^[0-9a-f]{40}(?:[0-9a-f]{24})? blob \d+$/.test(record)) return false;
+      if (scope.policies.has(path)) return true;
+      // A shadowed change is scanned as link bytes. Git reports an in-tree dangling
+      // or non-file target separately from an escape or an unresolved chain.
+      if (/^[0-9a-f]{40}(?:[0-9a-f]{24})? tree \d+$/.test(record)) return false;
+      return !/^(dangling|notdir) \d+$/.test(record) || records[row++] !== headSha + ":" + path;
+    });
+    if (invalid || row !== records.length) {
+      const error = new ReviewSourcePreparationError(
+        "source_incompatible",
+        "Linked policy " +
+          JSON.stringify(invalid ?? retainedLinks[0]) +
+          (invalid && !scope.policies.has(invalid)
+            ? " must stay within the selected revision."
+            : " must point to a tracked file in the selected revision."),
+      );
+      error.reviewedHeadSha = headSha;
+      throw error;
+    }
+  }
+  const linkedTargets = new Set<string>();
+  if (!projected && policyLinks.length > applicableLinks.length)
+    includePolicyTargets(targetDir, headSha, linkedTargets, applicableLinks);
+  return policyLinks.filter((path) => !retainedPolicyLink(path) && !linkedTargets.has(path));
+}
+
 function materializeReviewTree(
   {
     targetDir,
@@ -1546,21 +1612,28 @@ function materializeReviewTree(
   if (existsSync(worktreeDir)) return false;
   const lfsPaths: string[] = [];
   const policyNames = [...standardPolicyNames, ...policyFallbacks];
-  const scope = reviewCheckoutScope(targetDir, headSha, baseSha, evidencePaths, policyNames);
+  const scope = local
+    ? reviewCheckoutScope(targetDir, headSha, baseSha, evidencePaths, policyNames)
+    : undefined;
   const reviewWorkspace: ReviewWorkspace = {
     // Exclude shadow links even on case-insensitive filesystems. Effective policy
     // selection still uses the exact path spelling recorded in the pinned tree.
-    policyBasenames: new Set(policyNames.map((name) => name.toLowerCase())),
     dir: dirname(worktreeDir),
-    ...(local ? { attributes: localReviewAttributes(targetDir), changed: scope.changed } : {}),
+    ...(scope
+      ? {
+          policyBasenames: new Set(policyNames.map((name) => name.toLowerCase())),
+          attributes: localReviewAttributes(targetDir),
+          changed: scope.changed,
+        }
+      : {}),
   };
 
-  onPolicySelection?.(scope.policies);
-  // The scanner verifies changed link bytes even when an override shadows the policy.
-  const retainedPolicyLink = (path: string) => scope.changed.has(path) || scope.policies.has(path);
-  for (const path of setupPaths) {
-    scope.paths.add(path);
-    scope.hintOnly.delete(path);
+  if (scope) {
+    onPolicySelection?.(scope.policies);
+    for (const path of setupPaths) {
+      scope.paths.add(path);
+      scope.hintOnly.delete(path);
+    }
   }
   let projected = false;
   let metadata: ReviewTreeMetadata;
@@ -1572,12 +1645,12 @@ function materializeReviewTree(
       resolveBlobSizes,
       local ? lfsPaths : undefined,
       undefined,
-      local ? scope.paths : undefined,
-      local && Boolean(baseSha || scope.hasPinnedHints),
-      local ? scope.hintOnly : undefined,
+      scope?.paths,
+      Boolean(scope && (baseSha || scope.hasPinnedHints)),
+      scope?.hintOnly,
     );
   } catch (error) {
-    if (!(error instanceof ProjectLocalCheckout) || !local) throw error;
+    if (!(error instanceof ProjectLocalCheckout) || !scope) throw error;
     projected = true;
     lfsPaths.length = 0;
     const listing = scopedTreeListing(targetDir, headSha, scope.paths);
@@ -1625,6 +1698,7 @@ function materializeReviewTree(
         scope.paths,
         listing,
         policyNames,
+        agentRunner() === "codex",
         (candidates) => {
           // Optional context must never force an attribute fetch. Skip subtrees with missing
           // pinned attributes before using the same transform rules as checkout admission.
@@ -1737,67 +1811,15 @@ function materializeReviewTree(
     undefined,
     projected ? metadata.paths : undefined,
   );
-  // Resolve against the selected Git tree, including on Windows where a link
-  // can be checked out as a regular file containing its target name.
-  const applicableLinks = metadata.policyLinks.filter((path) => scope.policies.has(path));
-  const retainedLinks = metadata.policyLinks.filter(retainedPolicyLink);
-  if (retainedLinks.length) {
-    const records = checkedReviewGit(
-      spawnSync(
-        "git",
-        [
-          "cat-file",
-          "-z",
-          "--batch-check=%(objectname) %(objecttype) %(objectsize)",
-          "--follow-symlinks",
-        ],
-        {
-          cwd: targetDir,
-          env: localReviewGitEnv({ GIT_NO_REPLACE_OBJECTS: "1" }),
-          input: retainedLinks.map((path) => headSha + ":" + path + "\0").join(""),
-          encoding: "utf8",
-          maxBuffer: MAX_REVIEW_TREE_LIST_BYTES,
-        },
-      ),
-      "review_git_inspection_failed",
-    )
-      .replace(/\n$/, "")
-      .split("\n");
-    let row = 0;
-    const invalid = retainedLinks.find((path) => {
-      const record = records[row++] ?? "";
-      if (/^[0-9a-f]{40}(?:[0-9a-f]{24})? blob \d+$/.test(record)) return false;
-      if (scope.policies.has(path)) return true;
-      // A shadowed change is scanned as link bytes. Git reports an in-tree dangling
-      // or non-file target separately from an escape or an unresolved chain.
-      if (/^[0-9a-f]{40}(?:[0-9a-f]{24})? tree \d+$/.test(record)) return false;
-      return !/^(dangling|notdir) \d+$/.test(record) || records[row++] !== headSha + ":" + path;
-    });
-    if (invalid || row !== records.length) {
-      const error = new ReviewSourcePreparationError(
-        "source_incompatible",
-        "Linked policy " +
-          JSON.stringify(invalid ?? retainedLinks[0]) +
-          (invalid && !scope.policies.has(invalid)
-            ? " must stay within the selected revision."
-            : " must point to a tracked file in the selected revision."),
-      );
-      error.reviewedHeadSha = headSha;
-      throw error;
-    }
-  }
-  const linkedTargets = new Set<string>();
-  if (!projected && metadata.policyLinks.length > applicableLinks.length)
-    includePolicyTargets(targetDir, headSha, linkedTargets, applicableLinks);
-  const excludedPolicies = metadata.policyLinks.filter(
-    (path) => !retainedPolicyLink(path) && !linkedTargets.has(path),
-  );
+  const excludedPolicies = scope
+    ? localPolicyExclusions(targetDir, headSha, metadata.policyLinks, scope, projected)
+    : [];
   const lfsConfig = lfsPaths.length ? offlineLfsConfig : [];
   if (local) {
     mkdirSync(worktreeDir, { mode: 0o700 });
   }
   try {
-    if (local) {
+    if (scope) {
       const checkoutRoom = initializePrivateCheckout(
         targetDir,
         worktreeDir,
@@ -1895,7 +1917,6 @@ function materializeReviewTree(
           "worktree",
           "add",
           "--detach",
-          ...(projected || excludedPolicies.length ? ["--no-checkout"] : []),
           "--force",
           worktreeDir,
           headSha,
@@ -1917,7 +1938,7 @@ function materializeReviewTree(
         projected ? [] : excludedPolicies,
       );
     }
-    if (local || sparse) {
+    if (local) {
       checkedReviewGit(
         spawnSync(
           "git",
@@ -1956,7 +1977,7 @@ function materializeReviewTree(
         worktreeDir,
         lfsPaths.filter(
           (path) =>
-            !scope.changed.has(path) &&
+            !scope?.changed.has(path) &&
             !metadata.blobOnly?.has(path) &&
             !excludedPolicies.includes(path),
         ),

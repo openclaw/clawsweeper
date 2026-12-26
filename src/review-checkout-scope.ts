@@ -197,15 +197,20 @@ export function includeCheckoutWitness(
   paths: Set<string>,
   listing: string,
   policyNames: readonly string[],
+  allowHashWitness: boolean,
   eligible: (paths: string[]) => ReadonlyMap<string, CheckoutWitnessConversion>,
   checkoutBytes: (path: string, deadlineAt: number, inactiveDriver?: string) => Buffer | null,
 ) {
   const deadlineAt = Date.now() + 30_000;
+  let hashWitness: string | undefined;
   const isReadable = (path: string, oid: string, conversion: CheckoutWitnessConversion) => {
     const size = readReviewGit(cwd, ["cat-file", "-s", oid], { deadlineAt })?.toString().trim();
     if (!size || Number(size) > checkoutChallengeMaxBytes) return false;
     const bytes = checkoutBytes(path, deadlineAt, conversion.inactiveDriver);
-    if (!bytes || bytes.includes(0)) return false;
+    if (!bytes) return false;
+    // Codex hashes physical bytes in its sandbox. Keep a bounded regular file
+    // if the preferred OpenClaw-compatible text search finds no usable line.
+    if (allowHashWitness) hashWitness ??= path;
     try {
       return new TextDecoder("utf-8", { fatal: true })
         .decode(bytes)
@@ -282,6 +287,7 @@ export function includeCheckoutWitness(
       }
     }
   }
+  if (hashWitness) paths.add(hashWitness);
 }
 
 // Make a validated linked policy physically readable on platforms with native symlinks.
