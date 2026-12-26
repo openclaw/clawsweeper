@@ -195,6 +195,77 @@ test("online issue preparation admits missing blob sizes before acquisition at t
   }
 });
 
+test("pathless local issues keep unrelated partial-clone blobs remote", () => {
+  const owner = createTransientReviewOutput("pathless-partial-");
+  try {
+    const source = join(owner.path, "source");
+    const partial = join(owner.path, "partial");
+    mkdirSync(source);
+    git(source, "init", "-q", "--template=");
+    const policy = "Root policy.\n";
+    const readme = "A locally available tracked checkout witness.\n";
+    writeFileSync(join(source, "AGENTS.md"), policy);
+    writeFileSync(join(source, "README.md"), readme);
+    writeFileSync(join(source, "archive.bin"), Buffer.alloc(512, 0));
+    git(source, "add", ".");
+    git(
+      source,
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=fixture@example.invalid",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "-qm",
+      "pathless issue",
+    );
+    git(source, "config", "uploadpack.allowFilter", "true");
+    git(
+      owner.path,
+      "clone",
+      "--no-checkout",
+      "--filter=blob:none",
+      pathToFileURL(source).href,
+      partial,
+    );
+    const head = git(source, "rev-parse", "HEAD");
+    for (const name of ["AGENTS.md", "README.md"]) {
+      const oid = execFileSync("git", ["hash-object", "-w", "--stdin"], {
+        cwd: partial,
+        input: readFileSync(join(source, name)),
+        encoding: "utf8",
+      }).trim();
+      assert.equal(oid, git(source, "rev-parse", head + ":" + name));
+    }
+    git(partial, "sparse-checkout", "set", "--no-cone", "/AGENTS.md", "/README.md");
+    git(partial, "-c", "protocol.allow=never", "checkout", "--detach", head);
+    const archived = git(source, "rev-parse", head + ":archive.bin");
+    assert.equal(objectExistsOffline(partial, archived), false);
+    const index = readFileSync(join(partial, ".git", "index"));
+    const registrations = git(partial, "worktree", "list", "--porcelain");
+    for (const body of ["Review the current behavior.", "Look for `missing/entry.ts`."]) {
+      const evidencePaths = issueReviewPaths("Investigate the issue", body);
+      const workspace = createTransientReviewOutput("issue-checkout-", owner);
+      const checkout = materializeLocalReviewTree(partial, head, workspace, {
+        evidencePaths,
+        resolveBlobSizes: () => {
+          throw new Error("Pathless issue requested unrelated blob sizes");
+        },
+      });
+      assertPinnedCheckoutText(checkout, "AGENTS.md", policy);
+      assertPinnedCheckoutText(checkout, "README.md", readme);
+      assert.equal(existsSync(join(checkout, "archive.bin")), false);
+      workspace.cleanup();
+      assert.equal(objectExistsOffline(partial, archived), false);
+      assert.deepEqual(readFileSync(join(partial, ".git", "index")), index);
+      assert.equal(git(partial, "worktree", "list", "--porcelain"), registrations);
+    }
+  } finally {
+    owner.cleanup();
+  }
+});
+
 test("scoped review Git overrides survive restrictive shell environment filtering", () => {
   const caller = {
     ...process.env,

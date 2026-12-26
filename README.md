@@ -651,6 +651,7 @@ actual checkout usage is capped at 200,000 files/2 GiB. Hosted checkouts reserve
 1 GiB on the workspace and Git object-store filesystems. Shared devices pay one reserve.
 Local reviews of large repositories or repositories with unrelated checkout transforms use
 a private sparse checkout of changed files, referenced issue paths and their ancestor policies.
+A local issue with no matching path uses pinned root policy and a locally available checkout witness. Unrelated missing blobs in a partial clone stay remote. If the checkout has no usable source, include a tracked path in the issue or populate the reviewed checkout first.
 Each directory contributes its tracked `AGENTS.override.md`, or `AGENTS.md` when no override is tracked.
 For local Codex reviews, when neither standard name is tracked, the first tracked name in
 Codex’s configured `project_doc_fallback_filenames` wins. Absent or shadowed optional names
@@ -663,7 +664,7 @@ containing spaces. If a referenced file uses a checkout encoding or unsupported 
 with `git -c protocol.allow=never show HEAD:<path>`. Each local item keeps verified unchanged LFS bytes in
 its private `.git/clawsweeper-lfs/<sha256>` until checkout cleanup. A changed policy link remains available
 as raw link bytes when an override governs its directory, including a dangling in-tree link.
-Sparse reviews materialize link targets only for selected policies. Detached OpenClaw reviews disable automatic workspace
+Sparse reviews materialize link targets only for selected policies. Local OpenClaw reviews disable automatic workspace
 context injection and read the selected policy explicitly. The private checkout uses the same source
 attributes captured for admission, including repository-specific `core.attributesFile` settings. Sparse read checks
 share their search budget across filenames and accept tracked text with Git's bounded `ident`
@@ -884,6 +885,8 @@ advisory local run. Normal production review workers still strip Codex, OpenAI,
 and GitHub write credentials before invoking the model. Set `CODEX_BIN` to an
 absolute executable path if the desired Codex CLI is not the first spawnable
 binary on `PATH`. For local reviews, an explicitly relative `CODEX_BIN` resolves from the source repository and must select an operator-installed launcher outside it. Settings discovery, checkout inspection and inference reuse that launcher from their private working directories.
+
+Local Codex reviews require an executable that supports `app-server --listen stdio://` and the `config/read` method. ClawSweeper asks Codex for the trusted project’s policy filenames and model before constructing the checkout. CI exercises Codex 0.179.0. If your wrapper forwards only `sandbox` and `exec`, set `CODEX_BIN` to the installed Codex executable or extend the wrapper to forward `app-server` as well. Forward the full argument list, standard streams and exit status for each command.
 
 Apply unchanged proposals later:
 

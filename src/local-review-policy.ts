@@ -106,14 +106,14 @@ export function readLocalReviewSettings(
       timeout:
         "Codex settings discovery timed out. Check that the configured launcher responds to app-server requests.",
       unsupported:
-        "The Codex launcher does not support the requested app-server method. Use a CLI with config/read support.",
+        "The Codex launcher lacks app-server config/read. Set CODEX_BIN to an installed CLI with config/read support, or update the wrapper to forward app-server.",
       config:
         "Codex rejected the configuration. Check the profile and trusted project config.toml files.",
       initialize: "Codex rejected app-server initialization. Check the configured CLI version.",
       limit:
         "Codex project settings exceeded the review limit. Reduce the model or policy filename list.",
       interrupted: "Codex settings discovery was interrupted. Retry the review.",
-      exit: "Codex app-server exited before returning settings. Check that the configured launcher can start.",
+      exit: "Codex app-server exited before returning settings. Set CODEX_BIN to the installed CLI, or update the wrapper to forward app-server --listen stdio:// with its standard streams.",
     };
     throw new UserFacingCommandError(
       position

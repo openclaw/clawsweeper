@@ -1616,7 +1616,7 @@ function materializeReviewTree(
   }: Omit<ReviewTreeMaterializationOptions, "itemNumber">,
   baseSha?: string,
   local = false,
-  evidencePaths: readonly string[] = [],
+  evidencePaths?: readonly string[],
 ): boolean {
   if (existsSync(worktreeDir)) return false;
   const lfsPaths: string[] = [];
@@ -1655,7 +1655,9 @@ function materializeReviewTree(
       local ? lfsPaths : undefined,
       undefined,
       scope?.paths,
-      Boolean(scope && (baseSha || scope.hasPinnedHints)),
+      // An issue supplies its evidence scope even when its prose names no tracked path.
+      // Missing unrelated blobs must not turn that review into a full-tree acquisition.
+      Boolean(scope && (baseSha || evidencePaths !== undefined)),
       scope?.hintOnly,
     );
   } catch (error) {

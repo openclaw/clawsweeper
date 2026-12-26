@@ -126,7 +126,10 @@ test("Codex settings failures identify the recovery action without exposing conf
     process.env.CODEX_BIN = fixture;
     const script = join(owner.path, "fake-codex.mjs");
     for (const [error, expected] of [
-      [{ code: -32601, message: "secret-fixture" }, /Use a CLI with config\/read support/],
+      [
+        { code: -32601, message: "secret-fixture" },
+        /CLI with config\/read support.*forward app-server/,
+      ],
       [
         {
           code: -32603,
@@ -157,6 +160,15 @@ test("Codex settings failures identify the recovery action without exposing conf
         return true;
       });
     }
+    writeFileSync(
+      script,
+      'if (!["sandbox", "exec"].includes(process.argv[2])) { console.error("secret-fixture"); process.exit(64); }',
+    );
+    assert.throws(read, (e: Error) => {
+      assert.match(e.message, /forward app-server --listen stdio:\/\//);
+      assert.doesNotMatch(e.message, /secret-fixture/);
+      return true;
+    });
     writeFileSync(script, "process.stdin.resume();");
     assert.throws(read, /settings discovery timed out/);
   } finally {

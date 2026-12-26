@@ -115,7 +115,7 @@ export function reviewCheckoutScope(
       paths.add(effective);
     }
   }
-  return { changed, policies, paths, hintOnly, hasPinnedHints: Boolean(mentions) };
+  return { changed, policies, paths, hintOnly };
 }
 
 function readPathBatches(
