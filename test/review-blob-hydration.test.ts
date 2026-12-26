@@ -195,7 +195,7 @@ test("online issue preparation admits missing blob sizes before acquisition at t
   }
 });
 
-test("sparse policy links traverse directory symlinks before parent components", () => {
+test("sparse policy links traverse directory symlinks before parent components", (t) => {
   const owner = createTransientReviewOutput("sparse-policy-parents-");
   try {
     const source = join(owner.path, "source");
@@ -262,9 +262,23 @@ test("sparse policy links traverse directory symlinks before parent components",
       },
     );
     const policy = join(checkout, "AGENTS.md");
-    if (fs.lstatSync(policy).isSymbolicLink())
+    if (!fs.lstatSync(policy).isSymbolicLink()) {
+      assert.equal(readFileSync(policy, "utf8"), "docs/current/../review.md");
+    } else if (process.platform === "win32") {
+      // Win32 collapses current/.. before opening the path. Check a full native
+      // checkout to distinguish that behavior from a missing Git target.
+      const full = join(owner.path, "full");
+      git(owner.path, "clone", "-c", "core.symlinks=true", "--no-local", source, full);
+      assert.equal(readFileSync(join(full, "AGENTS.md"), "utf8"), "lexical decoy");
+      assert.throws(() => readFileSync(policy), { code: "ENOENT" });
+      t.diagnostic("Verified full and sparse Windows native policy link reads");
+    } else {
       assert.equal(readFileSync(policy, "utf8"), "tracked physical policy");
-    else assert.equal(readFileSync(policy, "utf8"), "docs/current/../review.md");
+    }
+    assert.equal(
+      readFileSync(join(checkout, "docs", "releases", "review.md"), "utf8"),
+      "tracked physical policy",
+    );
     const result = execFileSync(
       "git",
       ["-c", "protocol.allow=never", "cat-file", "--batch", "--follow-symlinks"],

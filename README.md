@@ -664,7 +664,9 @@ containing spaces. If a referenced file uses a checkout encoding or unsupported 
 with `git -c protocol.allow=never show HEAD:<path>`. Each local item keeps verified unchanged LFS bytes in
 its private `.git/clawsweeper-lfs/<sha256>` until checkout cleanup. A changed policy link remains available
 as raw link bytes when an override governs its directory, including a dangling in-tree link.
-Sparse reviews materialize link targets only for selected policies. Local OpenClaw reviews disable automatic workspace
+Sparse reviews materialize link targets only for selected policies. Read a tracked policy link with
+`git cat-file --batch --follow-symlinks`, supplying `HEAD:<policy path>` on stdin. Windows can resolve
+`..` inside a native link to a different file than Git. Local OpenClaw reviews disable automatic workspace
 context injection and read the selected policy explicitly. The private checkout uses the same source
 attributes captured for admission, including repository-specific `core.attributesFile` settings. Sparse read checks
 share their search budget across filenames and accept tracked text with Git's bounded `ident`

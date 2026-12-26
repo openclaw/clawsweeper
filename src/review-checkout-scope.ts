@@ -330,8 +330,8 @@ export function includeCheckoutWitness(
   if (hashWitness) paths.add(hashWitness.path);
 }
 
-// Make a validated linked policy physically readable on platforms with native symlinks.
-// Git's follow-symlinks admission still validates the resulting policy blob before checkout.
+// Select the tracked objects used by Git's policy reader. POSIX also needs
+// each traversed directory on disk to open the link through the filesystem.
 export function includePolicyTargets(
   cwd: string,
   head: string,
