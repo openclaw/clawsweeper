@@ -642,7 +642,106 @@ test("scoped review names the applicable dangling policy after a valid link", ()
     );
     assert.equal(existsSync(join(view, "AGENTS.md")), false);
     assertPinnedCheckoutText(view, "policy.md", "tracked review instructions\n");
+    const prior = git(repo, "rev-parse", "HEAD");
+    writeFileSync(join(repo, "next.md"), "changed link source evidence\n");
+    git(repo, "add", "next.md");
+    const next = execFileSync("git", ["hash-object", "-w", "--stdin"], {
+      cwd: repo,
+      input: "next.md",
+      encoding: "utf8",
+    }).trim();
+    git(repo, "update-index", "--cacheinfo", "120000," + next + ",AGENTS.md");
+    git(
+      repo,
+      "-c",
+      "user.name=Reviewer",
+      "-c",
+      "user.email=review@example.invalid",
+      "-c",
+      "commit.gpgSign=false",
+      "commit",
+      "-qm",
+      "change shadowed policy link",
+    );
+    const changed = materializeLocalReviewTree(
+      repo,
+      git(repo, "rev-parse", "HEAD"),
+      createTransientReviewOutput("changed-link-", owner),
+      { baseSha: prior },
+    );
+    const link = join(changed, "AGENTS.md");
+    assert.equal(
+      fs.lstatSync(link).isSymbolicLink() ? fs.readlinkSync(link) : readFileSync(link, "utf8"),
+      "next.md",
+    );
+    assert.equal(git(changed, "status", "--porcelain"), "");
   } finally {
+    owner.cleanup();
+  }
+});
+
+test("scoped review freezes the effective source attributes for admission and private Git", () => {
+  const owner = createTransientReviewOutput("review-attribute-layers-");
+  const previous = process.env.GIT_CONFIG_GLOBAL;
+  try {
+    const repo = join(owner.path, "repo");
+    mkdirSync(repo);
+    git(repo, "init", "--template=");
+    const globalConfig = join(owner.path, "global.config");
+    const globalAttrs = join(owner.path, "global.attributes");
+    writeFileSync(globalAttrs, "*.ps1 working-tree-encoding=UTF-16LE\n");
+    git(repo, "config", "--file", globalConfig, "core.attributesFile", globalAttrs);
+    process.env.GIT_CONFIG_GLOBAL = globalConfig;
+    const selected = join(repo, ".git", "selected.attributes");
+    writeFileSync(selected, "*.ps1 ident text eol=crlf\n");
+    git(
+      repo,
+      "config",
+      "--file",
+      join(repo, ".git", "included"),
+      "core.attributesFile",
+      ".git/selected.attributes",
+    );
+    git(repo, "config", "--local", "include.path", "included");
+    writeFileSync(join(repo, "task.ps1"), "echo '$Id$'\n");
+    git(repo, "add", "task.ps1");
+    git(
+      repo,
+      "-c",
+      "user.name=Reviewer",
+      "-c",
+      "user.email=review@example.invalid",
+      "-c",
+      "commit.gpgSign=false",
+      "commit",
+      "-qm",
+      "script",
+    );
+    const head = git(repo, "rev-parse", "HEAD");
+    const view = materializeLocalReviewTree(
+      repo,
+      head,
+      createTransientReviewOutput("attribute-view-", owner),
+    );
+    const expected = execFileSync("git", ["cat-file", "--filters", "HEAD:task.ps1"], { cwd: repo });
+    assert.deepEqual(readFileSync(join(view, "task.ps1")), expected);
+    writeFileSync(selected, "*.ps1 working-tree-encoding=UTF-16LE\n");
+    assert.equal(
+      git(view, "check-attr", "ident", "working-tree-encoding", "--", "task.ps1"),
+      "task.ps1: ident: set\ntask.ps1: working-tree-encoding: unspecified",
+    );
+    assert.equal(git(view, "status", "--porcelain"), "");
+    writeFileSync(selected, "");
+    const empty = materializeLocalReviewTree(
+      repo,
+      head,
+      createTransientReviewOutput("empty-attributes-", owner),
+    );
+    assert.deepEqual(readFileSync(join(empty, "task.ps1")), Buffer.from("echo '$Id$'\n"));
+    assert.equal(git(empty, "status", "--porcelain"), "");
+  } finally {
+    if (previous === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+    else process.env.GIT_CONFIG_GLOBAL = previous;
     owner.cleanup();
   }
 });

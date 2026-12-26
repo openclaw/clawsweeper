@@ -655,7 +655,10 @@ Each directory contributes its tracked `AGENTS.override.md`, or `AGENTS.md` when
 Apply policies from the root down to the reviewed path. Issue references can be bare paths or quoted paths
 containing spaces. If a referenced file uses a checkout encoding or unsupported filter, read its canonical blob
 with `git -c protocol.allow=never show HEAD:<path>`. Each local item keeps verified unchanged LFS bytes in
-its private `.git/clawsweeper-lfs/<sha256>` until checkout cleanup. Sparse read checks
+its private `.git/clawsweeper-lfs/<sha256>` until checkout cleanup. A changed policy link remains available
+as evidence when an override governs its directory. Detached OpenClaw reviews disable automatic workspace
+context injection and read the selected policy explicitly. The private checkout uses the same source
+attributes captured for admission, including repository-specific `core.attributesFile` settings. Sparse read checks
 select tracked text that passes checkout's transform rules. Local reviews reserve 1 GiB on
 the workspace and any volume receiving missing Git blobs. Their temporary checkout owns its Git metadata and borrows existing source objects. A fully
 hydrated source can stay read-only. Git's built-in ident expansion is included in the checkout

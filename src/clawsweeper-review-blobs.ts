@@ -2,7 +2,12 @@ import { reviewCheckoutEnvironment } from "./command.js";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import {
   chmodSync,
+  closeSync,
+  constants,
   copyFileSync,
+  fstatSync,
+  openSync,
+  readSync,
   writeFileSync,
   existsSync,
   lstatSync,
@@ -23,8 +28,8 @@ import {
   scopedTreeListing,
   writeReviewSparsePatterns,
 } from "./review-checkout-scope.js";
-import { devNull } from "node:os";
-import { basename, dirname, isAbsolute, join, posix } from "node:path";
+import { devNull, homedir } from "node:os";
+import { basename, dirname, isAbsolute, join, posix, resolve } from "node:path";
 import { readReviewGit, reviewMergeBase, safeReviewPath } from "./pr-review-evidence.js";
 import { AgentInputScanError, MAX_SCAN_BYTES } from "./agent-input-scan.js";
 import {
@@ -552,10 +557,68 @@ function assertReviewTreeDiskAdmission(
 
 class ProjectLocalCheckout extends Error {}
 
+type ReviewWorkspace = { dir: string; attributes?: Buffer };
+
+// Freeze the source's effective attributes layer before sizing or writing its private
+// checkout. Conditional includes and relative paths resolve differently in scratch.
+function localReviewAttributes(source: string): Buffer {
+  const gitOptions = { cwd: source, env: localReviewGitEnv(), encoding: "utf8" as const };
+  const config = spawnSync(
+    "git",
+    ["config", "--path", "--null", "--get", "core.attributesFile"],
+    gitOptions,
+  );
+  let path: string;
+  if (!config.error && config.status === 1) {
+    path = join(
+      process.env.XDG_CONFIG_HOME || join(process.env.HOME || homedir(), ".config"),
+      "git",
+      "attributes",
+    );
+  } else {
+    path = checkedReviewGit(config, "review_git_inspection_failed").replace(/\0$/, "");
+  }
+  if (!path || path === GIT_NULL_DEVICE) return Buffer.alloc(0);
+  if (!isAbsolute(path)) {
+    const up = checkedReviewGit(
+      spawnSync("git", ["rev-parse", "--show-cdup"], gitOptions),
+      "review_git_inspection_failed",
+    ).replace(/\r?\n$/, "");
+    path = resolve(source, up, path);
+  }
+  let fd;
+  try {
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.size > MAX_REVIEW_ATTRIBUTE_OUTPUT_BYTES)
+      throw new AgentInputScanError("incomplete_source");
+    const bytes = Buffer.alloc(stat.size);
+    for (let offset = 0; offset < bytes.length;) {
+      const count = readSync(fd, bytes, offset, bytes.length - offset, offset);
+      if (!count) throw new AgentInputScanError("incomplete_source");
+      offset += count;
+    }
+    return bytes;
+  } catch (error) {
+    if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? ""))
+      return Buffer.alloc(0);
+    throw error;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+function privateAttributesPath(dir: string, bytes: Buffer): string {
+  if (!bytes.length) return GIT_NULL_DEVICE;
+  const path = join(dir, "clawsweeper-attributes");
+  writeFileSync(path, bytes, { flag: "wx", mode: 0o400 });
+  return path;
+}
+
 function reviewTreeMetadata(
   targetDir: string,
   headSha: string,
-  reviewWorkspaceDir: string,
+  reviewWorkspace: ReviewWorkspace,
   resolveBlobSizes?: (
     objectIds: readonly string[],
     timeoutMs: number,
@@ -753,7 +816,7 @@ function reviewTreeMetadata(
     targetDir,
     headSha,
     paths,
-    reviewWorkspaceDir,
+    reviewWorkspace,
     localLfsPaths,
     selected ? undefined : required,
     undefined,
@@ -925,17 +988,17 @@ function assertReviewTreeHasBoundedTransforms(
   targetDir: string,
   headSha: string,
   paths: readonly string[],
-  reviewWorkspaceDir: string,
+  reviewWorkspace: ReviewWorkspace,
   localLfsPaths?: string[],
   required?: ReadonlySet<string>,
   optional?: Set<string>,
   identPaths?: Set<string>,
   hints?: { paths: ReadonlySet<string>; blobOnly: Set<string> },
 ): number {
-  const workspace = reviewTreeDiskCapacity(reviewWorkspaceDir, headSha);
+  const workspace = reviewTreeDiskCapacity(reviewWorkspace.dir, headSha);
   assertReviewTreeDiskAdmission(
     headSha,
-    BigInt(REVIEW_ATTRIBUTE_INDEX_MAX_BYTES),
+    BigInt(REVIEW_ATTRIBUTE_INDEX_MAX_BYTES + (reviewWorkspace.attributes?.length ?? 0)),
     0n,
     BigInt(REVIEW_TREE_DISK_RESERVE_BYTES),
     {
@@ -953,7 +1016,7 @@ function assertReviewTreeHasBoundedTransforms(
       `${workspace.availableFiles} workspace files cannot admit the ${REVIEW_ATTRIBUTE_INDEX_MAX_FILES}-file attribute index`,
     );
   }
-  const indexDir = mkdtempSync(join(reviewWorkspaceDir, ".clawsweeper-attributes-"));
+  const indexDir = mkdtempSync(join(reviewWorkspace.dir, ".clawsweeper-attributes-"));
   chmodSync(indexDir, 0o700);
   const indexPath = join(indexDir, "index");
   const env = localReviewGitEnv({ GIT_INDEX_FILE: indexPath });
@@ -994,6 +1057,9 @@ function assertReviewTreeHasBoundedTransforms(
         `attribute index exceeds the ${REVIEW_ATTRIBUTE_INDEX_MAX_FILES}-file or ${REVIEW_ATTRIBUTE_INDEX_MAX_BYTES}-byte limit`,
       );
     }
+    const attributeConfig = reviewWorkspace.attributes
+      ? ["-c", "core.attributesFile=" + privateAttributesPath(indexDir, reviewWorkspace.attributes)]
+      : [];
     for (let offset = 0; offset < paths.length; offset += REVIEW_ATTRIBUTE_PATH_BATCH_SIZE) {
       const batch = paths.slice(offset, offset + REVIEW_ATTRIBUTE_PATH_BATCH_SIZE);
       const result = spawnSync(
@@ -1005,6 +1071,7 @@ function assertReviewTreeHasBoundedTransforms(
           "core.fsmonitor=false",
           "-c",
           "core.splitIndex=false",
+          ...attributeConfig,
           "check-attr",
           "--cached",
           "--stdin",
@@ -1156,6 +1223,7 @@ function initializePrivateCheckout(
   checkout: string,
   head: string,
   metadataRoom: bigint,
+  attributes: Buffer,
 ) {
   const admit = (bytes: number) => {
     metadataRoom -= BigInt(bytes);
@@ -1219,6 +1287,13 @@ function initializePrivateCheckout(
     const value = checkedReviewGit(result, "review_git_inspection_failed").trim();
     git(checkout, ["config", "--local", key, value]);
   }
+  admit(attributes.length);
+  git(checkout, [
+    "config",
+    "--local",
+    "core.attributesFile",
+    privateAttributesPath(admin, attributes),
+  ]);
   git(checkout, [
     "-c",
     "core.hooksPath=" + GIT_NULL_DEVICE,
@@ -1243,7 +1318,14 @@ function materializeReviewTree(
 ): boolean {
   if (existsSync(worktreeDir)) return false;
   const lfsPaths: string[] = [];
+  const reviewWorkspace: ReviewWorkspace = {
+    dir: dirname(worktreeDir),
+    ...(local ? { attributes: localReviewAttributes(targetDir) } : {}),
+  };
   const scope = reviewCheckoutScope(targetDir, headSha, baseSha, evidencePaths);
+  // The scanner verifies changed link bytes even when an override shadows the policy.
+  const retainedPolicyLink = (path: string) =>
+    scope.changed.has(path) || scope.policies.has(path.toLowerCase());
   for (const path of setupPaths) {
     scope.paths.add(path);
     scope.hintOnly.delete(path);
@@ -1254,7 +1336,7 @@ function materializeReviewTree(
     metadata = reviewTreeMetadata(
       targetDir,
       headSha,
-      dirname(worktreeDir),
+      reviewWorkspace,
       resolveBlobSizes,
       local ? lfsPaths : undefined,
       undefined,
@@ -1271,7 +1353,7 @@ function materializeReviewTree(
       .split("\0")
       .filter((row) => row.startsWith("120000 blob "))
       .map((row) => row.slice(row.indexOf("\t") + 1))
-      .filter((path) => scope.policies.has(path.toLowerCase()));
+      .filter(retainedPolicyLink);
     const deadline = Date.now() + REVIEW_TREE_METADATA_DEADLINE_MS;
     const targets = new Set<string>();
     includePolicyTargets(targetDir, headSha, targets, links, (oid, path) => {
@@ -1329,7 +1411,7 @@ function materializeReviewTree(
           targetDir,
           headSha,
           [...allowed],
-          dirname(worktreeDir),
+          reviewWorkspace,
           [],
           undefined,
           allowed,
@@ -1343,7 +1425,7 @@ function materializeReviewTree(
     metadata = reviewTreeMetadata(
       targetDir,
       headSha,
-      dirname(worktreeDir),
+      reviewWorkspace,
       resolveBlobSizes,
       lfsPaths,
       scope.paths,
@@ -1416,9 +1498,7 @@ function materializeReviewTree(
   );
   // Resolve against the selected Git tree, including on Windows where a link
   // can be checked out as a regular file containing its target name.
-  const applicableLinks = metadata.policyLinks.filter((path) =>
-    scope.policies.has(path.toLowerCase()),
-  );
+  const applicableLinks = metadata.policyLinks.filter(retainedPolicyLink);
   if (applicableLinks.length) {
     const records = checkedReviewGit(
       spawnSync(
@@ -1461,7 +1541,7 @@ function materializeReviewTree(
   if (!projected && metadata.policyLinks.length > applicableLinks.length)
     includePolicyTargets(targetDir, headSha, linkedTargets, applicableLinks);
   const excludedPolicies = metadata.policyLinks.filter(
-    (path) => !scope.policies.has(path.toLowerCase()) && !linkedTargets.has(path),
+    (path) => !retainedPolicyLink(path) && !linkedTargets.has(path),
   );
   const lfsConfig = lfsPaths.length ? offlineLfsConfig : [];
   if (local) {
@@ -1477,6 +1557,7 @@ function materializeReviewTree(
           projectedBytes -
           BigInt(REVIEW_TREE_DISK_RESERVE_BYTES) -
           (capacities.sameFileSystem ? acquisitionBytes : 0n),
+        reviewWorkspace.attributes!,
       );
     } else {
       const worktree = spawnSync(

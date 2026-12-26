@@ -227,6 +227,7 @@ test("OpenClaw checkout inspection requires structured read evidence", () => {
     assert.equal(result.status, 0, result.error?.message);
     assert.equal(result.stdout, "");
     const record = JSON.parse(readFileSync(recordPath, "utf8"));
+    assert.equal(record.config.agents.defaults.contextInjection, "never");
     assert.deepEqual(record.config.tools, {
       allow: ["read"],
       fs: { workspaceOnly: true },

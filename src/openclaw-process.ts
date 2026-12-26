@@ -53,14 +53,10 @@ export function runOpenclawProcess(options: OpenClawProcessOptions): CodexProces
   const receiptPath = join(stateDir, "read-receipt.jsonl");
   try {
     const timeoutSeconds = Math.max(1, Math.ceil(options.timeoutMs / 1_000));
-    writeFileSync(
-      configPath,
-      `${JSON.stringify(openclawConfig(options.env, timeoutSeconds, Boolean(options.checkoutInspection)))}\n`,
-      {
-        encoding: "utf8",
-        mode: 0o600,
-      },
-    );
+    writeFileSync(configPath, `${JSON.stringify(openclawConfig(options, timeoutSeconds))}\n`, {
+      encoding: "utf8",
+      mode: 0o600,
+    });
     writeFileSync(promptPath, options.prompt, { encoding: "utf8", mode: 0o600 });
     const sessionId = openclawSessionId(options.label);
     const args = [
@@ -184,14 +180,16 @@ export function parseOpenclawJsonEnvelope(
 }
 
 function openclawConfig(
-  env: NodeJS.ProcessEnv,
+  { env, detached, checkoutInspection }: OpenClawProcessOptions,
   timeoutSeconds: number,
-  checkoutInspection: boolean,
 ): Record<string, unknown> {
   const config: Record<string, unknown> = {
     agents: {
       defaults: {
         skipBootstrap: true,
+        // Review policy is selected from pinned Git. Automatic workspace injection
+        // would add a shadowed root AGENTS.md before the review or read challenge.
+        ...(detached || checkoutInspection ? { contextInjection: "never" } : {}),
         sandbox: { mode: "off" },
         timeoutSeconds,
       },
