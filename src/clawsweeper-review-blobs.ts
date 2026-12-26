@@ -1369,7 +1369,7 @@ function materializeReviewTree(
       .split("\0")
       .filter((row) => row.startsWith("120000 blob "))
       .map((row) => row.slice(row.indexOf("\t") + 1))
-      .filter(retainedPolicyLink);
+      .filter((path) => scope.policies.has(path));
     const deadline = Date.now() + REVIEW_TREE_METADATA_DEADLINE_MS;
     const targets = new Set<string>();
     includePolicyTargets(targetDir, headSha, targets, links, (oid, path) => {
@@ -1514,8 +1514,9 @@ function materializeReviewTree(
   );
   // Resolve against the selected Git tree, including on Windows where a link
   // can be checked out as a regular file containing its target name.
-  const applicableLinks = metadata.policyLinks.filter(retainedPolicyLink);
-  if (applicableLinks.length) {
+  const applicableLinks = metadata.policyLinks.filter((path) => scope.policies.has(path));
+  const retainedLinks = metadata.policyLinks.filter(retainedPolicyLink);
+  if (retainedLinks.length) {
     const records = checkedReviewGit(
       spawnSync(
         "git",
@@ -1528,26 +1529,33 @@ function materializeReviewTree(
         {
           cwd: targetDir,
           env: localReviewGitEnv({ GIT_NO_REPLACE_OBJECTS: "1" }),
-          input: applicableLinks.map((path) => headSha + ":" + path + "\0").join(""),
+          input: retainedLinks.map((path) => headSha + ":" + path + "\0").join(""),
           encoding: "utf8",
           maxBuffer: MAX_REVIEW_TREE_LIST_BYTES,
         },
       ),
       "review_git_inspection_failed",
     )
-      .trimEnd()
+      .replace(/\n$/, "")
       .split("\n");
-    // A dangling/cyclic link produces a multi-line reply. Valid records preceding it
-    // still align one-to-one with their input paths.
-    const invalid = applicableLinks.find(
-      (_, index) => !/^[0-9a-f]{40}(?:[0-9a-f]{24})? blob \d+$/.test(records[index] ?? ""),
-    );
-    if (invalid || records.length !== applicableLinks.length) {
+    let row = 0;
+    const invalid = retainedLinks.find((path) => {
+      const record = records[row++] ?? "";
+      if (/^[0-9a-f]{40}(?:[0-9a-f]{24})? blob \d+$/.test(record)) return false;
+      if (scope.policies.has(path)) return true;
+      // A shadowed change is scanned as link bytes. Git reports an in-tree dangling
+      // or non-file target separately from an escape or an unresolved chain.
+      if (/^[0-9a-f]{40}(?:[0-9a-f]{24})? tree \d+$/.test(record)) return false;
+      return !/^(dangling|notdir) \d+$/.test(record) || records[row++] !== headSha + ":" + path;
+    });
+    if (invalid || row !== records.length) {
       const error = new ReviewSourcePreparationError(
         "source_incompatible",
         "Linked policy " +
-          JSON.stringify(invalid ?? applicableLinks[0]) +
-          " must point to a tracked file in the selected revision.",
+          JSON.stringify(invalid ?? retainedLinks[0]) +
+          (invalid && !scope.policies.has(invalid)
+            ? " must stay within the selected revision."
+            : " must point to a tracked file in the selected revision."),
       );
       error.reviewedHeadSha = headSha;
       throw error;

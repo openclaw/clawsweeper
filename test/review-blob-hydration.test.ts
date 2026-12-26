@@ -463,10 +463,21 @@ test("scoped review skips encoded witnesses and resolves literal issue paths", (
     writeFileSync(join(repo, "src", "options.ts"), "x = 0\n");
     writeFileSync(join(repo, "zplain", "notes.txt"), "ordinary tracked checkout candidate\n");
     git(repo, "add", ".");
+    const setEvidenceLink = (target: string) => {
+      const oid = execFileSync("git", ["hash-object", "-w", "--stdin"], {
+        cwd: repo,
+        input: target,
+        encoding: "utf8",
+      }).trim();
+      git(repo, "update-index", "--add", "--cacheinfo", "120000," + oid + ",src/current");
+    };
+    setEvidenceLink("options.ts");
     git(repo, "commit", "-qm", "base");
     const base = git(repo, "rev-parse", "HEAD");
     writeFileSync(join(repo, "src", "options.ts"), "x = 1\n");
     git(repo, "add", "src/options.ts");
+    const targetName = "../archive/notes.txt";
+    setEvidenceLink(targetName);
     git(repo, "commit", "-qm", "short change");
     writeFileSync(join(repo, "deploy", "AGENTS.override.md"), "operator policy");
     const head = git(repo, "rev-parse", "HEAD");
@@ -483,6 +494,11 @@ test("scoped review skips encoded witnesses and resolves literal issue paths", (
     assert.equal(existsSync(join(local, "src", "personal.md")), false);
     assert.equal(existsSync(join(local, "src", "second.md")), false);
     assert.match(selection.prompt("review"), /\["Team rules.md"\]$/);
+    const link = join(local, "src", "current");
+    assert.equal(
+      fs.lstatSync(link).isSymbolicLink() ? fs.readlinkSync(link) : readFileSync(link, "utf8"),
+      targetName,
+    );
     assertPinnedCheckoutText(local, "zplain/notes.txt", "ordinary tracked checkout candidate\n");
     assert.equal(existsSync(join(local, "archive", "notes.txt")), false);
     assert.equal(existsSync(join(local, "deploy", "AGENTS.md")), false);
@@ -687,6 +703,36 @@ test("scoped review names the applicable dangling policy after a valid link", ()
       "next.md",
     );
     assert.equal(git(changed, "status", "--porcelain"), "");
+    const danglingOid = execFileSync("git", ["hash-object", "-w", "--stdin"], {
+      cwd: repo,
+      input: "missing-next.md",
+      encoding: "utf8",
+    }).trim();
+    git(repo, "update-index", "--cacheinfo", "120000," + danglingOid + ",AGENTS.md");
+    git(
+      repo,
+      "-c",
+      "user.name=Reviewer",
+      "-c",
+      "user.email=review@example.invalid",
+      "-c",
+      "commit.gpgSign=false",
+      "commit",
+      "-qm",
+      "change shadowed link bytes",
+    );
+    const dangling = materializeLocalReviewTree(
+      repo,
+      git(repo, "rev-parse", "HEAD"),
+      createTransientReviewOutput("shadowed-dangling-", owner),
+      { baseSha: prior },
+    );
+    const raw = join(dangling, "AGENTS.md");
+    assert.equal(
+      fs.lstatSync(raw).isSymbolicLink() ? fs.readlinkSync(raw) : readFileSync(raw, "utf8"),
+      "missing-next.md",
+    );
+    assert.equal(git(dangling, "status", "--porcelain"), "");
   } finally {
     owner.cleanup();
   }
@@ -761,6 +807,46 @@ test("scoped review freezes the effective source attributes for admission and pr
   } finally {
     if (previous === undefined) delete process.env.GIT_CONFIG_GLOBAL;
     else process.env.GIT_CONFIG_GLOBAL = previous;
+    owner.cleanup();
+  }
+});
+
+test("scoped review supplies readable Swift source for a deletion-only range", () => {
+  const owner = createTransientReviewOutput("swift-read-challenge-");
+  const repo = join(owner.path, "source");
+  try {
+    mkdirSync(repo);
+    git(repo, "init", "--template=");
+    git(repo, "config", "user.name", "Reviewer");
+    git(repo, "config", "user.email", "review@example.invalid");
+    const input = (args: string[], data: string) =>
+      execFileSync("git", args, { cwd: repo, input: data, encoding: "utf8" }).trim();
+    const text = "let answer: Int = 42\n";
+    const oid = input(["hash-object", "-w", "--stdin"], text);
+    const rows = Array.from(
+      { length: 8193 },
+      (_, i) => "100644 blob " + oid + "\tSource" + i + ".swift\n",
+    ).join("");
+    const base = input(
+      ["commit-tree", input(["mktree"], rows + "100644 blob " + oid + "\tObsolete.swift\n")],
+      "before\n",
+    );
+    const head = input(["commit-tree", input(["mktree"], rows), "-p", base], "delete source\n");
+    git(repo, "update-ref", "HEAD", head);
+    const view = materializeLocalReviewTree(
+      repo,
+      head,
+      createTransientReviewOutput("view-", owner),
+      { baseSha: base },
+    );
+    const present = git(view, "ls-files", "-t")
+      .split("\n")
+      .filter((entry) => entry.startsWith("H "));
+    assert.equal(present.length, 1);
+    assert.match(present[0]!, /^H Source\d+\.swift$/);
+    assertPinnedCheckoutText(view, present[0]!.slice(2), text);
+    assert.equal(git(view, "status", "--porcelain"), "");
+  } finally {
     owner.cleanup();
   }
 });

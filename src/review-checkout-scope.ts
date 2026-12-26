@@ -209,9 +209,8 @@ export function includeCheckoutWitness(
     if (entry && entry[1] !== "040000") seed.set(entry[3]!, entry[2]!);
   }
   for (const path of eligible([...seed.keys()])) if (isReadable(seed.get(path)!)) return;
-  const candidates = new Map<string, string>();
   const inspected = new Set<string>();
-  const findWitness = () => {
+  const findWitness = (candidates: Map<string, string>) => {
     for (const path of eligible([...candidates.keys()])) {
       const oid = candidates.get(path)!;
       if (inspected.has(oid)) continue;
@@ -226,30 +225,38 @@ export function includeCheckoutWitness(
     return false;
   };
   const dirs = [""];
-  for (let i = 0; i < dirs.length && Date.now() < deadlineAt; i++) {
-    const dir = dirs[i]!;
-    const rows = readReviewGit(cwd, ["ls-tree", "-z", dir ? head + ":" + dir : head], {
-      maxBytes: 2 * 1024 * 1024,
-      deadlineAt,
-    });
-    if (!rows) continue;
-    for (const entry of entries(rows.toString())) {
-      if (!entry) continue;
-      const path = dir ? dir + "/" + entry[3] : entry[3]!;
-      if (!safeReviewPath(path)) continue;
-      if (entry[1] === "040000") {
-        if (dirs.length < 32) dirs.push(path);
-      } else if (
-        !paths.has(path) &&
-        !policyNames.includes(posix.basename(path)) &&
-        /\.(?:md|txt|[cm]?[jt]sx?|rs|go|py|toml|json)$/i.test(path)
-      ) {
+  let hasOtherFiles = false;
+  // Preserve the existing preference for likely text in mixed trees. Both passes
+  // share the directory, time and content budgets, and any suffix can qualify.
+  for (const preferred of [true, false]) {
+    if (!preferred && !hasOtherFiles) break;
+    const candidates = new Map<string, string>();
+    for (let i = 0; i < dirs.length && Date.now() < deadlineAt; i++) {
+      const dir = dirs[i]!;
+      const rows = readReviewGit(cwd, ["ls-tree", "-z", dir ? head + ":" + dir : head], {
+        maxBytes: 2 * 1024 * 1024,
+        deadlineAt,
+      });
+      if (!rows) continue;
+      for (const entry of entries(rows.toString())) {
+        if (!entry) continue;
+        const path = dir ? dir + "/" + entry[3] : entry[3]!;
+        if (!safeReviewPath(path)) continue;
+        if (entry[1] === "040000") {
+          if (preferred && dirs.length < 32) dirs.push(path);
+          continue;
+        }
+        if (paths.has(path) || policyNames.includes(posix.basename(path))) continue;
+        const likelyText = /\.(?:md|txt|[cm]?[jt]sx?|rs|go|py|toml|json)$/i.test(path);
+        if (!likelyText) hasOtherFiles = true;
+        if (preferred !== likelyText) continue;
         candidates.set(path, entry[2]!);
-        if (candidates.size === 256 && (Date.now() >= deadlineAt || findWitness())) return;
+        if (candidates.size === 256 && (Date.now() >= deadlineAt || findWitness(candidates)))
+          return;
       }
     }
+    if (candidates.size && Date.now() < deadlineAt && findWitness(candidates)) return;
   }
-  if (candidates.size && Date.now() < deadlineAt) findWitness();
 }
 
 // Make a validated linked policy physically readable on platforms with native symlinks.
