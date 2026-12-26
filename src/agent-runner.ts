@@ -1,5 +1,5 @@
 import { reviewCheckoutEnvironment } from "./command.js";
-import { checkoutChallengeLine } from "./review-checkout-scope.js";
+import { checkoutChallengeLine, checkoutChallengeMaxBytes } from "./review-checkout-scope.js";
 import { offlineLfsEnvironment } from "./clawsweeper-review-lfs.js";
 import { DEFAULT_REVIEW_CODEX_TIMEOUT_MS } from "./clawsweeper-policy.js";
 import { randomInt } from "node:crypto";
@@ -310,7 +310,7 @@ function selectOpenclawCheckoutChallenge(
     try {
       const absolutePath = join(cwd, path);
       const stat = lstatSync(absolutePath);
-      if (!stat.isFile() || stat.size > 256 * 1024) continue;
+      if (!stat.isFile() || stat.size > checkoutChallengeMaxBytes) continue;
       const contents = new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(absolutePath));
       const lines = contents.split(/\r?\n/);
       const start = lines.length > 0 ? randomInt(lines.length) : 0;

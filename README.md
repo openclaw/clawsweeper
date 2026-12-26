@@ -646,7 +646,8 @@ tracked paths and Git blob sizes are admitted before materialization, with a 2x
 allowance for bounded EOL expansion. Active filters, working-tree encodings, and
 ident expansion are refused through a bounded private Git index compatible with
 Git 2.39. That index reserves at most two files/128 MiB plus the workspace disk
-reserve before creation and is removed after inspection. Checkout hooks are disabled. Projected and
+reserve before creation and is removed after inspection. Sparse local witness selection also reserves
+space for one temporary file at its largest admitted expansion. Checkout hooks are disabled. Projected and
 actual checkout usage is capped at 200,000 files/2 GiB. Hosted checkouts reserve
 1 GiB on the workspace and Git object-store filesystems. Shared devices pay one reserve.
 Local reviews of large repositories or repositories with unrelated checkout transforms use
@@ -670,6 +671,9 @@ expansion. Local reviews reserve 1 GiB on
 the workspace and any volume receiving missing Git blobs. Their temporary checkout owns its Git metadata and borrows existing source objects. A fully
 hydrated source can stay read-only. Git's built-in ident expansion is included in the checkout
 size estimate, including when Git uses SHA-256 object names.
+The private checkout retains branch, remote-tracking and tag names with either Git ref backend.
+For a sparse review, Git checks out prospective read-challenge files before ClawSweeper selects one,
+so the size and line limits apply after ident and line-ending conversion.
 The full index stays pinned. Use `git -c protocol.allow=never show HEAD:<path>` to read
 other locally available committed context. Media proof downloads
 use at most 64 MiB per debug item and derived metadata/contact sheets at most

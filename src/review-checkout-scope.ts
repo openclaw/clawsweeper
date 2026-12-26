@@ -163,6 +163,8 @@ export function scopedBlobAvailability(
   );
 }
 
+export const checkoutChallengeMaxBytes = 256 * 1024;
+
 export function checkoutChallengeLine(text: string): boolean {
   if (text.length < 16 || text.length > 512) return false;
   for (let index = 0; index < text.length; index++) {
@@ -180,16 +182,14 @@ export function includeCheckoutWitness(
   paths: Set<string>,
   listing: string,
   policyNames: readonly string[],
-  eligible: (paths: string[]) => ReadonlySet<string>,
+  eligible: (paths: string[]) => ReadonlyMap<string, string>,
+  checkoutBytes: (path: string, deadlineAt: number) => Buffer | null,
 ) {
   const deadlineAt = Date.now() + 30_000;
-  const isReadable = (oid: string) => {
+  const isReadable = (path: string, oid: string) => {
     const size = readReviewGit(cwd, ["cat-file", "-s", oid], { deadlineAt })?.toString().trim();
-    if (!size || Number(size) > 256 * 1024) return false;
-    const bytes = readReviewGit(cwd, ["cat-file", "blob", oid], {
-      maxBytes: 256 * 1024,
-      deadlineAt,
-    });
+    if (!size || Number(size) > checkoutChallengeMaxBytes) return false;
+    const bytes = checkoutBytes(path, deadlineAt);
     if (!bytes || bytes.includes(0)) return false;
     try {
       return new TextDecoder("utf-8", { fatal: true })
@@ -208,13 +208,14 @@ export function includeCheckoutWitness(
   for (const entry of entries(listing).slice(0, 64)) {
     if (entry && entry[1] !== "040000") seed.set(entry[3]!, entry[2]!);
   }
-  for (const path of eligible([...seed.keys()])) if (isReadable(seed.get(path)!)) return;
+  for (const path of eligible([...seed.keys()]).keys())
+    if (isReadable(path, seed.get(path)!)) return;
   function* candidatesOfType(preferred: boolean) {
     const dirs = [""];
     const candidates = new Map<string, string>();
     function* admitted() {
-      for (const path of eligible([...candidates.keys()]))
-        yield [path, candidates.get(path)!] as const;
+      for (const [path, conversion] of eligible([...candidates.keys()]))
+        yield [path, candidates.get(path)!, conversion] as const;
       candidates.clear();
     }
     for (let i = 0; i < dirs.length && Date.now() < deadlineAt; i++) {
@@ -256,10 +257,11 @@ export function includeCheckoutWitness(
     while (inspected.size < limit && Date.now() < deadlineAt) {
       const next = candidates.next();
       if (next.done) break;
-      const [path, oid] = next.value;
-      if (inspected.has(oid)) continue;
-      inspected.add(oid);
-      if (isReadable(oid)) {
+      const [path, oid, conversion] = next.value;
+      const key = oid + conversion;
+      if (inspected.has(key)) continue;
+      inspected.add(key);
+      if (isReadable(path, oid)) {
         paths.add(path);
         return;
       }

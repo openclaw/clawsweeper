@@ -817,6 +817,57 @@ test("scoped review freezes the effective source attributes for admission and pr
   }
 });
 
+test("scoped review preserves branches and annotated tags in Git’s selected ref store", (t) => {
+  const owner = createTransientReviewOutput("review-ref-store-");
+  const repo = join(owner.path, "source");
+  const config = join(owner.path, "gitconfig");
+  const previous = process.env.GIT_CONFIG_GLOBAL;
+  try {
+    mkdirSync(repo);
+    git(repo, "init", "--template=", "-b", "main");
+    git(repo, "config", "user.name", "Reviewer");
+    git(repo, "config", "user.email", "review@example.invalid");
+    git(repo, "config", "commit.gpgSign", "false");
+    git(repo, "config", "tag.gpgSign", "false");
+    writeFileSync(join(repo, "README.md"), "inspect this release tag\n");
+    git(repo, "add", ".");
+    git(repo, "commit", "-qm", "release");
+    git(repo, "tag", "-am", "release candidate", "v1.0.0");
+    const head = git(repo, "rev-parse", "HEAD");
+    git(repo, "update-ref", "refs/remotes/upstream/main", head);
+    process.env.GIT_CONFIG_GLOBAL = config;
+    git(repo, "config", "--file", config, "init.defaultRefFormat", "reftable");
+    const probe = join(owner.path, "probe");
+    git(repo, "init", "--template=", probe);
+    if (git(probe, "rev-parse", "--show-ref-format") !== "reftable") {
+      t.skip("Git does not support init.defaultRefFormat=reftable");
+      return;
+    }
+    const view = materializeLocalReviewTree(
+      repo,
+      head,
+      createTransientReviewOutput("view-", owner),
+    );
+    assert.equal(git(view, "rev-parse", "--show-ref-format"), "reftable");
+    for (const ref of [
+      "refs/heads/main",
+      "refs/remotes/upstream/main",
+      "refs/tags/v1.0.0",
+      "v1.0.0^{}",
+    ])
+      assert.equal(
+        git(view, "rev-parse", "--verify", ref),
+        git(repo, "rev-parse", "--verify", ref),
+      );
+    assert.equal(git(view, "status", "--porcelain"), "");
+    assert.equal(spawnSync("git", ["symbolic-ref", "-q", "HEAD"], { cwd: view }).status, 1);
+  } finally {
+    if (previous === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+    else process.env.GIT_CONFIG_GLOBAL = previous;
+    owner.cleanup();
+  }
+});
+
 test("scoped review supplies readable Swift source for a deletion-only range", () => {
   const owner = createTransientReviewOutput("swift-read-challenge-");
   const repo = join(owner.path, "source");
@@ -838,8 +889,21 @@ test("scoped review supplies readable Swift source for a deletion-only range", (
         i +
         ".txt\n",
     ).join("");
+    const nearLimit = "a".repeat(496) + "$Id$\n";
+    const longOid = input(["hash-object", "-w", "--stdin"], nearLimit);
+    const almostFull = "read the checkout\n" + "$Id$\n".repeat(48_000);
+    const fullOid = input(["hash-object", "-w", "--stdin"], almostFull);
     const rows =
       shortText +
+      "100644 blob " +
+      fullOid +
+      "\tA0.swift\n" +
+      "100644 blob " +
+      longOid +
+      "\tA1.swift\n" +
+      "100644 blob " +
+      longOid +
+      "\tA2.swift\n" +
       Array.from(
         { length: 8193 },
         (_, i) => "100644 blob " + oid + "\tSource" + i + ".swift\n",
@@ -851,8 +915,12 @@ test("scoped review supplies readable Swift source for a deletion-only range", (
     const head = input(["commit-tree", input(["mktree"], rows), "-p", base], "delete source\n");
     git(repo, "update-ref", "HEAD", head);
     mkdirSync(join(repo, ".git", "info"), { recursive: true });
-    for (const ident of [false, true]) {
-      if (ident) writeFileSync(join(repo, ".git", "info", "attributes"), "*.swift ident\n");
+    for (const [attributes, expected, content] of [
+      ["", "A0.swift", almostFull],
+      ["*.swift ident\nA2.swift -ident\n", "A2.swift", nearLimit],
+      ["*.swift ident\n", "Source0.swift", text],
+    ] as const) {
+      writeFileSync(join(repo, ".git", "info", "attributes"), attributes);
       const view = materializeLocalReviewTree(
         repo,
         head,
@@ -863,10 +931,10 @@ test("scoped review supplies readable Swift source for a deletion-only range", (
         .split("\n")
         .filter((entry) => entry.startsWith("H "));
       assert.equal(present.length, 1);
-      assert.match(present[0]!, /^H Source\d+\.swift$/);
-      const path = present[0]!.slice(2);
-      assertPinnedCheckoutText(view, path, text);
-      if (ident) assert.ok(readFileSync(join(view, path), "utf8").includes("$Id: " + oid + " $"));
+      assert.equal(present[0], "H " + expected);
+      assertPinnedCheckoutText(view, expected, content);
+      if (expected === "Source0.swift")
+        assert.ok(readFileSync(join(view, expected), "utf8").includes("$Id: " + oid + " $"));
       assert.equal(git(view, "status", "--porcelain"), "");
     }
   } finally {
