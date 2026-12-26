@@ -1193,7 +1193,7 @@ function assertReviewTreeHasBoundedTransforms(
           attribute === "filter" &&
           byteChecks?.changed.has(path) &&
           value &&
-          !/[\u0000-\u001f\u007f]/.test(value)
+          !/\p{Cc}/u.test(value)
         ) {
           inactiveDriver ??= optionalFilterDriver(targetDir, env);
           if (inactiveDriver(value)) {
