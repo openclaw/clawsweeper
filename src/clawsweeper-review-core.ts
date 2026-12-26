@@ -886,6 +886,7 @@ ${extra}
   }
 
   function runCodex(options: {
+    localCodexEnv?: LocalCodexEnvironment | undefined;
     item: Item;
     context: ItemContext;
     git: GitInfo;
@@ -974,9 +975,7 @@ ${extra}
           }
         : { kind: "prompt", sourceCheckout: options.sourceCheckout };
     const checkoutInspection = runReviewCheckoutInspection({
-      localCodexEnv: options.preserveCodexAuth
-        ? { CODEX_HOME: codexEnv.CODEX_HOME, CODEX_BIN: codexEnv.CODEX_BIN }
-        : undefined,
+      localCodexEnv: options.preserveCodexAuth ? options.localCodexEnv : undefined,
       schemaPath,
       scanSource,
       initialPrompt: prompt,

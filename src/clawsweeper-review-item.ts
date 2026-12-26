@@ -209,6 +209,7 @@ export function runPreparedReviewItem(
       },
       () =>
         runCodex({
+          localCodexEnv: options.localCodexEnv,
           item,
           context,
           git,

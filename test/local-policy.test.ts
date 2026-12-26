@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createInterface } from "node:readline";
 import { once } from "node:events";
+import { runCodexProcess } from "../dist/codex-process.js";
 import { spawnCodex, terminateCodexProcessTree } from "../dist/codex-spawn.js";
 import { execFileSync } from "node:child_process";
 import {
@@ -11,11 +12,11 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { basename, delimiter, isAbsolute, join, relative } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, relative } from "node:path";
 import test from "node:test";
 import { readLocalReviewSettings, localPolicyHash } from "../dist/local-review-policy.js";
 import { createTransientReviewOutput } from "../dist/review-output-policy.js";
-import { writeNodeCodex } from "./helpers/local-review-codex.ts";
+import { policyServerFixture, writeNodeCodex } from "./helpers/local-review-codex.ts";
 
 test("local Codex reads only source policy names and the selected model", (t) => {
   const owner = createTransientReviewOutput("local-policy-config-");
@@ -124,9 +125,25 @@ test("bare Codex launchers bind to the operator PATH before entering scratch", (
   try {
     const source = join(owner.path, "source");
     const tools = join(owner.path, "tools", "bin");
+    const helpers = join(owner.path, "tools", "native");
     const workspace = join(owner.path, "scratch", "settings");
-    for (const dir of [source, tools, workspace]) mkdirSync(dir, { recursive: true });
+    for (const dir of [source, tools, helpers, workspace]) mkdirSync(dir, { recursive: true });
     const alias = writeNodeCodex(tools, "process.exit(72)");
+    const downstream = writeNodeCodex(helpers, "process.exit(72)");
+    copyFileSync(
+      downstream,
+      join(helpers, process.platform === "win32" ? "operator-cli.cmd" : "operator-cli"),
+    );
+    writeFileSync(
+      alias,
+      process.platform === "win32"
+        ? "@echo off\r\ncall operator-cli %*\r\n"
+        : '#!/bin/sh\nexec operator-cli "$@"\n',
+    );
+    const nodeDir = dirname(process.execPath);
+    const expectedPath = [realpathSync.native(tools), realpathSync.native(helpers), nodeDir].join(
+      delimiter,
+    );
     const defaultCli = join(tools, process.platform === "win32" ? "codex.cmd" : "codex");
     copyFileSync(alias, defaultCli);
     t.mock.property(process, "env", {
@@ -135,7 +152,7 @@ test("bare Codex launchers bind to the operator PATH before entering scratch", (
       ),
       CLAWSWEEPER_RUNNER: "codex",
       CODEX_BIN: "fake-codex",
-      PATH: ["../tools/bin", process.env.PATH].join(delimiter),
+      PATH: ["../tools/bin", "../tools/native", source, "", nodeDir].join(delimiter),
       FIXTURE_POLICY_SOURCE: source,
       FIXTURE_POLICY_NAMES: '["TEAM.md"]',
     });
@@ -144,14 +161,14 @@ test("bare Codex launchers bind to the operator PATH before entering scratch", (
     assert.deepEqual(settings(), {
       fallbacks: ["TEAM.md"],
       model: null,
-      localCodexEnv: { CODEX_BIN: realpathSync.native(alias) },
+      localCodexEnv: { CODEX_BIN: realpathSync.native(alias), PATH: expectedPath },
     });
     delete process.env.CODEX_BIN;
     process.env.CODEX_BIN_ARGS = '["unused-without-override"]';
     assert.deepEqual(settings(), {
       fallbacks: ["TEAM.md"],
       model: null,
-      localCodexEnv: { CODEX_BIN: realpathSync.native(defaultCli) },
+      localCodexEnv: { CODEX_BIN: realpathSync.native(defaultCli), PATH: expectedPath },
     });
     copyFileSync(alias, join(source, basename(alias)));
     process.env.CODEX_BIN = "fake-codex";
@@ -161,6 +178,69 @@ test("bare Codex launchers bind to the operator PATH before entering scratch", (
     owner.cleanup();
   }
 });
+
+test(
+  "automatic Windows Desktop selection keeps inherited prefix arguments inert",
+  {
+    skip: process.platform !== "win32",
+  },
+  (t) => {
+    const owner = createTransientReviewOutput("desktop-selection-");
+    try {
+      const source = join(owner.path, "source");
+      const scratch = join(owner.path, "settings");
+      const bin = join(owner.path, "OpenAI", "Codex", "bin");
+      const empty = join(owner.path, "empty");
+      for (const dir of [source, scratch, bin, empty]) mkdirSync(dir, { recursive: true });
+      const desktop = join(bin, "codex.exe");
+      copyFileSync(process.execPath, desktop);
+      writeFileSync(join(scratch, "app-server"), policyServerFixture);
+      const inherited = Object.fromEntries(
+        Object.entries(process.env).filter(
+          ([key]) =>
+            !["PATH", "LOCALAPPDATA", "CODEX_BIN", "CODEX_BIN_ARGS"].includes(key.toUpperCase()),
+        ),
+      );
+      const prefix = "--invalid-desktop-fixture-option";
+      t.mock.property(process, "env", {
+        ...inherited,
+        LOCALAPPDATA: owner.path,
+        PATH: empty,
+        CODEX_BIN_ARGS: JSON.stringify([prefix]),
+        CLAWSWEEPER_RUNNER: "codex",
+        FIXTURE_POLICY_SOURCE: source,
+        FIXTURE_POLICY_NAMES: '["TEAM.md"]',
+      });
+      const settings = readLocalReviewSettings(source, scratch, "internal");
+      assert.deepEqual(settings.fallbacks, ["TEAM.md"]);
+      assert.equal(settings.localCodexEnv?.CODEX_BIN, realpathSync.native(desktop));
+      const run = (env: NodeJS.ProcessEnv) =>
+        runCodexProcess({
+          args: [
+            "-e",
+            "process.stdout.write(JSON.stringify(process.argv.slice(1)))",
+            "--",
+            "fixture",
+          ],
+          cwd: scratch,
+          env,
+          input: "",
+          timeoutMs: 10000,
+          tailBytes: 4096,
+        });
+      for (const env of [process.env, { ...process.env, ...settings.localCodexEnv }]) {
+        const result = run(env);
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.stdout, '["fixture"]');
+      }
+      const explicit = run({ ...process.env, CODEX_BIN: desktop });
+      assert.notEqual(explicit.status, 0);
+      assert.ok(explicit.stderr.includes(prefix));
+    } finally {
+      owner.cleanup();
+    }
+  },
+);
 
 test("Codex settings failures identify the recovery action without exposing configuration", (t) => {
   const owner = createTransientReviewOutput("policy-diagnostic-");

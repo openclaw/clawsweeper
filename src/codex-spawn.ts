@@ -43,6 +43,18 @@ export function codexProcessCommand(
   return "codex";
 }
 
+// Desktop selection supplies a path even when the operator did not configure
+// a launcher. Binding that path must not activate an inherited override prefix.
+export function boundCodexLauncher(
+  env: NodeJS.ProcessEnv,
+  selected: string,
+  location = selected,
+): { CODEX_BIN: string; CODEX_BIN_ARGS?: string } {
+  return !env.CODEX_BIN?.trim() && selected !== "codex" && env.CODEX_BIN_ARGS
+    ? { CODEX_BIN: location, CODEX_BIN_ARGS: "" }
+    : { CODEX_BIN: location };
+}
+
 export function codexSpawnInvocation(
   args: readonly string[],
   env: NodeJS.ProcessEnv = process.env,

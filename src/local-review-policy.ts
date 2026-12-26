@@ -15,12 +15,18 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { agentRunner } from "./agent-runner.js";
 import { codexEnv, PUBLIC_CODEX_MODEL } from "./codex-env.js";
-import { resolveWindowsCommand, UserFacingCommandError } from "./command.js";
-import { codexProcessCommand } from "./codex-spawn.js";
+import {
+  resolveWindowsCommand,
+  windowsEnvironmentValue,
+  UserFacingCommandError,
+} from "./command.js";
+import { boundCodexLauncher, codexProcessCommand } from "./codex-spawn.js";
 
 export type LocalCodexEnvironment = {
   CODEX_BIN?: string | undefined;
   CODEX_HOME?: string | undefined;
+  CODEX_BIN_ARGS?: string | undefined;
+  PATH?: string | undefined;
 };
 
 export interface LocalReviewSettings {
@@ -38,11 +44,43 @@ function sourcePath(source: string, path: string) {
   return process.platform === "win32" ? resolve(source, path) : source + "/" + path;
 }
 
-function operatorLauncher(source: string, env: NodeJS.ProcessEnv): string | undefined {
-  const command = codexProcessCommand(env, process.platform, source);
+function outsideSource(root: string, path: string): boolean {
+  const rel = relative(root, path);
+  return isAbsolute(rel) || rel === ".." || rel.startsWith(".." + sep);
+}
+
+function operatorSearchPath(root: string, env: NodeJS.ProcessEnv): string | undefined {
+  const path = process.platform === "win32" ? windowsEnvironmentValue(env, "PATH") : env.PATH;
+  if (path === undefined) return undefined;
+  const entries: string[] = [];
+  for (const entry of path.split(delimiter)) {
+    const relativeEntry = relativeToSource(entry);
+    const candidate = relativeEntry ? sourcePath(root, entry || ".") : entry;
+    if (!outsideSource(root, candidate)) continue;
+    try {
+      const dir = realpathSync.native(candidate);
+      if (outsideSource(root, dir)) entries.push(relativeEntry ? dir : entry);
+    } catch {
+      // Keep missing absolute operator directories as supplied. An unavailable
+      // relative entry cannot provide a working external tool at preparation.
+      if (!relativeEntry) entries.push(entry);
+    }
+  }
+  if (!entries.length)
+    throw new UserFacingCommandError(
+      "Local Codex review needs an operator tools directory on PATH outside the reviewed checkout.",
+    );
+  const bound = entries.join(delimiter);
+  return path === bound ? undefined : bound;
+}
+
+function operatorLauncher(
+  root: string,
+  env: NodeJS.ProcessEnv,
+  command: string,
+): string | undefined {
   const pathLike = command.includes("/") || command.includes(sep);
   if (env.CODEX_BIN?.trim() && pathLike && !relativeToSource(command)) return undefined;
-  const root = realpathSync.native(source);
   let candidate: string | undefined;
   if (pathLike) {
     candidate = relativeToSource(command) ? sourcePath(root, command) : command;
@@ -80,8 +118,7 @@ function operatorLauncher(source: string, env: NodeJS.ProcessEnv): string | unde
   // An operator launcher can be a symlink. Both its location and destination
   // must stay outside the repository that supplies review input.
   for (const path of [candidate, location, executable]) {
-    const rel = relative(root, path);
-    if (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep))
+    if (!outsideSource(root, path))
       throw new UserFacingCommandError(
         "Codex lookup must select an operator-installed launcher outside the reviewed checkout.",
       );
@@ -99,15 +136,19 @@ export function readLocalReviewSettings(
   // enter separate private directories.
   const env = codexEnv();
   const localCodexEnv: LocalCodexEnvironment = {};
-  const launcher = operatorLauncher(source, env);
+  const root = realpathSync.native(source);
+  const selected = codexProcessCommand(env, process.platform, root);
+  const launcher = operatorLauncher(root, env, selected);
+  if (launcher) Object.assign(localCodexEnv, boundCodexLauncher(env, selected, launcher));
+  const searchPath = operatorSearchPath(root, env);
+  if (searchPath !== undefined) localCodexEnv.PATH = searchPath;
   // Settings applies configured prefix args only with an explicit operator override.
   if (!env.CODEX_BIN?.trim()) delete env.CODEX_BIN_ARGS;
-  if (launcher) localCodexEnv.CODEX_BIN = launcher;
   // Codex checks the literal environment value, requires an existing directory,
   // and canonicalizes it before profile lookup. Preserve that identity across cwd changes.
   if (env.CODEX_HOME && relativeToSource(env.CODEX_HOME)) {
     try {
-      const home = realpathSync.native(sourcePath(realpathSync.native(source), env.CODEX_HOME));
+      const home = realpathSync.native(sourcePath(root, env.CODEX_HOME));
       if (!statSync(home).isDirectory()) throw new Error();
       localCodexEnv.CODEX_HOME = home;
     } catch {
@@ -159,7 +200,7 @@ export function readLocalReviewSettings(
   const settings: LocalReviewSettings = JSON.parse(result.stdout);
   const explicit = requestedModel.trim();
   if (explicit && explicit !== PUBLIC_CODEX_MODEL) settings.model = explicit;
-  if (launcher || localCodexEnv.CODEX_HOME) settings.localCodexEnv = localCodexEnv;
+  if (Object.keys(localCodexEnv).length) settings.localCodexEnv = localCodexEnv;
   return settings;
 }
 
