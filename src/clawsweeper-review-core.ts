@@ -1,3 +1,5 @@
+import type { LocalCodexEnvironment } from "./local-review-policy.js";
+import { offlineLfsConfig } from "./clawsweeper-review-lfs.js";
 import {
   chmodSync,
   existsSync,
@@ -777,8 +779,9 @@ ${extra}
     );
   }
 
-  function openclawDirtyStatus(openclawDir: string): string {
-    return run("git", ["status", "--porcelain=v1", "--untracked-files=all"], {
+  function openclawDirtyStatus(openclawDir: string, sourceCheckout?: string): string {
+    const gitConfig = sourceCheckout && sourceCheckout !== openclawDir ? offlineLfsConfig : [];
+    return run("git", [...gitConfig, "status", "--porcelain=v1", "--untracked-files=all"], {
       cwd: openclawDir,
       env: { GIT_OPTIONAL_LOCKS: "0" },
     });
@@ -833,6 +836,7 @@ ${extra}
   }
 
   function runReviewCheckoutInspection(options: {
+    localCodexEnv?: LocalCodexEnvironment | undefined;
     schemaPath?: string;
     itemNumber: number;
     openclawDir: string;
@@ -841,7 +845,7 @@ ${extra}
     scanSource: AgentScanSource;
     initialPrompt: string;
   }): CodexProcessResult {
-    const dirtyBefore = openclawDirtyStatus(options.openclawDir);
+    const dirtyBefore = openclawDirtyStatus(options.openclawDir, options.scanSource.sourceCheckout);
     if (dirtyBefore) {
       return {
         status: 1,
@@ -853,15 +857,17 @@ ${extra}
         stderr: "",
       };
     }
+    const env = untrustedCodexEnv({
+      ghToken: process.env.CLAWSWEEPER_PROOF_INSPECTION_TOKEN,
+      preserveCodexAuth: options.preserveCodexAuth,
+    });
+    Object.assign(env, options.localCodexEnv);
     return runAgentCheckoutInspection({
       schemaPath: options.schemaPath ?? CLAWSWEEPER_DECISION_SCHEMA_PATH,
       scanSource: options.scanSource,
       initialPrompt: options.initialPrompt,
       cwd: options.openclawDir,
-      env: untrustedCodexEnv({
-        ghToken: process.env.CLAWSWEEPER_PROOF_INSPECTION_TOKEN,
-        preserveCodexAuth: options.preserveCodexAuth,
-      }),
+      env,
       timeoutMs: options.timeoutMs,
     });
   }
@@ -880,12 +886,16 @@ ${extra}
   }
 
   function runCodex(options: {
+    localCodexEnv?: LocalCodexEnvironment | undefined;
     item: Item;
     context: ItemContext;
     git: GitInfo;
     model: string;
+    localModel?: string | null;
+    localReview?: boolean;
     openclawDir: string;
     reviewTreeRoot?: string;
+    sourceCheckout?: string;
     reasoningEffort: string;
     sandboxMode: string;
     serviceTier: string;
@@ -956,14 +966,16 @@ ${extra}
       options.item.kind === "pull_request"
         ? {
             kind: "committed",
+            sourceCheckout: options.sourceCheckout,
             ...(typeof built !== "string" && built.gitMetadata
               ? { gitMetadata: built.gitMetadata }
               : {}),
             baseSha: nonBlankStringOrUndefined(asRecord(pull.base).sha) ?? "",
             headSha: nonBlankStringOrUndefined(asRecord(pull.head).sha) ?? "",
           }
-        : { kind: "prompt" };
+        : { kind: "prompt", sourceCheckout: options.sourceCheckout };
     const checkoutInspection = runReviewCheckoutInspection({
+      localCodexEnv: options.preserveCodexAuth ? options.localCodexEnv : undefined,
       schemaPath,
       scanSource,
       initialPrompt: prompt,
@@ -1017,10 +1029,12 @@ ${extra}
     const processStartedAt = Date.now();
     const result = runAgentProcess({
       scanSource,
+      localReview: options.localReview === true,
       ...(options.promptFileBytes === 0 ? {} : { diagnosticPromptPath: promptPath }),
       label: `review-${options.item.number}-attempt-1`,
       prompt,
       model: options.model,
+      ...(options.localModel ? { localModel: options.localModel } : {}),
       reasoningEffort: options.reasoningEffort,
       codexExtraArgs: [
         ...codexConfig.flatMap((config) => ["-c", config]),
@@ -1071,7 +1085,7 @@ ${extra}
       finishedAt: processFinishedAt,
     });
     options.onUsage?.(usage);
-    const dirtyAfter = openclawDirtyStatus(options.openclawDir);
+    const dirtyAfter = openclawDirtyStatus(options.openclawDir, options.sourceCheckout);
     if (dirtyAfter) {
       throw new Error(
         `Codex dirtied the OpenClaw checkout while reviewing #${options.item.number}:\n${dirtyAfter}`,

@@ -1,3 +1,4 @@
+import { reviewCheckoutEnvironment } from "./command.js";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -137,7 +138,7 @@ export function readReviewGit(
       ...(options.input ? { input: options.input } : {}),
       env: lazyFetch
         ? {
-            ...process.env,
+            ...reviewCheckoutEnvironment(process.env),
             ...options.objectEnv,
             GIT_NO_LAZY_FETCH: "0",
             GIT_OPTIONAL_LOCKS: "0",

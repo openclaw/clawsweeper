@@ -1,3 +1,4 @@
+import { policyServerFixture } from "./helpers/local-review-codex.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
@@ -1362,6 +1363,7 @@ process.exit(1);
         encoding: "utf8",
         env: {
           ...process.env,
+          CODEX_BIN: join(binDir, "no-codex-installed"),
           ...mockGhBinEnv(ghPath),
           PATH: `${binDir}${delimiter}${process.env.PATH ?? ""}`,
         },
@@ -1499,9 +1501,11 @@ process.exit(1);
     writeFileSync(
       codexPath,
       `#!/usr/bin/env node
+if (process.argv[2] === "app-server") { ${policyServerFixture} } else {
 require("node:fs").writeFileSync(${JSON.stringify(codexMarker)}, "path\\n");
 process.stdin.resume();
 process.stdin.on("end", () => process.exit(1));
+}
 `,
     );
     chmodSync(codexPath, 0o755);

@@ -878,17 +878,25 @@ function compactPullCommit(value: unknown): unknown {
 
 export { authorPrBudget, ensurePullRequestReviewHead, removePullRequestReviewTree };
 
+export function resolveReviewBlobSizes(objectIds: readonly string[], timeoutMs: number) {
+  const deadlineAt = Date.now() + timeoutMs;
+  return githubReviewBlobSizes({
+    repository: targetRepo(),
+    objectIds,
+    request: (query) => {
+      const remaining = deadlineAt - Date.now();
+      if (remaining <= 0) throw new AgentInputScanError("deadline");
+      return ghJsonOnce(reviewBlobMetadataArgs(query), remaining);
+    },
+  });
+}
+
 export function materializePullRequestReviewTree(
   options: Parameters<typeof materializeReviewTree>[0],
 ) {
   return materializeReviewTree({
     ...options,
-    resolveBlobSizes: (objectIds, timeoutMs) =>
-      githubReviewBlobSizes({
-        repository: targetRepo(),
-        objectIds,
-        request: (query) => ghJsonOnce(reviewBlobMetadataArgs(query), timeoutMs),
-      }),
+    resolveBlobSizes: resolveReviewBlobSizes,
   });
 }
 

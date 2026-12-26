@@ -1,3 +1,4 @@
+import { reviewCheckoutEnvironment } from "./command.js";
 import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
@@ -159,7 +160,7 @@ export function createLocalRangeReviewer({
       const result = spawnSync("git", ["cat-file", "commit", sha], {
         cwd: targetDir,
         encoding: "utf8",
-        env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+        env: { ...reviewCheckoutEnvironment(process.env), GIT_OPTIONAL_LOCKS: "0" },
         maxBuffer: 16 * 1024 * 1024,
       });
       if (result.error || result.status !== 0) {
