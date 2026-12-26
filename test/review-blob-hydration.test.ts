@@ -203,10 +203,12 @@ test("scoped review hydrates bare issue line anchors and their ancestor policies
     mkdirSync(join(source, "src"), { recursive: true });
     git(source, "init", "-q", "--template=");
     const expected = new Map([
+      [".editorconfig", "root = true\n"],
       ["src/worker.ts", "export const worker = 1;\n"],
       ["src/AGENTS.md", "Worker review instructions.\n"],
       ["Dockerfile", "FROM scratch\n"],
       ["entry.js", "export default 1;\n"],
+      [".formatter.json", "{}\n"],
     ]);
     for (const [path, value] of expected) writeFileSync(join(source, path), value);
     writeFileSync(join(source, "README.md"), "Resident root witness.\n");
@@ -240,15 +242,18 @@ test("scoped review hydrates bare issue line anchors and their ancestor policies
     const object = (path: string) => git(source, "rev-parse", head + ":" + path);
     for (const path of expected.keys())
       assert.equal(objectExistsOffline(partial, object(path)), false);
+    const prose = Array.from({ length: 140 }, (_, index) => "word" + index).join(" ");
+    const evidencePaths = issueReviewPaths(
+      prose + " Check src/worker.ts#L42",
+      "See (Dockerfile#L4-L7), entry.js#L2, .editorconfig#L42 and ./.formatter.json:1:2.",
+    );
+    assert.equal(evidencePaths.length, 128);
     const checkout = materializeLocalReviewTree(
       partial,
       head,
       createTransientReviewOutput("issue-", owner),
       {
-        evidencePaths: issueReviewPaths(
-          "Check src/worker.ts#L42",
-          "See (Dockerfile#L4-L7), then entry.js#L2.",
-        ),
+        evidencePaths,
         resolveBlobSizes: resolveFixtureBlobSizes(source),
       },
     );

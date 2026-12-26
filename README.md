@@ -659,7 +659,7 @@ are skipped. A selected policy needs a portable checkout filename. ClawSweeper r
 the source repository and reads policy contents from the selected commit. Local Codex inference uses
 the model resolved for the trusted project unless you specify `--codex-model`. Codex takes its
 provider, endpoint and login settings from the operator profile.
-Apply policies from the root down to the reviewed path. Issue references can be bare paths with line anchors such as `src/review-checkout-scope.ts#L9-L14`, or quoted paths
+Apply policies from the root down to the reviewed path. Issue references can name root dotfiles and can be bare paths with line anchors such as `src/review-checkout-scope.ts#L9-L14`, or quoted paths
 containing spaces. If a referenced file uses a checkout encoding or unsupported filter, read its canonical blob
 with `git -c protocol.allow=never show HEAD:<path>`. Each local item keeps verified unchanged LFS bytes in
 its private `.git/clawsweeper-lfs/<sha256>` until checkout cleanup. A changed policy link remains available

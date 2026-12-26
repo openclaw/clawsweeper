@@ -10,9 +10,13 @@ export function issueReviewPaths(title: string, body: unknown): string[] {
   // Mentions are hints. Only exact paths present in the pinned tree can be admitted.
   const text = title + "\n" + (typeof body === "string" ? body : "");
   const paths = new Set<string>();
-  const add = (value: string) => {
-    const path = value.replace(/(?::\d+(?::\d+)?|#L\d+(?:-L\d+)?)$/, "");
-    if (paths.size < 128 && safeReviewPath(path)) paths.add(path);
+  const names = new Set<string>();
+  const add = (value: string, bare = false) => {
+    const path = value.replace(/^(?:\.\/)+/, "").replace(/(?::\d+(?::\d+)?|#L\d+(?:-L\d+)?)$/, "");
+    // Plain words might be extensionless filenames. Reserve the bounded hint
+    // list for quoted, anchored, dotted and nested references first.
+    const candidates = bare && path === value && !/[./]/.test(path) ? names : paths;
+    if (candidates.size < 128 && safeReviewPath(path)) candidates.add(path);
   };
   // Quoted references preserve spaces and punctuation. The pinned tree resolves
   // ambiguity in bare names such as Dockerfile before any ancestor policy applies.
@@ -20,12 +24,14 @@ export function issueReviewPaths(title: string, body: unknown): string[] {
     add(match[1] ?? match[2] ?? match[3]!);
   }
   for (const match of text.matchAll(
-    /(?:^|[\s(])((?:[\w.@+-]+(?:\/[\w.@+-]+)+|[\w@+-]+\.[\w.+-]+)(?:#[\w-]+)?)(?=$|[\s:),.])/g,
+    /(?:^|[\s(])([\w.@+-]+(?:\/[\w.@+-]+)*(?:#[\w-]+|:\d+(?::\d+)?)?)(?=$|[\s:),.;!?])/g,
   )) {
-    add(match[1]!.replace(/\.$/, ""));
+    add(match[1]!.replace(/\.$/, ""), true);
   }
-  for (const match of text.matchAll(/(?:^|[\s(])([\w@+-]+(?:#[\w-]+)?)(?=$|[\s:),.])/g))
-    add(match[1]!);
+  for (const name of names) {
+    if (paths.size >= 128) break;
+    paths.add(name);
+  }
   return [...paths];
 }
 
