@@ -28,6 +28,12 @@ import {
 } from "./policy-flags.js";
 import { asRecord } from "./value-coerce.js";
 
+export function lowSignalMaintainerCommentBlock(comments: readonly unknown[]): string | null {
+  return maintainerAssociatedEntries(comments).length > 0
+    ? "maintainer issue comment blocks low-signal auto-close"
+    : null;
+}
+
 export function createApplyGuardPolicy(
   { ghJson, ghPaged, targetRepo }: GuardReads,
   { pullRequestHeadActivity }: ApplyGuardActivity,
@@ -56,9 +62,8 @@ export function createApplyGuardPolicy(
     }
 
     const comments = ghPaged<unknown>(`repos/${targetRepo()}/issues/${number}/comments`);
-    const maintainerComments = maintainerAssociatedEntries(comments);
-    if (maintainerComments.length > 0)
-      return "maintainer issue comment blocks low-signal auto-close";
+    const commentBlock = lowSignalMaintainerCommentBlock(comments);
+    if (commentBlock) return commentBlock;
 
     const reviews = ghPaged<unknown>(`repos/${targetRepo()}/pulls/${number}/reviews`);
     const maintainerReviews = maintainerAssociatedEntries(reviews);

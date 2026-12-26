@@ -49,6 +49,7 @@ import {
   requiresLockedReviewCommentMutation,
 } from "./clawsweeper-apply-close-guards.js";
 import { evaluateApplyClosePolicy } from "./clawsweeper-apply-close-policies.js";
+import { lowSignalMaintainerCommentBlock } from "./clawsweeper-apply-guard-policy.js";
 import type { CreateApplyDecisionWorkflowDependencies } from "./clawsweeper-apply-dependencies.js";
 import { createApplyLeaseGuards } from "./clawsweeper-apply-lease-guards.js";
 import { primaryBodySourceSha256 } from "./clawsweeper-primary-body.js";
@@ -1786,6 +1787,13 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           ? recordApplySkipped("kept_open", block.reason, false, { closePolicyHoldVerified: block.closePolicyHoldVerified === true })
           : markApplySkipped("kept_open", block.reason, false, { closePolicyHoldVerified: block.closePolicyHoldVerified === true });
       };
+      if (state === "open" && isCloseProposal && closeReason === "low_signal_unmergeable_pr") {
+        const commentBlock = lowSignalMaintainerCommentBlock(earlyLeaseState.comments);
+        if (commentBlock) {
+          if (markApplySkipped("skipped_low_signal_live_guard", commentBlock, true)) break;
+          continue;
+        }
+      }
       const earlyClosePolicy = applyClosePolicy("before-canonical");
       markdown = earlyClosePolicy.markdown;
       if (earlyClosePolicy.block) {
