@@ -65,7 +65,8 @@ interface ReviewTreeMetadata {
   policyLinks: string[];
   projectedBytes: bigint;
   indexBytes?: number;
-  encodedChanges?: Array<{ path: string; oid: string; bytes: number }>;
+  inactiveFilters?: Set<string>;
+  byteCheckedChanges?: Array<{ path: string; oid: string; bytes: number }>;
   blobOnly?: ReadonlySet<string>;
   missingBlobs?: ReadonlyArray<{ objectId: string; bytes: number }>;
 }
@@ -826,7 +827,8 @@ function reviewTreeMetadata(
   )
     throw new ProjectLocalCheckout();
   const changed = reviewWorkspace.changed;
-  const encodedPaths = new Set<string>();
+  const byteCheckedPaths = new Set<string>();
+  const inactiveFilters = new Set<string>();
   const indexBytes = withReviewAttributeIndex(
     targetDir,
     headSha,
@@ -837,14 +839,15 @@ function reviewTreeMetadata(
         required: selected ? undefined : required,
         identPaths,
         hints: hintOnly ? { paths: hintOnly, blobOnly } : undefined,
-        encodings: changed
+        byteChecks: changed
           ? {
               changed: new Set(
                 blobs
                   .filter((blob) => blob.regular && changed.has(blob.path))
                   .map((blob) => blob.path),
               ),
-              paths: encodedPaths,
+              paths: byteCheckedPaths,
+              inactiveFilters,
             }
           : undefined,
       });
@@ -855,19 +858,22 @@ function reviewTreeMetadata(
   const remainingMissing = [...missing].filter((objectId) => !attributeObjectIds.has(objectId));
   resolveMissingSizes(remainingMissing);
 
-  const encodedChanges: NonNullable<ReviewTreeMetadata["encodedChanges"]> = [];
-  let encodingBytes = 0;
+  const byteCheckedChanges: NonNullable<ReviewTreeMetadata["byteCheckedChanges"]> = [];
+  let byteCheckBytes = 0;
   let projectedBytes = 0n;
   for (const { oid: objectId, path, regular } of blobs) {
     const bytes = sizes.get(objectId);
     if (bytes === undefined) {
       throw reviewTreeBudgetError(headSha, "checkout blob size metadata is incomplete");
     }
-    if (regular && encodedPaths.has(path)) {
-      encodingBytes += bytes;
-      if (encodingBytes > MAX_SCAN_BYTES)
-        throw reviewTreeBudgetError(headSha, "encoded changes exceed the committed input limit");
-      encodedChanges.push({ path, oid: objectId, bytes });
+    if (regular && byteCheckedPaths.has(path)) {
+      byteCheckBytes += bytes;
+      if (byteCheckBytes > MAX_SCAN_BYTES)
+        throw reviewTreeBudgetError(
+          headSha,
+          "changed checkout conversions exceed the committed input limit",
+        );
+      byteCheckedChanges.push({ path, oid: objectId, bytes });
     }
     if (blobOnly.has(path)) continue;
     projectedBytes += BigInt(bytes) * BigInt(REVIEW_TREE_WORKING_COPY_EXPANSION_FACTOR);
@@ -888,7 +894,8 @@ function reviewTreeMetadata(
     projectedBytes,
     indexBytes,
     blobOnly,
-    encodedChanges,
+    byteCheckedChanges,
+    inactiveFilters,
     missingBlobs: remainingMissing.map((objectId) => ({
       objectId,
       bytes: sizes.get(objectId)!,
@@ -1112,17 +1119,20 @@ function assertReviewTreeHasBoundedTransforms(
     optional,
     identPaths,
     hints,
-    encodings,
+    byteChecks,
   }: {
     localLfsPaths?: string[] | undefined;
     required?: ReadonlySet<string> | undefined;
     optional?: Map<string, string>;
     identPaths?: Set<string>;
     hints?: { paths: ReadonlySet<string>; blobOnly: Set<string> } | undefined;
-    encodings?: { changed: ReadonlySet<string>; paths?: Set<string> } | undefined;
+    byteChecks?:
+      | { changed: ReadonlySet<string>; paths?: Set<string>; inactiveFilters?: Set<string> }
+      | undefined;
   },
 ): void {
   const { targetDir, env, gitConfig } = index;
+  let inactiveDriver: ((name: string) => boolean) | undefined;
   for (let offset = 0; offset < paths.length; offset += REVIEW_ATTRIBUTE_PATH_BATCH_SIZE) {
     const batch = paths.slice(offset, offset + REVIEW_ATTRIBUTE_PATH_BATCH_SIZE);
     const result = spawnSync(
@@ -1179,8 +1189,21 @@ function assertReviewTreeHasBoundedTransforms(
         continue;
       }
       if (value !== "unspecified" && value !== "unset") {
-        if (attribute === "working-tree-encoding" && encodings?.changed.has(path)) {
-          encodings.paths?.add(path);
+        if (
+          attribute === "filter" &&
+          byteChecks?.changed.has(path) &&
+          value &&
+          !/[\u0000-\u001f\u007f]/.test(value)
+        ) {
+          inactiveDriver ??= optionalFilterDriver(targetDir, env);
+          if (inactiveDriver(value)) {
+            byteChecks.paths?.add(path);
+            byteChecks.inactiveFilters?.add(value);
+            continue;
+          }
+        }
+        if (attribute === "working-tree-encoding" && byteChecks?.changed.has(path)) {
+          byteChecks.paths?.add(path);
           continue;
         }
         if (optional) {
@@ -1200,6 +1223,53 @@ function assertReviewTreeHasBoundedTransforms(
       }
     }
   }
+}
+
+// Git passes an optional undefined driver through. Read effective config without running
+// its commands, retaining only whether a scalar is active. Later values override earlier ones.
+function optionalFilterDriver(cwd: string, env: NodeJS.ProcessEnv): (name: string) => boolean {
+  const deadline = Date.now() + REVIEW_TREE_METADATA_DEADLINE_MS;
+  const query = (args: string[]) => {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new AgentInputScanError("deadline");
+    return spawnSync("git", ["config", ...args], {
+      cwd,
+      env,
+      encoding: "utf8",
+      timeout: remaining,
+      maxBuffer: MAX_REVIEW_ATTRIBUTE_OUTPUT_BYTES,
+    });
+  };
+  const result = query([
+    "--null",
+    "--get-regexp",
+    "^filter\\..*\\.(clean|smudge|process|required)$",
+  ]);
+  const output =
+    !result.error && result.status === 1 && !result.stderr
+      ? ""
+      : checkedReviewGit(result, "review_git_inspection_failed");
+  const keys = new Map<string, boolean>();
+  for (const field of output.split("\0")) {
+    if (!field) continue;
+    const separator = field.indexOf("\n");
+    // A value-less command is invalid in Git. Only an explicitly empty string disables it.
+    keys.set(separator < 0 ? field : field.slice(0, separator), separator !== field.length - 1);
+  }
+  const required = new Map<string, boolean>();
+  return (name) => {
+    const prefix = "filter." + name + ".";
+    if (["clean", "smudge", "process"].some((key) => keys.get(prefix + key))) return false;
+    if (!keys.has(prefix + "required")) return true;
+    if (!required.has(name)) {
+      const bool = query(["--type=bool", "--get", prefix + "required"]);
+      required.set(
+        name,
+        Boolean(bool.error || bool.status !== 0 || bool.stdout.trimEnd() !== "false"),
+      );
+    }
+    return !required.get(name);
+  };
 }
 
 function checkoutBytes(
@@ -1326,6 +1396,7 @@ function initializePrivateCheckout(
   head: string,
   metadataRoom: bigint,
   attributes: Buffer,
+  inactiveFilters: ReadonlySet<string> | undefined,
 ) {
   const admit = (bytes: number) => {
     metadataRoom -= BigInt(bytes);
@@ -1350,6 +1421,20 @@ function initializePrivateCheckout(
     "--template=",
     "--object-format=" + (head.length === 64 ? "sha256" : "sha1"),
   ]);
+  // A conditional include may activate a driver only under the scratch Git directory.
+  // Pin admitted no-op drivers here for checkout, status, and the reviewer’s later Git reads.
+  if (inactiveFilters?.size) {
+    const config = [...inactiveFilters]
+      .map(
+        (name) =>
+          "\n[filter " +
+          JSON.stringify(name) +
+          "]\nclean =\nsmudge =\nprocess =\nrequired = false\n",
+      )
+      .join("");
+    admit(Buffer.byteLength(config));
+    writeFileSync(join(admin, "config"), config, { flag: "a" });
+  }
   writeFileSync(
     join(admin, "objects", "info", "alternates"),
     reviewGitPath(source, head, "objects") + "\n",
@@ -1705,21 +1790,25 @@ function materializeReviewTree(
           BigInt(REVIEW_TREE_DISK_RESERVE_BYTES) -
           (capacities.sameFileSystem ? acquisitionBytes : 0n),
         reviewWorkspace.attributes!,
+        metadata.inactiveFilters,
       );
-      const encoded = metadata.encodedChanges ?? [];
-      if (encoded.length)
+      const checkedChanges = metadata.byteCheckedChanges ?? [];
+      if (checkedChanges.length)
         withReviewAttributeIndex(worktreeDir, headSha, reviewWorkspace, (index) => {
           const deadline = Date.now() + REVIEW_TREE_METADATA_DEADLINE_MS;
-          const paths = encoded.map((entry) => entry.path);
+          const paths = checkedChanges.map((entry) => entry.path);
           const lfs: string[] = [];
           const changed = new Set(paths);
           assertReviewTreeHasBoundedTransforms(index, headSha, paths, {
             localLfsPaths: lfs,
-            encodings: { changed },
+            byteChecks: { changed },
           });
           if (lfs.length)
-            throw reviewTreeBudgetError(headSha, "encoded changes cannot enable an LFS filter");
-          for (const entry of encoded) {
+            throw reviewTreeBudgetError(
+              headSha,
+              "byte-checked changes cannot enable an LFS filter",
+            );
+          for (const entry of checkedChanges) {
             const bytes = checkoutBytes(
               index,
               join(worktreeDir, ".git"),
@@ -1735,7 +1824,7 @@ function materializeReviewTree(
               throw reviewTreeBudgetError(
                 headSha,
                 JSON.stringify(entry.path) +
-                  " working-tree-encoding must preserve the pinned blob bytes for local review",
+                  " working-tree-encoding or inactive filter must preserve the pinned blob bytes for local review",
               );
           }
         });

@@ -913,6 +913,80 @@ test("scoped review checks encoded changes against their pinned blob before chec
   }
 });
 
+test("scoped review admits byte-identical files with inactive filter drivers", () => {
+  const owner = createTransientReviewOutput("review-inactive-filter-");
+  const repo = join(owner.path, "source");
+  const file = "draft.txt";
+  const name = "Legacy.Name";
+  const marker = join(owner.path, "driver-ran");
+  const previous = process.env.GIT_CONFIG_GLOBAL;
+  try {
+    mkdirSync(repo);
+    process.env.GIT_CONFIG_GLOBAL = join(owner.path, "gitconfig");
+    git(repo, "init", "--template=");
+    git(repo, "config", "user.name", "Reviewer");
+    git(repo, "config", "user.email", "review@example.invalid");
+    writeFileSync(join(repo, ".gitattributes"), "*.txt filter=Legacy.Name text eol=lf\n");
+    writeFileSync(join(repo, file), "base\n");
+    git(repo, "add", ".");
+    git(repo, "commit", "-qm", "base");
+    const baseSha = git(repo, "rev-parse", "HEAD");
+    const text = "updated $Id$\n";
+    writeFileSync(join(repo, file), text);
+    git(repo, "add", file);
+    git(repo, "commit", "-qm", "changed filtered file");
+    const head = git(repo, "rev-parse", "HEAD");
+    const index = readFileSync(join(repo, ".git", "index"));
+    const registrations = git(repo, "worktree", "list", "--porcelain");
+    const driver = "echo should-not-run > " + JSON.stringify(marker.replaceAll("\\", "/"));
+    const checkout = () =>
+      materializeLocalReviewTree(repo, head, createTransientReviewOutput("view-", owner), {
+        baseSha,
+      });
+    const first = checkout();
+    assertPinnedCheckoutText(first, file, text);
+    const include = join(owner.path, "scratch-config");
+    git(repo, "config", "--file", include, "filter." + name + ".smudge", driver);
+    git(repo, "config", "--file", include, "filter." + name + ".required", "true");
+    git(
+      repo,
+      "config",
+      "--global",
+      "includeIf.gitdir:**/review-trees/**.path",
+      include.replaceAll("\\", "/"),
+    );
+    git(repo, "config", "filter.legacy.name.smudge", driver);
+    git(repo, "config", "filter." + name + ".required", "off");
+    const guarded = checkout();
+    assertPinnedCheckoutText(guarded, file, text);
+    assert.equal(git(guarded, "check-attr", "filter", file), file + ": filter: " + name);
+    assert.equal(git(guarded, "config", "--get", "filter." + name + ".smudge"), "");
+    assert.equal(
+      git(guarded, "config", "--bool", "--get", "filter." + name + ".required"),
+      "false",
+    );
+    assert.equal(git(guarded, "status", "--porcelain"), "");
+    for (const key of ["clean", "smudge", "process", "required"]) {
+      git(repo, "config", "filter." + name + "." + key, key === "required" ? "true" : driver);
+      assert.throws(checkout, /unbounded filter/);
+      git(repo, "config", "--unset", "filter." + name + "." + key);
+    }
+    git(repo, "config", "include.path", include.replaceAll("\\", "/"));
+    assert.throws(checkout, /unbounded filter/);
+    git(repo, "config", "--unset", "include.path");
+    mkdirSync(join(repo, ".git", "info"), { recursive: true });
+    writeFileSync(join(repo, ".git", "info", "attributes"), "*.txt ident\n");
+    assert.throws(checkout, /must preserve the pinned blob/);
+    assert.equal(existsSync(marker), false);
+    assert.deepEqual(readFileSync(join(repo, ".git", "index")), index);
+    assert.equal(git(repo, "worktree", "list", "--porcelain"), registrations);
+  } finally {
+    if (previous === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+    else process.env.GIT_CONFIG_GLOBAL = previous;
+    owner.cleanup();
+  }
+});
+
 test("scoped review preserves branches and annotated tags in Git’s selected ref store", (t) => {
   const owner = createTransientReviewOutput("review-ref-store-");
   const repo = join(owner.path, "source");

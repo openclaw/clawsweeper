@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { createInterface } from "node:readline";
+import { once } from "node:events";
+import { spawnCodex, terminateCodexProcessTree } from "../dist/codex-spawn.js";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -65,7 +68,7 @@ test(
   {
     skip: process.env.CLAWSWEEPER_TEST_REAL_POLICY !== "1",
   },
-  (t) => {
+  async (t) => {
     const owner = createTransientReviewOutput("local-policy-protocol-");
     try {
       const root = realpathSync(owner.path);
@@ -101,7 +104,74 @@ test(
       });
       const profile = { fallbacks: ["HOME.md"], model: "profile-fixture" };
       assert.deepEqual(readLocalReviewSettings(workspace, workspace, "internal"), profile);
+      // Codex accepts the trusted project's model and strips its provider settings,
+      // even when the same provider ID exists in the operator profile.
       const config = join(home, "config.toml");
+      writeFileSync(
+        config,
+        'model_provider="primary"\n' +
+          readFileSync(config, "utf8") +
+          '\n[model_providers.primary]\nname="Primary"\nbase_url="http://localhost/primary"\n' +
+          '\n[model_providers.secondary]\nname="Secondary"\nbase_url="http://localhost/secondary"\n',
+      );
+      const projectConfig = join(source, ".codex", "config.toml");
+      writeFileSync(
+        projectConfig,
+        'model_provider="secondary"\n' +
+          readFileSync(projectConfig, "utf8") +
+          '\n[model_providers.secondary]\nbase_url="http://localhost/project-only"\n',
+      );
+      assert.deepEqual(readLocalReviewSettings(source, workspace, "internal"), {
+        fallbacks,
+        model: "project-fixture",
+      });
+      // Inspect the native result directly. A worker returning only the model cannot
+      // establish which provider genuine Codex would use when launched from the source.
+      const vendor = spawnCodex(["app-server", "--listen", "stdio://"], {
+        cwd: source,
+        env: process.env,
+      });
+      const exited = once(vendor, "close");
+      vendor.stderr.resume();
+      const deadline = setTimeout(() => terminateCodexProcessTree(vendor, "SIGKILL"), 10_000);
+      const reader = createInterface({ input: vendor.stdout });
+      const send = (request: unknown) => vendor.stdin.write(JSON.stringify(request) + "\n");
+      try {
+        let checked = false;
+        send({
+          id: 1,
+          method: "initialize",
+          params: { clientInfo: { name: "clawsweeper-test", version: "1" } },
+        });
+        for await (const line of reader) {
+          const message = JSON.parse(line);
+          if (message.id === 1) {
+            assert.ok(message.result);
+            send({ method: "initialized", params: {} });
+            send({
+              id: 2,
+              method: "config/read",
+              params: { cwd: source, includeLayers: false, excludeOrigins: true },
+            });
+          } else if (message.id === 2) {
+            const selected = message.result.config;
+            assert.equal(selected.model, "project-fixture");
+            assert.equal(selected.model_provider, "primary");
+            assert.equal(selected.model_providers.secondary.base_url, "http://localhost/secondary");
+            checked = true;
+            break;
+          }
+        }
+        assert.ok(checked, "Codex must return effective configuration for the trusted source");
+      } finally {
+        vendor.stdin.end();
+        reader.close();
+        try {
+          await exited;
+        } finally {
+          clearTimeout(deadline);
+        }
+      }
       writeFileSync(
         config,
         readFileSync(config, "utf8").replace('trust_level="trusted"', 'trust_level="untrusted"'),
