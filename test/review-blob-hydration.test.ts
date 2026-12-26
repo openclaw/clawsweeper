@@ -1370,8 +1370,7 @@ test("scoped review reaches tracked files beneath a wide directory tree", (t) =>
       assert.equal(present.length, 1);
       const path = present[0]!.slice(2);
       assert.match(path, /^project-\d+\/src\/file-\d+\.txt$/);
-      assert.equal(readFileSync(join(view, path), "utf8"), content);
-      assert.equal(git(view, "hash-object", "--no-filters", "--", path), blob);
+      assertPinnedCheckoutText(view, path, content);
     }
   } finally {
     owner.cleanup();
