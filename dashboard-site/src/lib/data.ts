@@ -287,7 +287,7 @@ export const healthChecks: HealthCheck[] = [
       "Targets claimed repeatedly for review. Claims may end before model execution; revision and trigger attribution is unavailable, so repetition alone does not establish waste.";
     const runaway = live.runaway;
     if (!runaway || runaway.status === "unknown") return unavailable(name, tip);
-    const detail = `over ${runaway.threshold_reviews_per_day} claims in ${runaway.window_hours}h`;
+    const detail = `over ${runaway.threshold_reviews_per_day} repeat claims in ${runaway.window_hours}h`;
     if (runaway.status === "healthy")
       return { name, ok: true, value: "Healthy", detail, tip, alert: null };
     return {
@@ -296,7 +296,7 @@ export const healthChecks: HealthCheck[] = [
       value: `${runaway.runaway_items} items`,
       detail,
       tip,
-      alert: `${runaway.runaway_items} targets over ${runaway.threshold_reviews_per_day} claims in ${runaway.window_hours}h`,
+      alert: `${runaway.runaway_items} targets over ${runaway.threshold_reviews_per_day} repeat claims in ${runaway.window_hours}h`,
     };
   })(),
   (() => {
