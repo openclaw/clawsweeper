@@ -2,7 +2,7 @@ import {
   LEGACY_FIXED_CLOSE_SKIP_ACTIONS,
   LIVE_RECHECK_CLOSE_GUARD_ACTIONS,
 } from "./apply-close-actions.js";
-import { CLAWSWEEPER_BOT_LOGINS } from "./clawsweeper-bot-identity.js";
+import { CLAWSWEEPER_APP_BOT_LOGINS, CLAWSWEEPER_BOT_LOGINS } from "./clawsweeper-bot-identity.js";
 import {
   DEFAULT_REVIEW_CODEX_TIMEOUT_MS,
   PAIR_BLOCKED_CLOSE_ACTIONS,
@@ -14,6 +14,7 @@ import type {
   ItemContext,
   PrHandback,
   PullRequestReviewMarkerState,
+  ReviewCommentRenderOptions,
   ReviewStartStatusCommentOptions,
 } from "./clawsweeper-types.js";
 import {
@@ -727,6 +728,42 @@ export function durableReviewCausalIdentity(
   if (!canPatchReviewComment(comment)) return null;
   const body = commentBody(comment);
   return body ? durableReviewCausalIdentityFromBody(body, number) : null;
+}
+
+export function previousReviewForRender(
+  comment: Record<string, unknown> | undefined,
+  number: number,
+): NonNullable<ReviewCommentRenderOptions["previousReviewIdentity"]> | null {
+  const current = durableReviewCausalIdentity(comment, number);
+  if (current || !comment || !CLAWSWEEPER_APP_BOT_LOGINS.has(commentAuthorLogin(comment) ?? ""))
+    return current;
+  const body = clearInPlaceReviewStartStatus(commentBody(comment) ?? "", number).trimEnd();
+  const identity = reviewCommentMarker(number);
+  if (
+    !body.startsWith("Codex review: stale review; fresh review needed.") ||
+    !body.endsWith(identity)
+  )
+    return null;
+  const markers = trailingHtmlComments(body.slice(0, -identity.length));
+  if (markers.length !== 1) return null;
+  const match =
+    /^<!-- clawsweeper-review-status:stale item=([1-9]\d*) reviewed_sha=([a-f0-9]{40}) current_sha=([a-f0-9]{40}) reason=stale_head prior_head_reviewed_at=(\S+) prior_handoff=(\w+) -->$/.exec(
+      markers[0] ?? "",
+    );
+  if (!match || Number(match[1]) !== number) return null;
+  const [, , sha, headSha, reviewedAt, kind] = match;
+  if (
+    !sha ||
+    !headSha ||
+    sha === headSha ||
+    !reviewedAt ||
+    !isIsoTimestamp(reviewedAt, { allowOffset: false }) ||
+    (kind !== "ready_for_maintainer_look" &&
+      kind !== "waiting_on_maintainer" &&
+      kind !== "needs_maintainer_proof_decision")
+  )
+    return null;
+  return { state: null, headSha, reviewedAt, priorHead: { sha, kind, reviewedAt } };
 }
 
 export function identitylessPublicationFallback(

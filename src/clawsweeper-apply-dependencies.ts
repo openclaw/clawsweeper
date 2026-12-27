@@ -382,6 +382,7 @@ export interface CreateApplyDecisionWorkflowDependencies {
   stalePullRequestReviewComment: (options: {
     number: number;
     stale: StalePullRequestReviewHead;
+    previousReviewIdentity?: ReviewCommentRenderOptions["previousReviewIdentity"];
     previousReviewCommentBody?: string;
   }) => string;
   stalePullRequestReviewHead: (

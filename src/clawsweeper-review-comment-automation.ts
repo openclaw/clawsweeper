@@ -122,7 +122,7 @@ export function reviewAutomationMarkersFromReport(
     previous?.headSha &&
     Date.parse(previous.reviewedAt) <= Date.parse(reviewedAt)
       ? previous.headSha === headSha
-        ? previous.state === "needs-changes"
+        ? previous.state === "needs-changes" || previous.state === null
           ? previous.priorHead
           : undefined
         : previous.assignedToMaintainer &&

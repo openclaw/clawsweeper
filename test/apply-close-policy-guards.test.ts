@@ -321,6 +321,52 @@ test("a verified approval takes precedence over unrelated unavailable job histor
   assert.equal(check([run, { ...approval, created_at: "" }])?.closePolicyHoldVerified, undefined);
 });
 
+test("low-signal rechecks keep verified canceled execution dates but not empty cancellations", () => {
+  const ago = (days: number) => new Date(Date.now() - days * 86400000).toISOString();
+  const head = { sha: "b".repeat(40), ref: "feature", repo: { full_name: "fork/project" } };
+  const run = {
+    id: 72,
+    workflow_id: 4,
+    event: "pull_request",
+    head_sha: head.sha,
+    created_at: ago(90),
+    pull_requests: [{ number: 321 }],
+    status: "completed",
+    conclusion: "cancelled",
+  };
+  const check = (started_at: string | null) => {
+    const jobs = started_at
+      ? [
+          {
+            run_id: 72,
+            head_sha: head.sha,
+            started_at,
+            steps: [{ status: "completed", conclusion: "success", started_at }],
+          },
+        ]
+      : [];
+    const guards = createApplyGuards({
+      targetRepo: () => "example/project",
+      ghPaged: () => [],
+      ghJson: ([, path]: string[]) => {
+        if (path.includes("actions/runs?")) return { workflow_runs: [run] };
+        if (path.includes("/jobs?")) return { total_count: jobs.length, jobs };
+        return {
+          mergeable: false,
+          mergeable_state: "dirty",
+          head,
+          user: { login: "reporter" },
+          created_at: ago(100),
+        };
+      },
+    } as never);
+    return guards.lowSignalUnmergeablePrApplyBlockReasonSafe(321, 60);
+  };
+  assert.equal(check(ago(70)), null);
+  assert.equal(check(ago(1))?.verified, true);
+  assert.equal(check(null)?.verified, false);
+});
+
 test("fresh low-signal Actions failures do not verify a hold", () => {
   const head = { sha: "a".repeat(40), repo: { full_name: "fork/project" }, ref: "feature" };
   const run = {

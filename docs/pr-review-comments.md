@@ -1119,6 +1119,12 @@ clears it. A leased v1 `blocked` decision with `hold=maintainer_decision` also
 qualifies as the prior assignment without a newer `handoff` field. Consumers
 still need independent evidence of the new head.
 
+If stale-head cleanup runs first, the stale status records the old assignment
+kind and review date against the reviewed and current heads. It is not a
+verdict or a live hold. Only a later author verdict on that specific current
+head can carry the assignment forward. Older stale notices without those
+fields do not establish an assignment.
+
 Every PR `needs-human` verdict has two required typed attributes for review consumers.
 Neither attribute enrolls a repair or merge workflow.
 

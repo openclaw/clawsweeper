@@ -3,7 +3,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { join } from "node:path";
 import test from "node:test";
 
-import { durableReviewCausalIdentity } from "../dist/clawsweeper-review-comment-state.js";
+import {
+  durableReviewCausalIdentity,
+  previousReviewForRender,
+} from "../dist/clawsweeper-review-comment-state.js";
+import { stalePullRequestReviewComment } from "../dist/clawsweeper-review-comment-identity.js";
 import { renderReviewCommentFromReport } from "../dist/clawsweeper-report-comment-presentation.js";
 import { createApplyGuardActivity } from "../dist/clawsweeper-apply-guard-activity.js";
 import { prStatusLabelKindFromReport } from "../dist/clawsweeper-label-policy.js";
@@ -119,7 +123,7 @@ test("a leased same-head replacement preserves the original handback without ren
       },
     );
     const body = renderReviewCommentFromReport(report, "none", {
-      previousReviewIdentity: durableReviewCausalIdentity(previous, 321),
+      previousReviewIdentity: previousReviewForRender(previous, 321),
       priorLabelEvents,
       previousLabels: labels,
       prStatusKind: prStatusLabelKindFromReport(report, { comments: [], timeline: [] }, []),
@@ -155,6 +159,58 @@ test("a leased same-head replacement preserves the original handback without ren
     { event: "labeled", label: proofLabel, createdAt: ago(53) },
   ]);
   const pushedHead = "b".repeat(40);
+  const cleanup = (review: Record<string, unknown>) => ({
+    user: prior.user,
+    body: markedReviewCommentForTest(
+      321,
+      stalePullRequestReviewComment({
+        number: 321,
+        stale: { reportHeadSha: sha, liveHeadSha: pushedHead, reason: "head changed" },
+        previousReviewCommentBody: String(review.body),
+        previousReviewIdentity: previousReviewForRender(review, 321),
+      }),
+    ),
+  });
+  const stale = cleanup(prior);
+  assert.equal(durableReviewCausalIdentity(stale, 321), null);
+  assert.doesNotMatch(stale.body, /clawsweeper-(verdict|review-state|review-version)[: ]/);
+  const afterCleanup = render("required", ago(10), 100, stale, [], pushedHead);
+  assert.deepEqual(durableReviewCausalIdentity(afterCleanup, 321)?.priorHead, {
+    kind: "waiting_on_maintainer",
+    sha,
+    reviewedAt: assigned,
+  });
+  assert.deepEqual(
+    previousReviewForRender(cleanup(stale), 321),
+    previousReviewForRender(stale, 321),
+  );
+  assert.equal(previousReviewForRender(stale, 322), null);
+  assert.equal(previousReviewForRender({ ...stale, user: { login: "reporter" } }, 321), null);
+  assert.equal(
+    previousReviewForRender(
+      {
+        ...stale,
+        body: stale.body.replace("prior_handoff=waiting_on_maintainer", "prior_handoff=unknown"),
+      },
+      321,
+    ),
+    null,
+  );
+  assert.equal(
+    durableReviewCausalIdentity(render("required", ago(9), 101, stale, [], "c".repeat(40)), 321)
+      ?.priorHead,
+    undefined,
+  );
+  assert.equal(
+    durableReviewCausalIdentity(render("maintainer", ago(9), 102, stale, [], pushedHead), 321)
+      ?.priorHead,
+    undefined,
+  );
+  assert.equal(previousReviewForRender(cleanup(generic), 321), null);
+  assert.equal(
+    previousReviewForRender(cleanup({ ...prior, user: { login: "reporter" } }), 321),
+    null,
+  );
   const legacy = {
     ...prior,
     body: prior.body

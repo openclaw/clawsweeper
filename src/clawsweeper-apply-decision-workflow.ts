@@ -86,7 +86,7 @@ import {
 import { rawCommentBody } from "./clawsweeper-review-comments.js";
 import {
   canPatchReviewComment,
-  durableReviewCausalIdentity,
+  previousReviewForRender,
   losslessReviewComment,
 } from "./clawsweeper-review-comment-state.js";
 import { DurableReviewPublicationBlockedError } from "./clawsweeper-review-comment-publication.js";
@@ -2120,7 +2120,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         priorLabelEvents: pullContext?.[completeActivityContextSymbol]?.timeline ??
           pullContext?.[labelOnlyActivityContextSymbol]?.timeline ??
           (pullContext?.counts?.timelineTruncated ? undefined : pullContext?.timeline),
-        previousReviewIdentity: durableReviewCausalIdentity(existingReviewComment, number),
+        previousReviewIdentity: previousReviewForRender(existingReviewComment, number),
         previousLabels,
         suppressAutomationMarkers,
       };
@@ -2135,6 +2135,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           ? stalePullRequestReviewComment({
               number,
               stale: stalePrReviewHead,
+              previousReviewIdentity: suppressAutomationMarkers ? null : renderOptions.previousReviewIdentity,
               ...(!suppressAutomationMarkers && renderOptions.previousReviewCommentBody
                 ? { previousReviewCommentBody: renderOptions.previousReviewCommentBody }
                 : {}),
@@ -2548,8 +2549,9 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
             if (finalCanonicalGuard.stopApply) break;
             if (finalCanonicalGuard.skipCurrentItem) continue;
             existingReviewComment = latestLeaseState.comment;
-            renderOptions.previousReviewIdentity = durableReviewCausalIdentity(existingReviewComment, number);
-            if (staleCanonicalCommentSyncPending || (item.kind === "pull_request" && renderOptions.previousReviewIdentity)) {
+            const hadPreviousReview = Boolean(renderOptions.previousReviewIdentity);
+            renderOptions.previousReviewIdentity = previousReviewForRender(existingReviewComment, number);
+            if (staleCanonicalCommentSyncPending || (item.kind === "pull_request" && (hadPreviousReview || renderOptions.previousReviewIdentity))) {
               const latestReviewCommentBody = rawCommentBody(existingReviewComment);
               if (latestReviewCommentBody.trim()) {
                 renderOptions.previousReviewCommentBody = latestReviewCommentBody;

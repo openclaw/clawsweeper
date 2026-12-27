@@ -82,7 +82,9 @@ export function createApplyGuardPolicy(
     if (conflictBlock) return { reason: conflictBlock, verified: pull.mergeable === true };
 
     const timeline = ghPaged<unknown>(`repos/${targetRepo()}/issues/${number}/timeline`);
-    const headActivity = pullRequestHeadActivity(number, pull, timeline);
+    const headActivity = pullRequestHeadActivity(number, pull, timeline, true);
+    if (headActivity.ciAuthorizationPending)
+      return verified("current-head CI requires maintainer authorization");
     return lowSignalUnmergeablePrAuthorActivityBlock({
       author: pull.user?.login ?? "",
       createdAt: pull.created_at ?? "",
