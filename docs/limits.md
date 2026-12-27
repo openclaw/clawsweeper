@@ -376,7 +376,7 @@ oversized PRs and PR security holds) with a pinned head, the queue keeps the row
 reason instead of deleting it. Scheduled offers then dedupe with that
 `dedupe_reason`, automatic recoveries dedupe with `dedupe_scope: review_hold`,
 and neither claims a run, so neither debits the scheduled budget nor counts
-toward `review_runaway_health`. Except for [same-diff edits on oversized PRs](oversized-pr-close-policy.md),
+toward `review_runaway_health`. Except for [verified edits on oversized PRs](oversized-pr-close-policy.md),
 organic events, commands, manual reviews, the
 parked terminal check, and parked-review fresh recovery release it exactly as
 for `source_drift_loop`. The Worker must recognize a hold reason before a

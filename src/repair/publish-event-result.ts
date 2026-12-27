@@ -306,7 +306,7 @@ async function publishEventResult(options: EventOptions): Promise<void> {
     legacyTuplelessReviewLease,
     disposition: applyDisposition,
   } = exactEventApplyProof(actions, Number(options.itemNumber), snapshotActionTaken);
-  const requeueLatestExpected = eventApplyRequeueLatestExpected({
+  let requeueLatestExpected = eventApplyRequeueLatestExpected({
     disposition: applyDisposition,
     exactEventPublication: options.exactEventPublication,
     legacyTuplelessReviewLease,
@@ -413,7 +413,7 @@ async function publishEventResult(options: EventOptions): Promise<void> {
     const commentId = frontMatterValue(markdown, "review_lease_comment_id");
     if (owner && commentId && validReviewLeaseIdentity(owner, commentId)) {
       try {
-        runClawsweeper(options, [
+        const result = runClawsweeper(options, [
           "expire-review-lease",
           "--repo",
           options.targetRepo,
@@ -428,6 +428,7 @@ async function publishEventResult(options: EventOptions): Promise<void> {
             ? ["--oversized-report", artifact]
             : []),
         ]);
+        if (result === "requeue_latest") requeueLatestExpected = true;
       } catch (error) {
         // The lossless comment GET reports only its HTTP status.
         if (
@@ -1007,13 +1008,13 @@ function validateItemNumber(itemNumber: string): void {
   if (!/^[0-9]+$/.test(itemNumber)) throw new Error(`Invalid item number: ${itemNumber}`);
 }
 
-function runClawsweeper(options: EventOptions, args: readonly string[]): void {
+function runClawsweeper(options: EventOptions, args: readonly string[]): string {
   const cli = join(options.codeRoot, "dist/clawsweeper.js");
   const child = spawnSync(process.execPath, [cli, ...args], {
     cwd: options.workRoot,
     encoding: "utf8",
     maxBuffer: 8 * 1024 * 1024,
-    stdio: ["inherit", "inherit", "pipe"],
+    stdio: ["inherit", args.includes("--oversized-report") ? "pipe" : "inherit", "pipe"],
     env: process.env,
   });
   const stderr = child.stderr ?? "";
@@ -1028,4 +1029,5 @@ function runClawsweeper(options: EventOptions, args: readonly string[]): void {
     );
     throw ghRetryKind(error) === "throttle" ? new GitHubRateLimitError(error) : error;
   }
+  return child.stdout?.trim() ?? "";
 }

@@ -93,16 +93,24 @@ export function hasScheduledSecurityHold(
   number: number,
   headSha?: string,
 ): boolean {
-  return comments.some((value) => {
-    if (!value || typeof value !== "object") return false;
+  return Boolean(scheduledSecurityHoldMarker(comments, number, headSha));
+}
+
+export function scheduledSecurityHoldMarker(
+  comments: readonly unknown[],
+  number: number,
+  headSha?: string,
+): string | undefined {
+  for (const value of comments) {
+    if (!value || typeof value !== "object") continue;
     const comment = value as { user?: { login?: string }; author?: string; body?: string };
     const author = (comment.user?.login ?? comment.author ?? "").toLowerCase();
-    if (!CLAWSWEEPER_APP_BOT_LOGINS.has(author)) return false;
-    return [
+    if (!CLAWSWEEPER_APP_BOT_LOGINS.has(author)) continue;
+    const hold = [
       ...String(comment.body ?? "").matchAll(
         /<!--\s*clawsweeper-security:security-sensitive\b[^>]*-->/g,
       ),
-    ].some(([marker]) => {
+    ].find(([marker]) => {
       const items = [...marker.matchAll(/\sitem=([^\s>]*)/g)];
       const shas = [...marker.matchAll(/\ssha=([^\s>]*)/g)];
       const item = items.length === 1 ? items[0]?.[1] : undefined;
@@ -124,5 +132,7 @@ export function hasScheduledSecurityHold(
         sha.toLowerCase() !== headSha.toLowerCase()
       );
     });
-  });
+    if (hold) return hold[0];
+  }
+  return undefined;
 }

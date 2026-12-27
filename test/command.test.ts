@@ -62,6 +62,12 @@ if (args[0] !== "api" || args[1] !== "repos/${repo}/issues/comments/9991") proce
 if (args.includes("DELETE")) {
   fs.writeFileSync(${JSON.stringify(patchPath)}, JSON.stringify({ deleted: true }));
 } else if (args.includes("PATCH")) {
+  if (args.includes("--input")) {
+    const patch = JSON.parse(fs.readFileSync(args[args.indexOf("--input")+1], "utf8"));
+    fs.writeFileSync(${JSON.stringify(patchPath)}, JSON.stringify(patch));
+    console.log(JSON.stringify({id:9991, user:{login:"clawsweeper[bot]"}, ...patch}));
+    process.exit(0);
+  }
   const field = args.find((arg) => arg.startsWith("body="));
   if (!field) process.exit(2);
   fs.writeFileSync(${JSON.stringify(patchPath)}, JSON.stringify({ body: field.slice(5) }));
@@ -136,7 +142,9 @@ process.stdout.write(JSON.stringify(JSON.parse(fs.readFileSync(${JSON.stringify(
     report,
     `---\ntype: pull_request\nnumber: 357\npull_head_sha: ${head}\nreviewed_at: 2026-09-02T21:00:05Z\nreview_lease_owner: worker-1\nreview_lease_comment_id: 9991\nclose_reason: oversized_pull_request\n---\n`,
   );
-  const leased = withQuietReviewStartStatusLease(original, {
+  const hold = `<!-- clawsweeper-security:security-sensitive item=357 sha=${head} -->`;
+  const prior = original.replace("<!--", `${hold}\n\n<!--`);
+  const leased = withQuietReviewStartStatusLease(prior, {
     number: 357,
     kind: "pull_request",
     purpose: "oversized",
@@ -178,6 +186,7 @@ process.stdout.write(JSON.stringify(JSON.parse(fs.readFileSync(${JSON.stringify(
     if (expected === "oversized") {
       const note = JSON.parse(readFileSync(patchPath, "utf8")).body;
       assert.doesNotMatch(leased, /review started/);
+      assert.ok(note.includes(hold), "the size notice must preserve the security hold");
       assert.match(note, /skipped automatic review.*224,996.*50,000.*size: accepted-large/);
       assert.doesNotMatch(note, /Codex review|review-status:started|closed this pull request/);
       assert.match(note, /<!-- clawsweeper-review item=357 -->$/);

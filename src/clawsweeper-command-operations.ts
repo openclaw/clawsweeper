@@ -31,6 +31,8 @@ import {
   oversizedReviewSkipped,
 } from "./clawsweeper-oversized-pr-policy.js";
 import { reviewVersionMarkerFromReport } from "./clawsweeper-review-comment-automation.js";
+import { upsertReviewComment } from "./clawsweeper-review-comment-publication.js";
+import { scheduledSecurityHoldMarker } from "./scheduled-advisory-policy.js";
 import { reviewCommentMarker } from "./clawsweeper-review-comment-identity.js";
 import { backgroundReviewFromEnv } from "./clawsweeper-review-lease.js";
 import {
@@ -283,13 +285,13 @@ export function createCommandOperations(dependencies: CreateCommandOperationsDep
         reviewLeaseRevisionFromReport(report) === live.decision.head &&
         startedMarker.includes(` sha=${live.decision.head} `)
       ) {
-        const note = [
-          oversizedReviewSkipped(live.decision),
-          version,
-          reviewCommentMarker(itemNumber),
-        ];
-        ghWithRetry(["api", path, "--method", "PATCH", "-f", `body=${note.join("\n\n")}`]);
+        const security = scheduledSecurityHoldMarker([comment], itemNumber, live.decision.head);
+        const note = [oversizedReviewSkipped(live.decision), security, version].filter(Boolean);
+        upsertReviewComment(itemNumber, note.join("\n\n"), comment);
         return;
+      }
+      if (live.admitted || reviewLeaseRevisionFromReport(report) !== live.decision.head) {
+        console.log("requeue_latest");
       }
     }
     if (releaseOwner && dedicated) {

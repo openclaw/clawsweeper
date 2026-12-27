@@ -3,7 +3,12 @@ import { createHmac } from "node:crypto";
 import { sha256 } from "./content-hash.js";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { clearInPlaceReviewStartStatus } from "./review-comment-markers.js";
+import {
+  clearInPlaceReviewStartStatus,
+  OVERSIZED_REVIEW_STATUS,
+  REVIEW_STARTED_STATUS,
+  REVIEW_STATUS_PREFIX,
+} from "./review-comment-markers.js";
 import { CLAWSWEEPER_BOT_LOGINS } from "./clawsweeper-bot-identity.js";
 import {
   fetchDurableCursor,
@@ -17,7 +22,7 @@ import {
   runReviewRecoveryLabelBackfill,
 } from "./review-recovery-label-backfill.js";
 
-export const REVIEW_PLACEHOLDER_MARKER = "ClawSweeper status: review started.";
+export const REVIEW_PLACEHOLDER_MARKER = REVIEW_STARTED_STATUS;
 export const DEFAULT_REVIEW_PLACEHOLDER_MAX_CHECKS = 20;
 export const DEFAULT_REVIEW_PLACEHOLDER_MIN_AGE_HOURS = 2;
 export const DEFAULT_REVIEW_PLACEHOLDER_MAX_RECOVERIES = 5;
@@ -179,7 +184,11 @@ export function isOrphanedReviewPlaceholder(
   minimumAgeHours = DEFAULT_REVIEW_PLACEHOLDER_MIN_AGE_HOURS,
 ): boolean {
   if (!comment || !isClawSweeperBotComment(comment)) return false;
-  if (typeof comment.body !== "string" || !comment.body.includes(REVIEW_PLACEHOLDER_MARKER)) {
+  if (
+    typeof comment.body !== "string" ||
+    (!comment.body.includes(REVIEW_PLACEHOLDER_MARKER) &&
+      !comment.body.startsWith(OVERSIZED_REVIEW_STATUS))
+  ) {
     return false;
   }
   const createdAtMs = commentCreatedAtMs(comment);
@@ -482,7 +491,7 @@ export async function runReviewPlaceholderRecovery(
   // advances through every examined search slot, not only actionable rows, so
   // a permanent false positive cannot pin later placeholders behind it.
   const searchCandidates = async (state: ReviewPlaceholderState): Promise<void> => {
-    const query = `repo:${repo} "${REVIEW_PLACEHOLDER_MARKER}" in:comments updated:>=${updatedSince} is:${state}`;
+    const query = `repo:${repo} "${REVIEW_STATUS_PREFIX}" in:comments updated:>=${updatedSince} is:${state}`;
     const cursor = cursors.get(state)!;
     const pages = new Map<number, { items: unknown[]; total: number; incomplete: boolean }>();
     const fetchPage = async (page: number) => {
