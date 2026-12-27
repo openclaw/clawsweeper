@@ -67,6 +67,12 @@ is a Barnacle hold. Check for newer reporter requests or superseding activity;
 unchanged assignments are not republished. ClawSweeper does not send reminders or
 write `no-stale` for handoffs. Barnacle owns notices and their full grace period.
 
+For rollout, enable the ClawSweeper publisher first where possible. Keep
+manual `no-stale` protection until both changes are active and Barnacle
+recognizes the matching issue labels or current-head PR review. Publication
+alone does not stop Barnacle warnings. Barnacle can recognize CI approval
+waits independently once its own change is active.
+
 ClawSweeper also rechecks live holds and removal history before an inactivity
 close. A wait without a review or product route, or with outstanding reporter
 work, does not establish a maintainer handoff. The clock restarts when the

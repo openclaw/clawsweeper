@@ -126,6 +126,56 @@ ${prRatingReportSection({ overallTier: "A", proofTier: "NA", patchTier: "A", sum
   });
 }
 
+test("ready confirmations retain the first pass beyond the display history without assigning a typed block", () => {
+  const label = "status: 👀 ready for maintainer look";
+  const first = "2026-10-01T00:00:00.000Z";
+  const render = (
+    index: number,
+    previous: string,
+    head = reviewedHead,
+    events: unknown[] = [],
+    labels = [label],
+  ) => {
+    const report = reviewReport({
+      reviewed_at: new Date(Date.parse(first) + index * 86400000).toISOString(),
+      pull_head_sha: head,
+      review_lease_comment_id: String(100 + index),
+    });
+    return markedReviewCommentForTest(
+      fixture.item,
+      renderReviewCommentFromReport(report, "none", {
+        previousReviewCommentBody: previous,
+        previousReviewIdentity: durableReviewCausalIdentityFromBody(previous, fixture.item),
+        prStatusKind: "ready_for_maintainer_look",
+        previousLabels: labels,
+        priorLabelEvents: events,
+      }),
+    );
+  };
+  let body = render(0, "");
+  assert.doesNotMatch(body, / handoff_since=/);
+  for (let index = 1; index <= 10; index++) {
+    body = render(index, body);
+    const verdict = body
+      .split("\n")
+      .find((line) => line.startsWith("<!-- clawsweeper-verdict:pass "));
+    assert.ok(verdict?.endsWith(" handoff_since=" + first + " -->"));
+    assert.ok(!verdict.includes(" handoff="));
+    assert.equal(durableReviewCausalIdentityFromBody(body, fixture.item)?.state, "ready");
+  }
+  const changed = reviewedHead === "e".repeat(40) ? "f".repeat(40) : "e".repeat(40);
+  for (const reset of [
+    render(11, body, changed),
+    render(11, body, reviewedHead, [], []),
+    render(11, body, reviewedHead, [
+      { event: "unlabeled", label, createdAt: "2026-10-11T01:00:00Z" },
+    ]),
+    render(11, body.replace("clawsweeper-verdict:pass ", "clawsweeper-verdict:needs-human ")),
+  ]) {
+    assert.doesNotMatch(reset, / handoff_since=/);
+  }
+});
+
 function finding(body = "Preserve the active review lease before cleanup.") {
   return {
     record: reviewFinding({

@@ -698,11 +698,12 @@ export function durableReviewCausalIdentityFromBody(
     Date.parse(assigned) <= Date.parse(version.reviewedAt);
   return {
     ...(assignedToMaintainer ? { assignedToMaintainer: true } : {}),
+    ...(assignedToMaintainer && validSince ? { handoffSince: assigned } : {}),
     ...(priorHead ? { priorHead } : {}),
     ...(handback ? { handback } : {}),
     ...(state === "blocked" &&
     (handoff === "waiting_on_maintainer" || handoff === "needs_maintainer_proof_decision")
-      ? { handoff, ...(typedAssignment && validSince ? { handoffSince: assigned } : {}) }
+      ? { handoff }
       : {}),
     reviewedAt: version.reviewedAt,
     headSha: versionHeadSha,

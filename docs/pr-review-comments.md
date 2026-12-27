@@ -1102,7 +1102,8 @@ They follow `source_revision` and precede any incoming `handoff`, so switching
 from review to a proof decision preserves both assignments in the verdict.
 
 On a confirmed continuation, optional `handoff_since=<UTC timestamp>` follows
-`handoff=<kind>` before `hold`. It preserves the first typed review time for
+`handoff=<kind>` before `hold`. On a `pass` verdict it follows `source_revision`
+and any outgoing handback pair, without `handoff`. It preserves the first typed review time for
 reminders only. It does not authorize a hold or date a handback. Without it,
 use the current typed review time. A push, changed assignment, intervening
 removal or untyped block breaks continuity.

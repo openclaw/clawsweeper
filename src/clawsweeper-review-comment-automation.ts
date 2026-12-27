@@ -173,15 +173,22 @@ export function reviewAutomationMarkersFromReport(
     !reviewReadiness.normalizationFailed
       ? prStatusLabelKindFromReport(markdown, { comments: [], timeline: [] }, [])
       : null;
-  let handoffAttr = "";
-  if (handoff === "waiting_on_maintainer" || handoff === "needs_maintainer_proof_decision") {
-    handoffAttr = ` handoff=${handoff}`;
-    const label = prStatusLabelForKind(handoff).name;
+  const assignment =
+    markerState === "ready"
+      ? "ready_for_maintainer_look"
+      : handoff === "waiting_on_maintainer" || handoff === "needs_maintainer_proof_decision"
+        ? handoff
+        : null;
+  const handoffAttr =
+    assignment && assignment !== "ready_for_maintainer_look" ? ` handoff=${assignment}` : "";
+  let sinceAttr = "";
+  if (assignment) {
+    const label = prStatusLabelForKind(assignment).name;
     if (
       previous?.handoffSince &&
-      previous.handoff === handoff &&
+      previousKind === assignment &&
       previous.headSha === headSha &&
-      options.prStatusKind === handoff &&
+      options.prStatusKind === assignment &&
       options.previousLabels?.includes(label) &&
       Date.parse(previous.reviewedAt) <= Date.parse(reviewedAt) &&
       Date.parse(previous.handoffSince) < Date.parse(reviewedAt) &&
@@ -198,11 +205,11 @@ export function reviewAutomationMarkersFromReport(
         );
       })
     ) {
-      handoffAttr += ` handoff_since=${markerAttributeValue(previous.handoffSince)}`;
+      sinceAttr = ` handoff_since=${markerAttributeValue(previous.handoffSince)}`;
     }
   }
   const needsHumanVerdict = (hold: NeedsHumanHold): string =>
-    `<!-- clawsweeper-verdict:${decision === "keep_open" && nextStepAssessments(reviewed.nextStep).some((step) => step.kind === "author_hold") ? "human-review" : "needs-human"} ${baseAttrs}${handoffAttr} hold=${hold} findings=${findingCount} -->`;
+    `<!-- clawsweeper-verdict:${decision === "keep_open" && nextStepAssessments(reviewed.nextStep).some((step) => step.kind === "author_hold") ? "human-review" : "needs-human"} ${baseAttrs}${handoffAttr}${handoffAttr ? sinceAttr : ""} hold=${hold} findings=${findingCount} -->`;
   if (reviewReadiness.normalizationFailed) {
     return withReviewState(needsHumanVerdict("normalization_failed"));
   }
@@ -238,7 +245,7 @@ export function reviewAutomationMarkersFromReport(
   }
   if (decision === "keep_open") {
     if (reviewReadiness.state === "ready") {
-      return withReviewState(`<!-- clawsweeper-verdict:pass ${baseAttrs} -->`);
+      return withReviewState(`<!-- clawsweeper-verdict:pass ${baseAttrs}${sinceAttr} -->`);
     }
     if (reviewReadiness.state === "needs-changes") {
       return withReviewState(`<!-- clawsweeper-verdict:needs-changes ${baseAttrs} -->`);
