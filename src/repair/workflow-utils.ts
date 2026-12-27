@@ -366,9 +366,17 @@ async function runCli(): Promise<void> {
         .split("\n")
         .find((line) => line.startsWith("pending_pushes="));
       const examined = itemNumberSet(optionalString("examined-items"));
-      if (!selected || !examined?.size) break;
+      if (!selected) break;
+      const pushes = pendingCommentSyncEntries(
+        JSON.parse(selected.slice("pending_pushes=".length)),
+      );
+      const actions = readApplyActions(requiredString("report-path"));
+      const cutoff = actions.find(
+        (entry) => entry.action === "skipped_runtime_budget" && entry.number,
+      );
+      const interrupted = pushes.find((push) => push.number === cutoff?.number);
       const terminal = new Set(
-        readApplyActions(requiredString("report-path"))
+        actions
           .filter(
             (entry) =>
               reportsReviewCommentSync(entry) ||
@@ -377,14 +385,15 @@ async function runCli(): Promise<void> {
           )
           .map((entry) => entry.number),
       );
-      const completed = pendingCommentSyncEntries(
-        JSON.parse(selected.slice("pending_pushes=".length)),
-      ).filter((entry) => examined.has(entry.number) && terminal.has(entry.number));
+      const completed = pushes.filter(
+        (entry) => examined?.has(entry.number) && terminal.has(entry.number),
+      );
       if (
-        completed.length &&
+        (completed.length || interrupted) &&
         !githubReadModelRequestSync("pending-comment-sync", {
           repository: requiredString("target-repo"),
           completed,
+          interrupted,
         })?.ok
       )
         console.warn(
