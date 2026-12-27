@@ -46,6 +46,7 @@ import { writeExactReviewFailureDiagnostics } from "../dist/clawsweeper-review-f
 import {
   hydratePullRequestReviewSource,
   materializePullRequestReviewTree as materializeContextReviewTree,
+  resolveReviewBlobSizes,
 } from "../dist/clawsweeper-context-hydration.js";
 import * as gitHubRuntime from "../dist/clawsweeper-github-runtime.js";
 import { createReviewRuntime } from "../dist/clawsweeper-review-runtime.js";
@@ -4310,26 +4311,30 @@ test("production review checkout resolves missing blob sizes without a tree list
 test("review blob sizes read exactly the missing objects in bounded batches", () => {
   // Production: openclaw/openclaw's recursive tree listing became truncated, so
   // a whole-tree size lookup failed every review whose checkout lacked a blob.
-  const ids = Array.from({ length: 150 }, (_, index) => index.toString(16).padStart(40, "0"));
+  const ids = Array.from({ length: 750 }, (_, index) => index.toString(16).padStart(40, "0"));
   const queries: string[] = [];
   const result = githubReviewBlobSizes({
     repository: "openclaw/openclaw",
     objectIds: [...ids, ids[0]!],
-    request: (query) => {
-      queries.push(query);
-      const response: Record<string, unknown> = {};
-      for (const [, alias, oid] of query.matchAll(/(b\d+): object\(oid: "([0-9a-f]{40})"\)/g)) {
-        response[alias!] = oid === ids[149] ? null : { oid, byteSize: 7 };
-      }
-      return response;
+    request: (batch) => {
+      queries.push(...batch);
+      return batch.map((query) => {
+        const response: Record<string, unknown> = {};
+        for (const [, alias, oid] of query.matchAll(/(b\d+): object\(oid: "([0-9a-f]{40})"\)/g)) {
+          response[alias!] = oid === ids[749] ? null : { oid, byteSize: 7 };
+        }
+        return response;
+      });
     },
   });
-  assert.equal(queries.length, 2);
+  assert.equal(queries.length, 3);
+  for (const query of queries)
+    assert.ok(query.length < 30_000, "a query must fit in a Windows command line");
   assert.match(queries[0]!, /repository\(owner: "openclaw", name: "openclaw"\)/);
-  assert.equal(result.size, 149);
+  assert.equal(result.size, 749);
   assert.equal(result.get(ids[0]!), 7);
   assert.equal(
-    result.has(ids[149]!),
+    result.has(ids[749]!),
     false,
     "an unknown object stays missing so the caller fails closed",
   );
@@ -4338,7 +4343,7 @@ test("review blob sizes read exactly the missing objects in bounded batches", ()
       githubReviewBlobSizes({
         repository: "openclaw/openclaw",
         objectIds: [ids[0]!],
-        request: () => ({ b0: { oid: ids[1], byteSize: 7 } }),
+        request: () => [{ b0: { oid: ids[1], byteSize: 7 } }],
       }),
     /invalid bounded review blob metadata/,
   );
@@ -4347,10 +4352,52 @@ test("review blob sizes read exactly the missing objects in bounded batches", ()
       githubReviewBlobSizes({
         repository: "openclaw/openclaw",
         objectIds: ['" } evil'],
-        request: () => ({}),
+        request: () => [],
       }),
     /invalid bounded review blob metadata request/,
   );
+});
+
+test("a head far behind its base sizes thousands of missing blobs inside the deadline", () => {
+  // Production: openclaw/openclaw#228044 was eight days behind main and lacked
+  // 12,032 blobs. Sequential 100-object queries needed about 86 seconds of the
+  // 30-second deadline, so every retry failed the same way.
+  const root = mkdtempSync(join(tmpdir(), "review-blob-sizes-"));
+  const ids = Array.from({ length: 3000 }, (_, index) => index.toString(16).padStart(40, "0"));
+  try {
+    withMockGh(
+      root,
+      `const query = process.argv.find((arg) => arg.startsWith("query="));
+const response = {};
+for (const [, alias, oid] of query.matchAll(/(b\\d+): object\\(oid: "([0-9a-f]{40})"\\)/g))
+  response[alias] = { oid, byteSize: 7 };
+setTimeout(() => process.stdout.write(JSON.stringify(response)), 300);`,
+      () =>
+        withGitHubRun(() => {
+          const sizes = resolveReviewBlobSizes(ids, 6_000);
+          assert.equal(sizes.size, ids.length);
+        }),
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a slow blob size lookup is not reported as a scanner refusal", () => {
+  const root = mkdtempSync(join(tmpdir(), "review-blob-sizes-slow-"));
+  const ids = Array.from({ length: 3000 }, (_, index) => index.toString(16).padStart(40, "0"));
+  try {
+    withMockGh(root, `setTimeout(() => process.stdout.write("{}"), 10_000);`, () =>
+      withGitHubRun(() =>
+        assert.throws(
+          () => resolveReviewBlobSizes(ids, 1_000),
+          (error: unknown) => error instanceof gitHubRuntime.GitHubOperationDeadlineError,
+        ),
+      ),
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("large pinned deltas hydrate historical blobs after head checkout and produce the full offline binary patch", (t) => {

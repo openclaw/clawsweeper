@@ -2324,13 +2324,18 @@ function throwBlobMetadataUnavailable(): never {
   );
 }
 
-// One aliased GraphQL query reads at most this many blob sizes.
-export const REVIEW_BLOB_SIZE_BATCH = 100;
+// One aliased GraphQL query reads at most this many blob sizes. `gh` takes the
+// query as an argument, and Windows caps a whole command line at 32,767 characters.
+export const REVIEW_BLOB_SIZE_BATCH = 300;
 
 /**
  * Reads the size of exactly the blobs a review checkout lacks. A recursive tree
  * listing cannot serve this: GitHub truncates it once a repository's tree passes
  * its response limit, and openclaw/openclaw crossed that limit.
+ *
+ * `request` gets every query at once so it can run them concurrently. A head a
+ * week behind its base lacks over 12,000 blobs; reading those in sequence cannot
+ * finish inside the metadata deadline, on any retry.
  */
 export function githubReviewBlobSizes({
   repository,
@@ -2339,7 +2344,7 @@ export function githubReviewBlobSizes({
 }: {
   repository: string;
   objectIds: readonly string[];
-  request: (query: string) => unknown;
+  request: (queries: readonly string[]) => readonly unknown[];
 }): ReadonlyMap<string, number> {
   const match = repository.match(/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/);
   if (
@@ -2355,8 +2360,12 @@ export function githubReviewBlobSizes({
   }
   const sizes = new Map<string, number>();
   const unique = [...new Set(objectIds)];
+  const batches: string[][] = [];
   for (let offset = 0; offset < unique.length; offset += REVIEW_BLOB_SIZE_BATCH) {
-    const batch = unique.slice(offset, offset + REVIEW_BLOB_SIZE_BATCH);
+    batches.push(unique.slice(offset, offset + REVIEW_BLOB_SIZE_BATCH));
+  }
+  if (batches.length === 0) return sizes;
+  const queries = batches.map((batch) => {
     // Owner, name and object IDs are validated above; nothing else is interpolated.
     const fields = batch
       .map(
@@ -2364,9 +2373,11 @@ export function githubReviewBlobSizes({
           `b${index}: object(oid: "${objectId}") { ... on Blob { oid byteSize } }`,
       )
       .join(" ");
-    const response = request(
-      `query { repository(owner: "${match[1]}", name: "${match[2]}") { ${fields} } }`,
-    ) as Record<string, unknown> | null;
+    return `query { repository(owner: "${match[1]}", name: "${match[2]}") { ${fields} } }`;
+  });
+  const responses = request(queries);
+  for (const [position, batch] of batches.entries()) {
+    const response = responses[position] as Record<string, unknown> | null | undefined;
     if (!response || typeof response !== "object") {
       throw new Error("incomplete bounded review blob metadata response");
     }

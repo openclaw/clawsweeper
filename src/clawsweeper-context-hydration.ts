@@ -68,6 +68,13 @@ export function reviewBlobMetadataArgs(query: string): string[] {
   return ["api", "graphql", "-f", `query=${query}`, "--jq", ".data.repository"];
 }
 
+function readReviewBlobMetadata(queries: readonly string[], deadlineAt: number): unknown[] {
+  return ghJsonEach<unknown>(queries.map(reviewBlobMetadataArgs), { deadlineAt }).map((read) => {
+    if (!read.ok) throw read.error;
+    return read.value;
+  });
+}
+
 function compactMappedSlice<T>(
   items: readonly T[],
   limit: number,
@@ -821,7 +828,7 @@ function hydratePullRequestReviewSource(options: {
             return githubReviewBlobSizes({
               repository: targetRepo(),
               objectIds,
-              request: (query) => ghJson(reviewBlobMetadataArgs(query), { deadlineAt }),
+              request: (queries) => readReviewBlobMetadata(queries, deadlineAt),
             });
           } catch (error) {
             if (error instanceof GitHubOperationDeadlineError) {
@@ -879,15 +886,14 @@ function compactPullCommit(value: unknown): unknown {
 export { authorPrBudget, ensurePullRequestReviewHead, removePullRequestReviewTree };
 
 export function resolveReviewBlobSizes(objectIds: readonly string[], timeoutMs: number) {
+  // A missed deadline here means GitHub was slow, so it stays a retryable checkout
+  // failure. An AgentInputScanError would park the item as scanner_refused until an
+  // explicit request, though nothing in its content was refused.
   const deadlineAt = Date.now() + timeoutMs;
   return githubReviewBlobSizes({
     repository: targetRepo(),
     objectIds,
-    request: (query) => {
-      const remaining = deadlineAt - Date.now();
-      if (remaining <= 0) throw new AgentInputScanError("deadline");
-      return ghJsonOnce(reviewBlobMetadataArgs(query), remaining);
-    },
+    request: (queries) => readReviewBlobMetadata(queries, deadlineAt),
   });
 }
 
