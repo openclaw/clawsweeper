@@ -856,7 +856,13 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
                 !Array.isArray(record.pull_requests) ||
                 record.pull_requests.length === 0)))
         ) {
-          observe(record.created_at);
+          const terminalCancellation =
+            !needsApproval && record.status === "completed" && record.conclusion === "cancelled";
+          const sourceRepo =
+            pull.head?.repo?.full_name ?? nonBlankStringOrUndefined(runRepo.full_name);
+          const forkCancellation =
+            terminalCancellation && sourceRepo?.toLowerCase() !== targetRepo().toLowerCase();
+          if (!forkCancellation) observe(record.created_at);
           if (!checkAuthorization) continue;
           const workflow = record.workflow_id ?? record.path ?? record;
           if (ambiguous.has(workflow)) continue;
@@ -922,11 +928,7 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
             clearedApprovals.add(workflow);
             continue;
           }
-          if (
-            !needsApproval &&
-            record.status === "completed" &&
-            record.conclusion === "cancelled"
-          ) {
+          if (terminalCancellation) {
             const history = executionCandidates.get(workflow) ?? [];
             history.push({ created: runCreatedAtMs, run: record });
             executionCandidates.set(workflow, history);
@@ -965,7 +967,8 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
           if (at === null) continue;
           if (at === undefined) throw new Error("first CI execution is unavailable");
           observe(new Date(at).toISOString());
-          if (at > created) firstStartAtMs = Math.max(firstStartAtMs ?? 0, at);
+          if (at > created || run.conclusion === "cancelled")
+            firstStartAtMs = Math.max(firstStartAtMs ?? 0, at);
           ambiguous.delete(workflow);
           break;
         }

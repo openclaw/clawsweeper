@@ -125,8 +125,10 @@ export function reviewAutomationMarkersFromReport(
         ? previous.state === "needs-changes"
           ? previous.priorHead
           : undefined
-        : previous.assignedToMaintainer && Date.parse(previous.reviewedAt) < Date.parse(reviewedAt)
-          ? { sha: previous.headSha, reviewedAt: previous.reviewedAt }
+        : previous.assignedToMaintainer &&
+            previousKind &&
+            Date.parse(previous.reviewedAt) < Date.parse(reviewedAt)
+          ? { sha: previous.headSha, reviewedAt: previous.reviewedAt, kind: previousKind }
           : undefined
       : undefined;
   const baseAttrs = [
@@ -142,6 +144,7 @@ export function reviewAutomationMarkersFromReport(
       ? [
           `prior_head=${markerAttributeValue(priorHead.sha)}`,
           `prior_head_reviewed_at=${markerAttributeValue(priorHead.reviewedAt)}`,
+          `prior_handoff=${priorHead.kind}`,
         ]
       : []),
     ...(handback

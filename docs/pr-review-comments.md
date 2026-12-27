@@ -1109,9 +1109,11 @@ use the current typed review time. A push, changed assignment, intervening
 removal or untyped block breaks continuity.
 
 When a verified maintainer assignment on one head becomes `needs-changes` on
-another, the verdict may carry `prior_head` and `prior_head_reviewed_at` after
-`source_revision` and before any `handback`. They identify the previous head and
-its review, not the push time. Same-head author confirmations retain the pair
+another, the verdict may carry `prior_head`, `prior_head_reviewed_at` and
+`prior_handoff` after `source_revision` and before any `handback`. These identify
+the previous head, its review and the assigned status kind, not the push time.
+An older pair without the kind remains readable but cannot identify which
+wait ended. Never infer the kind from leftover labels. Same-head author confirmations retain the three fields
 independently of the visible history limit. A different state or another push
 clears it. A leased v1 `blocked` decision with `hold=maintainer_decision` also
 qualifies as the prior assignment without a newer `handoff` field. Consumers

@@ -343,6 +343,19 @@ test("only a complete terminal fork cancellation can lack jobs without losing ea
     } as never).pullRequestHeadActivity(7, { ...pull, head }, [], true);
   const empty = { total_count: 0, jobs: [] };
   assert.equal(check(empty).firstStartAtMs, undefined);
+  assert.equal(check(empty).headActivityAtMs, null);
+  const recent = { ...cancelled, created_at: new Date(Date.now() - 86400000).toISOString() };
+  assert.equal(check(empty, [prior, recent]).headActivityAtMs, Date.parse(started_at));
+  assert.equal(check(empty, [recent, prior]).headActivityAtMs, Date.parse(started_at));
+  const immediate = {
+    ...executed,
+    run_id: 31,
+    started_at: recent.created_at,
+    steps: [{ ...executed.steps[0], started_at: recent.created_at }],
+  };
+  const ran = check({ total_count: 1, jobs: [immediate] }, [recent]);
+  assert.equal(ran.headActivityAtMs, Date.parse(recent.created_at));
+  assert.equal(ran.firstStartAtMs, Date.parse(recent.created_at));
   assert.equal(check(empty, [prior, cancelled]).firstStartAtMs, Date.parse(started_at));
   assert.equal(
     check({ total_count: 1, jobs: [{ ...executed, run_id: 31 }] }).firstStartAtMs,

@@ -579,7 +579,7 @@ export function durableReviewCausalIdentityFromBody(
   handoff?: "waiting_on_maintainer" | "needs_maintainer_proof_decision";
   handoffSince?: string;
   assignedToMaintainer?: true;
-  priorHead?: { sha: string; reviewedAt: string };
+  priorHead?: PrHandback & { sha: string };
   handback?: PrHandback;
 } | null {
   const identity = reviewCommentMarker(number);
@@ -669,11 +669,15 @@ export function durableReviewCausalIdentityFromBody(
   const assigned = attr("handoff_since") ?? version.reviewedAt;
   const priorSha = attr("prior_head");
   const priorAt = attr("prior_head_reviewed_at");
+  const priorKind = attr("prior_handoff");
   const boundVerdict =
     sameReview && attr("source_revision") === (version.sourceRevision ?? "unknown");
-  const priorHead =
+  const priorHead: (PrHandback & { sha: string }) | undefined =
     state === "needs-changes" &&
     boundVerdict &&
+    (priorKind === "ready_for_maintainer_look" ||
+      priorKind === "waiting_on_maintainer" ||
+      priorKind === "needs_maintainer_proof_decision") &&
     verdict?.match(/^<!-- clawsweeper-verdict:(needs-changes|needs-human|human-review) /) &&
     priorSha &&
     /^[0-9a-f]{40}$/.test(priorSha) &&
@@ -681,7 +685,7 @@ export function durableReviewCausalIdentityFromBody(
     priorAt &&
     isIsoTimestamp(priorAt, { allowOffset: false }) &&
     Date.parse(priorAt) < Date.parse(version.reviewedAt)
-      ? { sha: priorSha, reviewedAt: priorAt }
+      ? { sha: priorSha, reviewedAt: priorAt, kind: priorKind }
       : undefined;
   const typedAssignment =
     state === "blocked" &&

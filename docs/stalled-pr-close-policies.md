@@ -69,6 +69,8 @@ earliest job start backed by an executed step across all attempts of that run:
 an approval-only attempt does not start the clock, and a later retry cannot
 restart it. A completed fork cancellation with a verified empty jobs inventory
 does not erase an earlier execution or extend the inactivity clock on its own.
+Its creation date does not count as source activity. Without another dated
+source event, the existing missing-evidence guard still keeps the PR open.
 Missing execution history keeps the PR open without a receipt. An older run
 superseded by a newer result does not. A failing job, timeout, arbitrary check
 name or free-text request is not proof of authorization. No new hold applies

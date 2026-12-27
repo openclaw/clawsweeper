@@ -164,6 +164,26 @@ test("ready confirmations retain the first pass beyond the display history witho
     assert.equal(durableReviewCausalIdentityFromBody(body, fixture.item)?.state, "ready");
   }
   const changed = reviewedHead === "e".repeat(40) ? "f".repeat(40) : "e".repeat(40);
+  const returned = markedReviewCommentForTest(
+    fixture.item,
+    renderReviewCommentFromReport(
+      reviewReport(
+        { pull_head_sha: changed, reviewed_at: "2026-10-13T00:00:00.000Z" },
+        "",
+        finding(),
+      ),
+      "none",
+      {
+        previousReviewIdentity: durableReviewCausalIdentityFromBody(body, fixture.item),
+        previousLabels: [label, "status: needs maintainer proof decision"],
+        prStatusKind: "waiting_on_author",
+      },
+    ),
+  );
+  assert.equal(
+    durableReviewCausalIdentityFromBody(returned, fixture.item)?.priorHead?.kind,
+    "ready_for_maintainer_look",
+  );
   for (const reset of [
     render(11, body, changed),
     render(11, body, reviewedHead, [], []),

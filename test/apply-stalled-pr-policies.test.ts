@@ -168,6 +168,7 @@ test("a leased same-head replacement preserves the original handback without ren
     assert.deepEqual(durableReviewCausalIdentity(upgraded, 321)?.priorHead, {
       sha,
       reviewedAt: assigned,
+      kind: "waiting_on_maintainer",
     });
   }
   const wrongLease = {
@@ -184,12 +185,23 @@ test("a leased same-head replacement preserves the original handback without ren
   for (let i = 0; i < 11; i++) {
     assert.ok(
       returned.body.includes(
-        " prior_head=" + sha + " prior_head_reviewed_at=" + former?.reviewedAt + " -->",
+        " prior_head=" +
+          sha +
+          " prior_head_reviewed_at=" +
+          former?.reviewedAt +
+          " prior_handoff=needs_maintainer_proof_decision -->",
       ),
     );
     returned = render("required", ago(55 - i), 42 + i, returned, [], pushedHead);
   }
+  const kindless = {
+    ...returned,
+    body: returned.body.replace(" prior_handoff=needs_maintainer_proof_decision", ""),
+  };
+  assert.equal(durableReviewCausalIdentity(kindless, 321)?.state, "needs-changes");
+  assert.equal(durableReviewCausalIdentity(kindless, 321)?.priorHead, undefined);
   for (const reset of [
+    render("required", ago(30), 66, kindless, ["status: 👀 ready for maintainer look"], pushedHead),
     newHead,
     render("required", ago(30), 62, returned, [], "c".repeat(40)),
     render("maintainer", ago(30), 63, returned, [], pushedHead),
