@@ -5171,19 +5171,6 @@ export class ExactReviewQueue {
       }
     }
 
-    if (request.method === "POST" && url.pathname === "/github-read-model/placeholders") {
-      try {
-        return json(
-          await this.githubWebhookReadModelStore.readPlaceholders(
-            await request.json().catch(() => null),
-          ),
-        );
-      } catch (error) {
-        if (error instanceof StoredJsonCorruptionError) throw error;
-        return json({ error: "invalid_github_webhook_read_model_placeholders_request" }, 400);
-      }
-    }
-
     if (request.method === "POST" && url.pathname === "/artifact-cache/receipt/store") {
       const body = await request.json().catch(() => null);
       const now = Date.now();

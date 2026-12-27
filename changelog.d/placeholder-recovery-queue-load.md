@@ -1,0 +1,1 @@
+- Stop the scheduled recovery of stuck review placeholders from overloading the review queue.
