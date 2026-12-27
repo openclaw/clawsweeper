@@ -1,0 +1,1 @@
+- Editing a re-review comment no longer starts another review or posts another reply when the requested focus stays the same.

@@ -1,0 +1,8 @@
+{
+  "id": "clawsweeper-read-receipt",
+  "configSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  }
+}

@@ -2,7 +2,7 @@ import {
   LEGACY_FIXED_CLOSE_SKIP_ACTIONS,
   LIVE_RECHECK_CLOSE_GUARD_ACTIONS,
 } from "./apply-close-actions.js";
-import { CLAWSWEEPER_BOT_LOGINS } from "./clawsweeper-bot-identity.js";
+import { CLAWSWEEPER_APP_BOT_LOGINS, CLAWSWEEPER_BOT_LOGINS } from "./clawsweeper-bot-identity.js";
 import {
   DEFAULT_REVIEW_CODEX_TIMEOUT_MS,
   PAIR_BLOCKED_CLOSE_ACTIONS,
@@ -12,7 +12,9 @@ import type {
   AcquiredReviewStartLease,
   CloseReason,
   ItemContext,
+  PrHandback,
   PullRequestReviewMarkerState,
+  ReviewCommentRenderOptions,
   ReviewStartStatusCommentOptions,
 } from "./clawsweeper-types.js";
 import {
@@ -50,7 +52,8 @@ import {
   pullHeadShaFromContext,
   reviewCommentMarker,
 } from "./clawsweeper-review-comment-identity.js";
-import { parseIsoMs } from "./iso-time.js";
+import { isIsoTimestamp, parseIsoMs } from "./iso-time.js";
+import { reviewVersionFromTail } from "./review-version.js";
 import { frontMatterValue } from "./report-front-matter.js";
 import {
   pullHeadShaFromReport,
@@ -548,39 +551,11 @@ function newestReviewMarkerAttribute(
   return lastValue;
 }
 
-function durableReviewVersionFromBody(
-  body: string,
-  number: number,
-): {
-  reviewedAt: string;
-  headSha: string | null;
-  sourceRevision: string | null;
-  leaseOwner: string | null;
-  leaseCommentId: string | null;
-} | null {
+function durableReviewVersionFromBody(body: string, number: number) {
   const identity = reviewCommentMarker(number);
   const identityIndex = body.lastIndexOf(identity);
   if (identityIndex < 0 || body.slice(identityIndex + identity.length).trim()) return null;
-  for (const markerComment of trailingHtmlComments(body.slice(0, identityIndex)).reverse()) {
-    const match = markerComment.match(/^<!--\s+clawsweeper-review-version\b([^>]*)-->$/);
-    if (!match) continue;
-    const attributes = match[1] ?? "";
-    const attribute = (name: string) =>
-      attributes.match(new RegExp(`\\b${name}=([^\\s>]+)`))?.[1] ?? null;
-    if (Number(attribute("item")) !== number || attribute("v") !== "1") continue;
-    const reviewedAt = attribute("reviewed_at");
-    if (!reviewedAt || parseIsoMs(reviewedAt) === null) continue;
-    const headSha = attribute("sha");
-    const sourceRevision = attribute("source_revision");
-    return {
-      reviewedAt,
-      headSha: headSha && headSha !== "na" && headSha !== "unknown" ? headSha : null,
-      sourceRevision: sourceRevision && sourceRevision !== "unknown" ? sourceRevision : null,
-      leaseOwner: attribute("lease_owner"),
-      leaseCommentId: attribute("lease_comment_id"),
-    };
-  }
-  return null;
+  return reviewVersionFromTail(body.slice(0, identityIndex), number);
 }
 
 export function durableReviewVersion(
@@ -602,6 +577,11 @@ export function durableReviewCausalIdentityFromBody(
   leaseOwner: string;
   leaseCommentId: number;
   state: PullRequestReviewMarkerState | null;
+  handoff?: "waiting_on_maintainer" | "needs_maintainer_proof_decision";
+  handoffSince?: string;
+  assignedToMaintainer?: true;
+  priorHead?: PrHandback & { sha: string };
+  handback?: PrHandback;
 } | null {
   const identity = reviewCommentMarker(number);
   const identityIndex = body.lastIndexOf(identity);
@@ -654,7 +634,84 @@ export function durableReviewCausalIdentityFromBody(
   ) {
     return null;
   }
+  const verdicts = markers.filter((marker) => marker.startsWith("<!-- clawsweeper-verdict:"));
+  const verdict = verdicts.length === 1 ? verdicts[0] : undefined;
+  const attr = (key: string) =>
+    verdict
+      ?.split(" ")
+      .find((field) => field.startsWith(key + "="))
+      ?.slice(key.length + 1);
+  const sameReview =
+    attr("item") === String(number) &&
+    attr("sha") === versionHeadSha &&
+    attr("reviewed_at") === version.reviewedAt &&
+    attr("lease_owner") === leaseOwner &&
+    attr("lease_comment_id") === leaseCommentId;
+  const matchingVerdict =
+    sameReview && verdict?.startsWith("<!-- clawsweeper-verdict:needs-human ");
+  const released = sameReview ? attr("handback") : undefined;
+  const since = attr("handoff_reviewed_at");
+  const handback: PrHandback | undefined =
+    (released === "ready_for_maintainer_look" ||
+      released === "waiting_on_maintainer" ||
+      released === "needs_maintainer_proof_decision") &&
+    since &&
+    Date.parse(since) <= Date.parse(version.reviewedAt)
+      ? { kind: released, reviewedAt: since }
+      : undefined;
+  const legacyDecision =
+    stateAttribute("hold") === "maintainer_decision" &&
+    (verdicts.length === 0 || (matchingVerdict && attr("hold") === "maintainer_decision"));
+  const handoff = legacyDecision
+    ? "waiting_on_maintainer"
+    : matchingVerdict
+      ? attr("handoff")
+      : null;
+  const assigned = attr("handoff_since") ?? version.reviewedAt;
+  const priorSha = attr("prior_head");
+  const priorAt = attr("prior_head_reviewed_at");
+  const priorKind = attr("prior_handoff");
+  const boundVerdict =
+    sameReview && attr("source_revision") === (version.sourceRevision ?? "unknown");
+  const priorHead: (PrHandback & { sha: string }) | undefined =
+    state === "needs-changes" &&
+    boundVerdict &&
+    (priorKind === "ready_for_maintainer_look" ||
+      priorKind === "waiting_on_maintainer" ||
+      priorKind === "needs_maintainer_proof_decision") &&
+    verdict?.match(/^<!-- clawsweeper-verdict:(needs-changes|needs-human|human-review) /) &&
+    priorSha &&
+    /^[0-9a-f]{40}$/.test(priorSha) &&
+    priorSha !== versionHeadSha &&
+    priorAt &&
+    isIsoTimestamp(priorAt, { allowOffset: false }) &&
+    Date.parse(priorAt) < Date.parse(version.reviewedAt)
+      ? { sha: priorSha, reviewedAt: priorAt, kind: priorKind }
+      : undefined;
+  const typedAssignment =
+    state === "blocked" &&
+    matchingVerdict &&
+    boundVerdict &&
+    (handoff === "waiting_on_maintainer" || handoff === "needs_maintainer_proof_decision") &&
+    attr("handoff") === handoff &&
+    ["proof", "blocked", "maintainer_decision"].includes(attr("hold") ?? "");
+  const assignedToMaintainer =
+    typedAssignment ||
+    (state === "ready" && boundVerdict && verdict?.startsWith("<!-- clawsweeper-verdict:pass "));
+  const legacyAssignment =
+    state === "blocked" && legacyDecision && (verdicts.length === 0 || boundVerdict);
+  const validSince =
+    isIsoTimestamp(assigned, { allowOffset: false }) &&
+    Date.parse(assigned) <= Date.parse(version.reviewedAt);
   return {
+    ...(assignedToMaintainer || legacyAssignment ? { assignedToMaintainer: true } : {}),
+    ...(assignedToMaintainer && validSince ? { handoffSince: assigned } : {}),
+    ...(priorHead ? { priorHead } : {}),
+    ...(handback ? { handback } : {}),
+    ...(state === "blocked" &&
+    (handoff === "waiting_on_maintainer" || handoff === "needs_maintainer_proof_decision")
+      ? { handoff }
+      : {}),
     reviewedAt: version.reviewedAt,
     headSha: versionHeadSha,
     sourceRevision: version.sourceRevision,
@@ -664,13 +721,49 @@ export function durableReviewCausalIdentityFromBody(
   };
 }
 
-function durableReviewCausalIdentity(
+export function durableReviewCausalIdentity(
   comment: Record<string, unknown> | undefined,
   number: number,
 ): ReturnType<typeof durableReviewCausalIdentityFromBody> {
   if (!canPatchReviewComment(comment)) return null;
   const body = commentBody(comment);
   return body ? durableReviewCausalIdentityFromBody(body, number) : null;
+}
+
+export function previousReviewForRender(
+  comment: Record<string, unknown> | undefined,
+  number: number,
+): NonNullable<ReviewCommentRenderOptions["previousReviewIdentity"]> | null {
+  const current = durableReviewCausalIdentity(comment, number);
+  if (current || !comment || !CLAWSWEEPER_APP_BOT_LOGINS.has(commentAuthorLogin(comment) ?? ""))
+    return current;
+  const body = clearInPlaceReviewStartStatus(commentBody(comment) ?? "", number).trimEnd();
+  const identity = reviewCommentMarker(number);
+  if (
+    !body.startsWith("Codex review: stale review; fresh review needed.") ||
+    !body.endsWith(identity)
+  )
+    return null;
+  const markers = trailingHtmlComments(body.slice(0, -identity.length));
+  if (markers.length !== 1) return null;
+  const match =
+    /^<!-- clawsweeper-review-status:stale item=([1-9]\d*) reviewed_sha=([a-f0-9]{40}) current_sha=([a-f0-9]{40}) reason=stale_head prior_head_reviewed_at=(\S+) prior_handoff=(\w+) -->$/.exec(
+      markers[0] ?? "",
+    );
+  if (!match || Number(match[1]) !== number) return null;
+  const [, , sha, headSha, reviewedAt, kind] = match;
+  if (
+    !sha ||
+    !headSha ||
+    sha === headSha ||
+    !reviewedAt ||
+    !isIsoTimestamp(reviewedAt, { allowOffset: false }) ||
+    (kind !== "ready_for_maintainer_look" &&
+      kind !== "waiting_on_maintainer" &&
+      kind !== "needs_maintainer_proof_decision")
+  )
+    return null;
+  return { state: null, headSha, reviewedAt, priorHead: { sha, kind, reviewedAt } };
 }
 
 export function identitylessPublicationFallback(

@@ -124,14 +124,25 @@ Request a re-review only when the hosted route needs a fresh result.
 Failed or stale-source attempts continue through the queue. This includes maintainer-authored PRs opened from 2026-10-15 03:50
 UTC; older maintainer PRs still require an explicit initial request.
 
-Treat a ClawSweeper or maintainer result as the next-step checklist for the PR,
-not as a handoff.
+Check the current review's **Next action** (locally, `reports[].review_action`).
+When it says to hand off and the evidence and checks are current, stop iterating
+and leave the PR for maintainer review. P3 advice and rating guidance alone
+are not reasons to request another review. Required patch remediation in
+**Before merge** still blocks readiness.
 
 1. Read the current report and any durable ClawSweeper comment. Check the
    reviewed head, proof guidance, findings and contributor-facing blockers.
-2. Address every accepted or actionable finding. Apply an applicable
-   rating suggestion, or explain the exception in the main PR body. A suggestion
-   in `Rating guidance` does not by itself block merge.
+2. Check the findings against the current change and address all accepted or
+   actionable findings together. For a code fix, start with the result the PR
+   promises, not just the line the review flagged. Use a regression test that
+   fails before the fix and passes afterward where the user or caller sees the result.
+   Check a related path that should still work or an input that should still
+   be rejected. If the fix changes a shared contract, check both ends: can the
+   current reader use what the writer now emits? Simplify the fix or split off
+   unrelated work rather than widening the PR. Keep required fixes, safeguards
+   and proof in scope.
+   Apply an applicable rating suggestion, or explain the exception in the main
+   PR body. A suggestion in `Rating guidance` does not by itself block merge.
 3. Put the updated proof and each finding's disposition or supporting evidence
    in the main PR body. Do not leave required proof only in a comment.
 4. For hosted review, if the head or review-content body changed, treat

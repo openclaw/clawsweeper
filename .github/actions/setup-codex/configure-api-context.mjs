@@ -1,4 +1,6 @@
-import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 // These API models expose 1,050,000 total tokens and reserve 128,000 for output.
@@ -12,6 +14,8 @@ const longContextModels = new Set([
   "gpt-5.6-terra",
   "gpt-5.6-luna",
 ]);
+
+const catalogueAttempts = 5;
 
 function withApiContext(model, version) {
   if (!longContextModels.has(model?.slug)) return model;
@@ -42,6 +46,51 @@ function withApiContext(model, version) {
   };
 }
 
+// Raw-content 503s can outlast the retries, so read the same release tag over git.
+// Discard git output: only the fixed messages here reach the log.
+function fetchCatalogueWithGit(version) {
+  console.error("Native model catalogue: trying the pinned release over git.");
+  const path = "codex-rs/models-manager/models.json";
+  const root = mkdtempSync(join(tmpdir(), "codex-catalogue-"));
+  const git = (...args) =>
+    execFileSync("git", ["-C", root, ...args], { stdio: "ignore", timeout: 60_000 });
+  try {
+    git("init", "--quiet");
+    git("remote", "add", "origin", "https://github.com/openai/codex");
+    git("fetch", "--depth=1", "--filter=blob:none", "origin", `refs/tags/rust-v${version}`);
+    git("checkout", "FETCH_HEAD", "--", path);
+    return readFileSync(join(root, path), "utf8");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+// GitHub raw content intermittently fails with 5xx, 429 or dropped connections.
+// Retry only those, and report only the status: errors can contain private routing details.
+async function fetchCatalogue(version) {
+  for (let attempt = 1; ; attempt += 1) {
+    let failure = "network error";
+    let retryable = true;
+    try {
+      const response = await fetch(
+        `https://raw.githubusercontent.com/openai/codex/rust-v${version}/codex-rs/models-manager/models.json`,
+        { signal: AbortSignal.timeout(30_000) },
+      );
+      if (response.ok) return await response.text();
+      failure = `HTTP ${response.status}`;
+      retryable = response.status === 429 || response.status >= 500;
+    } catch {
+      // Network errors and timeouts keep the retryable default.
+    }
+    console.error(
+      `Native model catalogue attempt ${attempt} of ${catalogueAttempts} failed: ${failure}`,
+    );
+    if (!retryable) throw new Error("Native model catalogue unavailable.");
+    if (attempt === catalogueAttempts) return fetchCatalogueWithGit(version);
+    await new Promise((resolve) => setTimeout(resolve, 1_000 * 2 ** (attempt - 1)));
+  }
+}
+
 async function configure() {
   const modelId = process.env.CLAWSWEEPER_INTERNAL_MODEL;
   if (!longContextModels.has(modelId)) {
@@ -53,12 +102,7 @@ async function configure() {
   if (!home || !/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(version ?? "")) {
     throw new Error("Missing setup inputs.");
   }
-  const response = await fetch(
-    `https://raw.githubusercontent.com/openai/codex/rust-v${version}/codex-rs/models-manager/models.json`,
-    { signal: AbortSignal.timeout(30_000) },
-  );
-  if (!response.ok) throw new Error("Native model catalogue unavailable.");
-  const document = await response.json();
+  const document = JSON.parse(await fetchCatalogue(version));
   if (
     !Array.isArray(document.models) ||
     !document.models.some((model) => model?.slug === modelId)

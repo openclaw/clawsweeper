@@ -23,7 +23,7 @@ export interface ReviewPlanningDependencies {
   ) => string;
   repoRelativePath: (filePath: string) => string;
   githubReadModelRequestSync?: (
-    operation: "item" | "comments" | "activity" | "workflows" | "placeholders" | "repair",
+    operation: "item" | "comments" | "activity" | "workflows" | "repair",
     payload: Record<string, unknown>,
   ) => (Record<string, unknown> & { usable?: boolean; hit?: boolean }) | null;
 }

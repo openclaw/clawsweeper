@@ -41,6 +41,7 @@ import {
   nextPriorityLabels,
   nextRealBehaviorProofMediaLabels,
   nextRealBehaviorProofSufficientLabels,
+  shouldApplyProofSufficientLabel,
 } from "./clawsweeper-label-selection.js";
 import { prStatusLabelKindFromReportLabels, sentence } from "./clawsweeper-review-presentation.js";
 
@@ -201,7 +202,7 @@ function labelTransitionReason(
       ? `Overall readiness is ${themedRatingName(rating.overallTier)}.`
       : `Current PR rating is ${inlineCode(current)}, so this older rating label is no longer current.`;
   }
-  if (PR_STATUS_LABEL_NAMES.has(label)) {
+  if (isPullRequest && PR_STATUS_LABEL_NAMES.has(label)) {
     const statusKind = options.prStatusKind ?? prStatusLabelKindFromReportLabels(markdown);
     return action === "add" && statusKind
       ? prStatusLabelForKind(statusKind).description
@@ -216,9 +217,9 @@ function labelTransitionReason(
       : "Feature showcase labels are add-only; this label is no longer selected by the current review.";
   }
   if (label === PROOF_SUFFICIENT_LABEL) {
-    return action === "add"
-      ? PROOF_SUFFICIENT_LABEL_DESCRIPTION
-      : `Current real behavior proof status is ${realBehaviorProof.status}, not sufficient.`;
+    if (action === "add") return PROOF_SUFFICIENT_LABEL_DESCRIPTION;
+    if (realBehaviorProof.status === "sufficient") return "The review still asks for proof.";
+    return `Current real behavior proof status is ${realBehaviorProof.status}, not sufficient.`;
   }
   if (PROOF_MEDIA_LABEL_NAMES.has(label)) {
     const mediaLabel = PROOF_MEDIA_LABELS.find(
@@ -338,7 +339,7 @@ export function labelJustificationsFromPublicReport(
       // A label justification states the label meaning. The proof ask renders once, in Before merge.
       add(prStatusLabelForKind(statusKind).name, prStatusLabelForKind(statusKind).description);
     }
-    if (realBehaviorProof.status === "sufficient") {
+    if (shouldApplyProofSufficientLabel(realBehaviorProof)) {
       add(PROOF_SUFFICIENT_LABEL, PROOF_SUFFICIENT_LABEL_DESCRIPTION);
     }
     const proofMediaLabel = PROOF_MEDIA_LABELS.find(

@@ -357,7 +357,7 @@ test("release caller defaults to rehearsal with explicit signed-tag publication"
   const release = caller.jobs.release;
   assert.equal(
     release.uses,
-    "openclaw/release-workflows/.github/workflows/release-source.yml@933d6886e83ec26f29f13b3444638f0d7fd9cde3",
+    "openclaw/release-workflows/.github/workflows/release-source.yml@647e723d6e55a329614665b2d0ace005aace7ad1",
   );
   assert.equal(release.secrets, undefined);
   assert.deepEqual(release.permissions, {

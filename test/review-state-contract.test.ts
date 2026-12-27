@@ -126,6 +126,76 @@ ${prRatingReportSection({ overallTier: "A", proofTier: "NA", patchTier: "A", sum
   });
 }
 
+test("ready confirmations retain the first pass beyond the display history without assigning a typed block", () => {
+  const label = "status: 👀 ready for maintainer look";
+  const first = "2026-10-01T00:00:00.000Z";
+  const render = (
+    index: number,
+    previous: string,
+    head = reviewedHead,
+    events: unknown[] = [],
+    labels = [label],
+  ) => {
+    const report = reviewReport({
+      reviewed_at: new Date(Date.parse(first) + index * 86400000).toISOString(),
+      pull_head_sha: head,
+      review_lease_comment_id: String(100 + index),
+    });
+    return markedReviewCommentForTest(
+      fixture.item,
+      renderReviewCommentFromReport(report, "none", {
+        previousReviewCommentBody: previous,
+        previousReviewIdentity: durableReviewCausalIdentityFromBody(previous, fixture.item),
+        prStatusKind: "ready_for_maintainer_look",
+        previousLabels: labels,
+        priorLabelEvents: events,
+      }),
+    );
+  };
+  let body = render(0, "");
+  assert.doesNotMatch(body, / handoff_since=/);
+  for (let index = 1; index <= 10; index++) {
+    body = render(index, body);
+    const verdict = body
+      .split("\n")
+      .find((line) => line.startsWith("<!-- clawsweeper-verdict:pass "));
+    assert.ok(verdict?.endsWith(" handoff_since=" + first + " -->"));
+    assert.ok(!verdict.includes(" handoff="));
+    assert.equal(durableReviewCausalIdentityFromBody(body, fixture.item)?.state, "ready");
+  }
+  const changed = reviewedHead === "e".repeat(40) ? "f".repeat(40) : "e".repeat(40);
+  const returned = markedReviewCommentForTest(
+    fixture.item,
+    renderReviewCommentFromReport(
+      reviewReport(
+        { pull_head_sha: changed, reviewed_at: "2026-10-13T00:00:00.000Z" },
+        "",
+        finding(),
+      ),
+      "none",
+      {
+        previousReviewIdentity: durableReviewCausalIdentityFromBody(body, fixture.item),
+        previousLabels: [label, "status: needs maintainer proof decision"],
+        prStatusKind: "waiting_on_author",
+      },
+    ),
+  );
+  assert.equal(
+    durableReviewCausalIdentityFromBody(returned, fixture.item)?.priorHead?.kind,
+    "ready_for_maintainer_look",
+  );
+  for (const reset of [
+    render(11, body, changed),
+    render(11, body, reviewedHead, [], []),
+    render(11, body, reviewedHead, [
+      { event: "unlabeled", label, createdAt: "2026-10-11T01:00:00Z" },
+    ]),
+    render(11, body.replace("clawsweeper-verdict:pass ", "clawsweeper-verdict:needs-human ")),
+  ]) {
+    assert.doesNotMatch(reset, / handoff_since=/);
+  }
+});
+
 function finding(body = "Preserve the active review lease before cleanup.") {
   return {
     record: reviewFinding({
@@ -1034,6 +1104,16 @@ test("host blockers name the real owner and reason", () => {
     assertReadiness(incorrect, "needs-changes"),
     /\*\*Correct the reviewed patch\*\* - Focused repair\./,
   );
+});
+
+test("failed and unknown required checks block readiness without asserting a maintainer handoff", () => {
+  for (const failed of [true, null]) {
+    const report = reviewReport({
+      reviewed_required_checks: JSON.stringify([{ name: "approval needed", failed }]),
+    });
+    assertReadiness(report, "blocked");
+    assert.equal(prStatusLabelKindFromReport(report, { comments: [], timeline: [] }, []), null);
+  }
 });
 
 test("legacy reports remain readable and invalid or withdrawn check receipts hold readiness", () => {

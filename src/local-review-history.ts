@@ -192,9 +192,11 @@ export function openLocalHistory(args: Args, checkout: string) {
     }
   }
   const statuses = new Map<number, HistoryStatus>();
+  const priorCycles = new Map<number, readonly ReviewHistoryCycle[]>();
   const changes: HistoryUpdate[] = [];
   return {
     statuses,
+    priorCycles,
     load(options: {
       item: Item;
       context: ItemContext;
@@ -273,9 +275,12 @@ export function openLocalHistory(args: Args, checkout: string) {
       }
       if (debugBody && reason === "not_enabled") reason = "no_match";
       statuses.set(item.number, reason);
-      console.error(
-        `[review] #${item.number} local-history=${reason}${reason === "not_enabled" ? " (enable with --local-history)" : ""}`,
-      );
+      priorCycles.set(item.number, previous.cycles);
+      const hint =
+        reason === "not_enabled" && os.platform() !== "win32"
+          ? " (to save finding titles, use --local-history on your next review)"
+          : "";
+      console.error(`[review] #${item.number} local-history=${reason}${hint}`);
       return {
         body,
         historyBody: mergedBody || body,

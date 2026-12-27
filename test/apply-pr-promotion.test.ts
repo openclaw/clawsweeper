@@ -28,6 +28,16 @@ function runLowSignalApplyFixture(options: {
   itemUpdatedAt?: string;
   headSha?: string;
   headActivityAt?: string | null;
+  headRunSourceNumbers?: number[];
+  signals?: Pick<
+    Parameters<typeof promotionGhMock>[0],
+    | "headRunTotalCount"
+    | "assignees"
+    | "requestedReviewers"
+    | "requestedTeams"
+    | "reviews"
+    | "pullReviewComments"
+  >;
   mergeable?: boolean | null;
   mergeableState?: string | null;
   comments?: (reviewComment: string) => unknown[];
@@ -65,10 +75,14 @@ function runLowSignalApplyFixture(options: {
         number: options.number,
         title: "Low-signal close guard fixture",
         comment: synced.comment,
+        ...options.signals,
         ...(options.itemCreatedAt ? { itemCreatedAt: options.itemCreatedAt } : {}),
         ...(options.itemUpdatedAt ? { itemUpdatedAt: options.itemUpdatedAt } : {}),
         ...(options.headSha ? { headSha: options.headSha } : {}),
         ...(options.headActivityAt !== undefined ? { headActivityAt: options.headActivityAt } : {}),
+        ...(options.headRunSourceNumbers
+          ? { headRunPullRequests: [], headRunSourceNumbers: options.headRunSourceNumbers }
+          : {}),
         ...(options.mergeable !== undefined ? { mergeable: options.mergeable } : {}),
         ...(options.mergeableState !== undefined ? { mergeableState: options.mergeableState } : {}),
         ...(options.comments ? { comments: options.comments(synced.comment) } : {}),
@@ -517,7 +531,13 @@ test("stale F-rated promotion uses the host proof override", () => {
       writeFileSync(join(itemsDir, `${number}.md`), synced.report);
       withMockGh(
         root,
-        promotionGhMock({ number, labels, comment: synced.comment, headRunPullRequests: [] }),
+        promotionGhMock({
+          number,
+          labels,
+          comment: synced.comment,
+          headRunPullRequests: [],
+          headRunSourceNumbers: [number],
+        }),
         () =>
           runOpenClawApplyDecisionsForTest({
             itemsDir,
@@ -594,6 +614,7 @@ test("apply-decisions promotes old F-rated stale PRs with low-signal close seman
         number: 330,
         comment: synced.comment,
         headRunPullRequests: [],
+        headRunSourceNumbers: [330],
         closeAppliedBodyLogPath,
         linkedPulls: {
           400: {
@@ -761,6 +782,101 @@ test("apply-decisions keeps MERGEABLE UNSTABLE low-signal proposals open", () =>
   );
 });
 
+for (const timing of ["existing", "late", "unassigned"]) {
+  test(`comments-only low-signal publication respects a leased maintainer wait: ${timing}`, () => {
+    const root = mkdtempSync(tmpPrefix);
+    try {
+      const number = 371;
+      const headSha = "b".repeat(40);
+      const waiting = "status: ⏳ waiting on maintainer";
+      const itemsDir = join(root, "items");
+      const plansDir = join(root, "plans");
+      const reportPath = join(root, "apply-report.json");
+      const commentWriteLogPath = join(root, "comment-writes.log");
+      mkdirSync(itemsDir);
+      mkdirSync(plansDir);
+      const title = "Unsynced low-signal close guard fixture";
+      const report = lowSignalCloseReport({
+        number,
+        title,
+        pull_head_sha: headSha,
+        item_created_at: "2026-02-01T00:00:00Z",
+        reviewed_at: "2026-05-01T00:00:00Z",
+        review_lease_owner: "successor",
+        review_lease_comment_id: "9",
+      });
+      writeFileSync(join(itemsDir, "371.md"), report);
+      const comment = [
+        `<!-- clawsweeper-review-state:blocked item=371 sha=${headSha} v=1 hold=maintainer_decision -->`,
+        `<!-- clawsweeper-review-version item=371 reviewed_at=2026-04-01T00:00:00Z sha=${headSha} lease_owner=fixture lease_comment_id=8 v=1 -->`,
+        "<!-- clawsweeper-review item=371 -->",
+      ].join("\n");
+      withMockGh(
+        root,
+        promotionGhMock({
+          number,
+          title,
+          headSha,
+          comment:
+            timing === "unassigned" ? comment.replace(" hold=maintainer_decision", "") : comment,
+          commentWriteLogPath,
+          ...(timing === "late"
+            ? {
+                comments: [],
+                commentsAfterFirstRead: [
+                  {
+                    id: 9371,
+                    user: { login: "clawsweeper[bot]", type: "Bot" },
+                    body: comment,
+                    created_at: "2026-04-01T00:00:00Z",
+                    updated_at: "2026-04-01T00:00:00Z",
+                  },
+                ],
+              }
+            : {}),
+          labels: [waiting],
+          mergeable: false,
+          mergeableState: "dirty",
+          itemCreatedAt: "2026-02-01T00:00:00Z",
+          itemUpdatedAt: "2026-05-01T00:00:00Z",
+          headActivityAt: "2026-05-01T01:00:00Z",
+        }),
+        () => {
+          runApplyDecisionsForTest({
+            targetRepo: "openclaw/openclaw",
+            itemsDir,
+            closedDir: join(root, "closed"),
+            plansDir,
+            reportPath,
+            extraArgs: [
+              "--sync-comments-only",
+              "--apply-kind",
+              "pull_request",
+              "--processed-limit",
+              "1",
+              "--item-numbers",
+              String(number),
+            ],
+          });
+        },
+      );
+      const entries = JSON.parse(readFileSync(reportPath, "utf8"));
+      if (timing === "unassigned") {
+        assert.equal(entries[0]?.action, "review_comment_synced");
+        assert.equal(existsSync(commentWriteLogPath), true);
+        return;
+      }
+      assert.deepEqual(entries, [
+        { number, action: "kept_open", reason: waiting + " blocks inactivity auto-close" },
+      ]);
+      assert.equal(existsSync(commentWriteLogPath), false);
+      assert.equal(existsSync(join(root, "comment-state-371.json")), false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
+
 test("apply-decisions rechecks low-signal liveness before writing an unsynced close comment", () => {
   const root = mkdtempSync(tmpPrefix);
   try {
@@ -914,6 +1030,63 @@ test("apply-decisions keeps recently updated DIRTY low-signal proposals open", (
   );
 });
 
+test("partial CI history cannot mask independently verified low-signal publication holds", () => {
+  const member = { user: { login: "reviewer" }, author_association: "MEMBER" };
+  const run = (signals: Parameters<typeof runLowSignalApplyFixture>[0]["signals"]) =>
+    runLowSignalApplyFixture({
+      number: 343,
+      reportOverrides: { item_created_at: "2026-02-01T00:00:00Z", pull_head_sha: "head-sha" },
+      mergeable: false,
+      mergeableState: "dirty",
+      headActivityAt: "2026-02-01T01:00:00Z",
+      eventApplyProof: true,
+      signals: { headRunTotalCount: 101, ...signals },
+    });
+  for (const [signal, reason] of [
+    [{ assignees: [member.user] }, /assigned PR/],
+    [{ requestedReviewers: [member.user] }, /requested reviewers/],
+    [{ requestedTeams: [{ slug: "team" }] }, /requested reviewers or teams/],
+    [{ reviews: [member] }, /maintainer PR review/],
+    [{ pullReviewComments: [member] }, /maintainer inline/],
+  ] as const) {
+    const result = run(signal);
+    assert.equal(result.length, 1);
+    assert.equal(result[0]?.action, "skipped_low_signal_live_guard");
+    assert.equal(result[0]?.guardedOpenStateVerified, true);
+    assert.match(result[0]?.reason ?? "", reason);
+  }
+  for (const signal of [
+    {},
+    { pullReviewComments: [{ ...member, author_association: "CONTRIBUTOR" }] },
+  ]) {
+    assert.deepEqual(run(signal), [
+      {
+        number: 343,
+        action: "kept_open",
+        reason:
+          "cannot verify inactivity handoff history: current-head workflow run inventory is incomplete",
+      },
+    ]);
+  }
+});
+
+test("low-signal apply cannot certify an unnumbered run on a shared fork branch", () => {
+  const report = runLowSignalApplyFixture({
+    number: 343,
+    reportOverrides: { item_created_at: "2026-02-01T00:00:00Z", pull_head_sha: "head-sha" },
+    headRunSourceNumbers: [343, 344],
+    eventApplyProof: true,
+  });
+  assert.deepEqual(report, [
+    {
+      number: 343,
+      action: "kept_open",
+      reason:
+        "cannot verify inactivity handoff history: CI source does not uniquely identify this pull request",
+    },
+  ]);
+});
+
 test("apply-decisions still closes old DIRTY low-signal proposals", () => {
   const report = runLowSignalApplyFixture({
     number: 343,
@@ -950,12 +1123,19 @@ test("apply-decisions fails closed without current-head activity evidence", () =
     mergeable: false,
     mergeableState: "dirty",
     headActivityAt: null,
+    eventApplyProof: true,
   });
 
   assert.match(
     report.find((entry) => entry.action === "skipped_low_signal_live_guard")?.reason ?? "",
     /requires dated activity evidence for the current head/,
   );
+  assert.equal(
+    report.find((entry) => entry.action === "skipped_low_signal_live_guard")
+      ?.guardedOpenStateVerified,
+    undefined,
+  );
+  assert.ok(!report.some((entry) => entry.action === "closed"));
 });
 
 test("stale F promotion ignores recent pre-review author reviews", () => {

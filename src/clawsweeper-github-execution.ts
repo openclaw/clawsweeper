@@ -331,12 +331,17 @@ function readJson<T>(
  * budget and malformed-JSON handling, in request order. One read failing
  * does not affect the others.
  */
-export function ghJsonEach<T>(requests: readonly string[][]): GitHubJsonResult<T>[] {
+export function ghJsonEach<T>(
+  requests: readonly string[][],
+  options: GitHubDeadlineOptions = {},
+): GitHubJsonResult<T>[] {
   const firstAttempts =
-    requests.length > 1 ? ghFirstAttemptsConcurrently(requests) : requests.map(() => null);
+    requests.length > 1
+      ? ghFirstAttemptsConcurrently(requests, options.deadlineAt)
+      : requests.map(() => null);
   return requests.map((args, index) => {
     try {
-      return { ok: true, value: readJson<T>(args, {}, firstAttempts[index]) };
+      return { ok: true, value: readJson<T>(args, options, firstAttempts[index]) };
     } catch (error) {
       return { ok: false, error };
     }

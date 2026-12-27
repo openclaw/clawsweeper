@@ -1149,7 +1149,7 @@ Full review comments:
   assert.doesNotMatch(markers, /clawsweeper-action:fix-required/);
 });
 
-test("proof guidance requests explicit re-review without prescribing a section", () => {
+test("proof guidance preserves explicit placement and retires only automatic re-review wording", () => {
   for (const summary of [
     "The PR needs proof.",
     "Show the reconnect. After adding proof, update the PR body.",
@@ -1168,8 +1168,14 @@ test("proof guidance requests explicit re-review without prescribing a section",
       blocksMerge: true,
     });
     assert.match(line, /@clawsweeper re-review/);
-    assert.doesNotMatch(line, /re-review automatically|update the PR body/i);
-    if (summary.startsWith("Show")) assert.match(line, /^Show the reconnect\./);
+    assert.doesNotMatch(line, /re-review automatically/i);
+    if (summary.startsWith("Show")) {
+      assert.ok(line.startsWith(summary));
+    } else if (summary === "The PR needs proof.") {
+      assert.doesNotMatch(line, /update the PR body/i);
+    } else {
+      assert.match(line, /After adding proof, update the PR body/);
+    }
   }
 });
 

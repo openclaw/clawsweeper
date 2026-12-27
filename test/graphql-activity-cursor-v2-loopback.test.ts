@@ -18,4 +18,5 @@ test("GraphQL activity cursor v2 loopback proves request reductions and fallback
   assert.equal(receipt.assertions.fallback_decision_unchanged, true);
   assert.equal(receipt.assertions.fallback_telemetry_lines, 1);
   assert.equal(receipt.assertions.concurrent_change_unstable, true);
+  assert.equal(receipt.assertions.null_commits_cursor_unchanged, true);
 });

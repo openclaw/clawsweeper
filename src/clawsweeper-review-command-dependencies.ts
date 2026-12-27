@@ -1,3 +1,4 @@
+import type { LocalCodexEnvironment } from "./local-review-policy.js";
 import type { RequiredDocsSources } from "./issue-docs-close-evidence.js";
 import type { ActionEvent } from "./action-ledger.js";
 import type { ActionEventReasonCode, ActionEventStatus } from "./action-ledger.js";
@@ -68,7 +69,7 @@ export interface CreateReviewCommandWorkflowDependencies {
     targetDir: string,
     repo: string,
     baseRef: string,
-  ) => { item: Item; context: ItemContext; baseSha: string; headSha: string };
+  ) => { item: Item; context: ItemContext; baseSha: string; headSha: string; worktreeRoot: string };
   buildReviewPrompt: (
     item: Item,
     context: ItemContext,
@@ -212,11 +213,21 @@ export interface CreateReviewCommandWorkflowDependencies {
   ) => boolean;
   localExactReviewHistoryPath: (artifactDir: string, repo: string, itemNumber: number) => string;
   makeTreeReadOnly: (path: string, snapshots?: FileModeSnapshot[]) => FileModeSnapshot[];
+  resolveReviewBlobSizes: (
+    objectIds: readonly string[],
+    timeoutMs: number,
+  ) => ReadonlyMap<string, number>;
+  readLocalReviewSettings?: typeof import("./local-review-policy.js").readLocalReviewSettings;
   materializePullRequestReviewTree: (options: {
+    policyFallbacks?: readonly string[];
+    onPolicySelection?: (paths: ReadonlySet<string>) => void;
     targetDir: string;
     worktreeDir: string;
     itemNumber: number;
     headSha: string;
+    baseSha?: string;
+    localOnly?: boolean;
+    setupPaths?: readonly string[];
     resolveBlobSizes?: (
       objectIds: readonly string[],
       timeoutMs: number,
@@ -263,7 +274,11 @@ export interface CreateReviewCommandWorkflowDependencies {
     missingReasonCode?: ActionEventReasonCode;
     retryable?: boolean;
   }) => ActionEvent | null;
-  removePullRequestReviewTree: (options: { targetDir: string; worktreeDir: string }) => boolean;
+  removePullRequestReviewTree: (options: {
+    targetDir: string;
+    worktreeDir: string;
+    localOnly?: boolean;
+  }) => boolean;
   renderReviewCommentFromReport: (
     markdown: string,
     reason: "none",
@@ -300,6 +315,7 @@ export interface CreateReviewCommandWorkflowDependencies {
   reviewPolicyHash: (options: { model?: string; sandboxMode?: string }) => string;
   reviewStructuralPullStateFromContext: (context: ItemContext) => ReviewStructuralPullState | null;
   runReviewCheckoutInspection: (options: {
+    localCodexEnv?: LocalCodexEnvironment | undefined;
     scanSource: AgentScanSource;
     initialPrompt: string;
     itemNumber: number;
@@ -308,12 +324,16 @@ export interface CreateReviewCommandWorkflowDependencies {
     timeoutMs: number;
   }) => CodexProcessResult;
   runCodex: (options: {
+    localCodexEnv?: LocalCodexEnvironment | undefined;
+    localReview?: boolean;
     item: Item;
     context: ItemContext;
     git: GitInfo;
     model: string;
+    localModel?: string | null;
     openclawDir: string;
     reviewTreeRoot?: string;
+    sourceCheckout?: string;
     reasoningEffort: string;
     sandboxMode: string;
     serviceTier: string;

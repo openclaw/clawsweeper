@@ -1,5 +1,12 @@
-import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import {
+  readLocalReviewSettings,
+  reviewPolicySelection,
+  localPolicyHash,
+} from "./local-review-policy.js";
+import { cpSync, existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
+import { openClawCodexSetupPaths } from "./openclaw-codex-source.js";
+import { materializeLocalReviewTree } from "./clawsweeper-review-blobs.js";
 import { boolArg, stringArg, type Args } from "./clawsweeper-args.js";
 import { agentInputScanFailureExitCode } from "./agent-input-scan.js";
 import { LOCAL_CODEX_PROFILE } from "./codex-item-profile.js";
@@ -16,7 +23,7 @@ import {
 import type { CreateReviewCommandWorkflowDependencies } from "./clawsweeper-review-command-dependencies.js";
 import type { Decision, FileModeSnapshot } from "./clawsweeper-types.js";
 import type { CommitPullResolver } from "./pr-review-provenance.js";
-import { localRangeReviewPreflight } from "./review-preflight.js";
+import { localRangeReviewPreflight, localRangeSourceIsCurrent } from "./review-preflight.js";
 import {
   assertReviewOutputFilePeak,
   configureReviewOutputItems,
@@ -53,7 +60,8 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
     localRangeData,
     openclawDir,
     artifactDir,
-    reviewWorkspaceDir,
+    reviewWorkspace,
+    stagedDestination,
     model,
     sandboxMode,
     timeoutMs,
@@ -61,7 +69,7 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
     readonlyOpenclaw,
     forcedLoginMethod,
     git,
-    reviewPolicy,
+    reviewPolicy: basePolicy,
     shardIndex,
     shardCount,
     outputSelection,
@@ -84,31 +92,62 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
   let finalizationError: unknown;
   let completed = false;
   const readonlyModeSnapshots: FileModeSnapshot[] = [];
+  const retainedPath = (path: string) =>
+    stagedDestination ? join(stagedDestination, relative(artifactDir, path)) : path;
+  const checkSource = () => {
+    const range = {
+      targetDir: openclawDir,
+      baseRef: stringArg(args.base, "") || "origin/main",
+      base: localRangeData.baseSha,
+      head: localRangeData.headSha,
+    };
+    const preflight = boolArg(args.preflight)
+      ? localRangeReviewPreflight({ ...range, repo: item.repo, decision: preflightDecision })
+      : undefined;
+    return {
+      preflight,
+      sourceCurrent: preflight ? preflight.block !== null : localRangeSourceIsCurrent(range),
+    };
+  };
+  let stagedCheck: ReturnType<typeof checkSource> | undefined;
   const emitLocalOutput = (status: "completed" | "failed") => {
     if (outputEmitted || (status === "failed" && localOutputResults.length === 0)) return;
-    const preflight = boolArg(args.preflight)
-      ? localRangeReviewPreflight({
-          targetDir: openclawDir,
-          baseRef: stringArg(args.base, "") || "origin/main",
-          repo: item.repo,
-          base: localRangeData.baseSha,
-          head: localRangeData.headSha,
-          decision: preflightDecision,
-        })
-      : undefined;
+    const { preflight, sourceCurrent } = stagedCheck ?? checkSource();
     emitReviewOutput(
       outputSelection,
       status,
-      localOutputResults,
+      localOutputResults.map((result) => ({
+        ...result,
+        path: result.path && retainedPath(result.path),
+      })),
       preflight,
-      localHistory?.statuses,
+      localHistory,
+      sourceCurrent,
     );
     if (preflight?.block === null) process.exitCode = 1;
     outputEmitted = true;
   };
   try {
-    const reviewTreesDir = join(realpathSync(reviewWorkspaceDir), "review-trees");
-    if (readonlyOpenclaw) dependencies.makeTreeReadOnly(openclawDir, readonlyModeSnapshots);
+    const settings = (dependencies.readLocalReviewSettings ?? readLocalReviewSettings)(
+      openclawDir,
+      reviewWorkspace.path,
+      model,
+      { preserveCodexAuth: true },
+    );
+    const selection = reviewPolicySelection(settings.fallbacks);
+    const reviewPolicy = localPolicyHash(basePolicy, settings);
+    const reviewOpenclawDir = materializeLocalReviewTree(
+      openclawDir,
+      localRangeData.headSha,
+      reviewWorkspace,
+      {
+        ...selection,
+        baseSha: localRangeData.baseSha,
+        setupPaths: openClawCodexSetupPaths(item.repo),
+      },
+    );
+    const reviewTreesDir = dirname(reviewOpenclawDir);
+    if (readonlyOpenclaw) dependencies.makeTreeReadOnly(reviewOpenclawDir, readonlyModeSnapshots);
     assertCurrentOutputBudget();
     const itemOutputBudget = configureReviewOutputItems(outputBudget, 1);
     assertReviewOutputFilePeak(outputSelection.retention, 1);
@@ -161,12 +200,15 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
         context,
         git,
         model,
+        localModel: settings.model,
+        localCodexEnv: settings.localCodexEnv,
         sandboxMode,
         localOnly: true,
         localRange: true,
-        reviewOpenclawDir: openclawDir,
+        sourceCheckout: openclawDir,
+        reviewOpenclawDir,
         reviewTreesDir,
-        additionalPrompt,
+        additionalPrompt: selection.prompt(additionalPrompt),
         proofScratchDir,
         preparedMediaProof: { manifestPath: null, summaryPath: null, artifacts: [] },
         resolveProvenancePull: dependencies.resolveProvenancePull,
@@ -232,11 +274,11 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
     });
     if (codexFailure) {
       console.error(
-        `[review] ${new Date().toISOString()} codex-failure classification=${codexFailure.logKind}${outputSelection.retention === "none" ? "" : ` report=${dependencies.displayPath(reportPath)}`}`,
+        `[review] ${new Date().toISOString()} codex-failure classification=${codexFailure.logKind}${outputSelection.retention === "none" ? "" : ` report=${dependencies.displayPath(retainedPath(reportPath))}`}`,
       );
       emitLocalOutput("failed");
       throw new Error(
-        `Codex failed for 1 item; the workflow recovery lane can requeue evidence-backed retryable items.${outputSelection.retention === "none" ? "" : ` Report: ${dependencies.displayPath(reportPath)}`}`,
+        `Codex failed for 1 item; the workflow recovery lane can requeue evidence-backed retryable items.${outputSelection.retention === "none" ? "" : ` Report: ${dependencies.displayPath(retainedPath(reportPath))}`}`,
       );
     }
     completed = true;
@@ -256,6 +298,20 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
       outputSelection,
       retainedReviewOutput,
       results: localOutputResults,
+      onFinalized: () => {
+        if (!stagedDestination || !existsSync(artifactDir)) return;
+        if (completed) stagedCheck = checkSource();
+        if (!lstatSync(stagedDestination).isDirectory() || readdirSync(stagedDestination).length) {
+          throw new UserFacingCommandError("Review output destination changed during review.");
+        }
+        for (const name of readdirSync(artifactDir)) {
+          cpSync(join(artifactDir, name), join(stagedDestination, name), {
+            recursive: true,
+            force: false,
+            errorOnExist: true,
+          });
+        }
+      },
       cleanupReviewOutput,
       commandError,
     });

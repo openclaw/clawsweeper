@@ -60,6 +60,7 @@ export function createApplyGuards(gh: GuardReads) {
   return {
     abandonedPrApplyBlockReasonSafe: proof.abandonedPrApplyBlockReasonSafe,
     authorPrBudgetApplyGateSafe: capacity.authorPrBudgetApplyGateSafe,
+    inactivityHandoffBlock: activity.inactivityHandoffBlock,
     issueRecentHumanCommentBlockSafe: activity.issueRecentHumanCommentBlockSafe,
     lowSignalUnmergeablePrApplyBlockReasonSafe: policy.lowSignalUnmergeablePrApplyBlockReasonSafe,
     obsoleteFixPrApplyBlockSafe: capacity.obsoleteFixPrApplyBlockSafe,

@@ -1,0 +1,1 @@
+- Review pull requests that add a submodule, remove one, or replace one with files. The input scan accepted only pin updates, so these were parked as `unsupported_content` without any credential finding. The pin and every replacement file are still scanned, and populated submodules or files left behind by a removed one are still refused.

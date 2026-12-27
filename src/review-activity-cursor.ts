@@ -242,6 +242,53 @@ export function reviewedPrActivityCursorsV2FromGraphql(
   return { cursors, failures };
 }
 
+/**
+ * GraphQL intermittently returns null for commits that a force-push made
+ * unreachable, while REST keeps returning their ids. Restore those ids so the
+ * same activity always hashes to the same cursor. REST is read only when a
+ * commit is missing. Commits that REST also omits stay null.
+ */
+export function restoreReviewedPrActivityCommits(
+  value: unknown,
+  number: number,
+  readRest: { reviews: () => readonly unknown[]; inlineComments: () => readonly unknown[] },
+): void {
+  const pullRequest = record(record(record(record(value).data).repository)[`pr_${number}`]);
+  const reviews = connectionRecords(pullRequest.reviews).filter((review) => review.commit === null);
+  restoreCommits(reviews, readRest.reviews, { commit: "commit_id" });
+  const inlineComments = connectionRecords(pullRequest.reviewThreads)
+    .flatMap((thread) => connectionRecords(thread.comments))
+    .filter((comment) => comment.commit === null || comment.originalCommit === null);
+  restoreCommits(inlineComments, readRest.inlineComments, {
+    commit: "commit_id",
+    originalCommit: "original_commit_id",
+  });
+}
+
+function restoreCommits(
+  nodes: readonly Record<string, unknown>[],
+  readRest: () => readonly unknown[],
+  fields: Readonly<Record<string, string>>,
+): void {
+  if (nodes.length === 0) return;
+  const restById = new Map(
+    readRest().map((entry) => [scalar(record(entry).id), record(entry)] as const),
+  );
+  for (const node of nodes) {
+    const rest = restById.get(scalar(node.fullDatabaseId));
+    if (!rest) continue;
+    for (const [field, restField] of Object.entries(fields)) {
+      const oid = rest[restField];
+      if (node[field] === null && typeof oid === "string" && oid) node[field] = { oid };
+    }
+  }
+}
+
+function connectionRecords(value: unknown): Record<string, unknown>[] {
+  const nodes = record(value).nodes;
+  return Array.isArray(nodes) ? nodes.map(record) : [];
+}
+
 export function reviewedPrActivityThreadsPageFromGraphql(
   value: unknown,
 ): ReviewedPrActivityThreadsPage | null {

@@ -17,9 +17,15 @@ import {
   regressionProvenancePublicLine,
 } from "./clawsweeper-regression-provenance.js";
 import { renderDecisionPacketPublicBlock } from "./decision-packets.js";
+import { reviewActionFromReport, reviewActionText } from "./clawsweeper-label-policy.js";
 import { reportAllowsAutomation } from "./manual-publication-policy.js";
 import { reportReviewDecision } from "./report-review-decision.js";
-import { neutralizeReviewControlMarkers, renderReviewHistorySection } from "./review-history.js";
+import {
+  MAX_REVIEW_HISTORY_CYCLES,
+  publicationRecheckPriority,
+  neutralizeReviewControlMarkers,
+  renderReviewHistorySection,
+} from "./review-history.js";
 import {
   labelJustificationsFromPublicReport,
   labelJustificationsMarkdown,
@@ -27,6 +33,7 @@ import {
   labelTransitionJustificationsMarkdown,
 } from "./clawsweeper-label-presentation.js";
 import {
+  blockedAuthorHandback,
   reviewAutomationMarkersFromReport,
   reviewVersionMarkerFromReport,
 } from "./clawsweeper-review-comment-automation.js";
@@ -47,6 +54,7 @@ import {
   pullRequestReviewReadinessFromReport,
   renderCloseCommentFromReport,
   REVIEW_HISTORY_RENDER_SLOT,
+  reviewCheckpoint,
   reviewFreshnessText,
   reviewHistoryForRender,
   reviewWorkflowCallout,
@@ -66,6 +74,7 @@ import { hostedPreflightSource } from "./review-preflight-display.js";
 import {
   closeEvidenceLine,
   confidenceText,
+  isBlockingFinding,
   isReportNoneList,
   likelyOwnerLines,
   publicConditionalProofRequest,
@@ -180,7 +189,7 @@ function publicFindingsBlock(
   maintainerDecisionPending: boolean,
 ): string {
   const blocks: string[] = [];
-  const advice = reviewFindings.filter((finding) => finding.priority === 3).slice(0, 3);
+  const advice = reviewFindings.filter((finding) => !isBlockingFinding(finding)).slice(0, 3);
   if (advice.length) blocks.push(advice.map(reviewFindingSummaryLine).join("\n"));
   const provenanceLines = provenance
     .filter((entry) => entry.verdict === "overrides_without_reason" || entry.verdict === "unknown")
@@ -234,14 +243,42 @@ function renderKeepOpenCommentFromReport(
     ? reviewDecision.realBehaviorProof
     : proofPolicy.assessment;
   const proofSummary = isPullRequest ? scoreProof.summary : "";
-  const evidence = reviewDecision.evidence
-    .filter(
-      (entry) =>
-        !proofSummary ||
-        Boolean(entry.file || entry.sha || entry.command) ||
-        /https?:\/\//i.test(entry.detail) ||
-        !publicReviewTextIsSame(entry.detail, proofSummary),
-    )
+  const reviewHistory = reviewHistoryForRender(
+    markdown,
+    options.previousReviewCommentBody,
+    options.destination,
+  );
+  const priority = isPullRequest
+    ? publicationRecheckPriority(
+        options.compactHistory
+          ? reviewHistory.cycles.slice(1 - MAX_REVIEW_HISTORY_CYCLES)
+          : reviewHistory.cycles,
+        frontMatterValue(markdown, "repository") ?? "",
+        Number(frontMatterValue(markdown, "number")),
+        frontMatterValue(markdown, "main_sha"),
+      )
+    : undefined;
+  const rechecks = [];
+  const otherRechecks = [];
+  const supporting = [];
+  for (const entry of reviewDecision.evidence) {
+    const rank = priority?.(entry);
+    if (rank === "retained") {
+      rechecks.push(entry);
+    } else if (rank === "other") {
+      otherRechecks.push(entry);
+    } else if (
+      !proofSummary ||
+      entry.file ||
+      entry.sha ||
+      entry.command ||
+      /https?:\/\//i.test(entry.detail) ||
+      !publicReviewTextIsSame(entry.detail, proofSummary)
+    ) {
+      supporting.push(entry);
+    }
+  }
+  const evidence = [...rechecks, ...otherRechecks, ...supporting]
     .slice(0, 6)
     .map((entry) => closeEvidenceLine(entry, profile));
   const likelyOwners = likelyOwnerLines(reviewDecision.likelyOwners, profile);
@@ -327,26 +364,23 @@ function renderKeepOpenCommentFromReport(
     );
   const verdictLine = reviewFailed
     ? "ClawSweeper review: did not complete due to Codex infrastructure failure."
-    : reviewReadiness?.state === "blocked"
-      ? hasRealBehaviorProofBlocker
-        ? "Codex review: needs real behavior proof before merge."
-        : "Codex review: blocked before merge."
-      : reviewReadiness?.state === "needs-changes"
-        ? "Codex review: needs changes before merge."
-        : reviewReadiness?.state === "awaiting-maintainer"
-          ? "Codex review: ready, awaiting a maintainer decision."
-          : requiredCheckFailed
-            ? `${CODE_PASS_WITH_FAILED_CHECKS}(${repoUrl(`/pull/${frontMatterValue(markdown, "number")}`)}).`
-            : reviewReadiness?.state === "ready" && reviewDecision.decision === "keep_open"
-              ? "Codex review: passed."
-              : isPullRequest
-                ? "Codex review: needs maintainer review before merge."
-                : "Codex review: this still needs some work.";
-  const reviewHistory = reviewHistoryForRender(
-    markdown,
-    options.previousReviewCommentBody,
-    options.destination,
-  );
+    : reviewReadiness && blockedAuthorHandback(reviewReadiness, options)
+      ? "Codex review: needs changes before merge."
+      : reviewReadiness?.state === "blocked"
+        ? hasRealBehaviorProofBlocker
+          ? "Codex review: needs real behavior proof before merge."
+          : "Codex review: blocked before merge."
+        : reviewReadiness?.state === "needs-changes"
+          ? "Codex review: needs changes before merge."
+          : reviewReadiness?.state === "awaiting-maintainer"
+            ? "Codex review: ready, awaiting a maintainer decision."
+            : requiredCheckFailed
+              ? `${CODE_PASS_WITH_FAILED_CHECKS}(${repoUrl(`/pull/${frontMatterValue(markdown, "number")}`)}).`
+              : reviewReadiness?.state === "ready" && reviewDecision.decision === "keep_open"
+                ? "Codex review: passed."
+                : isPullRequest
+                  ? "Codex review: needs maintainer review before merge."
+                  : "Codex review: this still needs some work.";
   const revision = reviewHistory.totalCompletedCycles + 1;
   const lines = [verdictLine, ""];
   const prSurface = renderOpenClawPrSurfaceFromReport(markdown);
@@ -480,6 +514,12 @@ function renderKeepOpenCommentFromReport(
             pullHeadShaFromReport(markdown) ?? "",
           ),
     );
+    if (!reviewFailed) {
+      const action = reviewActionFromReport(markdown, reviewReadiness);
+      lines.push("", `**Next action:** ${reviewActionText[action]}`);
+      const checkpoint = reviewCheckpoint(markdown, reviewReadiness, reviewHistory.cycles);
+      if (checkpoint) lines.push("", `**Checkpoint:** ${checkpoint}`);
+    }
     if (decisionPacketBlock) {
       appendHeadingSection(lines, "Decision needed", decisionPacketBlock);
     }
@@ -680,7 +720,7 @@ export function renderReviewCommentFromReport(
   }
   const markers = options.suppressAutomationMarkers
     ? ""
-    : reviewAutomationMarkersFromReport(markdown, reviewReadiness);
+    : reviewAutomationMarkersFromReport(markdown, reviewReadiness, options);
   return [body.trimEnd(), markers, reviewVersionMarkerFromReport(markdown)]
     .filter(Boolean)
     .join("\n\n");

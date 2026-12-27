@@ -14,6 +14,7 @@ import {
   IMPACT_LABELS,
   ISSUE_ADVISORY_LABELS,
   ISSUE_STALE_PROTECTION_LABEL,
+  MAINTAINER_HANDOFF,
   MATURITY_LABELS,
   MERGE_RISK_LABELS,
   PROOF_MEDIA_LABELS,
@@ -74,6 +75,7 @@ export function createLabelMutationOperations({
 
   type PendingIssueLabelBatch = {
     number: number;
+    renewMaintainerWait?: boolean;
     additions: Map<string, string>;
     optionalAdditions: Set<string>;
     optionalDefinitions: Set<string>;
@@ -307,6 +309,17 @@ export function createLabelMutationOperations({
       };
     }
 
+    if (batch.renewMaintainerWait && additions.includes(MAINTAINER_HANDOFF.name)) {
+      const first = [...removals, MAINTAINER_HANDOFF.name].sort(compareCodeUnits);
+      beforeItemMutation?.();
+      ghObservedMutationCommand({
+        identity: `issue_labels_sync_renew_wait:${number}:${first.join("|")}`,
+        args: ["issue", "edit", String(number), "--remove-label", first.join(",")],
+        onMutation: batch.onMutation,
+      });
+      afterItemMutation?.(true);
+      removals.length = 0;
+    }
     const args = ["issue", "edit", String(number)];
     if (additions.length > 0) args.push("--add-label", additions.join(","));
     if (removals.length > 0) args.push("--remove-label", removals.join(","));
@@ -417,6 +430,12 @@ export function createLabelMutationOperations({
       onMutation,
       knownNoMutation: (error) => missingLabelError(error, label) || labelCapacityError(error),
     });
+  }
+  function renewIssueMaintainerWait(number: number, onMutation?: () => void): void {
+    const batch = activeIssueLabelBatch(number);
+    if (batch) batch.renewMaintainerWait = true;
+    else removeIssueLabel(number, MAINTAINER_HANDOFF.name, onMutation);
+    addIssueLabel(number, MAINTAINER_HANDOFF.name, onMutation);
   }
   function ensurePriorityLabel(label: PriorityLabelSpec, onMutation?: () => void): void {
     ensureLabelDefinition(label, onMutation);
@@ -595,6 +614,7 @@ export function createLabelMutationOperations({
     flushIssueLabelMutationBatch,
     removeIssueLabel,
     addIssueLabel,
+    renewIssueMaintainerWait,
     ensurePriorityLabel,
     ensureImpactLabel,
     ensureBulkFilerLabel,

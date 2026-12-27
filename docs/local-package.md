@@ -13,6 +13,11 @@ The local package contains the full committed-range reviewer. It
 does not contain hosted admission, publication, or service state. The scoped
 package uses private npm metadata under `@openclaw/clawsweeper` and exposes
 the `clawsweeper` command. It does not require npm registry publication.
+The OpenClaw checkout inspector loads its receipt plugin from the packaged
+`dist/clawsweeper-read-receipt/` directory, which contains its entrypoint
+and manifest.
+
+In the development candidate, the review checkout keeps committed Git LFS pointers. When an unchanged pointer matches a regular file in the caller’s checkout, the reviewer can read those bytes from the private review workspace. The limits are 16 MiB per file and 64 MiB across the review. Missing or mismatched assets stay unavailable. Checkout preparation never downloads LFS media.
 
 The [v0.3.3 release](https://github.com/openclaw/clawsweeper/releases/tag/v0.3.3)
 provides `clawsweeper-local-envelope.tar.gz`. It contains `clawsweeper-local.tgz`,
@@ -58,6 +63,11 @@ clawsweeper review --base origin/main --target-repo owner/repo --target-dir /pat
 ```
 
 That command runs a real model review. `--help` and `--version` do not.
+If the installed `--help` lists `--local-history` and you want to retain
+compact findings, add `--local-history --result-format json` to that first
+command in each private POSIX worktree. Check `reports[].local_history` on
+the next needed review; see [local history and opt-outs](../README.md#local-run).
+
 Provider-free diagnostics remain deferred; `--diagnostics` currently fails
 with an explanatory message. The source checkout's `codex:local:check` command
 is a model smoke test, not a free diagnostic.
@@ -155,7 +165,7 @@ macOS must all consume the producer's exact artifact ID successfully before the
 workflow exposes that ID. A failed or skipped consumer prevents the release job.
 
 The caller pins `openclaw/release-workflows` at
-`933d6886e83ec26f29f13b3444638f0d7fd9cde3`. That shared workflow downloads the
+`647e723d6e55a329614665b2d0ace005aace7ad1`. That shared workflow downloads the
 same-run ID into `RELEASE_ASSET_INPUT_DIR`. The dependency-free
 `scripts/release-local-package-envelope.mjs` validates the original four files,
 their hashes and locked resolution, and their source commit, tree, and clean

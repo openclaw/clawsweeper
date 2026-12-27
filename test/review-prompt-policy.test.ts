@@ -80,7 +80,13 @@ test("review prompt and generation schema deliver explicit next-step presentatio
   assert.deepEqual(none.properties.text.enum, [""]);
   assert.deepEqual(required.properties.kind.enum, ["required", "maintainer", "author_hold"]);
   assert.deepEqual(list, { type: "array", minItems: 1, items: required });
-  assert.equal(JSON.parse(reviewDecisionSchemaText("issue")).properties.nextStep, undefined);
+  const issue = JSON.parse(reviewDecisionSchemaText("issue"));
+  assert.ok(issue.required.includes("nextStep"));
+  assert.match(issue.properties.nextStep.description, /nothing left for the reporter/);
+  assert.deepEqual(
+    issue.properties.nextStep.anyOf.map((branch) => branch.properties.kind.enum),
+    [["none"], ["required", "maintainer"]],
+  );
   const pattern = new RegExp(required.properties.text.pattern);
   for (const text of ["", " ", "\n", " Owner approval.", "Owner approval. "])
     assert.equal(pattern.test(text), false);
@@ -244,6 +250,9 @@ test("runtime prompt renders only the applicable PR review instructions", () => 
   assert.doesNotMatch(firstReview, /exempt from the contributor proof requirement/);
   assert.match(firstReview, /For this external PR, real-behavior proof gates merge/);
   assert.doesNotMatch(firstReview, /This PR is maintainer-authored|Re-review: when the context/);
+  assert.match(firstReview, /Trace new or expanded test setup through helpers/);
+  assert.match(firstReview, /report all supported independent defects together/);
+  assert.doesNotMatch(firstReview, /Limit test setup advice|Reconcile prior advice/);
   assert.match(firstReview, /Authority chain, inside the existing outputs/);
   assert.match(firstReview, /Keep repository-managed locale PRs open/);
   assert.doesNotMatch(firstReview, /<!-- \/?review-section/);
@@ -257,6 +266,63 @@ test("runtime prompt renders only the applicable PR review instructions", () => 
   assert.match(followUp, /This PR is maintainer-authored/);
   assert.match(followUp, /exempt from the contributor proof requirement/);
   assert.match(followUp, /Re-review: when the context/);
+  assert.match(followUp, /Verify fixes, regressions and missed blockers/);
+  assert.match(followUp, /Report a test that passes despite a concrete fault/);
+  assert.doesNotMatch(followUp, /Trace new or expanded test setup through helpers/);
+  const sha = "a".repeat(40);
+  const coverage = { completedContext: "current_completed_comment", completedCycle: { sha } };
+  const prior = { status: "passed.", reviewedSha: sha, coverage };
+  const withPrior = (previousClawSweeperReview: unknown) =>
+    reviewPromptForTest(
+      item({ kind: "pull_request" }),
+      { ...context, previousClawSweeperReview },
+      git,
+    );
+  const comparable = withPrior(prior);
+  for (const prompt of [firstReview, followUp, comparable]) {
+    assert.match(prompt, /before a state change or at another early return/);
+    assert.match(prompt, /Ground each expected action in its own requirement or invariant/);
+    assert.match(prompt, /Group confirmed variants by repair/);
+    assert.match(prompt, /A different policy preference alone is not a defect/);
+  }
+  assert.doesNotMatch(reviewPrompt("issue"), /Group confirmed variants by repair/);
+  for (const prompt of [followUp, comparable]) {
+    assert.match(prompt, /Report all current blockers together, even on unchanged code/);
+    assert.match(
+      prompt,
+      /`coverage[.]findings[.]status` is `truncated`.*Report the blocker without a late label/,
+    );
+    assert.match(
+      prompt,
+      /`coverage[.]history[.]status` is `truncated`.*`coverage[.]history[.]omittedCycles`.*Report the blocker without a late label/,
+    );
+    assert.match(
+      prompt,
+      /P3 advice and optional rank-ups only for a specific new or worsened issue/,
+    );
+  }
+  assert.match(comparable, /Trace new or expanded test setup through helpers/);
+  assert.match(
+    comparable,
+    /Limit test setup advice .*`previousClawSweeperReview\.coverage\.completedCycle\.sha`/,
+  );
+  assert.match(
+    comparable,
+    /replace the costly steps, not the test\.[^\n]*\n- Limit test setup advice .*A new test does not reopen unchanged fixtures/,
+  );
+  for (const unavailable of [
+    { ...prior, status: "publication failed closed." },
+    {
+      ...prior,
+      coverage: { ...coverage, completedContext: "history_only", history: { status: "malformed" } },
+    },
+    { ...prior, reviewedSha: "b".repeat(40) },
+  ]) {
+    const prompt = withPrior(unavailable);
+    assert.doesNotMatch(prompt, /Trace new or expanded test setup through helpers/);
+    assert.match(prompt, /Verify fixes, regressions and missed blockers/);
+    assert.match(prompt, /omit the suggestion everywhere, including rank-ups/);
+  }
   assert.doesNotMatch(followUp, /For this external PR, real-behavior proof gates merge/);
   assert.doesNotMatch(followUp, /<!-- \/?review-section/);
 
@@ -274,6 +340,31 @@ test("runtime prompt renders only the applicable PR review instructions", () => 
   assert.doesNotMatch(botReview, /For this external PR, real-behavior proof gates merge/);
   assert.match(botReview, /exempt from the contributor proof requirement/);
   assert.match(botReview, /Authority chain, inside the existing outputs/);
+});
+
+test("PR review exempts only the exact OpenClaw attribution footer unless tracked policy bans it", () => {
+  const footer = "🦞 Made with [OpenClaw](https://openclaw.ai)";
+  for (const [repo, author, authorAssociation] of [
+    ["openclaw/openclaw-enterprise", "roboclaw-bot", "MEMBER"],
+    ["openclaw/openclaw", "contributor", "NONE"],
+  ] as const) {
+    const prompt = reviewPromptForTest(
+      item({ kind: "pull_request", repo, author, authorAssociation }),
+      { issue: { body: `Summary.\n\n${footer}` }, comments: [], timeline: [] },
+      { mainSha: "a".repeat(40), latestRelease: null },
+    );
+    const policy = prompt.split("## Repository State")[0]!;
+    const rule = policy
+      .split("\n")
+      .find((line) => line.includes("AI disclosure or workflow boilerplate"));
+    assert.ok(rule?.includes(`exact PR body footer line \`${footer}\``));
+    assert.match(rule, /unless the target repository's tracked policy explicitly bans it/);
+    assert.match(
+      rule,
+      /never request removal or rewriting, report a finding, block merge or lower a rating/i,
+    );
+  }
+  assert.ok(!reviewPrompt("issue").includes(footer));
 });
 
 test("assembled PR prompt scopes optional Team provenance without weakening content or proof rules", () => {
@@ -1128,18 +1219,22 @@ Reason: Maintainers should review the proof before merge.
 });
 
 test("ClawSweeper proof judgement controls the sufficient proof label", () => {
-  assert.deepEqual(nextRealBehaviorProofSufficientLabels(["bug"], { status: "sufficient" }), [
-    "bug",
-    "proof: sufficient",
-  ]);
-  assert.deepEqual(
-    nextRealBehaviorProofSufficientLabels(["bug", "proof: sufficient"], { status: "insufficient" }),
-    ["bug"],
-  );
-  assert.deepEqual(
-    nextRealBehaviorProofSufficientLabels(["proof: sufficient"], { status: "missing" }),
-    [],
-  );
+  const proof = {
+    status: "sufficient",
+    evidenceKind: "terminal",
+    summary: "The transcript covers the CLI.",
+    needsContributorAction: false,
+  } as const;
+  const labels = ["bug", "proof: sufficient"];
+  assert.deepEqual(nextRealBehaviorProofSufficientLabels(["bug"], proof), labels);
+  for (const change of [
+    { status: "insufficient" },
+    { status: "missing" },
+    { needsContributorAction: true },
+  ] as const) {
+    const next = nextRealBehaviorProofSufficientLabels(labels, { ...proof, ...change });
+    assert.deepEqual(next, ["bug"]);
+  }
 });
 
 test("ClawSweeper proof evidence kind controls media proof labels", () => {

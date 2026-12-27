@@ -6,6 +6,7 @@ import {
 } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { copyCodexEnvironment } from "./codex-env.js";
 import { signalProcessGroup } from "./process-group.js";
 import {
   resolveSpawnCommand,
@@ -22,6 +23,18 @@ export function codexProcessCommand(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
   cwd = process.cwd(),
+): string {
+  return selectCodexCommand(
+    platform === "win32" ? copyCodexEnvironment(env, platform) : env,
+    platform,
+    cwd,
+  );
+}
+
+function selectCodexCommand(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+  cwd: string,
 ): string {
   const configured = env.CODEX_BIN?.trim();
   if (configured) return configured;
@@ -43,14 +56,27 @@ export function codexProcessCommand(
   return "codex";
 }
 
+// Desktop selection supplies a path even when the operator did not configure
+// a launcher. Binding that path must not activate an inherited override prefix.
+export function boundCodexLauncher(
+  env: NodeJS.ProcessEnv,
+  selected: string,
+  location = selected,
+): { CODEX_BIN: string; CODEX_BIN_ARGS?: string } {
+  return !env.CODEX_BIN?.trim() && selected !== "codex" && env.CODEX_BIN_ARGS
+    ? { CODEX_BIN: location, CODEX_BIN_ARGS: "" }
+    : { CODEX_BIN: location };
+}
+
 export function codexSpawnInvocation(
   args: readonly string[],
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
   cwd = process.cwd(),
 ): CodexSpawnInvocation {
-  const configuredCommand = codexProcessCommand(env, platform, cwd);
-  return resolveSpawnCommand(configuredCommand, args, {
+  if (platform === "win32") env = copyCodexEnvironment(env, platform);
+  const configuredCommand = selectCodexCommand(env, platform, cwd);
+  return resolveSpawnCommand(env.CODEX_BIN?.trim() ? "codex" : configuredCommand, args, {
     cwd,
     env,
     missingCommandMessage: `Unable to resolve Windows Codex command: ${configuredCommand}`,

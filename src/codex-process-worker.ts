@@ -16,7 +16,7 @@ import {
   openCodexOutputCapture,
 } from "./codex-output-capture.js";
 import { OutputLastMessageParser } from "./codex-output-last-message.js";
-import { spawnCodex, terminateCodexProcessTree } from "./codex-spawn.js";
+import { boundCodexLauncher, spawnCodex, terminateCodexProcessTree } from "./codex-spawn.js";
 import {
   decisionOutputError,
   decisionRepairPrompt,
@@ -57,7 +57,7 @@ const stderr = openCodexOutputCapture(options.stderrPath, {
   maxFileBytes: options.maxOutputFileBytes,
   tailBytes: options.tailBytes,
 });
-process.env.CODEX_BIN = options.command;
+Object.assign(process.env, boundCodexLauncher(process.env, options.command));
 let child: ChildProcessWithoutNullStreams | undefined;
 let input: Readable = process.stdin;
 let sessionHeader = options.decisionRepair ? Buffer.alloc(0) : undefined;

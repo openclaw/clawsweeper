@@ -266,6 +266,35 @@ test("admitted public commands recheck visibility before consuming credentials",
   });
 });
 
+test("command intake accepts a hosted target while raw.githubusercontent.com is down", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response("", { status: 503 });
+  try {
+    const storage = new MemoryDurableStorage();
+    const queue = new ExactReviewQueue(
+      { storage },
+      { hostedTargetPredicate: undefined, hostedPublicTargetProbe: async () => "public" },
+    );
+    const submit = (targetRepo: string) =>
+      queue.fetch(
+        new Request("https://clawsweeper-exact-review-queue/command-intake", {
+          method: "POST",
+          body: JSON.stringify(
+            intakeFixture({ updatedAt: COMMAND_UPDATED_AT, body: COMMAND_BODY, targetRepo }),
+          ),
+        }),
+      );
+    const accepted = await submit("openclaw/openclaw");
+    assert.equal(accepted.status, 202);
+    assert.equal((await accepted.json()).accepted, true);
+    for (const denied of ["openclaw/clawsweeper-state", "outside/public-repo"]) {
+      assert.equal((await submit(denied)).status, 422, denied);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("command intake rejects an ineligible hosted target before durable intake", async () => {
   const storage = new MemoryDurableStorage();
   let visibilityProbes = 0;
@@ -550,7 +579,7 @@ async function startCommandIntakeFixture(t: TestContext) {
   return { fixture, storage, env, queue };
 }
 
-test("removing a trailing newline keeps the original re-review and its receipt", async (t) => {
+test("edits with the same review focus keep the original re-review and its receipt", async (t) => {
   const { fixture: github, storage, queue } = await startCommandIntakeFixture(t);
   const submit = async (body: string, updatedAt: string) => {
     github.sourceCommentBody = body;
@@ -566,17 +595,22 @@ test("removing a trailing newline keeps the original re-review and its receipt",
   const [receipt] = github.acknowledgements;
 
   await submit(command, "2026-08-12T16:25:45Z");
+  await submit(command, "2026-08-12T16:25:46Z");
+  await submit(`Corrected commit.\n\n${command}`, "2026-08-12T16:25:47Z");
+  const focus = command + " check retries";
+  github.permissionStatus = 403;
+  await submit(focus, "2026-08-12T16:25:48Z");
+  github.permissionStatus = 200;
   assert.deepEqual(github.acknowledgements, [receipt]);
   const state = (await storage.get("exact-review-queue")) as ExactReviewQueueState;
   const queued = state.items["openclaw/openclaw#42"];
   assert.equal(queued.decision.sourceDeliveryId, original.sourceDeliveryId);
 
   github.failAcknowledgement = true;
-  const focus = command + " check retries";
   const changed = await submit(focus, "2026-08-12T16:26:00Z");
   assert.deepEqual(github.acknowledgements, [receipt]);
   github.failAcknowledgement = false;
-  await submit(focus + "\n", "2026-08-12T16:26:10Z");
+  await submit(`Updated context.\n\n${focus}\n`, "2026-08-12T16:26:10Z");
   await queue.alarm();
   assert.deepEqual(
     github.acknowledgements.map((ack) => ack.body.split("\n")[1]),
@@ -584,6 +618,16 @@ test("removing a trailing newline keeps the original re-review and its receipt",
   );
   const restored = await submit(command, "2026-08-12T16:26:15Z");
   assert.ok(github.acknowledgements.some((ack) => ack.body.includes(restored.commandStatusMarker)));
+
+  github.permissionStatus = 403;
+  const legacy = await submit(focus, "2026-08-12T16:26:20Z");
+  storage.sql.exec(
+    "UPDATE exact_review_command_receipts SET detail = NULL WHERE command_version_id = ?",
+    legacy.sourceDeliveryId,
+  );
+  github.permissionStatus = 200;
+  const next = await submit(focus, "2026-08-12T16:26:25Z");
+  assert.ok(github.acknowledgements.some((ack) => ack.body.includes(next.commandStatusMarker)));
 });
 
 test("hosted durable command intake deduplicates redelivery and records canonical acknowledgement", async (t) => {

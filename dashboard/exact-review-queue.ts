@@ -64,10 +64,9 @@ import {
   hostedTargetRetryableAdmission,
   normalizeHostedTargetAdmission,
   probeHostedPublicTarget,
-  resolveHostedTargetEligibility,
-  type HostedTargetEligibility,
   type HostedTargetAdmission,
 } from "../src/hosted-target-admission.ts";
+import { hostedTargetEligibility } from "./hosted-target-eligibility.ts";
 import {
   directReReviewAdditionalPrompt,
   REPLACED_REVIEW_DETAIL,
@@ -179,6 +178,7 @@ import {
 import {
   ExactReviewCommandIntakeStore,
   type ExactReviewCommandIntakeRecord,
+  type VerifiedCommand,
 } from "./exact-review-command-intake.ts";
 import { recentDurablePublicationEvents } from "./recent-durable-publication-events.ts";
 import { sanitizedServerError } from "./error-safety.ts";
@@ -288,10 +288,8 @@ export {
   hostedTargetRetryableAdmission,
   normalizeHostedTargetAdmission,
   probeHostedPublicTarget,
-  resolveHostedTargetEligibility,
   type HostedPublicTargetProbe,
   type HostedTargetAdmission,
-  type HostedTargetEligibility,
 } from "../src/hosted-target-admission.ts";
 
 import {
@@ -986,6 +984,7 @@ type AlarmScheduleDecision = readonly [AlarmWakeReason, number, number];
 const DEFAULT_STATE_WRITER_COORDINATOR_MAX_LEASE_AGE_MS = 30 * 60_000;
 const PENDING_COMMENT_SYNC_PREFIX = "pending-comment-sync:";
 const PENDING_COMMENT_SYNC_CURSOR = "pending-comment-sync-cursor";
+const PENDING_COMMENT_SYNC_RETRY = "pending-comment-sync-retry";
 const PENDING_COMMENT_SYNC_LIMIT = 40;
 type CommentSyncObservation = PendingCommentSync & { sequence: number; digest?: string };
 const RECORD_EXPORT_DEFAULT_LIMIT = 200;
@@ -3270,6 +3269,7 @@ export class ExactReviewQueue {
           runId,
           runAttempt,
           now,
+          item.leaseDecision.sourceHeadSha,
         );
       }
       await this.scheduleNext(state, now);
@@ -4995,11 +4995,12 @@ export class ExactReviewQueue {
       if (body.repository !== "openclaw/openclaw")
         return json({ error: "invalid_repository" }, 400);
       if (Object.hasOwn(body, "completed")) {
-        const { completed } = body;
+        const { completed, interrupted } = body;
         if (
           !Array.isArray(completed) ||
           completed.length > PENDING_COMMENT_SYNC_LIMIT ||
-          !completed.every(isPendingCommentSync)
+          !completed.every(isPendingCommentSync) ||
+          (interrupted !== undefined && !isPendingCommentSync(interrupted))
         )
           return json({ error: "invalid_completed" }, 400);
         this.storage.transactionSync(() => {
@@ -5008,10 +5009,23 @@ export class ExactReviewQueue {
             const mark = this.storage.kv.get(key) as CommentSyncObservation | undefined;
             if (mark?.head === head && mark.delivery === delivery) this.storage.kv.delete(key);
           }
+          if (interrupted) this.storage.kv.put(PENDING_COMMENT_SYNC_RETRY, interrupted);
         });
         return json({ ok: true });
       }
-      const options = { prefix: PENDING_COMMENT_SYNC_PREFIX, limit: PENDING_COMMENT_SYNC_LIMIT };
+      const interrupted = this.storage.kv.get(PENDING_COMMENT_SYNC_RETRY) as
+        | PendingCommentSync
+        | undefined;
+      let retry: CommentSyncObservation | undefined;
+      if (interrupted) {
+        this.storage.kv.delete(PENDING_COMMENT_SYNC_RETRY);
+        const mark = this.storage.kv.get(PENDING_COMMENT_SYNC_PREFIX + interrupted.number);
+        if (mark?.delivery === interrupted.delivery && mark.head === interrupted.head) retry = mark;
+      }
+      const options = {
+        prefix: PENDING_COMMENT_SYNC_PREFIX,
+        limit: PENDING_COMMENT_SYNC_LIMIT - (retry ? 1 : 0),
+      };
       const startAfter = this.storage.kv.get(PENDING_COMMENT_SYNC_CURSOR);
       let page: Map<string, CommentSyncObservation> = await this.storage.list({
         ...options,
@@ -5022,7 +5036,10 @@ export class ExactReviewQueue {
         this.storage.kv.put(PENDING_COMMENT_SYNC_CURSOR, Array.from(page.keys()).at(-1));
       else if (startAfter) this.storage.kv.delete(PENDING_COMMENT_SYNC_CURSOR);
       const pending: PendingCommentSync[] = [];
-      for (const observation of [...page.values()].sort((a, b) => a.sequence - b.sequence)) {
+      if (retry) page.delete(PENDING_COMMENT_SYNC_PREFIX + retry.number);
+      const observations = [...page.values()].sort((a, b) => a.sequence - b.sequence);
+      if (retry) observations.unshift(retry);
+      for (const observation of observations) {
         try {
           const mark = await this.confirmPendingCommentSync(observation);
           if (mark) pending.push(mark);
@@ -5171,19 +5188,6 @@ export class ExactReviewQueue {
       } catch (error) {
         if (error instanceof StoredJsonCorruptionError) throw error;
         return json({ error: "invalid_github_webhook_read_model_workflows_request" }, 400);
-      }
-    }
-
-    if (request.method === "POST" && url.pathname === "/github-read-model/placeholders") {
-      try {
-        return json(
-          await this.githubWebhookReadModelStore.readPlaceholders(
-            await request.json().catch(() => null),
-          ),
-        );
-      } catch (error) {
-        if (error instanceof StoredJsonCorruptionError) throw error;
-        return json({ error: "invalid_github_webhook_read_model_placeholders_request" }, 400);
       }
     }
 
@@ -10801,7 +10805,7 @@ export class ExactReviewQueue {
       this.storage.kv.put(revocationKey, { at: Date.now(), token: crypto.randomUUID() });
     };
     if (!eligibilityPrepared) {
-      const eligibility = await this.hostedTargetEligibility(targetRepo);
+      const eligibility = await hostedTargetEligibility(this.env, targetRepo);
       if (eligibility.outcome !== "eligible") {
         if (eligibility.outcome === "terminal") revoke();
         return eligibility.outcome === "terminal"
@@ -10867,24 +10871,6 @@ export class ExactReviewQueue {
       if (cachedPublicAge() !== null && intake) return { outcome: "public" };
     }
     return admission;
-  }
-
-  private async hostedTargetEligibility(targetRepo: string): Promise<HostedTargetEligibility> {
-    const configuredRepositories = Array.isArray(this.env.hostedTargetConfiguredRepositories)
-      ? this.env.hostedTargetConfiguredRepositories.filter(
-          (value): value is string => typeof value === "string",
-        )
-      : undefined;
-    return resolveHostedTargetEligibility(targetRepo, (input, init) => fetch(input, init), {
-      ...(configuredRepositories ? { configuredRepositories } : {}),
-      ...(typeof this.env.hostedTargetPredicate === "function"
-        ? {
-            predicate: this.env.hostedTargetPredicate as (
-              targetRepo: string,
-            ) => boolean | Promise<boolean>,
-          }
-        : {}),
-    });
   }
 
   private hasPreparedHostedTargetEligibility(request: Request, targetRepo: string): boolean {
@@ -15393,7 +15379,7 @@ export class ExactReviewQueue {
       const token = () => (tokenPromise ??= exactReviewCommandTargetToken(this.env, record.intake));
       try {
         let current = record;
-        let verified: { decision: DirectReReviewDecision; trimmedBodyDigest: string } | null = null;
+        let verified: VerifiedCommand | null = null;
         if (current.stage === "verify_pending") {
           verified = await this.verifyCommandIntake(current, token());
           if (!verified) continue;
@@ -15430,7 +15416,16 @@ export class ExactReviewQueue {
             continue;
           }
           const { decision, trimmedBodyDigest } = verified;
-          if (this.commandIntakeStore.resumeWhitespaceEdit(trimmedBodyDigest, decision, Date.now()))
+          const scannerRefused = () => {
+            const [hold] = this.storage.sql.exec(
+              `SELECT 1 FROM ${EXACT_REVIEW_QUEUE_ITEM_TABLE}
+                WHERE item_key = ? COLLATE NOCASE
+                  AND json_extract(item_json, '$.parkedReason') = 'scanner_refused' LIMIT 1`,
+              exactReviewItemKey(decision),
+            );
+            return Boolean(hold);
+          };
+          if (this.commandIntakeStore.resumeUnchangedEdit(verified, scannerRefused, Date.now()))
             continue;
           current = { ...current, verifiedDecision: decision };
           const response = await this.fetch(
@@ -15471,6 +15466,7 @@ export class ExactReviewQueue {
             Date.now(),
             decision,
             trimmedBodyDigest,
+            verified.focusDetail,
           );
           current = { ...current, stage: "effects_pending" };
         }
@@ -15732,6 +15728,7 @@ export class ExactReviewQueue {
     const trimmed = liveBody.trimEnd();
     return {
       decision,
+      focusDetail: `focus:${await sha256Hex(new TextEncoder().encode(decision.additionalPrompt))}`,
       trimmedBodyDigest:
         trimmed === liveBody
           ? liveCommentDigest

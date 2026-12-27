@@ -1,5 +1,9 @@
 import type { CreateApplyDecisionWorkflowDependencies } from "./clawsweeper-apply-dependencies.js";
-import { GOOD_FIRST_ISSUE_LABEL } from "./clawsweeper-policy.js";
+import {
+  GOOD_FIRST_ISSUE_LABEL,
+  MAINTAINER_HANDOFF,
+  NO_STALE_LABEL,
+} from "./clawsweeper-policy.js";
 import { BULK_FILED_LABEL } from "./repair/exact-review-guard-labels.js";
 import type {
   BulkFilerRepositoryPermissionCache,
@@ -9,9 +13,19 @@ import type {
 } from "./clawsweeper-types.js";
 import { isGitHubRequiresAuthenticationError } from "./github-retry.js";
 import { reportAllowsAutomation } from "./manual-publication-policy.js";
-import { frontMatterBoolean, replaceFrontMatterValue } from "./report-front-matter.js";
+import {
+  frontMatterBoolean,
+  frontMatterValue,
+  replaceFrontMatterValue,
+} from "./report-front-matter.js";
 import { hasNormalizedLabel } from "./clawsweeper-item-policy.js";
-import { isGoodFirstIssue, issueAdvisoryLabelState } from "./clawsweeper-label-selection.js";
+import {
+  isGoodFirstIssue,
+  issueAdvisoryLabelState,
+  issueAdvisoryLabelsHadQueueableProtection,
+  ownsQueueableExemption,
+  reporterRequestSinceWait,
+} from "./clawsweeper-label-selection.js";
 import { reportReviewDecision } from "./report-review-decision.js";
 
 type ApplyReportLabelDependencies = Pick<
@@ -231,6 +245,18 @@ export function syncApplyReportLabels(
       hasOpenLinkedPullRequest,
       locked: item.locked === true,
     });
+    if (advisory.maintainerOnly && hasNormalizedLabel(item.labels, MAINTAINER_HANDOFF.name)) {
+      advisory.renewMaintainerWait = reporterRequestSinceWait(
+        currentItemContext(),
+        frontMatterValue(markdown, "reviewed_at"),
+      );
+    }
+    if (
+      issueAdvisoryLabelsHadQueueableProtection(item.labels) &&
+      hasNormalizedLabel(item.labels, NO_STALE_LABEL)
+    ) {
+      advisory.ownsQueueableExemption = ownsQueueableExemption(currentItemContext());
+    }
     const currentHasGoodFirstIssue = item.labels.some(
       (label) => label.toLowerCase() === GOOD_FIRST_ISSUE_LABEL,
     );

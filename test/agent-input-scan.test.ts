@@ -515,7 +515,63 @@ test("scan changed submodule pointers without admitting populated submodules", (
   assert.throws(run, /unsupported_content/);
 });
 
-test("symlink target bytes are regular scan files and changed gitlinks/LFS refuse", (t) => {
+test("scan a submodule replaced by tracked files and refuse what it left behind", (t) => {
+  // Production: openclaw/crabpot#1452 replaced the plugins/hyperspell submodule
+  // with a package directory and was held as unsupported_content.
+  const f = fixture(t);
+  const receipt = join(f.root, "replaced");
+  useFakeScanner(
+    t,
+    `fs.writeFileSync(${JSON.stringify(receipt)}, JSON.stringify(inputs.map(({bytes}) => bytes.toString())));`,
+  );
+  writeFileSync(join(f.cwd, "a.txt"), "base\n");
+  const pin = f.commit();
+  f.git("update-index", "--add", "--cacheinfo", `160000,${pin},module`);
+  f.git("commit", "-qm", "pin");
+  const baseSha = f.git("rev-parse", "HEAD");
+  f.git("update-index", "--force-remove", "module");
+  mkdirSync(join(f.cwd, "module"));
+  writeFileSync(join(f.cwd, "module", "package.json"), "replacement package\n");
+  const headSha = f.commit();
+  const run = () => f.run({ kind: "committed", baseSha, headSha });
+  assert.equal(run().status, 0);
+  const scanned = JSON.parse(readFileSync(receipt, "utf8")) as string[];
+  assert.ok(scanned.includes("replacement package\n"), "the replacement files are scanned");
+  assert.ok(scanned.some((input) => input.includes(`Subproject commit ${pin}`)));
+  writeFileSync(join(f.cwd, "module", "leftover"), "submodule content");
+  assert.throws(run, /unsupported_content/);
+  writeFileSync(join(f.cwd, ".git", "info", "exclude"), "leftover\n");
+  assert.throws(run, /unsupported_content/, "ignored leftovers are refused too");
+});
+
+test("scan a submodule path that becomes a file, and one that is added", (t) => {
+  const f = fixture(t);
+  const receipt = join(f.root, "converted");
+  useFakeScanner(
+    t,
+    `fs.writeFileSync(${JSON.stringify(receipt)}, JSON.stringify(inputs.map(({bytes}) => bytes.toString())));`,
+  );
+  writeFileSync(join(f.cwd, "a.txt"), "base\n");
+  const first = f.commit();
+  f.git("update-index", "--add", "--cacheinfo", `160000,${first},module`);
+  f.git("commit", "-qm", "pin");
+  const pinned = f.git("rev-parse", "HEAD");
+  mkdirSync(join(f.cwd, "module"));
+  assert.equal(f.run({ kind: "committed", baseSha: first, headSha: pinned }).status, 0);
+  writeFileSync(join(f.cwd, "module", "content"), "not a pointer");
+  assert.throws(
+    () => f.run({ kind: "committed", baseSha: first, headSha: pinned }),
+    /unsupported_content/,
+  );
+  rmSync(join(f.cwd, "module"), { recursive: true });
+  f.git("update-index", "--force-remove", "module");
+  writeFileSync(join(f.cwd, "module"), "now a file\n");
+  const headSha = f.commit();
+  assert.equal(f.run({ kind: "committed", baseSha: pinned, headSha }).status, 0);
+  assert.ok(JSON.parse(readFileSync(receipt, "utf8")).includes("now a file\n"));
+});
+
+test("symlink target bytes are regular scan files and missing submodules/LFS refuse", (t) => {
   const f = fixture(t);
   const receipt = join(f.root, "links");
   useFakeScanner(
@@ -532,7 +588,8 @@ test("symlink target bytes are regular scan files and changed gitlinks/LFS refus
   f.git("update-index", "--add", "--cacheinfo", `160000,${baseSha},submodule`);
   f.git("commit", "-qm", "gitlink");
   headSha = f.git("rev-parse", "HEAD");
-  assert.throws(() => f.run({ kind: "committed", baseSha, headSha }), /unsupported_content/);
+  // The checkout never created the submodule's directory, so it is not this head.
+  assert.throws(() => f.run({ kind: "committed", baseSha, headSha }), /source_drift/);
   f.git("update-index", "--force-remove", "submodule");
   writeFileSync(
     join(f.cwd, "large.lfs"),
@@ -584,14 +641,36 @@ test("checkout-controlled scanner is never executed", (t) => {
   assert.equal(existsSync(f.calls), false);
 });
 
+test("detached review excludes the caller checkout from scanner discovery", (t) => {
+  const f = fixture(t);
+  const sourceCheckout = join(f.root, "caller");
+  mkdirSync(sourceCheckout);
+  writeFileSync(
+    join(sourceCheckout, process.platform === "win32" ? "trufflehog.exe" : "trufflehog"),
+    "",
+    { mode: 0o755 },
+  );
+  disableManagedScanner(t);
+  const previousPath = process.env.PATH;
+  process.env.PATH = sourceCheckout;
+  t.after(() => {
+    process.env.PATH = previousPath;
+  });
+  assert.throws(() => f.run({ kind: "prompt", sourceCheckout }), /scanner_unavailable/);
+  assert.equal(existsSync(f.calls), false);
+});
+
 test("managed scanner cache roots inside either checkout refuse before bootstrap writes", (t) => {
   const f = fixture(t);
+  const source = join(f.root, "source");
+  mkdirSync(source);
   for (const root of [
+    join(source, "managed-scanner-cache"),
     join(f.cwd, "managed-scanner-cache"),
     join(process.cwd(), `.managed-scanner-cache-${Date.now()}`),
   ]) {
     assert.throws(
-      () => managedScannerCacheRoot({ CLAWSWEEPER_REVIEW_TOOLS_DIR: root }, f.cwd, f.cwd),
+      () => managedScannerCacheRoot({ CLAWSWEEPER_REVIEW_TOOLS_DIR: root }, f.cwd, f.cwd, source),
       /unsafe_path/,
     );
     assert.equal(existsSync(root), false, "rejected cache roots must not be created");

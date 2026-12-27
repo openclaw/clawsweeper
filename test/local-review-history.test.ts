@@ -3,6 +3,8 @@ import { fileURLToPath } from "node:url";
 import { useFakeScanner } from "./agent-input-scan-helpers.ts";
 import {
   changelogReviewDecision,
+  item as reviewItem,
+  git as reviewGit,
   reviewFinding,
   reviewReportFrontMatter,
   withReviewRecord,
@@ -21,12 +23,18 @@ import {
 import os, { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { reviewPromptForTest } from "../dist/clawsweeper.js";
 import { parseArgs } from "../dist/clawsweeper-args.js";
 import { prepareReviewCommand } from "../dist/clawsweeper-review-preparation.js";
 import { repositoryProfileFor } from "../dist/repository-profiles.js";
 import { extractClawSweeperReviewCommentBody as extract } from "../dist/clawsweeper-context-hydration.js";
 import { openLocalHistory } from "../dist/local-review-history.js";
-import { parseReviewHistory } from "../dist/review-history.js";
+import { emitReviewOutput } from "../dist/review-output-policy.js";
+import {
+  findingReconciliation,
+  MAX_REVIEW_HISTORY_CYCLES,
+  parseReviewHistory,
+} from "../dist/review-history.js";
 import { renderReviewCommentFromReport } from "../dist/clawsweeper-report-comment-presentation.js";
 
 const privatePosixStore = {
@@ -52,6 +60,78 @@ function fixture(t: import("node:test").TestContext) {
     open: (...args: string[]) => openLocalHistory(parseArgs(args), checkout),
   };
 }
+
+test(
+  "local checkpoint uses loaded history only for a completed, current result",
+  privatePosixStore,
+  (t) => {
+    const { open, path } = fixture(t);
+    const stdout = t.mock.method(console, "log", () => {});
+    const stderr = t.mock.method(console, "error", () => {});
+    const selection = {
+      retention: "none",
+      resultFormat: "json",
+      explicitDestination: false,
+      compatibilityRetention: false,
+    } as const;
+    const options = { item, context: {}, extract };
+    for (const [i, head] of [..."abc"].entries()) {
+      const history = open("--local-history");
+      const loaded = history.load(options);
+      const markdown = withReviewRecord(
+        reviewReportFrontMatter({
+          type: item.kind,
+          repository: item.repo,
+          number: item.number,
+          review_status: "complete",
+          reviewed_at: new Date(Date.UTC(2026, 0, i + 1)).toISOString(),
+          pull_head_sha: head.repeat(40),
+        }),
+        changelogReviewDecision({ reviewFindings: [reviewFinding({ priority: 1 })] }),
+      );
+      const rendered = renderReviewCommentFromReport(markdown, "none", {
+        destination: "local-history",
+        previousReviewCommentBody: loaded.historyBody,
+      });
+      loaded.stage(rendered, markdown);
+      history.save();
+      const results = [{ itemNumber: item.number, path: null, markdown }];
+      emitReviewOutput(selection, "completed", results, undefined, history);
+      const report = JSON.parse(String(stdout.mock.calls.at(-1)!.arguments[0])).reports[0];
+      assert.equal(report.review_action, "fix_blockers");
+      assert.equal(Boolean(report.review_checkpoint), i === 2);
+      if (i !== 2) continue;
+      assert.ok(rendered.includes("**Checkpoint:** " + report.review_checkpoint));
+      assert.doesNotMatch(readFileSync(path, "utf8"), /Checkpoint|Consecutive reviews/);
+      emitReviewOutput(
+        { ...selection, resultFormat: "text" },
+        "completed",
+        results,
+        undefined,
+        history,
+      );
+      assert.ok(
+        stderr.mock.calls.some(({ arguments: [line] }) =>
+          String(line).endsWith("review_checkpoint=" + report.review_checkpoint),
+        ),
+      );
+      assert.equal(stdout.mock.calls.at(-1)!.arguments[0], markdown.trimEnd());
+      const disabled = open("--no-local-history");
+      disabled.load(options);
+      for (const [status, current, source] of [
+        ["failed", true, history],
+        ["completed", false, history],
+        ["completed", true, disabled],
+      ] as const) {
+        emitReviewOutput(selection, status, results, undefined, source, current);
+        assert.equal(
+          JSON.parse(String(stdout.mock.calls.at(-1)!.arguments[0])).reports[0].review_checkpoint,
+          undefined,
+        );
+      }
+    }
+  },
+);
 
 test("local history follows clean descendants without keeping reports or debug files", (t) => {
   useFakeScanner(t);
@@ -129,6 +209,7 @@ test("local history follows clean descendants without keeping reports or debug f
   git("branch", "base-ref");
   const first = commit("first");
 
+  const json = ["--result-format", "json"];
   review([], "not_enabled");
   assert.equal(existsSync(path), false);
   if (process.platform === "win32") {
@@ -141,8 +222,14 @@ test("local history follows clean descendants without keeping reports or debug f
   assert.ok(saved.includes(title));
   assert.doesNotMatch(saved, /Private summary text|Private finding body|feature.txt/);
   if (process.platform !== "win32") assert.equal(statSync(path).mode & 0o777, 0o600);
+  const linked = join(harness, "linked");
+  git("worktree", "add", "--quiet", "--detach", linked, first);
+  const target = [...json, "--target-dir", linked];
+  review([...target, "--local-history"], "no_match");
+  assert.equal(review(target, "loaded"), first.slice(0, 12));
+  assert.equal(git("-C", linked, "status", "--porcelain"), "");
+  assert.equal(readFileSync(path, "utf8"), saved);
   commit("next");
-  const json = ["--result-format", "json"];
   review([...json, "--output-retention", "none", "--local-history"], "disabled");
   assert.equal(review(json, "loaded", true), first.slice(0, 12));
   assert.equal(readFileSync(path, "utf8"), saved);
@@ -213,6 +300,275 @@ test(
     const bad = old.replace("<details>", "untrusted<details>");
     writeFileSync(path, bad);
     assert.equal(open().load(options(1)).stage, undefined);
+  },
+);
+
+test(
+  "compact and debug prompts carry a seventh blocker, not private bullet text",
+  privatePosixStore,
+  (t) => {
+    const { open, path } = fixture(t);
+    const subject = reviewItem({ kind: "pull_request", number: 0 });
+    const report = withReviewRecord(
+      reviewReportFrontMatter({
+        type: "pull_request",
+        number: "17",
+        review_status: "complete",
+        pull_head_sha: sha,
+        reviewed_at: "2026-01-02T00:00:00Z",
+        decision: "keep_open",
+        close_reason: "none",
+      }),
+      {
+        decision: "keep_open",
+        closeReason: "none",
+        overallCorrectness: "patch is incorrect",
+        reviewFindings: Array.from({ length: 7 }, (_, index) =>
+          reviewFinding({
+            priority: index === 6 ? 1 : 2,
+            title: index === 6 ? "Retry - preserve queued work" : "Check item " + index,
+            body: "- [P1] BODY_ONLY",
+            file: "private/path.ts",
+          }),
+        ),
+      },
+    );
+    const detailed = renderReviewCommentFromReport(report, "none", {
+      destination: "local-history",
+    });
+    const baseSha = "e".repeat(40);
+    const options = {
+      item: subject,
+      range: { baseSha, applies: (head: string) => head === sha },
+      extract,
+    };
+    const first = open("--local-history");
+    first.load({ ...options, context: {} }).stage(detailed, report);
+    first.save();
+    const stored = readFileSync(path, "utf8");
+    assert.doesNotMatch(stored, /BODY_ONLY|private\/path|Confidence:|cs-[0-9a-f]{16}/);
+    assert.equal(statSync(path).mode & 0o777, 0o600);
+    function read(debugBody?: () => string) {
+      const context = { pullRequest: { base: { sha: baseSha } }, comments: [] };
+      open().load({ ...options, context, debugBody });
+      const prompt = reviewPromptForTest(subject, context, reviewGit, "", { localRange: true });
+      return JSON.parse(
+        prompt.split("## GitHub Context\n")[1]!.split("```json\n")[1]!.split("\n```")[0]!,
+      );
+    }
+    const compact = read(),
+      debug = read(() => detailed);
+    assert.deepEqual(compact.findingReconciliation.latest, debug.findingReconciliation.latest);
+    assert.equal(compact.findingReconciliation.latest.length, 7);
+    assert.match(compact.findingReconciliation.latest[6], /^cs-[0-9a-f]{16}$/);
+    assert.equal(compact.previousClawSweeperReview.coverage.completedContext, "history_only");
+    assert.equal(
+      debug.previousClawSweeperReview.coverage.completedContext,
+      "current_completed_comment",
+    );
+    for (const input of [compact, debug]) {
+      assert.equal(input.previousClawSweeperReview.findings.length, 7);
+      assert.deepEqual(input.previousClawSweeperReview.findings[6], {
+        priority: "P1",
+        title: "Retry - preserve queued work",
+      });
+    }
+    const wrongBase = open().load({
+      ...options,
+      context: {},
+      range: { ...options.range, baseSha: "f".repeat(40) },
+    });
+    assert.equal(wrongBase.body, "");
+    const failed = open();
+    failed
+      .load({ ...options, context: {} })
+      .stage("Codex review: did not complete due to Codex infrastructure failure.", "");
+    failed.save();
+    assert.equal(readFileSync(path, "utf8"), stored);
+  },
+);
+
+test(
+  "combined debug and compact reload keeps the surviving dispute in six evidence slots",
+  privatePosixStore,
+  (t) => {
+    const { open, path } = fixture(t);
+    const subject = reviewItem({ kind: "pull_request", number: 0 });
+    const baseSha = "e".repeat(40);
+    let debug = "";
+    let oldest: string[] = [];
+    let live = "";
+    for (let n = 1; n <= 10; n++) {
+      const state = n === 1 ? open("--local-history") : open();
+      const context = { pullRequest: { base: { sha: baseSha } }, comments: [] };
+      const history = state.load({
+        item: subject,
+        context,
+        range: { baseSha, applies: () => true },
+        extract,
+        debugBody: () => debug,
+      });
+      const prompt = reviewPromptForTest(subject, context, reviewGit, "", { localRange: true });
+      const input = JSON.parse(
+        prompt.split("## GitHub Context\n")[1]!.split("```json\n")[1]!.split("\n```")[0]!,
+      );
+      if (n === 2) oldest = input.findingReconciliation.latest;
+      if (n === 8) live = input.findingReconciliation.latest[0];
+      if (n === 10) {
+        assert.equal(input.previousClawSweeperReview.completedReviewCycles, 9);
+        assert.equal(input.findingReconciliation.earlier.length, 7);
+        assert.deepEqual(input.findingReconciliation.mentions, [
+          { ref: live, claim: "disputed", source: "previousClawSweeperReview.findingEvidence" },
+        ]);
+        assert.equal(input.findingReconciliation.disposition, "unknown");
+        assert.doesNotMatch(prompt, /RECHECK_DETAIL/);
+        assert.doesNotMatch(readFileSync(path, "utf8"), /RECHECK_DETAIL|cs-[0-9a-f]{16}/);
+        break;
+      }
+      const evidence =
+        n === 9
+          ? [...oldest.map((ref) => ref + " resolved"), live + " disputed: RECHECK_DETAIL"]
+          : [];
+      const report = withReviewRecord(
+        reviewReportFrontMatter({
+          type: "pull_request",
+          number: "0",
+          repository: subject.repo,
+          main_sha: baseSha,
+          review_status: "complete",
+          pull_head_sha: String(n).repeat(40),
+          reviewed_at: new Date(Date.UTC(2026, 0, n)).toISOString(),
+          decision: "keep_open",
+          close_reason: "none",
+        }),
+        {
+          decision: "keep_open",
+          closeReason: "none",
+          reviewFindings: Array.from({ length: n === 1 ? 6 : 1 }, (_, i) =>
+            reviewFinding({ priority: 1, title: "Guard " + n + "-" + i }),
+          ),
+          evidence: evidence.map((detail) => ({
+            label: "Recheck",
+            detail,
+            repo: null,
+            file: null,
+            line: null,
+            command: null,
+            sha: null,
+          })),
+        },
+      );
+      debug = renderReviewCommentFromReport(report, "none", {
+        destination: "local-history",
+        compactHistory: Boolean(history.stage),
+        previousReviewCommentBody: history.historyBody,
+      });
+      if (n === 9) {
+        assert.equal(oldest.length, 6);
+        assert.equal(parseReviewHistory(debug).cycles.length, 8);
+        assert.equal(debug.match(/^- \*\*Recheck:\*\*/gm)?.length, 6);
+        assert.match(debug, /RECHECK_DETAIL/);
+      }
+      history.stage(debug, report);
+      state.save();
+    }
+  },
+);
+
+test(
+  "compact history matches a blocker across clean reviews but not a same-title finding after rollover",
+  privatePosixStore,
+  (t) => {
+    const { open } = fixture(t);
+    let round = 0;
+    function complete(findings: string[]) {
+      round++;
+      const reviewedAt = new Date(Date.UTC(2026, 0, round)).toISOString();
+      const head = round.toString(16).padStart(40, "0");
+      const body = [
+        findings.length ? "Codex review: needs changes before merge." : "Codex review: passed.",
+        "## Findings",
+        findings.join("\n") || "- None.",
+        "",
+        `<!-- clawsweeper-verdict:local sha=${head} reviewed_at=${reviewedAt} -->`,
+      ].join("\n");
+      const writer = open("--local-history");
+      writer.load({ item, context: {}, extract }).stage(body, "");
+      writer.save();
+      const context = {};
+      open().load({ item, context, extract });
+      assert.equal(context.previousClawSweeperReview.completedReviewCycles, round);
+      return context;
+    }
+
+    const blocker = "- [P1] Retry lost writes";
+    const advice = Array.from(
+      { length: extract(comment).coverage.history.findingLimit },
+      (_, i) => "- [P3] Note " + i,
+    );
+    const first = complete([...advice, blocker]);
+    assert.deepEqual(first.previousClawSweeperReview.findings.at(-1), {
+      priority: "P1",
+      title: "Retry lost writes",
+    });
+    const original = findingReconciliation(item, first).latest.at(-1);
+    let context = complete(["- [P2] Reject stale reads"]);
+    const other = findingReconciliation(item, context).latest[0];
+    const request = original + " resolved " + other + " disputed";
+    while (round < MAX_REVIEW_HISTORY_CYCLES) context = complete([]);
+
+    const prior = context.previousClawSweeperReview;
+    assert.equal(prior.coverage.history.omittedCycles, 0);
+    assert.equal(prior.earlierReviewCycles[0].findingLoss.omitted, 1);
+    const full = findingReconciliation(item, context, request);
+    assert.deepEqual(full.latest, []);
+    assert.deepEqual(full.mentions, [
+      { ref: original, source: "Maintainer Request", claim: "resolved" },
+      { ref: other, source: "Maintainer Request", claim: "disputed" },
+    ]);
+    assert.equal(full.disposition, "unknown");
+
+    const next = complete([blocker]);
+    assert.deepEqual(next.previousClawSweeperReview.findings, [
+      first.previousClawSweeperReview.findings.at(-1),
+    ]);
+    assert.equal(next.previousClawSweeperReview.coverage.history.status, "truncated");
+    assert.equal(next.previousClawSweeperReview.coverage.history.omittedCycles, 1);
+    const rolled = findingReconciliation(item, next, request);
+    assert.match(rolled.latest[0], /^cs-[0-9a-f]{16}$/);
+    assert.notEqual(rolled.latest[0], original);
+    assert.deepEqual(rolled.mentions, [full.mentions[1]]);
+    assert.equal(rolled.omittedMentions, 0);
+    assert.equal(rolled.disposition, "unknown");
+  },
+);
+
+test(
+  "long titles share the old text budget and preserve loss across a private save",
+  privatePosixStore,
+  (t) => {
+    const { open, path } = fixture(t);
+    const long = comment.replace(
+      "- [P2] Preserve this title",
+      Array.from(
+        { length: 8 },
+        (_, i) => "- [P" + (i === 7 ? 1 : 3) + "] Guard " + i + " " + "界".repeat(180),
+      ).join("\n"),
+    );
+    const first = open("--local-history");
+    first.load({ item, context: {}, extract }).stage(long, "");
+    first.save();
+    const context = {};
+    const reloaded = open().load({ item, context, extract });
+    const cycle = parseReviewHistory(reloaded.body).cycles[0]!;
+    assert.deepEqual(cycle.findingLoss, { omitted: 2, shortened: 6 });
+    assert.ok(cycle.findings.join(" | ").length <= 975);
+    assert.match(cycle.findings.at(-1)!, /^\[P1\] Guard 7/);
+    assert.deepEqual(
+      context.previousClawSweeperReview.coverage.findings,
+      extract(long).coverage.findings,
+    );
+    assert.ok(statSync(path).size <= 512 * 1024);
   },
 );
 
@@ -614,6 +970,13 @@ test("Windows declines compact history for new and previously enabled worktrees"
   const { open, path } = fixture(t);
   t.mock.method(os, "platform", () => "win32");
   const errors = t.mock.method(console, "error", () => {});
+  const fresh = open();
+  fresh.load({ item, context: {}, extract });
+  assert.equal(fresh.statuses.get(item.number), "not_enabled");
+  assert.doesNotMatch(
+    errors.mock.calls.flatMap((call) => call.arguments).join(" "),
+    /--local-history/,
+  );
   for (const existing of [false, true]) {
     if (existing) writeFileSync(path, "private title");
     const state = existing ? open() : open("--local-history");

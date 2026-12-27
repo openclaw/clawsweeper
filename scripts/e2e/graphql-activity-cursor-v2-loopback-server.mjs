@@ -91,6 +91,9 @@ function v2GraphqlResponse(query, mode, read) {
   for (const match of query.matchAll(/pr_(\d+): pullRequest/g)) {
     const number = Number(match[1]);
     const state = mode === "concurrent" && read > 1 ? "DISMISSED" : "APPROVED";
+    // GitHub intermittently returns null for commits a force-push made unreachable.
+    const nullCommits = mode === "null-commits" || (mode === "flapping-commits" && read % 2 === 1);
+    const commit = nullCommits ? null : { oid: "a".repeat(40) };
     const commentNodes = [
       {
         fullDatabaseId: String(20_000 + number),
@@ -104,8 +107,8 @@ function v2GraphqlResponse(query, mode, read) {
         line: number,
         startLine: null,
         originalLine: number,
-        originalCommit: { oid: "a".repeat(40) },
-        commit: { oid: "a".repeat(40) },
+        originalCommit: commit,
+        commit,
       },
     ];
     repository[`pr_${number}`] = {
@@ -119,7 +122,7 @@ function v2GraphqlResponse(query, mode, read) {
             state,
             body: `review ${number}`,
             submittedAt: "2026-08-13T10:00:00Z",
-            commit: { oid: "a".repeat(40) },
+            commit,
           },
         ],
       },

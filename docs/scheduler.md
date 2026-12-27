@@ -180,10 +180,13 @@ HMAC-SHA256 of the exact body bytes, keyed by `CLAWSWEEPER_WEBHOOK_SECRET`. It
 sends the body with `--data-binary` and `content-type: application/json` through
 `control_plane_curl`, so signed calls get the same retries.
 
-Before a job's source checkout, the workflow downloads this single helper from
-`raw.githubusercontent.com`, pinned to `GITHUB_REPOSITORY` and `GITHUB_SHA`,
-with three curl retries into `RUNNER_TEMP`. The bootstrap fails if the download
-fails, is empty, or does not define `control_plane_curl`. These steps source the
+Before a job's source checkout, the workflow copies this helper and any typed
+queue commands the job needs into `RUNNER_TEMP`. It fetches them over git from
+`GITHUB_REPOSITORY`, pinned to `GITHUB_SHA`, with a shallow blob-filtered fetch in
+a separate directory under `RUNNER_TEMP`. Five attempts wait 2, 4, 8, and 16
+seconds. It does not use `raw.githubusercontent.com`, whose 503 responses can
+outlast short retries. The bootstrap fails if every fetch fails, or if the helper
+is empty or does not define `control_plane_curl`. These steps source the
 temporary copy; after the full checkout, steps source the repository copy.
 Claimed-lease completion and terminal retry steps select the repository copy
 only when the source checkout succeeded. They use the validated temporary copy
@@ -891,7 +894,7 @@ instead of spending another review. The producer still receives a successful
 dedupe. A newer scheduled offer releases one review but keeps the count, because
 ClawSweeper's own post-review writes can feed hot intake. Separately, `review_runaway_health` alerts when
 any item claims more than `EXACT_REVIEW_RUNAWAY_REVIEWS_PER_DAY` reviews in a
-trailing day. [Automation limits](limits.md) owns both rules.
+trailing day, not counting the first review of each pull request head. [Automation limits](limits.md) owns both rules.
 
 Three deterministic no-ops are held instead of re-offered. Scheduled planning
 skips open-but-locked conversations, because their review run can only
@@ -1266,7 +1269,11 @@ Cleanup can begin on the next scheduled pass, subject to queue and run budgets.
 Its first ordinary slot still advances. Multiple moved heads can share the
 remaining slots, including PRs already behind the cursor. Within each bounded
 page, older verified push receipts take precedence over newer pushes, regardless
-of PR number. Default manual maintenance preserves that selected order;
+of PR number. If the writer runs out of time on a pending push, the checkpoint
+reserves the first pending slot of the next page for that exact delivery, even
+after page rotation. A newer push supersedes the retry. The writer runs the
+next item in numeric cursor order first. If that item is the retry, it runs
+only once. Default manual maintenance preserves that selected order;
 explicit item requests retain their numeric normalization. Reading a page
 or exhausting the writer's time budget does not consume unexamined pushes.
 After the checkpoint, only terminal results acknowledge their matching

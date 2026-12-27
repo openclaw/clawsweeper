@@ -6,10 +6,13 @@ import {
 import type { ApplyCloseGuardBlock, GitHubUser, Item } from "./clawsweeper-types.js";
 import {
   issueRecentHumanCommentBlockFromComments,
-  lowSignalUnmergeablePrAuthorActivityBlockReason,
+  lowSignalUnmergeablePrAuthorActivityBlock,
   lowSignalUnmergeablePrConflictBlockReason,
+  lowSignalWindow,
   maintainerAssociatedEntries,
   prAutoCloseExemptLabel,
+  readInactivityTimeline,
+  rethrowApplyReadLimit,
   type ApplyGuardActivity,
   type GuardReads,
 } from "./clawsweeper-apply-guard-activity.js";
@@ -28,19 +31,27 @@ import {
 } from "./policy-flags.js";
 import { asRecord } from "./value-coerce.js";
 
+export function lowSignalMaintainerCommentBlock(comments: readonly unknown[]): string | null {
+  return maintainerAssociatedEntries(comments).length > 0
+    ? "maintainer issue comment blocks low-signal auto-close"
+    : null;
+}
+
 export function createApplyGuardPolicy(
   { ghJson, ghPaged, targetRepo }: GuardReads,
   { pullRequestHeadActivity }: ApplyGuardActivity,
 ) {
-  function lowSignalUnmergeablePrApplyBlockReason(
+  function lowSignalUnmergeablePrApplyBlock(
     number: number,
     staleMinAgeDays: number,
-  ): string | null {
+  ): { reason: string; verified: boolean } | null {
+    const verified = (reason: string) => ({ reason, verified: true });
     const issue = ghJson<{ assignees?: unknown[] }>([
       "api",
       `repos/${targetRepo()}/issues/${number}`,
     ]);
-    if ((issue.assignees ?? []).length > 0) return "assigned PR has maintainer/human signal";
+    if ((issue.assignees ?? []).length > 0)
+      return verified("assigned PR has maintainer/human signal");
 
     const pull = ghJson<{
       created_at?: string;
@@ -52,30 +63,37 @@ export function createApplyGuardPolicy(
       head?: { ref?: string; repo?: { full_name?: string; id?: unknown }; sha?: string };
     }>(["api", `repos/${targetRepo()}/pulls/${number}`]);
     if ((pull.requested_reviewers ?? []).length > 0 || (pull.requested_teams ?? []).length > 0) {
-      return "requested reviewers or teams indicate active review signal";
+      return verified("requested reviewers or teams indicate active review signal");
     }
 
     const comments = ghPaged<unknown>(`repos/${targetRepo()}/issues/${number}/comments`);
-    const maintainerComments = maintainerAssociatedEntries(comments);
-    if (maintainerComments.length > 0)
-      return "maintainer issue comment blocks low-signal auto-close";
+    const commentBlock = lowSignalMaintainerCommentBlock(comments);
+    if (commentBlock) return verified(commentBlock);
 
     const reviews = ghPaged<unknown>(`repos/${targetRepo()}/pulls/${number}/reviews`);
     const maintainerReviews = maintainerAssociatedEntries(reviews);
-    if (maintainerReviews.length > 0) return "maintainer PR review blocks low-signal auto-close";
+    if (maintainerReviews.length > 0)
+      return verified("maintainer PR review blocks low-signal auto-close");
 
     const inlineComments = ghPaged<unknown>(`repos/${targetRepo()}/pulls/${number}/comments`);
     const maintainerInlineComments = maintainerAssociatedEntries(inlineComments);
     if (maintainerInlineComments.length > 0) {
-      return "maintainer inline review comment blocks low-signal auto-close";
+      return verified("maintainer inline review comment blocks low-signal auto-close");
     }
 
     const conflictBlock = lowSignalUnmergeablePrConflictBlockReason(pull);
-    if (conflictBlock) return conflictBlock;
+    if (conflictBlock) return { reason: conflictBlock, verified: pull.mergeable === true };
 
-    const timeline = ghPaged<unknown>(`repos/${targetRepo()}/issues/${number}/timeline`);
-    const headActivity = pullRequestHeadActivity(number, pull, timeline);
-    return lowSignalUnmergeablePrAuthorActivityBlockReason({
+    const { timeline, error: timelineError } = readInactivityTimeline(() =>
+      ghPaged<unknown>(`repos/${targetRepo()}/issues/${number}/timeline`),
+    );
+    const headActivity = pullRequestHeadActivity(number, pull, timeline, true, {
+      days: lowSignalWindow(staleMinAgeDays),
+      lowSignal: true,
+    });
+    if (headActivity.ciAuthorizationPending)
+      return verified("current-head CI requires maintainer authorization");
+    const block = lowSignalUnmergeablePrAuthorActivityBlock({
       author: pull.user?.login ?? "",
       createdAt: pull.created_at ?? "",
       comments,
@@ -86,17 +104,23 @@ export function createApplyGuardPolicy(
       staleMinAgeDays,
       requireHeadActivityEvidence: true,
     });
+    if (timelineError && !block?.verified) throw timelineError;
+    return block;
   }
   function lowSignalUnmergeablePrApplyBlockReasonSafe(
     number: number,
     staleMinAgeDays: number,
-  ): string | null {
+  ): { reason: string; verified: boolean } | null {
     try {
-      return lowSignalUnmergeablePrApplyBlockReason(number, staleMinAgeDays);
+      return lowSignalUnmergeablePrApplyBlock(number, staleMinAgeDays);
     } catch (error) {
-      return `low-signal conflict/activity check failed: ${
-        error instanceof Error ? error.message : String(error)
-      }`;
+      rethrowApplyReadLimit(error);
+      return {
+        reason: `low-signal conflict/activity check failed: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+        verified: false,
+      };
     }
   }
   function unconfirmedProductDirectionApplyBlock(
@@ -289,7 +313,8 @@ export function createApplyGuardPolicy(
   }
 
   return {
-    lowSignalUnmergeablePrApplyBlockReason,
+    lowSignalUnmergeablePrApplyBlockReason: (number: number, staleMinAgeDays: number) =>
+      lowSignalUnmergeablePrApplyBlock(number, staleMinAgeDays)?.reason ?? null,
     lowSignalUnmergeablePrApplyBlockReasonSafe,
     unconfirmedProductDirectionApplyBlock,
     unconfirmedProductDirectionApplyBlockSafe,

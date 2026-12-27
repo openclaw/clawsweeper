@@ -7,16 +7,24 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmdirSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Args } from "./clawsweeper-args.js";
 import { stringArg } from "./clawsweeper-args.js";
 import { UserFacingCommandError } from "./command.js";
+import { frontMatterValue } from "./report-front-matter.js";
+import {
+  pullRequestReviewReadinessFromReport,
+  reviewCheckpoint,
+} from "./clawsweeper-report-comment-helpers.js";
+import type { openLocalHistory } from "./local-review-history.js";
+import { reviewActionFromReport, reviewActionText } from "./clawsweeper-label-policy.js";
 import type { ReviewPreflight } from "./review-preflight.js";
 
 export type ReviewOutputRetention = "none" | "summary" | "debug";
@@ -85,6 +93,7 @@ export function createReviewOutputWriter(options: {
 
 export function finalizeReviewCommandOutput(options: {
   restoreTreeModes: () => void;
+  onFinalized?: () => void;
   outputSelection: ReviewOutputSelection;
   retainedReviewOutput: RetainedReviewOutput | null;
   results: readonly ReviewOutputResult[];
@@ -100,6 +109,7 @@ export function finalizeReviewCommandOutput(options: {
         options.results.flatMap((result) => (result.path ? [result.path] : [])),
       );
     }
+    options.onFinalized?.();
   } catch (error) {
     if (options.commandError === undefined) finalizationError = error;
     else
@@ -223,6 +233,7 @@ export function createTransientReviewOutput(
 export function prepareRetainedReviewOutput(
   path: string,
   retention: Exclude<ReviewOutputRetention, "none">,
+  staging?: { checkout: string; workspace: TransientReviewOutput },
 ): RetainedReviewOutput {
   const destination = resolve(path);
   if (retention === "summary") {
@@ -242,20 +253,7 @@ export function prepareRetainedReviewOutput(
       }
       throw error;
     }
-    const ownerToken = randomUUID();
-    try {
-      writeFileSync(join(destination, SUMMARY_OWNER_FILE), ownerToken, {
-        encoding: "utf8",
-        mode: 0o600,
-        flag: "wx",
-      });
-    } catch (error) {
-      rmSync(destination, { recursive: true, force: true });
-      throw error;
-    }
-    return { path: destination, retention, ownerToken };
-  }
-  if (existsSync(destination)) {
+  } else if (existsSync(destination)) {
     const metadata = lstatSync(destination);
     if (metadata.isSymbolicLink() || !metadata.isDirectory()) {
       throw new UserFacingCommandError(
@@ -265,8 +263,37 @@ export function prepareRetainedReviewOutput(
   } else {
     mkdirSync(destination, { recursive: true, mode: 0o700 });
   }
-  chmodSync(destination, 0o700);
-  return { path: destination, retention, ownerToken: null };
+  if (retention === "debug") chmodSync(destination, 0o700);
+  if (staging && readdirSync(destination).length === 0) {
+    const output = realpathSync.native(destination);
+    const fromCheckout = relative(realpathSync.native(staging.checkout), output);
+    if (
+      fromCheckout &&
+      !isAbsolute(fromCheckout) &&
+      fromCheckout !== ".." &&
+      !fromCheckout.startsWith(".." + sep)
+    ) {
+      if (retention === "summary")
+        staging.workspace.addCleanup(() => {
+          if (existsSync(output) && lstatSync(output).isDirectory() && !readdirSync(output).length)
+            rmdirSync(output);
+        });
+      return prepareRetainedReviewOutput(join(staging.workspace.path, "retained"), retention);
+    }
+  }
+  if (retention === "debug") return { path: destination, retention, ownerToken: null };
+  const ownerToken = randomUUID();
+  try {
+    writeFileSync(join(destination, SUMMARY_OWNER_FILE), ownerToken, {
+      encoding: "utf8",
+      mode: 0o600,
+      flag: "wx",
+    });
+  } catch (error) {
+    rmSync(destination, { recursive: true, force: true });
+    throw error;
+  }
+  return { path: destination, retention, ownerToken };
 }
 
 export function finalizeSummaryReviewOutput(
@@ -725,17 +752,41 @@ export function emitReviewOutput(
   status: "completed" | "failed",
   results: readonly ReviewOutputResult[],
   preflight?: ReviewPreflight,
-  localHistory?: ReadonlyMap<number, string>,
+  localHistory?: Pick<ReturnType<typeof openLocalHistory>, "statuses" | "priorCycles"> | null,
+  sourceCurrent = preflight?.block !== null,
 ): void {
+  const reports = results.map((result) => {
+    const { markdown } = result;
+    if (
+      result.itemNumber === undefined ||
+      frontMatterValue(markdown, "type") !== "pull_request" ||
+      frontMatterValue(markdown, "close_reason") === "oversized_pull_request"
+    )
+      return { result };
+    if (status !== "completed" || !sourceCurrent)
+      return { result, reviewAction: "review_incomplete" as const };
+    const readiness = pullRequestReviewReadinessFromReport(markdown, "local-history");
+    return {
+      result,
+      reviewAction: reviewActionFromReport(markdown, readiness),
+      checkpoint: reviewCheckpoint(
+        markdown,
+        readiness,
+        localHistory?.priorCycles.get(result.itemNumber) ?? [],
+      ),
+    };
+  });
   if (selection.resultFormat === "json") {
     console.log(
       JSON.stringify({
         status,
         retention: selection.retention,
-        reports: results.map((result) => ({
+        reports: reports.map(({ result, reviewAction, checkpoint }) => ({
+          review_action: reviewAction,
+          review_checkpoint: checkpoint,
           ...(result.itemNumber === undefined ? {} : { item_number: result.itemNumber }),
-          ...(result.itemNumber !== undefined && localHistory?.has(result.itemNumber)
-            ? { local_history: localHistory.get(result.itemNumber) }
+          ...(result.itemNumber !== undefined && localHistory?.statuses.has(result.itemNumber)
+            ? { local_history: localHistory.statuses.get(result.itemNumber) }
             : {}),
           artifact_path: result.path,
           report: result.markdown,
@@ -745,7 +796,12 @@ export function emitReviewOutput(
     );
     return;
   }
-  for (const result of results) {
+  for (const { result, reviewAction, checkpoint } of reports) {
+    if (checkpoint) console.error(`[review] #${result.itemNumber} review_checkpoint=${checkpoint}`);
+    if (reviewAction)
+      console.error(
+        `[review] #${result.itemNumber} review_action=${reviewAction}: ${reviewActionText[reviewAction]}`,
+      );
     console.log(
       selection.compatibilityRetention && result.path ? result.path : result.markdown.trimEnd(),
     );

@@ -1029,6 +1029,45 @@ test("a zero limit disables the breaker", async () => {
   });
 });
 
+test("claim history records the dispatched head when a newer event arrives first", async () => {
+  const h = harness();
+  await withExactReviewAdmissionHarness(h, async () => {
+    const number = 97622;
+    const key = `${repo}#${number}`;
+    const pull = (sourceAction: string, sourceHeadSha: string) =>
+      decision(number, sourceAction, {
+        itemKind: "pull_request",
+        sourceEvent: "pull_request",
+        sourceHeadSha,
+      });
+    await enqueue(h, "dispatched-head", pull("opened", "a".repeat(40)));
+    await h.queue.alarm();
+    const item = (await queueState(h)).items[key]!;
+    item.decision = { ...item.decision, sourceHeadSha: "b".repeat(40) };
+    const state = await queueState(h);
+    state.items[key] = item;
+    await h.storage.put("exact-review-queue", state);
+    const claim = await post(h, "/claim", {
+      item_key: key,
+      lease_id: item.leaseId,
+      lease_revision: item.leaseRevision,
+      run_id: "97622",
+      run_attempt: 1,
+    });
+    assert.equal(claim.status, 200, JSON.stringify(claim.body));
+    const rows = Array.from(
+      h.storage.sql.exec(
+        `SELECT head_sha FROM ${EXACT_REVIEW_REVIEW_GENERATION_TABLE} WHERE item_key = ?`,
+        key,
+      ),
+    ) as Array<{ head_sha: string }>;
+    assert.deepEqual(
+      rows.map((row) => row.head_sha),
+      ["a".repeat(40)],
+    );
+  });
+});
+
 test("claimed review runs degrade queue health with public-only samples", async () => {
   const h = harness({ EXACT_REVIEW_RUNAWAY_REVIEWS_PER_DAY: "4" });
   await withExactReviewAdmissionHarness(h, async () => {

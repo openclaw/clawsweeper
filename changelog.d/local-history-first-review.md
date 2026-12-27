@@ -1,0 +1,1 @@
+- Explain how to opt into compact history on the first local review in each worktree and verify reuse on follow-ups. Thanks @brokemac79.

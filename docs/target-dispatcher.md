@@ -348,6 +348,12 @@ Worker accepts it only when the signed token proves all of the following:
   repository's `.github/workflows/clawsweeper-dispatch.yml` at that ref; other
   workflows, including reusable-workflow callers, are refused.
 
+GitHub runs `pull_request_target` workflows from the repository default
+branch, even when the pull request targets another branch. The token's
+execution ref and the payload's `target_branch` therefore keep the same
+default-branch authority for those PRs. The PR base commit remains available
+in `queue_claim.source_base_sha`. [GitHub execution-ref change](https://github.blog/changelog/2025-11-07-actions-pull_request_target-and-environment-branch-protections-changes/)
+
 The payload may carry only the copied dispatcher's fields (`target_repo`,
 `target_branch`, `item_number`, `item_kind`, `source_event`, `source_action`,
 `supersedes_in_progress`, `queue_claim` identity fields, and the PR ingress
@@ -390,7 +396,6 @@ writes. These cases previously fell back and now rely solely on the App webhook
 route (or a re-run once the Worker recovers):
 
 - every configured issue, PR, or command event during OIDC or Worker failure;
-- PRs targeting a non-default base branch (their token ref is that base branch);
 - combined dispatchers installed under another filename, reusable-workflow callers,
   or runs whose workflow/ref claims differ from the canonical default-branch file;
 - legacy/custom payloads with relay-only fields such as `installation_id`,

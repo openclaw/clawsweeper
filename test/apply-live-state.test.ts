@@ -13,7 +13,10 @@ import { itemSourceRevisionSha256 } from "../dist/clawsweeper-source-revision.js
 import { shouldSyncReviewComment } from "../dist/clawsweeper-record-metadata.js";
 import { capturedCanonicalRecordBaselineKeys } from "../dist/repair/canonical-record-baseline.js";
 import { eventApplyAction, exactEventApplyProof } from "../dist/repair/event-apply-proof.js";
-import { createReviewedPrActivityCursor } from "../dist/review-activity-cursor.js";
+import {
+  createReviewedPrActivityCursor,
+  createReviewedPrActivityCursorV2,
+} from "../dist/review-activity-cursor.js";
 import { shouldReviewItem } from "../dist/scheduler-policy.js";
 import {
   implementedCloseReport,
@@ -463,6 +466,108 @@ test("apply-decisions records review activity that changes after lease acquisiti
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("apply-decisions publishes a review when GraphQL intermittently omits its commit", () => {
+  const review = {
+    id: 7001,
+    user: { login: "maintainer" },
+    state: "COMMENTED",
+    body: "reviewed before the force-push",
+    submitted_at: "2026-05-01T00:30:00Z",
+    commit_id: "a".repeat(40),
+  };
+  const reviewedCursor = createReviewedPrActivityCursorV2({
+    reviews: [review],
+    inlineComments: [],
+    reviewThreads: [],
+  });
+  assert.ok(reviewedCursor);
+  const apply = (mode: "stable" | "flapping" | "dismissed") => {
+    const root = mkdtempSync(tmpPrefix);
+    try {
+      const itemsDir = join(root, "items");
+      const closedDir = join(root, "closed");
+      const plansDir = join(root, "plans");
+      const reportPath = join(root, "apply-report.json");
+      const readsPath = join(root, "graphql-reads.log");
+      mkdirSync(itemsDir, { recursive: true });
+      mkdirSync(plansDir, { recursive: true });
+      const synced = reportWithSyncedReviewComment(
+        implementedCloseReport({
+          repository: "openclaw/openclaw",
+          number: 321,
+          type: "pull_request",
+          title: "Reviewed PR",
+          url: "https://github.com/openclaw/openclaw/pull/321",
+          author: "reporter",
+          author_association: "CONTRIBUTOR",
+          labels: JSON.stringify([]),
+          pull_head_sha: "head-sha",
+          review_activity_cursor: reviewedCursor,
+        }),
+        321,
+        "implemented_on_main",
+      );
+      writeFileSync(join(itemsDir, "321.md"), synced.report, "utf8");
+      const graphqlMock = `
+if (process.argv.some((arg) => arg.includes("ReviewedPrActivityCursorV2"))) {
+  const fs = require("node:fs");
+  const readsPath = ${JSON.stringify(readsPath)};
+  fs.appendFileSync(readsPath, "x");
+  const omitted = ${mode === "flapping"} && fs.readFileSync(readsPath, "utf8").length % 2 === 1;
+  const connection = (nodes) => ({
+    totalCount: nodes.length, pageInfo: { hasNextPage: false }, nodes
+  });
+  console.log(JSON.stringify({ data: { repository: { pr_321: {
+    reviews: connection([{
+      fullDatabaseId: "7001",
+      author: { login: "maintainer" },
+      state: ${JSON.stringify(mode === "dismissed" ? "DISMISSED" : review.state)},
+      body: ${JSON.stringify(review.body)},
+      submittedAt: ${JSON.stringify(review.submitted_at)},
+      commit: omitted ? null : { oid: ${JSON.stringify(review.commit_id)} }
+    }]),
+    reviewThreads: connection([])
+  } } } }));
+  process.exit(0);
+}
+`;
+      withMockGh(
+        root,
+        graphqlMock +
+          promotionGhMock({
+            number: 321,
+            title: "Reviewed PR",
+            labels: [],
+            comment: synced.comment,
+            reviews: [review],
+            pullReviewComments: [],
+          }),
+        () => {
+          runApplyDecisionsForTest({
+            targetRepo: "openclaw/openclaw",
+            itemsDir,
+            closedDir,
+            plansDir,
+            reportPath,
+            extraArgs: ["--sync-comments-only"],
+          });
+        },
+      );
+      assert.ok(readText(readsPath).length >= 2);
+      return JSON.parse(readText(reportPath)) as Array<{ action: string; reason: string }>;
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  };
+
+  const stable = apply("stable");
+  assert.equal(stable[0]?.action, "review_comment_synced");
+  assert.deepEqual(apply("flapping"), stable);
+  const [dismissed] = apply("dismissed");
+  assert.equal(dismissed?.action, "skipped_changed_since_review");
+  assert.equal(dismissed?.reason, "pull request review activity changed since review");
 });
 
 test("apply-decisions revalidates review activity before each mutation request", () => {

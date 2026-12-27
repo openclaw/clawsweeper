@@ -1,4 +1,7 @@
+import { reviewCheckoutEnvironment } from "./command.js";
 import { spawnSync } from "node:child_process";
+import { realpathSync } from "node:fs";
+import { resolve } from "node:path";
 import { SWEEPER_COMMAND_MAX_BUFFER_BYTES, UserFacingCommandError } from "./command.js";
 import { commitMetadata, dirtyWorktree } from "./commit-sweeper.js";
 import { readReviewGit, type ReviewGitReadOptions } from "./pr-review-evidence.js";
@@ -120,10 +123,12 @@ export function createLocalRangeReviewer({
   // local git history. It never contacts GitHub, so contributors can review a
   // fork checkout before opening a pull request.
   function buildLocalRangeReview(
-    targetDir: string,
+    cwd: string,
     repo: string,
     baseRef: string,
-  ): { item: Item; context: ItemContext; baseSha: string; headSha: string } {
+  ): { item: Item; context: ItemContext; baseSha: string; headSha: string; worktreeRoot: string } {
+    const toRoot = run("git", ["rev-parse", "--show-cdup"], { cwd }).trim();
+    const targetDir = toRoot ? resolve(realpathSync.native(cwd), toRoot) : cwd;
     const base = baseRef || "origin/main";
     const headSha = run("git", ["rev-parse", "HEAD"], { cwd: targetDir }).trim();
     const baseSha = run("git", ["merge-base", base, "HEAD"], { cwd: targetDir }).trim();
@@ -155,7 +160,7 @@ export function createLocalRangeReviewer({
       const result = spawnSync("git", ["cat-file", "commit", sha], {
         cwd: targetDir,
         encoding: "utf8",
-        env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+        env: { ...reviewCheckoutEnvironment(process.env), GIT_OPTIONAL_LOCKS: "0" },
         maxBuffer: 16 * 1024 * 1024,
       });
       if (result.error || result.status !== 0) {
@@ -251,7 +256,7 @@ export function createLocalRangeReviewer({
         pullReviewCommentsTruncated: false,
       },
     };
-    return { item, context, baseSha, headSha };
+    return { item, context, baseSha, headSha, worktreeRoot: targetDir };
   }
 
   return buildLocalRangeReview;

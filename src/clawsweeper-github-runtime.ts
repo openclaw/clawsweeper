@@ -8,7 +8,7 @@ import type {
   GitHubRequestReservation,
   GitHubRuntimeBudget,
 } from "./clawsweeper-types.js";
-import { codexEnv } from "./codex-env.js";
+export { untrustedCodexEnv } from "./codex-env.js";
 import {
   resolveCommand,
   runText,
@@ -888,11 +888,13 @@ export function gh(args: string[]): string {
  * commands running concurrently. Preparation, circuit checks and request
  * metrics are `gh`'s; the runtime budget is one absolute deadline, so a
  * command still queued when it runs out fails with the budget error `gh`
- * gives before dispatch. Retries stay with the caller. `null` leaves a
+ * gives before dispatch. An optional operation deadline bounds the whole batch
+ * without spending that budget. Retries stay with the caller. `null` leaves a
  * request to `gh` itself (conditional ETag reads in the publication lane).
  */
 export function ghFirstAttemptsConcurrently(
   requests: readonly string[][],
+  deadlineAt?: number,
 ): Array<GitHubFirstAttempt | null> {
   gitHubRunState();
   const attempts: Array<GitHubFirstAttempt | null> = [];
@@ -904,7 +906,7 @@ export function ghFirstAttemptsConcurrently(
   }> = [];
   for (const [index, args] of requests.entries()) {
     try {
-      const timeoutMs = githubCommandTimeoutMs();
+      const timeoutMs = githubCommandTimeoutMs(undefined, deadlineAt);
       const resolvedArgs = args[0] === "api" ? args : ["--repo", targetRepo(), ...args];
       const preparedEnv = preparedGitHubEnv(resolvedArgs);
       const scope = githubRequestScope(resolvedArgs);
@@ -959,7 +961,16 @@ export function ghFirstAttemptsConcurrently(
   for (const [position, { index, args, scope }] of dispatched.entries()) {
     const result = results[position]!;
     if ("expired" in result) {
-      attempts[index] = { error: githubRuntimeBudgetError("before GitHub operation") };
+      // An operation deadline fails only its own reads; it must not yield the run.
+      const operationExpired =
+        deadlineAt !== undefined &&
+        Date.now() >= deadlineAt &&
+        (githubRuntimeRemainingMs() ?? Infinity) > 0;
+      attempts[index] = {
+        error: operationExpired
+          ? new GitHubOperationDeadlineError(deadlineAt)
+          : githubRuntimeBudgetError("before GitHub operation"),
+      };
       continue;
     }
     if ("error" in result) {
@@ -1008,18 +1019,4 @@ export function ghOnce(args: string[], timeoutMs: number): string {
 export function sleepMs(milliseconds: number): void {
   if (milliseconds <= 0) return;
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
-}
-
-export function untrustedCodexEnv(
-  options: {
-    ghToken?: string | undefined;
-    preserveCodexAuth?: boolean | undefined;
-  } = {},
-): NodeJS.ProcessEnv {
-  const env = codexEnv(options);
-  for (const key of Object.keys(env)) {
-    if (key.startsWith("CLAWSWEEPER_ACTION_LEDGER_") || key.startsWith("EXACT_REVIEW_"))
-      delete env[key];
-  }
-  return env;
 }

@@ -1,10 +1,7 @@
 const GITHUB_RATE_LIMIT_FALLBACK_MS = 15 * 60 * 1000;
 const GITHUB_RATE_LIMIT_MAX_RETRY_MS = 2 * 60 * 60 * 1000;
 const HOSTED_TARGET_RETRY_MAX_MS = 2 * 60 * 60 * 1000;
-const HOSTED_TARGET_REGISTRY_TIMEOUT_MS = 5_000;
 const HOSTED_TARGET_FALLBACK_OWNERS = new Set(["openclaw", "steipete"]);
-const DEFAULT_HOSTED_TARGET_REGISTRY_URL =
-  "https://raw.githubusercontent.com/openclaw/clawsweeper/main/config/target-repositories.json";
 export const HOSTED_TARGET_ELIGIBILITY_HEADER = "x-clawsweeper-hosted-target-eligible";
 
 export type GitHubRateLimitHint = {
@@ -51,11 +48,10 @@ export function isHostedTargetEligible(targetRepo: string, policy: HostedTargetP
 
 export async function resolveHostedTargetEligibility(
   targetRepo: string,
-  reader: typeof fetch = fetch,
+  registry: unknown,
   options: {
     configuredRepositories?: Iterable<string>;
     predicate?: (targetRepo: string) => boolean | Promise<boolean>;
-    registryUrl?: string;
   } = {},
 ): Promise<HostedTargetEligibility> {
   const normalized = normalizeTargetRepo(targetRepo);
@@ -77,36 +73,11 @@ export async function resolveHostedTargetEligibility(
       ? { outcome: "eligible" }
       : { outcome: "terminal" };
   }
-  try {
-    const response = await reader(options.registryUrl ?? DEFAULT_HOSTED_TARGET_REGISTRY_URL, {
-      headers: {
-        Accept: "application/json",
-        "Cache-Control": "no-store",
-        "User-Agent": "openclaw-clawsweeper-hosted-target-registry",
-      },
-      cache: "no-store",
-      redirect: "manual",
-      // The Worker and queue both defend their persistence boundaries. Keep a
-      // direct queue lookup within upstream request deadlines when no prepared
-      // Worker eligibility fact is available.
-      signal: AbortSignal.timeout(HOSTED_TARGET_REGISTRY_TIMEOUT_MS),
-    });
-    if (response.status !== 200) return hostedTargetRetryableEligibility(response);
-    const text = await response.text().catch(() => "");
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      return { outcome: "retryable" };
-    }
-    const policy = hostedTargetPolicyFromRegistry(parsed);
-    if (!policy) return { outcome: "retryable" };
-    return isHostedTargetEligible(normalized, policy)
-      ? { outcome: "eligible" }
-      : { outcome: "terminal" };
-  } catch (error) {
-    return hostedTargetRetryableEligibility(error);
-  }
+  const policy = hostedTargetPolicyFromRegistry(registry);
+  if (!policy) return { outcome: "retryable" };
+  return isHostedTargetEligible(normalized, policy)
+    ? { outcome: "eligible" }
+    : { outcome: "terminal" };
 }
 
 export function hostedTargetPolicyFromRegistry(value: unknown): HostedTargetPolicy | null {
