@@ -323,7 +323,9 @@ test("recent current-head force pushes survive unrelated CI ambiguity without co
     pull_requests: [],
   };
   let timeline: unknown[] = [push];
-  let inventory: { workflow_runs: unknown[]; total_count?: number } = { workflow_runs: [approval] };
+  let inventory: { workflow_runs: unknown[]; total_count?: number } | Error | null = {
+    workflow_runs: [approval],
+  };
   let filteredReads = 0;
   const makeGuards = () =>
     createApplyGuards({
@@ -357,7 +359,10 @@ test("recent current-head force pushes survive unrelated CI ambiguity without co
             },
           };
         }
-        if (path.includes("actions/runs?")) return inventory;
+        if (path.includes("actions/runs?")) {
+          if (inventory instanceof Error) throw inventory;
+          return inventory;
+        }
         if (path.includes("/jobs?")) assert.fail("ambiguous approval must not read jobs");
         return {
           head,
@@ -454,6 +459,68 @@ test("recent current-head force pushes survive unrelated CI ambiguity without co
     assert.match(result.publication?.reason ?? "", /run inventory is incomplete/);
     assert.equal(result.live?.verified, false);
     assert.match(result.live?.reason ?? "", /run inventory is incomplete/);
+  }
+  const outage = new Error("run list unavailable");
+  for (const failure of [outage, null]) {
+    inventory = failure;
+    timeline = [push];
+    const result = check();
+    assert.equal(result.publication, null);
+    assert.equal(result.live?.verified, true);
+    assert.match(result.live?.reason ?? "", /60 days without author comments or head activity/);
+    const activity = makeGuards().pullRequestHeadActivity(321, { head }, null, true, {
+      days: 60,
+      lowSignal: true,
+    });
+    assert.deepEqual(activity, {
+      headSha: head.sha,
+      headActivityAtMs: Date.parse(push.created_at),
+    });
+    for (const events of [
+      [],
+      [{ ...push, created_at: ago(61) }],
+      [{ ...push, created_at: "" }],
+      [{ ...push, created_at: ago(-1) }],
+      [{ ...push, commit_id: "e".repeat(40) }],
+    ]) {
+      timeline = events;
+      const blocked = check();
+      assert.equal(blocked.publication?.closePolicyHoldVerified, undefined);
+      assert.equal(blocked.live?.verified, false);
+      assert.match(
+        blocked.publication?.reason ?? "",
+        failure ? /run list unavailable/ : /inventory is incomplete/,
+      );
+    }
+  }
+  inventory = outage;
+  timeline = [push];
+  const read = makeGuards().pullRequestHeadActivity;
+  assert.throws(
+    () => read(321, { head }, timeline),
+    (error) => error === outage,
+  );
+  assert.throws(
+    () => read(321, { head }, timeline, true),
+    (error) => error === outage,
+  );
+  assert.throws(
+    () => read(321, { head }, timeline, true, { days: 30, lowSignal: false }),
+    (error) => error === outage,
+  );
+  for (const error of [
+    new GitHubRateLimitError(new Error("quota")),
+    new GitHubRuntimeBudgetError("budget"),
+  ]) {
+    inventory = error;
+    assert.throws(
+      () => check(),
+      (e) => e === error,
+    );
+    assert.throws(
+      () => makeGuards().lowSignalUnmergeablePrApplyBlockReasonSafe(321, 60),
+      (e) => e === error,
+    );
   }
 });
 

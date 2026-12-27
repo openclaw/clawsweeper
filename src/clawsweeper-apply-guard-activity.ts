@@ -830,13 +830,20 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
       }
     };
     if (headSha) {
-      const sourceRuns = ghJson<{ workflow_runs?: unknown[]; total_count?: number }>([
-        "api",
-        `repos/${targetRepo()}/actions/runs?head_sha=${encodeURIComponent(headSha)}&event=pull_request&per_page=100`,
-      ]);
+      const runListPath = `repos/${targetRepo()}/actions/runs?head_sha=${encodeURIComponent(headSha)}&event=pull_request&per_page=100`;
+      let sourceRuns: { workflow_runs?: unknown[]; total_count?: number };
+      let inventoryError: Error | undefined;
+      try {
+        sourceRuns = ghJson(["api", runListPath]);
+      } catch (error) {
+        rethrowApplyReadLimit(error);
+        if (!checkAuthorization || !window?.lowSignal) throw error;
+        inventoryError = error instanceof Error ? error : new Error(String(error));
+        sourceRuns = {};
+      }
       const incompleteInventory =
         checkAuthorization &&
-        (!Array.isArray(sourceRuns.workflow_runs) ||
+        (!Array.isArray(sourceRuns?.workflow_runs) ||
           (sourceRuns.total_count ?? 0) > sourceRuns.workflow_runs.length);
       const runs = (incompleteInventory ? [] : (sourceRuns.workflow_runs ?? [])).map((value) => {
         const record = asRecord(value);
@@ -980,7 +987,7 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
       }
       if (approvals.size) return { headSha, headActivityAtMs, ciAuthorizationPending: true };
       let executionError = incompleteInventory
-        ? new Error("current-head workflow run inventory is incomplete")
+        ? (inventoryError ?? new Error("current-head workflow run inventory is incomplete"))
         : ambiguous.values().next().value;
       let latestExecution: number | undefined;
       for (const { created, run } of executionCandidates) {

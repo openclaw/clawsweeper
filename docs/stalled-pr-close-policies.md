@@ -68,9 +68,10 @@ execution. Its own activity date still counts after an empty cancellation.
 For low-signal PRs, an in-window, attributed skip still proves head activity
 when another workflow's approval is ambiguous. It proves neither approval
 nor execution. A dated force-push to the current head inside the same window
-also establishes low-signal activity despite unrelated CI ambiguity or a
-partial Actions inventory. A partial inventory proves neither approval nor
-execution. A live assignee, requested reviewer or team, maintainer review or
+also establishes low-signal activity despite unrelated CI ambiguity, a partial
+Actions inventory or a run-list read that fails after ordinary retries. None
+of these proves approval or execution. Quota and runtime-budget errors still
+defer apply. A live assignee, requested reviewer or team, maintainer review or
 maintainer inline comment can independently verify a low-signal hold. Without
 an independent hold, an incomplete read keeps the PR open without certifying
 publication. Reuse the supplied timeline; when none is supplied, keep
