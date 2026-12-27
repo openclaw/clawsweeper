@@ -178,6 +178,7 @@ import {
 import {
   ExactReviewCommandIntakeStore,
   type ExactReviewCommandIntakeRecord,
+  type VerifiedCommand,
 } from "./exact-review-command-intake.ts";
 import { recentDurablePublicationEvents } from "./recent-durable-publication-events.ts";
 import { sanitizedServerError } from "./error-safety.ts";
@@ -15378,7 +15379,7 @@ export class ExactReviewQueue {
       const token = () => (tokenPromise ??= exactReviewCommandTargetToken(this.env, record.intake));
       try {
         let current = record;
-        let verified: { decision: DirectReReviewDecision; trimmedBodyDigest: string } | null = null;
+        let verified: VerifiedCommand | null = null;
         if (current.stage === "verify_pending") {
           verified = await this.verifyCommandIntake(current, token());
           if (!verified) continue;
@@ -15415,7 +15416,16 @@ export class ExactReviewQueue {
             continue;
           }
           const { decision, trimmedBodyDigest } = verified;
-          if (this.commandIntakeStore.resumeWhitespaceEdit(trimmedBodyDigest, decision, Date.now()))
+          const scannerRefused = () => {
+            const [hold] = this.storage.sql.exec(
+              `SELECT 1 FROM ${EXACT_REVIEW_QUEUE_ITEM_TABLE}
+                WHERE item_key = ? COLLATE NOCASE
+                  AND json_extract(item_json, '$.parkedReason') = 'scanner_refused' LIMIT 1`,
+              exactReviewItemKey(decision),
+            );
+            return Boolean(hold);
+          };
+          if (this.commandIntakeStore.resumeUnchangedEdit(verified, scannerRefused, Date.now()))
             continue;
           current = { ...current, verifiedDecision: decision };
           const response = await this.fetch(
@@ -15456,6 +15466,7 @@ export class ExactReviewQueue {
             Date.now(),
             decision,
             trimmedBodyDigest,
+            verified.focusDetail,
           );
           current = { ...current, stage: "effects_pending" };
         }
@@ -15717,6 +15728,7 @@ export class ExactReviewQueue {
     const trimmed = liveBody.trimEnd();
     return {
       decision,
+      focusDetail: `focus:${await sha256Hex(new TextEncoder().encode(decision.additionalPrompt))}`,
       trimmedBodyDigest:
         trimmed === liveBody
           ? liveCommentDigest
