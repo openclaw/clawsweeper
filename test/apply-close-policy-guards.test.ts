@@ -370,6 +370,15 @@ test("fresh low-signal Actions failures do not verify a hold", () => {
     },
   });
   assert.equal(unavailable.lowSignalUnmergeablePrApplyBlockReasonSafe(321, 60)?.verified, false);
+  const unknownConflict = createApplyGuards({
+    targetRepo: () => "example/project",
+    ghPaged: () => [],
+    ghJson: () => ({ mergeable: null, mergeable_state: "unknown" }),
+  } as never);
+  assert.equal(
+    unknownConflict.lowSignalUnmergeablePrApplyBlockReasonSafe(321, 60)?.verified,
+    false,
+  );
 });
 
 const currentMarkdown = withReviewRecord(

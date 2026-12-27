@@ -310,6 +310,55 @@ test("an associated skip supersedes an approval but not a delayed first executio
   assert.equal(check().ciAuthorizationPending, undefined);
   assert.equal(check().firstStartAtMs, undefined);
 });
+test("only a complete terminal fork cancellation can lack jobs without losing earlier execution", () => {
+  const head = { ...pull.head, repo: { full_name: "fork/project" } };
+  const cancelled = {
+    event: "pull_request",
+    head_sha: head.sha,
+    workflow_id: 9,
+    id: 31,
+    created_at: "2026-01-05T00:00:00Z",
+    status: "completed",
+    conclusion: "cancelled",
+    pull_requests: [{ number: 7 }],
+  };
+  const prior = { ...cancelled, id: 30, created_at: "2026-01-02T00:00:00Z", conclusion: "failure" };
+  const started_at = "2026-02-10T00:00:00Z";
+  const executed = {
+    run_id: 30,
+    head_sha: head.sha,
+    started_at,
+    steps: [{ started_at, status: "completed", conclusion: "failure" }],
+  };
+  const check = (jobs: unknown, workflow_runs = [cancelled]) =>
+    createApplyGuardActivity({
+      targetRepo: () => "example/project",
+      ghPaged: () => assert.fail("unexpected lookup"),
+      ghJson: ([, path]: string[]) =>
+        path.includes("actions/runs?")
+          ? { workflow_runs }
+          : path.includes("runs/30/jobs?")
+            ? { total_count: 1, jobs: [executed] }
+            : jobs,
+    } as never).pullRequestHeadActivity(7, { ...pull, head }, [], true);
+  const empty = { total_count: 0, jobs: [] };
+  assert.equal(check(empty).firstStartAtMs, undefined);
+  assert.equal(check(empty, [prior, cancelled]).firstStartAtMs, Date.parse(started_at));
+  assert.equal(
+    check({ total_count: 1, jobs: [{ ...executed, run_id: 31 }] }).firstStartAtMs,
+    Date.parse(started_at),
+  );
+  assert.throws(() => check({}), /history unavailable/);
+  assert.throws(() => check({ total_count: 1, jobs: [] }), /history incomplete/);
+  assert.throws(
+    () => check(empty, [{ ...cancelled, status: "in_progress" }]),
+    /first CI execution/,
+  );
+  assert.throws(
+    () => check(empty, [{ ...cancelled, conclusion: "failure" }]),
+    /first CI execution/,
+  );
+});
 test("same-repository cancellation does not require jobs, but explicit approval still blocks", () => {
   const head = { ...pull.head, repo: { full_name: "example/project" } };
   const run = {

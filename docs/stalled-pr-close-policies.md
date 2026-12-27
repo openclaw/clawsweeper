@@ -44,7 +44,9 @@ Removing `no-stale` does not depend on a review. A required check alone never as
 readiness alongside an explicit maintainer decision or approval.
 Stalled and abandoned checks read only label events and the separate
 force-push history, not the full PR timeline. Failed reads and undated releases
-keep the PR open without certifying a successful publication.
+keep the PR open without certifying a successful publication. Missing dated
+head or author evidence and unknown mergeability also cannot establish a
+verified low-signal hold.
 Barnacle owns warnings, fresh notice grace and maintainer reminders; ClawSweeper
 does not issue a second reminder or edit human exemptions for handoffs.
 
@@ -65,7 +67,9 @@ Ordinary same-repository CI does not need approval-release evidence; an empty
 canceled run does not block inactivity. For potentially gated fork runs use the
 earliest job start backed by an executed step across all attempts of that run:
 an approval-only attempt does not start the clock, and a later retry cannot
-restart it. Missing execution history keeps the PR open without a receipt. An older run
+restart it. A completed fork cancellation with a verified empty jobs inventory
+does not erase an earlier execution or extend the inactivity clock on its own.
+Missing execution history keeps the PR open without a receipt. An older run
 superseded by a newer result does not. A failing job, timeout, arbitrary check
 name or free-text request is not proof of authorization. No new hold applies
 to independent reasons such as verified implementation or duplicate closure.

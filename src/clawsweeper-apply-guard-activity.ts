@@ -142,7 +142,7 @@ function latestPullRequestAuthorActivityAtMs(options: {
   return Number.isFinite(latest) ? latest : null;
 }
 
-export function lowSignalUnmergeablePrAuthorActivityBlockReason(options: {
+export function lowSignalUnmergeablePrAuthorActivityBlock(options: {
   author: string;
   createdAt: string;
   comments?: readonly unknown[];
@@ -153,21 +153,30 @@ export function lowSignalUnmergeablePrAuthorActivityBlockReason(options: {
   staleMinAgeDays: number;
   requireHeadActivityEvidence?: boolean;
   now?: number;
-}): string | null {
+}): { reason: string; verified: boolean } | null {
   if (
     options.requireHeadActivityEvidence &&
     (options.headActivityAtMs === null || options.headActivityAtMs === undefined)
   ) {
-    return "low_signal_unmergeable_pr requires dated activity evidence for the current head";
+    return {
+      reason: "low_signal_unmergeable_pr requires dated activity evidence for the current head",
+      verified: false,
+    };
   }
   const latestActivityAtMs = latestPullRequestAuthorActivityAtMs(options);
   if (latestActivityAtMs === null) {
-    return "low_signal_unmergeable_pr requires dated author and current-head activity evidence";
+    return {
+      reason: "low_signal_unmergeable_pr requires dated author and current-head activity evidence",
+      verified: false,
+    };
   }
   const now = options.now ?? Date.now();
   const minimumInactiveDays = lowSignalWindow(options.staleMinAgeDays);
   if (now - latestActivityAtMs <= minimumInactiveDays * DAY_MS) {
-    return `low_signal_unmergeable_pr requires ${minimumInactiveDays} days without author comments or head activity`;
+    return {
+      reason: `low_signal_unmergeable_pr requires ${minimumInactiveDays} days without author comments or head activity`,
+      verified: true,
+    };
   }
   return null;
 }
@@ -711,7 +720,7 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
     run: Record<string, unknown>,
     headSha: string,
     created: number,
-  ): number | undefined {
+  ): number | undefined | null {
     const id = Number(run.id);
     if (
       !Number.isSafeInteger(id) ||
@@ -749,6 +758,13 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
         if (start >= created && start <= Date.now()) earliest = Math.min(earliest ?? start, start);
       }
       count += response.jobs.length;
+      if (
+        count === 0 &&
+        response.total_count === 0 &&
+        run.status === "completed" &&
+        run.conclusion === "cancelled"
+      )
+        return null;
       if (count === response.total_count) return earliest;
       if (response.jobs.length < 100) break;
     }
@@ -770,6 +786,10 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
     const headSha = typeof pull.head?.sha === "string" ? pull.head.sha : "";
     const ambiguous = new Map<unknown, Error>();
     const clearedApprovals = new Set<unknown>();
+    const executionCandidates = new Map<
+      unknown,
+      { created: number; run: Record<string, unknown> }[]
+    >();
     const workflows = new Map<
       unknown,
       { created: number; needsApproval: boolean; run: Record<string, unknown> }
@@ -902,6 +922,17 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
             clearedApprovals.add(workflow);
             continue;
           }
+          if (
+            !needsApproval &&
+            record.status === "completed" &&
+            record.conclusion === "cancelled"
+          ) {
+            const history = executionCandidates.get(workflow) ?? [];
+            history.push({ created: runCreatedAtMs, run: record });
+            executionCandidates.set(workflow, history);
+            clearedApprovals.add(workflow);
+            continue;
+          }
           workflows.set(workflow, { created: runCreatedAtMs, needsApproval, run: record });
         }
       }
@@ -916,20 +947,30 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
         }
         return { headSha, headActivityAtMs, ciAuthorizationPending: true };
       }
-      if (ambiguous.size) throw ambiguous.values().next().value;
-      for (const { created, run } of workflows.values()) {
-        const sourceRepo =
-          pull.head?.repo?.full_name ??
-          nonBlankStringOrUndefined(asRecord(run.head_repository).full_name);
-        if (sourceRepo?.toLowerCase() === targetRepo().toLowerCase()) continue;
-        if (run.id === undefined && run.run_attempt === undefined) continue;
-        if (!Number.isFinite(created) || created > Date.now() || run.head_sha !== headSha)
-          throw new Error("current-head CI authorization evidence is incomplete");
-        const at = firstExecution(run, headSha, created);
-        if (at === undefined) throw new Error("first CI execution is unavailable");
-        observe(new Date(at).toISOString());
-        if (at > created) firstStartAtMs = Math.max(firstStartAtMs ?? 0, at);
+      for (const [workflow, selected] of workflows) {
+        const history = executionCandidates.get(workflow) ?? [];
+        history.push(selected);
+        executionCandidates.set(workflow, history);
       }
+      for (const [workflow, history] of executionCandidates) {
+        for (const { created, run } of history) {
+          const sourceRepo =
+            pull.head?.repo?.full_name ??
+            nonBlankStringOrUndefined(asRecord(run.head_repository).full_name);
+          if (sourceRepo?.toLowerCase() === targetRepo().toLowerCase()) break;
+          if (run.id === undefined && run.run_attempt === undefined) break;
+          if (!Number.isFinite(created) || created > Date.now() || run.head_sha !== headSha)
+            throw new Error("current-head CI authorization evidence is incomplete");
+          const at = firstExecution(run, headSha, created);
+          if (at === null) continue;
+          if (at === undefined) throw new Error("first CI execution is unavailable");
+          observe(new Date(at).toISOString());
+          if (at > created) firstStartAtMs = Math.max(firstStartAtMs ?? 0, at);
+          ambiguous.delete(workflow);
+          break;
+        }
+      }
+      if (ambiguous.size) throw ambiguous.values().next().value;
       for (const event of timeline ?? headRefForcePushedEvents(number)) {
         const record = asRecord(event);
         const commitId =

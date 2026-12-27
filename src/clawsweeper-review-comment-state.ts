@@ -693,11 +693,13 @@ export function durableReviewCausalIdentityFromBody(
   const assignedToMaintainer =
     typedAssignment ||
     (state === "ready" && boundVerdict && verdict?.startsWith("<!-- clawsweeper-verdict:pass "));
+  const legacyAssignment =
+    state === "blocked" && legacyDecision && (verdicts.length === 0 || boundVerdict);
   const validSince =
     isIsoTimestamp(assigned, { allowOffset: false }) &&
     Date.parse(assigned) <= Date.parse(version.reviewedAt);
   return {
-    ...(assignedToMaintainer ? { assignedToMaintainer: true } : {}),
+    ...(assignedToMaintainer || legacyAssignment ? { assignedToMaintainer: true } : {}),
     ...(assignedToMaintainer && validSince ? { handoffSince: assigned } : {}),
     ...(priorHead ? { priorHead } : {}),
     ...(handback ? { handback } : {}),

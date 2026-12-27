@@ -155,6 +155,30 @@ test("a leased same-head replacement preserves the original handback without ren
     { event: "labeled", label: proofLabel, createdAt: ago(53) },
   ]);
   const pushedHead = "b".repeat(40);
+  const legacy = {
+    ...prior,
+    body: prior.body
+      .replace(" handoff=waiting_on_maintainer hold=blocked", " hold=maintainer_decision")
+      .replace(" v=1 -->", " v=1 hold=maintainer_decision -->"),
+  };
+  assert.equal(durableReviewCausalIdentity(legacy, 321)?.handoff, "waiting_on_maintainer");
+  let upgraded = legacy;
+  for (let i = 0; i < 11; i++) {
+    upgraded = render("required", ago(50 - i), 80 + i, upgraded, [], pushedHead);
+    assert.deepEqual(durableReviewCausalIdentity(upgraded, 321)?.priorHead, {
+      sha,
+      reviewedAt: assigned,
+    });
+  }
+  const wrongLease = {
+    ...legacy,
+    body: legacy.body.replace("lease_comment_id=8 ", "lease_comment_id=88 "),
+  };
+  assert.equal(
+    durableReviewCausalIdentity(render("required", ago(30), 92, wrongLease, [], pushedHead), 321)
+      ?.priorHead,
+    undefined,
+  );
   let returned = render("required", ago(56), 41, confirmed, [proofLabel], pushedHead);
   const former = durableReviewCausalIdentity(confirmed, 321);
   for (let i = 0; i < 11; i++) {

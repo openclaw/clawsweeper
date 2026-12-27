@@ -950,12 +950,19 @@ test("apply-decisions fails closed without current-head activity evidence", () =
     mergeable: false,
     mergeableState: "dirty",
     headActivityAt: null,
+    eventApplyProof: true,
   });
 
   assert.match(
     report.find((entry) => entry.action === "skipped_low_signal_live_guard")?.reason ?? "",
     /requires dated activity evidence for the current head/,
   );
+  assert.equal(
+    report.find((entry) => entry.action === "skipped_low_signal_live_guard")
+      ?.guardedOpenStateVerified,
+    undefined,
+  );
+  assert.ok(!report.some((entry) => entry.action === "closed"));
 });
 
 test("stale F promotion ignores recent pre-review author reviews", () => {

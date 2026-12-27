@@ -6,7 +6,7 @@ import {
 import type { ApplyCloseGuardBlock, GitHubUser, Item } from "./clawsweeper-types.js";
 import {
   issueRecentHumanCommentBlockFromComments,
-  lowSignalUnmergeablePrAuthorActivityBlockReason,
+  lowSignalUnmergeablePrAuthorActivityBlock,
   lowSignalUnmergeablePrConflictBlockReason,
   maintainerAssociatedEntries,
   prAutoCloseExemptLabel,
@@ -38,15 +38,17 @@ export function createApplyGuardPolicy(
   { ghJson, ghPaged, targetRepo }: GuardReads,
   { pullRequestHeadActivity }: ApplyGuardActivity,
 ) {
-  function lowSignalUnmergeablePrApplyBlockReason(
+  function lowSignalUnmergeablePrApplyBlock(
     number: number,
     staleMinAgeDays: number,
-  ): string | null {
+  ): { reason: string; verified: boolean } | null {
+    const verified = (reason: string) => ({ reason, verified: true });
     const issue = ghJson<{ assignees?: unknown[] }>([
       "api",
       `repos/${targetRepo()}/issues/${number}`,
     ]);
-    if ((issue.assignees ?? []).length > 0) return "assigned PR has maintainer/human signal";
+    if ((issue.assignees ?? []).length > 0)
+      return verified("assigned PR has maintainer/human signal");
 
     const pull = ghJson<{
       created_at?: string;
@@ -58,29 +60,30 @@ export function createApplyGuardPolicy(
       head?: { ref?: string; repo?: { full_name?: string; id?: unknown }; sha?: string };
     }>(["api", `repos/${targetRepo()}/pulls/${number}`]);
     if ((pull.requested_reviewers ?? []).length > 0 || (pull.requested_teams ?? []).length > 0) {
-      return "requested reviewers or teams indicate active review signal";
+      return verified("requested reviewers or teams indicate active review signal");
     }
 
     const comments = ghPaged<unknown>(`repos/${targetRepo()}/issues/${number}/comments`);
     const commentBlock = lowSignalMaintainerCommentBlock(comments);
-    if (commentBlock) return commentBlock;
+    if (commentBlock) return verified(commentBlock);
 
     const reviews = ghPaged<unknown>(`repos/${targetRepo()}/pulls/${number}/reviews`);
     const maintainerReviews = maintainerAssociatedEntries(reviews);
-    if (maintainerReviews.length > 0) return "maintainer PR review blocks low-signal auto-close";
+    if (maintainerReviews.length > 0)
+      return verified("maintainer PR review blocks low-signal auto-close");
 
     const inlineComments = ghPaged<unknown>(`repos/${targetRepo()}/pulls/${number}/comments`);
     const maintainerInlineComments = maintainerAssociatedEntries(inlineComments);
     if (maintainerInlineComments.length > 0) {
-      return "maintainer inline review comment blocks low-signal auto-close";
+      return verified("maintainer inline review comment blocks low-signal auto-close");
     }
 
     const conflictBlock = lowSignalUnmergeablePrConflictBlockReason(pull);
-    if (conflictBlock) return conflictBlock;
+    if (conflictBlock) return { reason: conflictBlock, verified: pull.mergeable === true };
 
     const timeline = ghPaged<unknown>(`repos/${targetRepo()}/issues/${number}/timeline`);
     const headActivity = pullRequestHeadActivity(number, pull, timeline);
-    return lowSignalUnmergeablePrAuthorActivityBlockReason({
+    return lowSignalUnmergeablePrAuthorActivityBlock({
       author: pull.user?.login ?? "",
       createdAt: pull.created_at ?? "",
       comments,
@@ -97,8 +100,7 @@ export function createApplyGuardPolicy(
     staleMinAgeDays: number,
   ): { reason: string; verified: boolean } | null {
     try {
-      const reason = lowSignalUnmergeablePrApplyBlockReason(number, staleMinAgeDays);
-      return reason ? { reason, verified: true } : null;
+      return lowSignalUnmergeablePrApplyBlock(number, staleMinAgeDays);
     } catch (error) {
       return {
         reason: `low-signal conflict/activity check failed: ${
@@ -298,7 +300,8 @@ export function createApplyGuardPolicy(
   }
 
   return {
-    lowSignalUnmergeablePrApplyBlockReason,
+    lowSignalUnmergeablePrApplyBlockReason: (number: number, staleMinAgeDays: number) =>
+      lowSignalUnmergeablePrApplyBlock(number, staleMinAgeDays)?.reason ?? null,
     lowSignalUnmergeablePrApplyBlockReasonSafe,
     unconfirmedProductDirectionApplyBlock,
     unconfirmedProductDirectionApplyBlockSafe,

@@ -19,7 +19,7 @@ import { evidenceEntry } from "./clawsweeper-report-helpers.js";
 import { reportReviewDecision } from "./report-review-decision.js";
 import { reviewReportCanPromoteToClose } from "./clawsweeper-record-metadata.js";
 import {
-  lowSignalUnmergeablePrAuthorActivityBlockReason,
+  lowSignalUnmergeablePrAuthorActivityBlock,
   lowSignalUnmergeablePrConflictBlockReason,
 } from "./clawsweeper-apply-guard-activity.js";
 
@@ -80,7 +80,7 @@ function staleFRatedPullRequestPromotion(
     return null;
   }
   if (
-    lowSignalUnmergeablePrAuthorActivityBlockReason({
+    lowSignalUnmergeablePrAuthorActivityBlock({
       author: livePull.user?.login ?? item.author,
       createdAt: livePull.created_at ?? item.createdAt,
       comments: context.comments,
