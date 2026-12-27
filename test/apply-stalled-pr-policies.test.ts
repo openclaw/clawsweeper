@@ -370,14 +370,14 @@ test("a leased same-head replacement preserves the original handback without ren
   );
   const removal = { event: "unlabeled", label: { name: wait }, created_at: ago(2) };
   const history = [removal];
-  const hold = (review = current) =>
+  const hold = (review = current, labels: string[] = []) =>
     createApplyGuardActivity({
       targetRepo: () => "example/project",
       ghJson: ([, path]: string[]) =>
         path.includes("actions/runs?") ? { workflow_runs: [] } : { head: { sha } },
       ghPaged: (path: string) => (path.endsWith("/timeline") ? history : [review]),
     } as never).inactivityHandoffBlock(
-      { number: 321, kind: "pull_request", labels: [] },
+      { number: 321, kind: "pull_request", labels },
       30,
       "low_signal_unmergeable_pr",
     );
@@ -389,6 +389,21 @@ test("a leased same-head replacement preserves the original handback without ren
   history.push({ ...removal, created_at: ago(1) });
   assert.equal(hold(), null);
   assert.equal(hold(removedBeforeReplacement), null);
+  history.splice(1, 0, { ...removal, event: "labeled", created_at: ago(2) });
+  assert.equal(hold(current, [wait]), null);
+  history.pop();
+  removal.created_at = ago(20);
+  for (const review of [current, removedBeforeReplacement]) {
+    assert.equal(hold(review, [wait])?.closePolicyHoldVerified, true);
+    assert.match(hold(review, [wait])?.reason ?? "", /30 days since removal/);
+  }
+  const fresh = render("maintainer", ago(1), 77, current, [wait]);
+  assert.match(hold(fresh, [wait])?.reason ?? "", /blocks inactivity auto-close/);
+  removal.created_at = "";
+  assert.equal(hold(current, [wait])?.closePolicyHoldVerified, undefined);
+  assert.match(hold(current, [wait])?.reason ?? "", /cannot date/);
+  history.length = 0;
+  assert.equal(hold(current, [wait]), null);
 });
 
 function stalledUnprovenCloseReport(overrides = {}) {

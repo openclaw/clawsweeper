@@ -1781,7 +1781,13 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           storedUpdatedAt,
           syncCommentsOnly,
         });
-      const recordClosePolicyBlock = (block: NonNullable<ReturnType<typeof applyClosePolicy>["block"]>): boolean => {
+      const recordClosePolicyBlock = (block: NonNullable<ReturnType<typeof applyClosePolicy>["block"]>, fresh = false): boolean => {
+        if (closeReason === "low_signal_unmergeable_pr" && !block.preserveOriginalAction && !block.closePolicyHoldVerified) {
+          const live = withGuardReadOptions({ bypassGenerationCache: fresh }, () =>
+            lowSignalUnmergeablePrApplyBlockReasonSafe(number, staleMinAgeDays),
+          );
+          if (live?.verified) return markApplySkipped("skipped_low_signal_live_guard", live.reason, true);
+        }
         if (labelRetry && block.retryLabelRemoval !== undefined)
           return keepOversizedProposalOpen(block.reason, block.retryLabelRemoval);
         return block.preserveOriginalAction
@@ -2591,7 +2597,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
                 applyClosePolicy("before-canonical"),
               );
               if (freshPolicy.block) {
-                if (recordClosePolicyBlock(freshPolicy.block)) break;
+                if (recordClosePolicyBlock(freshPolicy.block, true)) break;
                 continue;
               }
               const block = withGuardReadOptions({ bypassGenerationCache: true }, () =>

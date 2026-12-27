@@ -799,6 +799,7 @@ export function promotionGhMock(options: {
   headActivityAt?: string | null;
   headRunPullRequests?: unknown[];
   headRunSourceNumbers?: number[];
+  headRunTotalCount?: number;
   authorLogin?: string;
   authorAssociation?: string;
   openPrCount?: number;
@@ -1116,6 +1117,7 @@ export function promotionGhMock(options: {
   }));
 	} else if (args[0] === "api" && /\\/actions\\/runs\\?/.test(path)) {
 	  console.log(JSON.stringify({
+	    total_count: ${JSON.stringify(options.headRunTotalCount)},
 	    workflow_runs: headActivityAt ? [{
 	      ...(${Boolean(options.headRunSourceNumbers)} ? { id: 71, workflow_id: 1, head_sha: ${JSON.stringify(options.headSha ?? "head-sha")}, conclusion: "failure" } : {}),
 	      event: "pull_request",

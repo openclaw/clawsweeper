@@ -42,8 +42,8 @@ the comment, its typed verdict carries the outgoing assignment so the first
 matching removal still starts the window, even when the label was removed
 before the replacement. The still-current assigning verdict uses that same
 first removal. Re-adding the label without a fresh matching review cannot
-revive the assignment, even if the label stays on. Later removals do not
-restart the window.
+revive the assignment or shorten the remaining window, including after a
+same-head replacement. Later removals do not restart the window.
 Removing `no-stale` does not depend on a review. A required check alone never assigns ownership; it still blocks
 readiness alongside an explicit maintainer decision or approval.
 Stalled and abandoned checks read only label events and the separate
@@ -70,7 +70,10 @@ when another workflow's approval is ambiguous. It proves neither approval
 nor execution. A dated force-push to the current head inside the same window
 also establishes low-signal activity despite unrelated CI ambiguity or a
 partial Actions inventory. A partial inventory proves neither approval nor
-execution. Reuse the supplied timeline; when none is supplied, keep
+execution. A live assignee, requested reviewer or team, maintainer review or
+maintainer inline comment can independently verify a low-signal hold. Without
+an independent hold, an incomplete read keeps the PR open without certifying
+publication. Reuse the supplied timeline; when none is supplied, keep
 the bounded force-push-only reader. Expired, undated, future or wrong-head
 events cannot settle the ambiguity.
 Ordinary same-repository CI does not need approval-release evidence; an empty

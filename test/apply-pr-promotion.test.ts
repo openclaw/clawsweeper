@@ -29,6 +29,15 @@ function runLowSignalApplyFixture(options: {
   headSha?: string;
   headActivityAt?: string | null;
   headRunSourceNumbers?: number[];
+  signals?: Pick<
+    Parameters<typeof promotionGhMock>[0],
+    | "headRunTotalCount"
+    | "assignees"
+    | "requestedReviewers"
+    | "requestedTeams"
+    | "reviews"
+    | "pullReviewComments"
+  >;
   mergeable?: boolean | null;
   mergeableState?: string | null;
   comments?: (reviewComment: string) => unknown[];
@@ -66,6 +75,7 @@ function runLowSignalApplyFixture(options: {
         number: options.number,
         title: "Low-signal close guard fixture",
         comment: synced.comment,
+        ...options.signals,
         ...(options.itemCreatedAt ? { itemCreatedAt: options.itemCreatedAt } : {}),
         ...(options.itemUpdatedAt ? { itemUpdatedAt: options.itemUpdatedAt } : {}),
         ...(options.headSha ? { headSha: options.headSha } : {}),
@@ -1018,6 +1028,46 @@ test("apply-decisions keeps recently updated DIRTY low-signal proposals open", (
     report.some((entry) => entry.action === "closed"),
     false,
   );
+});
+
+test("partial CI history cannot mask independently verified low-signal publication holds", () => {
+  const member = { user: { login: "reviewer" }, author_association: "MEMBER" };
+  const run = (signals: Parameters<typeof runLowSignalApplyFixture>[0]["signals"]) =>
+    runLowSignalApplyFixture({
+      number: 343,
+      reportOverrides: { item_created_at: "2026-02-01T00:00:00Z", pull_head_sha: "head-sha" },
+      mergeable: false,
+      mergeableState: "dirty",
+      headActivityAt: "2026-02-01T01:00:00Z",
+      eventApplyProof: true,
+      signals: { headRunTotalCount: 101, ...signals },
+    });
+  for (const [signal, reason] of [
+    [{ assignees: [member.user] }, /assigned PR/],
+    [{ requestedReviewers: [member.user] }, /requested reviewers/],
+    [{ requestedTeams: [{ slug: "team" }] }, /requested reviewers or teams/],
+    [{ reviews: [member] }, /maintainer PR review/],
+    [{ pullReviewComments: [member] }, /maintainer inline/],
+  ] as const) {
+    const result = run(signal);
+    assert.equal(result.length, 1);
+    assert.equal(result[0]?.action, "skipped_low_signal_live_guard");
+    assert.equal(result[0]?.guardedOpenStateVerified, true);
+    assert.match(result[0]?.reason ?? "", reason);
+  }
+  for (const signal of [
+    {},
+    { pullReviewComments: [{ ...member, author_association: "CONTRIBUTOR" }] },
+  ]) {
+    assert.deepEqual(run(signal), [
+      {
+        number: 343,
+        action: "kept_open",
+        reason:
+          "cannot verify inactivity handoff history: current-head workflow run inventory is incomplete",
+      },
+    ]);
+  }
 });
 
 test("low-signal apply cannot certify an unnumbered run on a shared fork branch", () => {

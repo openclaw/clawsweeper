@@ -456,47 +456,43 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
           ? review.state === "ready"
           : review.state === "blocked" && review.handoff === s.kind,
       );
-      if (review.handback) {
-        const prior = statuses.find((s) => s.kind === review.handback?.kind);
-        const assignedAt = Date.parse(review.handback.reviewedAt);
-        const released = changes.find(
+      const firstRemoval = (name: string, assignedAt: number) =>
+        changes.find(
           (change) =>
             !change.added &&
-            change.name === prior?.name &&
+            change.name === name &&
             (!change.at ||
               !Number.isFinite(Date.parse(change.at)) ||
               Date.parse(change.at) >= assignedAt),
         );
-        if (released && !labels.has(released.name) && !isOlderThanDays(released.at, days))
-          return releaseBlock(released);
-      }
-      if (!status) return unavailable;
-      const reviewedAt = Date.parse(review.reviewedAt);
-      const removal = changes.find(
-        (change) =>
-          !change.added &&
-          change.name === status.name &&
-          (!change.at ||
-            !Number.isFinite(Date.parse(change.at)) ||
-            Date.parse(change.at) >= reviewedAt),
-      );
-      if (removal) {
+      const removalBlock = (removal: (typeof changes)[number]) => {
         if (!removal.at || !Number.isFinite(Date.parse(removal.at)))
           return { reason: "cannot date inactivity handoff removal" };
-        return !isOlderThanDays(removal.at, days) ? releaseBlock(removal) : unavailable;
+        return !isOlderThanDays(removal.at, days) ? releaseBlock(removal) : null;
+      };
+      let fallback = unavailable;
+      if (review.handback) {
+        const prior = statuses.find((s) => s.kind === review.handback?.kind);
+        const released = prior && firstRemoval(prior.name, Date.parse(review.handback.reviewedAt));
+        const block = released && removalBlock(released);
+        if (block) fallback = block;
       }
-      if (active.length !== 1 || !labels.has(status.name)) return unavailable;
+      if (!status) return fallback;
+      const reviewedAt = Date.parse(review.reviewedAt);
+      const removal = firstRemoval(status.name, reviewedAt);
+      if (removal) return removalBlock(removal) ?? fallback;
+      if (active.length !== 1 || !labels.has(status.name)) return fallback;
       const authorWork = PR_STATUS_LABELS.filter((s) => !holds.has(s.name) && labels.has(s.name));
       for (const authorStatus of authorWork) {
         const added = timeline
           .map(asRecord)
           .findLast((e) => e.event === "labeled" && asRecord(e.label).name === authorStatus.name);
         const at = githubActivityTimestampMs(added);
-        if (!at) return unavailable;
+        if (!at) return fallback;
         if (at > reviewedAt)
           return Date.now() - at <= days * DAY_MS
             ? verified("inactivity requires " + days + " days since return to author")
-            : unavailable;
+            : fallback;
       }
       const reviews = ghPaged<Record<string, unknown>>(path + "/pulls/" + item.number + "/reviews");
       if (
@@ -508,7 +504,7 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
             (githubActivityTimestampMs(r) ?? 0) > reviewedAt,
         )
       )
-        return unavailable;
+        return fallback;
       return verified(status.name + " blocks inactivity auto-close");
     } catch (error) {
       rethrowApplyReadLimit(error);
