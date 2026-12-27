@@ -1101,6 +1101,12 @@ for the matching label removal, not a standalone release or an active hold.
 They follow `source_revision` and precede any incoming `handoff`, so switching
 from review to a proof decision preserves both assignments in the verdict.
 
+On a confirmed continuation, optional `handoff_since=<UTC timestamp>` follows
+`handoff=<kind>` before `hold`. It preserves the first typed review time for
+reminders only. It does not authorize a hold or date a handback. Without it,
+use the current typed review time. A push, changed assignment, intervening
+removal or untyped block breaks continuity.
+
 Every PR `needs-human` verdict has two required typed attributes for review consumers.
 Neither attribute enrolls a repair or merge workflow.
 

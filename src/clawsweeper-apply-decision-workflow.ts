@@ -2117,6 +2117,9 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       const renderOptions: ReviewCommentRenderOptions = {
         pullChecks: pullContext?.pullChecks,
         prStatusKind: currentPrStatusKind,
+        priorLabelEvents: pullContext?.[completeActivityContextSymbol]?.timeline ??
+          pullContext?.[labelOnlyActivityContextSymbol]?.timeline ??
+          (pullContext?.counts?.timelineTruncated ? undefined : pullContext?.timeline),
         previousReviewIdentity: durableReviewCausalIdentity(existingReviewComment, number),
         previousLabels,
         suppressAutomationMarkers,

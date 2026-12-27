@@ -51,7 +51,7 @@ import {
   pullHeadShaFromContext,
   reviewCommentMarker,
 } from "./clawsweeper-review-comment-identity.js";
-import { parseIsoMs } from "./iso-time.js";
+import { isIsoTimestamp, parseIsoMs } from "./iso-time.js";
 import { reviewVersionFromTail } from "./review-version.js";
 import { frontMatterValue } from "./report-front-matter.js";
 import {
@@ -577,6 +577,7 @@ export function durableReviewCausalIdentityFromBody(
   leaseCommentId: number;
   state: PullRequestReviewMarkerState | null;
   handoff?: "waiting_on_maintainer" | "needs_maintainer_proof_decision";
+  handoffSince?: string;
   handback?: PrHandback;
 } | null {
   const identity = reviewCommentMarker(number);
@@ -663,11 +664,19 @@ export function durableReviewCausalIdentityFromBody(
     : matchingVerdict
       ? attr("handoff")
       : null;
+  const assigned = attr("handoff_since") ?? version.reviewedAt;
+  const typedAssignment =
+    matchingVerdict &&
+    attr("handoff") === handoff &&
+    attr("source_revision") === (version.sourceRevision ?? "unknown") &&
+    ["proof", "blocked", "maintainer_decision"].includes(attr("hold") ?? "") &&
+    isIsoTimestamp(assigned, { allowOffset: false }) &&
+    Date.parse(assigned) <= Date.parse(version.reviewedAt);
   return {
     ...(handback ? { handback } : {}),
     ...(state === "blocked" &&
     (handoff === "waiting_on_maintainer" || handoff === "needs_maintainer_proof_decision")
-      ? { handoff }
+      ? { handoff, ...(typedAssignment ? { handoffSince: assigned } : {}) }
       : {}),
     reviewedAt: version.reviewedAt,
     headSha: versionHeadSha,

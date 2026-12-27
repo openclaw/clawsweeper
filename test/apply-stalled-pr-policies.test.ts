@@ -84,6 +84,7 @@ test("a leased same-head replacement preserves the original handback without ren
     previous?: Record<string, unknown>,
     labels: string[] = [],
     head = sha,
+    priorLabelEvents: unknown[] = [],
   ) => {
     const proofDecision = kind === "proof-decision";
     const nextStep = proofDecision
@@ -119,6 +120,7 @@ test("a leased same-head replacement preserves the original handback without ren
     );
     const body = renderReviewCommentFromReport(report, "none", {
       previousReviewIdentity: durableReviewCausalIdentity(previous, 321),
+      priorLabelEvents,
       previousLabels: labels,
       prStatusKind: prStatusLabelKindFromReport(report, { comments: [], timeline: [] }, []),
     });
@@ -131,6 +133,42 @@ test("a leased same-head replacement preserves the original handback without ren
   const prior = render("maintainer", assigned, 8);
   const removedBeforeReplacement = render("required", ago(1), 13, prior, []);
   const decision = render("proof-decision", ago(1), 14, prior, [wait]);
+  const proofLabel = "status: needs maintainer proof decision";
+  const first = render("proof-decision", assigned, 15);
+  assert.doesNotMatch(first.body, / handoff_since=/);
+  let confirmed = first;
+  for (let i = 0; i < 10; i++) {
+    confirmed = render("proof-decision", ago(70 - i), 16 + i, confirmed, [proofLabel]);
+    assert.ok(
+      confirmed.body.includes(
+        " handoff=needs_maintainer_proof_decision handoff_since=" + assigned + " hold=proof",
+      ),
+    );
+  }
+  const newHead = render("proof-decision", ago(45), 30, confirmed, [proofLabel], "b".repeat(40));
+  const generic = {
+    ...confirmed,
+    body: confirmed.body.replace(/ handoff=needs_maintainer_proof_decision handoff_since=\S+/, ""),
+  };
+  const readded = render("proof-decision", ago(45), 31, confirmed, [proofLabel], sha, [
+    { event: "unlabeled", label: proofLabel, createdAt: ago(54) },
+    { event: "labeled", label: proofLabel, createdAt: ago(53) },
+  ]);
+  for (const reset of [
+    decision,
+    newHead,
+    readded,
+    render("proof-decision", ago(40), 32, generic, [proofLabel]),
+    render("proof-decision", ago(40), 33, confirmed, []),
+    render("maintainer", ago(40), 34, confirmed, [proofLabel]),
+  ]) {
+    assert.doesNotMatch(reset.body, / handoff_since=/);
+  }
+  assert.ok(
+    render("maintainer", ago(40), 35, prior, [wait]).body.includes(
+      " handoff=waiting_on_maintainer handoff_since=" + assigned + " hold=",
+    ),
+  );
   const verdict = decision.body
     .split("\n")
     .find((line) => line.startsWith("<!-- clawsweeper-verdict:"));

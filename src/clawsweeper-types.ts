@@ -599,6 +599,7 @@ export interface ReviewCommentRenderOptions {
   compactHistory?: boolean;
   pullChecks?: ItemContext["pullChecks"];
   prStatusKind?: PrStatusLabelKind | null;
+  priorLabelEvents?: readonly unknown[] | undefined;
   previousLabels?: readonly string[];
   publishedLabels?: readonly string[];
   hasOpenLinkedPullRequest?: boolean;
@@ -608,6 +609,7 @@ export interface ReviewCommentRenderOptions {
     reviewedAt: string;
     state: PullRequestReviewMarkerState | null;
     handoff?: "waiting_on_maintainer" | "needs_maintainer_proof_decision";
+    handoffSince?: string;
     handback?: PrHandback;
   } | null;
   suppressAutomationMarkers?: boolean;

@@ -1,4 +1,5 @@
-import { prStatusLabelKindFromReport } from "./clawsweeper-label-policy.js";
+import { prStatusLabelForKind, prStatusLabelKindFromReport } from "./clawsweeper-label-policy.js";
+import { asRecord } from "./value-coerce.js";
 import { reportReviewDecision } from "./report-review-decision.js";
 import { reportAllowsAutomation } from "./manual-publication-policy.js";
 import { validReviewLeaseIdentity, type NeedsHumanHold } from "./review-comment-markers.js";
@@ -152,10 +153,34 @@ export function reviewAutomationMarkersFromReport(
     !reviewReadiness.normalizationFailed
       ? prStatusLabelKindFromReport(markdown, { comments: [], timeline: [] }, [])
       : null;
-  const handoffAttr =
-    handoff === "waiting_on_maintainer" || handoff === "needs_maintainer_proof_decision"
-      ? ` handoff=${handoff}`
-      : "";
+  let handoffAttr = "";
+  if (handoff === "waiting_on_maintainer" || handoff === "needs_maintainer_proof_decision") {
+    handoffAttr = ` handoff=${handoff}`;
+    const label = prStatusLabelForKind(handoff).name;
+    if (
+      previous?.handoffSince &&
+      previous.handoff === handoff &&
+      previous.headSha === headSha &&
+      options.prStatusKind === handoff &&
+      options.previousLabels?.includes(label) &&
+      Date.parse(previous.reviewedAt) <= Date.parse(reviewedAt) &&
+      Date.parse(previous.handoffSince) < Date.parse(reviewedAt) &&
+      options.priorLabelEvents &&
+      !options.priorLabelEvents.some((value) => {
+        const event = asRecord(value);
+        return (
+          event.event === "unlabeled" &&
+          event.label === label &&
+          !(
+            typeof event.createdAt === "string" &&
+            Date.parse(event.createdAt) < Date.parse(previous.reviewedAt)
+          )
+        );
+      })
+    ) {
+      handoffAttr += ` handoff_since=${markerAttributeValue(previous.handoffSince)}`;
+    }
+  }
   const needsHumanVerdict = (hold: NeedsHumanHold): string =>
     `<!-- clawsweeper-verdict:${decision === "keep_open" && nextStepAssessments(reviewed.nextStep).some((step) => step.kind === "author_hold") ? "human-review" : "needs-human"} ${baseAttrs}${handoffAttr} hold=${hold} findings=${findingCount} -->`;
   if (reviewReadiness.normalizationFailed) {
