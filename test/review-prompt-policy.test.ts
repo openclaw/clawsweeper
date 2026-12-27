@@ -260,6 +260,13 @@ test("runtime prompt renders only the applicable PR review instructions", () => 
       git,
     );
   const comparable = withPrior(prior);
+  for (const prompt of [firstReview, followUp, comparable]) {
+    assert.match(prompt, /before a state change or at another early return/);
+    assert.match(prompt, /Ground each expected action in its own requirement or invariant/);
+    assert.match(prompt, /Group confirmed variants by repair/);
+    assert.match(prompt, /A different policy preference alone is not a defect/);
+  }
+  assert.doesNotMatch(reviewPrompt("issue"), /Group confirmed variants by repair/);
   for (const prompt of [followUp, comparable]) {
     assert.match(prompt, /Report all current blockers together, even on unchanged code/);
     assert.match(
