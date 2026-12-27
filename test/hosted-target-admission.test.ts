@@ -38,73 +38,41 @@ test("hosted target eligibility is configured profiles plus owner fallbacks", ()
 });
 
 test("hosted target eligibility reads configured profiles and fallback deny policy together", async () => {
-  let registryReads = 0;
-  const reader: typeof fetch = async () => {
-    registryReads += 1;
-    return Response.json({
-      schema_version: 2,
-      repositories: [{ target_repo: "partner/configured-repo" }],
-      generic_fallbacks: [
-        {
-          owner: "openclaw",
-          deny_repositories: ["openclaw/clawsweeper-state", "openclaw/.github"],
-          allow_repo_name_pattern: "^[A-Za-z0-9_.-]+$",
-        },
-        {
-          owner: "steipete",
-          deny_repositories: [],
-          allow_repo_name_pattern: "^[A-Za-z0-9_.-]+$",
-        },
-      ],
-    });
+  const registry = {
+    schema_version: 2,
+    repositories: [{ target_repo: "partner/configured-repo" }],
+    generic_fallbacks: [
+      {
+        owner: "openclaw",
+        deny_repositories: ["openclaw/clawsweeper-state", "openclaw/.github"],
+        allow_repo_name_pattern: "^[A-Za-z0-9_.-]+$",
+      },
+      {
+        owner: "steipete",
+        deny_repositories: [],
+        allow_repo_name_pattern: "^[A-Za-z0-9_.-]+$",
+      },
+    ],
   };
 
-  assert.deepEqual(await resolveHostedTargetEligibility("openclaw/new-repo", reader), {
+  assert.deepEqual(await resolveHostedTargetEligibility("openclaw/new-repo", registry), {
     outcome: "eligible",
   });
-  assert.deepEqual(await resolveHostedTargetEligibility("openclaw/clawsweeper-state", reader), {
+  assert.deepEqual(await resolveHostedTargetEligibility("openclaw/clawsweeper-state", registry), {
     outcome: "terminal",
   });
-  assert.deepEqual(await resolveHostedTargetEligibility("openclaw/.github", reader), {
+  assert.deepEqual(await resolveHostedTargetEligibility("openclaw/.github", registry), {
     outcome: "terminal",
   });
-  assert.deepEqual(await resolveHostedTargetEligibility("partner/configured-repo", reader), {
+  assert.deepEqual(await resolveHostedTargetEligibility("partner/configured-repo", registry), {
     outcome: "eligible",
   });
-  assert.deepEqual(await resolveHostedTargetEligibility("partner/other-repo", reader), {
+  assert.deepEqual(await resolveHostedTargetEligibility("partner/other-repo", registry), {
     outcome: "terminal",
   });
-  assert.equal(registryReads, 5);
-  assert.deepEqual(
-    await resolveHostedTargetEligibility("partner/configured-repo", async () =>
-      Response.json({}, { status: 503 }),
-    ),
-    { outcome: "retryable" },
-  );
-});
-
-test("hosted target registry lookup stays inside queue caller deadlines", async () => {
-  const originalTimeout = AbortSignal.timeout;
-  let timeoutMs = 0;
-  try {
-    AbortSignal.timeout = ((milliseconds: number) => {
-      timeoutMs = milliseconds;
-      return originalTimeout(milliseconds);
-    }) as typeof AbortSignal.timeout;
-    assert.deepEqual(
-      await resolveHostedTargetEligibility("outside/repo", async () =>
-        Response.json({
-          schema_version: 2,
-          repositories: [],
-          generic_fallbacks: [],
-        }),
-      ),
-      { outcome: "terminal" },
-    );
-  } finally {
-    AbortSignal.timeout = originalTimeout;
-  }
-  assert.equal(timeoutMs, 5_000);
+  assert.deepEqual(await resolveHostedTargetEligibility("partner/configured-repo", {}), {
+    outcome: "retryable",
+  });
 });
 
 test("hosted target metadata classification is authenticated, fresh, and fail-closed", async () => {
