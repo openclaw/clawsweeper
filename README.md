@@ -694,6 +694,12 @@ For local PR reviews, read `review_action` on stderr or
 `reports[].review_action` with `--result-format json`. Command `status: completed`
 and report `review_status: complete` describe execution, not readiness.
 
+When available history shows consecutive P0–P2 patch blockers across at least
+three distinct reviewed commits including this one, stderr also shows
+`review_checkpoint` (JSON: `reports[].review_checkpoint`). This observation
+does not change the action or enable history. See the
+[review history ledger](docs/pr-review-comments.md#review-history-ledger).
+
 | Action | What to do for the reviewed revision |
 | --- | --- |
 | `hand_off` | Stop iterating. Hand off for maintainer review, not merge. P3 findings and rating guidance alone do not require another review. |

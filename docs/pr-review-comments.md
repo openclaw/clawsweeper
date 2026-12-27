@@ -967,6 +967,15 @@ review onward, using this lifetime count plus the current review. A first review
 and issue comments have no revision suffix; re-syncing the same review keeps
 the same revision number.
 
+**Checkpoint** appears beside **Next action** when consecutive completed
+reviews found P0–P2 patch blockers across at least three distinct commits,
+including the current head. The same line stays visible while the retained
+history supports it. It does not imply the same defect recurred or change
+the action, readiness or labels. Each full head SHA counts once. An earlier
+cycle needs a recognized blocking verdict and a retained P0–P2 finding;
+a pass, advice alone, proof or maintainer requests alone, or an uncertain
+cycle breaks the sequence. The lifetime revision count is not evidence.
+
 Each ledger line records one completed earlier cycle: reviewed-at timestamp,
 reviewed head sha, verdict, and finding titles. The marker's `total` attribute
 keeps the lifetime count when the visible ledger is capped. When the apply lane

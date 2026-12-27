@@ -121,7 +121,7 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
         path: result.path && retainedPath(result.path),
       })),
       preflight,
-      localHistory?.statuses,
+      localHistory,
       sourceCurrent,
     );
     if (preflight?.block === null) process.exitCode = 1;

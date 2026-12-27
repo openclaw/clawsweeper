@@ -19,7 +19,11 @@ import type { Args } from "./clawsweeper-args.js";
 import { stringArg } from "./clawsweeper-args.js";
 import { UserFacingCommandError } from "./command.js";
 import { frontMatterValue } from "./report-front-matter.js";
-import { pullRequestReviewReadinessFromReport } from "./clawsweeper-report-comment-helpers.js";
+import {
+  pullRequestReviewReadinessFromReport,
+  reviewCheckpoint,
+} from "./clawsweeper-report-comment-helpers.js";
+import type { openLocalHistory } from "./local-review-history.js";
 import { reviewActionFromReport, reviewActionText } from "./clawsweeper-label-policy.js";
 import type { ReviewPreflight } from "./review-preflight.js";
 
@@ -748,34 +752,41 @@ export function emitReviewOutput(
   status: "completed" | "failed",
   results: readonly ReviewOutputResult[],
   preflight?: ReviewPreflight,
-  localHistory?: ReadonlyMap<number, string>,
+  localHistory?: Pick<ReturnType<typeof openLocalHistory>, "statuses" | "priorCycles"> | null,
   sourceCurrent = preflight?.block !== null,
 ): void {
   const reports = results.map((result) => {
     const { markdown } = result;
-    const reviewAction =
+    if (
       result.itemNumber === undefined ||
       frontMatterValue(markdown, "type") !== "pull_request" ||
       frontMatterValue(markdown, "close_reason") === "oversized_pull_request"
-        ? undefined
-        : status !== "completed" || !sourceCurrent
-          ? ("review_incomplete" as const)
-          : reviewActionFromReport(
-              markdown,
-              pullRequestReviewReadinessFromReport(markdown, "local-history"),
-            );
-    return { result, reviewAction };
+    )
+      return { result };
+    if (status !== "completed" || !sourceCurrent)
+      return { result, reviewAction: "review_incomplete" as const };
+    const readiness = pullRequestReviewReadinessFromReport(markdown, "local-history");
+    return {
+      result,
+      reviewAction: reviewActionFromReport(markdown, readiness),
+      checkpoint: reviewCheckpoint(
+        markdown,
+        readiness,
+        localHistory?.priorCycles.get(result.itemNumber) ?? [],
+      ),
+    };
   });
   if (selection.resultFormat === "json") {
     console.log(
       JSON.stringify({
         status,
         retention: selection.retention,
-        reports: reports.map(({ result, reviewAction }) => ({
+        reports: reports.map(({ result, reviewAction, checkpoint }) => ({
           review_action: reviewAction,
+          review_checkpoint: checkpoint,
           ...(result.itemNumber === undefined ? {} : { item_number: result.itemNumber }),
-          ...(result.itemNumber !== undefined && localHistory?.has(result.itemNumber)
-            ? { local_history: localHistory.get(result.itemNumber) }
+          ...(result.itemNumber !== undefined && localHistory?.statuses.has(result.itemNumber)
+            ? { local_history: localHistory.statuses.get(result.itemNumber) }
             : {}),
           artifact_path: result.path,
           report: result.markdown,
@@ -785,7 +796,8 @@ export function emitReviewOutput(
     );
     return;
   }
-  for (const { result, reviewAction } of reports) {
+  for (const { result, reviewAction, checkpoint } of reports) {
+    if (checkpoint) console.error(`[review] #${result.itemNumber} review_checkpoint=${checkpoint}`);
     if (reviewAction)
       console.error(
         `[review] #${result.itemNumber} review_action=${reviewAction}: ${reviewActionText[reviewAction]}`,

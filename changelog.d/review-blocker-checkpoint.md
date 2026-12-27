@@ -1,0 +1,1 @@
+- Show a checkpoint in PR comments and local review output when consecutive reviews find patch blockers across at least three distinct commits.
