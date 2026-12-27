@@ -4327,7 +4327,9 @@ test("review blob sizes read exactly the missing objects in bounded batches", ()
       });
     },
   });
-  assert.equal(queries.length, 2);
+  assert.equal(queries.length, 3);
+  for (const query of queries)
+    assert.ok(query.length < 30_000, "a query must fit in a Windows command line");
   assert.match(queries[0]!, /repository\(owner: "openclaw", name: "openclaw"\)/);
   assert.equal(result.size, 749);
   assert.equal(result.get(ids[0]!), 7);

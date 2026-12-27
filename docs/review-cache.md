@@ -146,7 +146,7 @@ count; patches and raw diffs identify their Git endpoints. Unknown scanner paths
 never become material identities. Raw paths, matched values, and literal digests
 are excluded. Diagnostic metadata never authorizes a finding or removes scanned input.
 
-Blob-size metadata uses batches of at most 500 objects, up to eight at a time, so
+Blob-size metadata uses batches of at most 300 objects, up to eight at a time, so
 a head thousands of blobs behind its base still fits the deadline; one explicit fetch per
 delta retrieves missing blobs only after the complete set fits the scanner's
 shared 256 MiB upper bound. Local metadata reads remain bounded to 4 MiB, and

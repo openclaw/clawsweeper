@@ -2324,8 +2324,9 @@ function throwBlobMetadataUnavailable(): never {
   );
 }
 
-// One aliased GraphQL query reads at most this many blob sizes.
-export const REVIEW_BLOB_SIZE_BATCH = 500;
+// One aliased GraphQL query reads at most this many blob sizes. `gh` takes the
+// query as an argument, and Windows caps a whole command line at 32,767 characters.
+export const REVIEW_BLOB_SIZE_BATCH = 300;
 
 /**
  * Reads the size of exactly the blobs a review checkout lacks. A recursive tree
