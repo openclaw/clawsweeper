@@ -108,10 +108,7 @@ test("placeholder discovery reads GitHub and never loads the queue's comment sto
     const queueReads: string[] = [];
     let githubReads = 0;
     let enqueues = 0;
-    const fetchImpl = async (
-      input: string | URL | Request,
-      init?: RequestInit,
-    ): Promise<Response> => {
+    const fetchImpl = async (input: string | URL | Request): Promise<Response> => {
       const url = new URL(input instanceof Request ? input.url : input.toString());
       if (url.pathname.includes("/github-read-model/")) {
         queueReads.push(url.pathname);
