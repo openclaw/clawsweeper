@@ -1098,6 +1098,8 @@ A replacement verdict on the same head may preserve `handback` (the outgoing
 maintainer status kind) and `handoff_reviewed_at` (its original review time).
 These fields travel with the current item, head and lease. They are evidence
 for the matching label removal, not a standalone release or an active hold.
+They follow `source_revision` and precede any incoming `handoff`, so switching
+from review to a proof decision preserves both assignments in the verdict.
 
 Every PR `needs-human` verdict has two required typed attributes for review consumers.
 Neither attribute enrolls a repair or merge workflow.

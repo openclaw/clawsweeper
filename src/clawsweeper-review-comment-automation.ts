@@ -1,4 +1,4 @@
-import { prStatusLabelForKind, prStatusLabelKindFromReport } from "./clawsweeper-label-policy.js";
+import { prStatusLabelKindFromReport } from "./clawsweeper-label-policy.js";
 import { reportReviewDecision } from "./report-review-decision.js";
 import { reportAllowsAutomation } from "./manual-publication-policy.js";
 import { validReviewLeaseIdentity, type NeedsHumanHold } from "./review-comment-markers.js";
@@ -97,9 +97,7 @@ export function reviewAutomationMarkersFromReport(
     previous &&
     previous.headSha === headSha &&
     Date.parse(previous.reviewedAt) <= Date.parse(reviewedAt)
-      ? previousKind &&
-        options.previousLabels?.includes(prStatusLabelForKind(previousKind).name) &&
-        options.prStatusKind !== previousKind
+      ? previousKind && options.prStatusKind !== previousKind
         ? { kind: previousKind, reviewedAt: previous.reviewedAt }
         : previous.handback
       : undefined;

@@ -207,6 +207,66 @@ test("a skipped ambiguous run cannot supersede an explicitly associated approval
   assert.equal(check().ciAuthorizationPending, undefined);
 });
 
+test("only an ambiguous run still in contention can block a verified successor", () => {
+  const head = { ...pull.head, repo: { id: 44, full_name: "fork/project" } };
+  const pending = {
+    id: 12,
+    workflow_id: 8,
+    head_sha: head.sha,
+    event: "pull_request",
+    head_branch: head.ref,
+    head_repository: head.repo,
+    created_at: "2026-01-02T00:00:00Z",
+    conclusion: "action_required",
+    pull_requests: [],
+  };
+  const executed = {
+    ...pending,
+    id: 13,
+    created_at: "2026-01-03T00:00:00Z",
+    conclusion: "failure",
+    pull_requests: [{ number: 7 }],
+  };
+  const started_at = "2026-01-04T00:00:00Z";
+  const check = (workflow_runs: unknown[]) =>
+    createApplyGuardActivity({
+      targetRepo: () => "example/project",
+      ghPaged: () => [
+        { number: 7, head },
+        { number: 8, head },
+      ],
+      ghJson: ([, path]: string[]) => {
+        if (path.includes("actions/runs?")) return { workflow_runs };
+        assert.match(path, /runs\/13\/jobs[?]filter=all/);
+        return {
+          total_count: 1,
+          jobs: [
+            {
+              run_id: 13,
+              head_sha: head.sha,
+              started_at,
+              steps: [{ status: "completed", conclusion: "failure", started_at }],
+            },
+          ],
+        };
+      },
+    } as never).pullRequestHeadActivity(7, { ...pull, head }, [], true);
+  for (const runs of [
+    [executed, pending],
+    [pending, executed],
+    [{ ...pending, created_at: executed.created_at }, executed],
+  ]) {
+    const result = check(runs);
+    assert.equal(result.ciAuthorizationPending, undefined);
+    assert.equal(result.firstStartAtMs, Date.parse(started_at));
+  }
+  assert.throws(() => check([executed, { ...pending, workflow_id: 9 }]), /uniquely identify/);
+  assert.throws(
+    () => check([executed, { ...pending, created_at: started_at }]),
+    /uniquely identify/,
+  );
+});
+
 test("same-repository cancellation does not require jobs, but explicit approval still blocks", () => {
   const head = { ...pull.head, repo: { full_name: "example/project" } };
   const run = {

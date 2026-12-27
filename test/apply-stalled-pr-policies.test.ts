@@ -85,13 +85,17 @@ test("a leased same-head replacement preserves the original handback without ren
     labels: string[] = [],
     head = sha,
   ) => {
-    const nextStep = { kind, text: "Verify this behavior." };
+    const proofDecision = kind === "proof-decision";
+    const nextStep = proofDecision
+      ? { kind: "none", text: "" }
+      : { kind, text: "Verify this behavior." };
     const report = withReviewRecord(
       reviewReportFrontMatter({
         number: 321,
         type: "pull_request",
         review_status: "complete",
         reviewed_at: at,
+        ...(proofDecision ? { author_association: "CONTRIBUTOR" } : {}),
         pull_head_sha: head,
         review_lease_comment_id: lease,
         next_step: JSON.stringify(nextStep),
@@ -101,6 +105,16 @@ test("a leased same-head replacement preserves the original handback without ren
         closeReason: "none",
         overallCorrectness: "patch is correct",
         nextStep,
+        ...(proofDecision
+          ? {
+              realBehaviorProof: {
+                status: "insufficient",
+                evidenceKind: "not_applicable",
+                needsContributorAction: false,
+                summary: "Maintainer proof decision required.",
+              },
+            }
+          : {}),
       },
     );
     const body = renderReviewCommentFromReport(report, "none", {
@@ -115,6 +129,22 @@ test("a leased same-head replacement preserves the original handback without ren
   };
   const assigned = ago(80);
   const prior = render("maintainer", assigned, 8);
+  const removedBeforeReplacement = render("required", ago(1), 13, prior, []);
+  const decision = render("proof-decision", ago(1), 14, prior, [wait]);
+  const verdict = decision.body
+    .split("\n")
+    .find((line) => line.startsWith("<!-- clawsweeper-verdict:"));
+  assert.ok(
+    verdict?.endsWith(
+      " handback=waiting_on_maintainer handoff_reviewed_at=" +
+        assigned +
+        " handoff=needs_maintainer_proof_decision hold=proof findings=0 -->",
+    ),
+  );
+  assert.equal(
+    durableReviewCausalIdentity(decision, 321)?.handoff,
+    "needs_maintainer_proof_decision",
+  );
   const back = render("required", ago(2), 9, prior, [wait]);
   const current = render("required", ago(1), 10, back);
   assert.deepEqual(durableReviewCausalIdentity(current, 321)?.handback, {
@@ -135,22 +165,25 @@ test("a leased same-head replacement preserves the original handback without ren
   );
   const removal = { event: "unlabeled", label: { name: wait }, created_at: ago(2) };
   const history = [removal];
-  const guard = createApplyGuardActivity({
-    targetRepo: () => "example/project",
-    ghJson: ([, path]: string[]) =>
-      path.includes("actions/runs?") ? { workflow_runs: [] } : { head: { sha } },
-    ghPaged: (path: string) => (path.endsWith("/timeline") ? history : [current]),
-  } as never);
-  const hold = () =>
-    guard.inactivityHandoffBlock(
+  const hold = (review = current) =>
+    createApplyGuardActivity({
+      targetRepo: () => "example/project",
+      ghJson: ([, path]: string[]) =>
+        path.includes("actions/runs?") ? { workflow_runs: [] } : { head: { sha } },
+      ghPaged: (path: string) => (path.endsWith("/timeline") ? history : [review]),
+    } as never).inactivityHandoffBlock(
       { number: 321, kind: "pull_request", labels: [] },
       30,
       "low_signal_unmergeable_pr",
     );
   assert.equal(hold()?.closePolicyHoldVerified, true);
+  assert.equal(hold(removedBeforeReplacement)?.closePolicyHoldVerified, true);
+  removal.created_at = ago(81);
+  assert.equal(hold(removedBeforeReplacement), null);
   removal.created_at = ago(40);
   history.push({ ...removal, created_at: ago(1) });
   assert.equal(hold(), null);
+  assert.equal(hold(removedBeforeReplacement), null);
 });
 
 function stalledUnprovenCloseReport(overrides = {}) {

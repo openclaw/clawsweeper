@@ -783,8 +783,24 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
       ) {
         throw new Error("current-head workflow run inventory is incomplete");
       }
-      for (const run of sourceRuns.workflow_runs ?? []) {
-        const record = asRecord(run);
+      const runs = (sourceRuns.workflow_runs ?? []).map((value) => {
+        const record = asRecord(value);
+        return {
+          record,
+          created: Date.parse(nonBlankStringOrUndefined(record.created_at) ?? ""),
+          needsApproval:
+            record.conclusion === "action_required" || record.status === "action_required",
+        };
+      });
+      if (checkAuthorization) {
+        runs.sort(
+          (a, b) =>
+            (b.created || 0) - (a.created || 0) ||
+            Number(b.record.id ?? 0) - Number(a.record.id ?? 0) ||
+            Number(b.needsApproval) - Number(a.needsApproval),
+        );
+      }
+      for (const { record, created: runCreatedAtMs, needsApproval } of runs) {
         if (checkAuthorization && record.head_sha !== undefined && record.head_sha !== headSha)
           continue;
         const directlyAssociated = Array.isArray(record.pull_requests)
@@ -792,9 +808,6 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
           : false;
         const runRepo = asRecord(record.head_repository);
         const pullCreatedAtMs = Date.parse(pull.created_at ?? "");
-        const runCreatedAtMs = Date.parse(
-          typeof record.created_at === "string" ? record.created_at : "",
-        );
         const sameSourceBranch =
           typeof pull.head?.ref === "string" &&
           record.head_branch === pull.head.ref &&
@@ -815,8 +828,12 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
         ) {
           observe(record.created_at);
           if (!checkAuthorization) continue;
-          const needsApproval =
-            record.conclusion === "action_required" || record.status === "action_required";
+          const workflow = record.workflow_id ?? record.path ?? record;
+          if (workflows.has(workflow)) {
+            if (!Number.isFinite(runCreatedAtMs))
+              throw new Error("current-head CI authorization evidence is incomplete");
+            continue;
+          }
           if (
             !directlyAssociated &&
             !needsApproval &&
@@ -851,21 +868,7 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
               throw new Error("CI source does not uniquely identify this pull request");
             }
           }
-          const workflow = record.workflow_id ?? record.path ?? record;
-          const previous = workflows.get(workflow);
-          if (
-            !previous ||
-            runCreatedAtMs > previous.created ||
-            (runCreatedAtMs === previous.created &&
-              (Number(record.id) > Number(previous.run.id) ||
-                (record.id === previous.run.id && needsApproval)))
-          ) {
-            workflows.set(workflow, {
-              created: runCreatedAtMs,
-              needsApproval,
-              run: record,
-            });
-          }
+          workflows.set(workflow, { created: runCreatedAtMs, needsApproval, run: record });
         }
       }
       for (const { created, needsApproval, run } of workflows.values()) {

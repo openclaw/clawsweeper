@@ -38,7 +38,8 @@ that same wait or proof decision to the maintainer. Newer author work supersedes
 it. Removing a PR status restarts the clock only if a matching review already
 assigned that handoff on the current head. When a same-head review replaces
 the comment, its typed verdict carries the outgoing assignment so the first
-matching removal still starts the window. Later edits do not restart it.
+matching removal still starts the window, even when the label was removed
+before the replacement. Later edits do not restart it.
 Removing `no-stale` does not depend on a review. A required check alone never assigns ownership; it still blocks
 readiness alongside an explicit maintainer decision or approval.
 Stalled and abandoned checks read only label events and the separate
@@ -51,9 +52,10 @@ For current-head `pull_request` Actions runs associated with this PR, the latest
 run of each workflow can block closure with `action_required`. Without an
 explicit association, consider every PR on that source branch that could have
 owned the run, including PRs closed after it started. The unique match must
-have the same repository and head. Resolve ownership before selecting a
-newer run: an ambiguous skip cannot displace an associated approval wait.
-Ambiguous matches cannot certify a hold.
+have the same repository and head. Check newest runs first within a workflow:
+an ambiguous skip cannot displace an associated approval wait, and an older
+ambiguous run cannot block a verified successor. Ambiguous matches cannot
+certify a hold.
 Ordinary same-repository CI does not need approval-release evidence; an empty
 canceled run does not block inactivity. For potentially gated fork runs use the
 earliest job start backed by an executed step across all attempts of that run:
