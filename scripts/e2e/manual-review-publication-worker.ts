@@ -8,12 +8,6 @@ globalThis.fetch = async (input, init) => {
   try {
     const request = new Request(input, init);
     const url = new URL(request.url);
-    if (
-      url.href ===
-      "https://raw.githubusercontent.com/openclaw/clawsweeper/main/config/target-repositories.json"
-    ) {
-      return await realFetch(new Request(`${upstream}/registry`, request));
-    }
     if (url.hostname !== "api.github.com")
       throw new Error(`proof refused outbound host: ${url.hostname}`);
     return await realFetch(new Request(`${upstream}${url.pathname}${url.search}`, request));

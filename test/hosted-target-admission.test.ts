@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -38,73 +38,41 @@ test("hosted target eligibility is configured profiles plus owner fallbacks", ()
 });
 
 test("hosted target eligibility reads configured profiles and fallback deny policy together", async () => {
-  let registryReads = 0;
-  const reader: typeof fetch = async () => {
-    registryReads += 1;
-    return Response.json({
-      schema_version: 2,
-      repositories: [{ target_repo: "partner/configured-repo" }],
-      generic_fallbacks: [
-        {
-          owner: "openclaw",
-          deny_repositories: ["openclaw/clawsweeper-state", "openclaw/.github"],
-          allow_repo_name_pattern: "^[A-Za-z0-9_.-]+$",
-        },
-        {
-          owner: "steipete",
-          deny_repositories: [],
-          allow_repo_name_pattern: "^[A-Za-z0-9_.-]+$",
-        },
-      ],
-    });
+  const registry = {
+    schema_version: 2,
+    repositories: [{ target_repo: "partner/configured-repo" }],
+    generic_fallbacks: [
+      {
+        owner: "openclaw",
+        deny_repositories: ["openclaw/clawsweeper-state", "openclaw/.github"],
+        allow_repo_name_pattern: "^[A-Za-z0-9_.-]+$",
+      },
+      {
+        owner: "steipete",
+        deny_repositories: [],
+        allow_repo_name_pattern: "^[A-Za-z0-9_.-]+$",
+      },
+    ],
   };
 
-  assert.deepEqual(await resolveHostedTargetEligibility("openclaw/new-repo", reader), {
+  assert.deepEqual(await resolveHostedTargetEligibility("openclaw/new-repo", registry), {
     outcome: "eligible",
   });
-  assert.deepEqual(await resolveHostedTargetEligibility("openclaw/clawsweeper-state", reader), {
+  assert.deepEqual(await resolveHostedTargetEligibility("openclaw/clawsweeper-state", registry), {
     outcome: "terminal",
   });
-  assert.deepEqual(await resolveHostedTargetEligibility("openclaw/.github", reader), {
+  assert.deepEqual(await resolveHostedTargetEligibility("openclaw/.github", registry), {
     outcome: "terminal",
   });
-  assert.deepEqual(await resolveHostedTargetEligibility("partner/configured-repo", reader), {
+  assert.deepEqual(await resolveHostedTargetEligibility("partner/configured-repo", registry), {
     outcome: "eligible",
   });
-  assert.deepEqual(await resolveHostedTargetEligibility("partner/other-repo", reader), {
+  assert.deepEqual(await resolveHostedTargetEligibility("partner/other-repo", registry), {
     outcome: "terminal",
   });
-  assert.equal(registryReads, 5);
-  assert.deepEqual(
-    await resolveHostedTargetEligibility("partner/configured-repo", async () =>
-      Response.json({}, { status: 503 }),
-    ),
-    { outcome: "retryable" },
-  );
-});
-
-test("hosted target registry lookup stays inside queue caller deadlines", async () => {
-  const originalTimeout = AbortSignal.timeout;
-  let timeoutMs = 0;
-  try {
-    AbortSignal.timeout = ((milliseconds: number) => {
-      timeoutMs = milliseconds;
-      return originalTimeout(milliseconds);
-    }) as typeof AbortSignal.timeout;
-    assert.deepEqual(
-      await resolveHostedTargetEligibility("outside/repo", async () =>
-        Response.json({
-          schema_version: 2,
-          repositories: [],
-          generic_fallbacks: [],
-        }),
-      ),
-      { outcome: "terminal" },
-    );
-  } finally {
-    AbortSignal.timeout = originalTimeout;
-  }
-  assert.equal(timeoutMs, 5_000);
+  assert.deepEqual(await resolveHostedTargetEligibility("partner/configured-repo", {}), {
+    outcome: "retryable",
+  });
 });
 
 test("hosted target metadata classification is authenticated, fresh, and fail-closed", async () => {
@@ -206,7 +174,28 @@ globalThis.fetch = async (url, init) => {
 };
 `,
   );
-  const run = (id: string, env: Record<string, string>, reply = { status: 0, body: {} }) => {
+  const bin = join(root, "bin");
+  mkdirSync(bin);
+  writeFileSync(
+    join(bin, "git"),
+    `#!${process.execPath}
+const fs = require("node:fs");
+const args = process.argv.slice(4);
+const reply = JSON.parse(process.env.FETCH_REPLY);
+if (args[0] === "fetch") {
+  fs.appendFileSync(process.env.FETCH_LOG, JSON.stringify({ git: args }) + "\\n");
+  const attempts = fs.readFileSync(process.env.FETCH_LOG, "utf8").trim().split("\\n").length;
+  process.exit(reply.status === 200 && attempts > (reply.failures ?? 0) ? 0 : 1);
+}
+if (args[0] === "show") process.stdout.write(JSON.stringify(reply.body));
+`,
+    { mode: 0o755 },
+  );
+  const run = (
+    id: string,
+    env: Record<string, string>,
+    reply: { status: number; body: unknown; failures?: number } = { status: 0, body: {} },
+  ) => {
     const output = join(root, "output");
     const log = join(root, "fetch.log");
     writeFileSync(output, "");
@@ -217,7 +206,7 @@ globalThis.fetch = async (url, init) => {
       )?.[1],
       encoding: "utf8",
       env: {
-        PATH: process.env.PATH,
+        PATH: `${bin}:${process.env.PATH}`,
         GITHUB_OUTPUT: output,
         FETCH_LOG: log,
         FETCH_REPLY: JSON.stringify(reply),
@@ -247,24 +236,21 @@ globalThis.fetch = async (url, init) => {
     },
   };
   try {
-    for (const [target, reply, outcome] of [
-      ["partner/configured", registry, "eligible"],
-      ["openclaw/new-plugin", registry, "eligible"],
-      ["openclaw/clawsweeper-state", registry, "terminal"],
-      ["partner/unlisted", registry, "terminal"],
-      ["partner/configured", { status: 500, body: {} }, "retryable"],
-      ["partner/configured", { status: 0, body: {} }, "retryable"],
+    for (const [target, reply, outcome, fetches] of [
+      ["partner/configured", registry, "eligible", 1],
+      ["openclaw/new-plugin", registry, "eligible", 1],
+      ["openclaw/clawsweeper-state", registry, "terminal", 1],
+      ["partner/unlisted", registry, "terminal", 1],
+      ["partner/configured", { ...registry, failures: 1 }, "eligible", 2],
+      ["partner/configured", { status: 500, body: {} }, "retryable", 3],
     ] as const) {
       const result = run("eligibility", { TARGET_REPO: target, REGISTRY_REF: "main" }, reply);
       assert.equal(result.outcome, `outcome=${outcome}\n`, `${target} ${reply.status}`);
-      assert.equal(result.requests.length, 1);
-      assert.equal(
-        result.requests[0].url,
-        "https://raw.githubusercontent.com/openclaw/clawsweeper/main/config/target-repositories.json",
-      );
-      assert.equal(result.requests[0].cache, "no-store");
-      assert.equal(result.requests[0].redirect, "manual");
-      assert.equal(result.requests[0].signal, true);
+      assert.equal(result.requests.length, fetches);
+      assert.deepEqual(result.requests[0].git.slice(-2), [
+        "https://github.com/openclaw/clawsweeper",
+        "main",
+      ]);
     }
     for (const env of [
       { TARGET_REPO: "invalid", REGISTRY_REF: "main" },

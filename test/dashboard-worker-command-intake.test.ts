@@ -266,6 +266,35 @@ test("admitted public commands recheck visibility before consuming credentials",
   });
 });
 
+test("command intake accepts a hosted target while raw.githubusercontent.com is down", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response("", { status: 503 });
+  try {
+    const storage = new MemoryDurableStorage();
+    const queue = new ExactReviewQueue(
+      { storage },
+      { hostedTargetPredicate: undefined, hostedPublicTargetProbe: async () => "public" },
+    );
+    const submit = (targetRepo: string) =>
+      queue.fetch(
+        new Request("https://clawsweeper-exact-review-queue/command-intake", {
+          method: "POST",
+          body: JSON.stringify(
+            intakeFixture({ updatedAt: COMMAND_UPDATED_AT, body: COMMAND_BODY, targetRepo }),
+          ),
+        }),
+      );
+    const accepted = await submit("openclaw/openclaw");
+    assert.equal(accepted.status, 202);
+    assert.equal((await accepted.json()).accepted, true);
+    for (const denied of ["openclaw/clawsweeper-state", "outside/public-repo"]) {
+      assert.equal((await submit(denied)).status, 422, denied);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("command intake rejects an ineligible hosted target before durable intake", async () => {
   const storage = new MemoryDurableStorage();
   let visibilityProbes = 0;

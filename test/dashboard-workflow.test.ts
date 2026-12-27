@@ -19,6 +19,7 @@ test("dashboard verification is explicit and cannot cancel or enter deployment",
   assert.equal(workflow.on.workflow_dispatch.inputs.mode.default, "deploy");
   assert.deepEqual(workflow.on.workflow_dispatch.inputs.mode.options, ["deploy", "verify"]);
   assert.deepEqual(workflow.on.push.branches, ["main"]);
+  assert.ok(workflow.on.push.paths.includes("config/target-repositories.json"));
   for (const [event, mode, deploy, verification] of [
     ["push", "", true, false],
     ["workflow_dispatch", "deploy", true, false],

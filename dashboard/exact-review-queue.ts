@@ -64,10 +64,9 @@ import {
   hostedTargetRetryableAdmission,
   normalizeHostedTargetAdmission,
   probeHostedPublicTarget,
-  resolveHostedTargetEligibility,
-  type HostedTargetEligibility,
   type HostedTargetAdmission,
 } from "../src/hosted-target-admission.ts";
+import { hostedTargetEligibility } from "./hosted-target-eligibility.ts";
 import {
   directReReviewAdditionalPrompt,
   REPLACED_REVIEW_DETAIL,
@@ -288,10 +287,8 @@ export {
   hostedTargetRetryableAdmission,
   normalizeHostedTargetAdmission,
   probeHostedPublicTarget,
-  resolveHostedTargetEligibility,
   type HostedPublicTargetProbe,
   type HostedTargetAdmission,
-  type HostedTargetEligibility,
 } from "../src/hosted-target-admission.ts";
 
 import {
@@ -10801,7 +10798,7 @@ export class ExactReviewQueue {
       this.storage.kv.put(revocationKey, { at: Date.now(), token: crypto.randomUUID() });
     };
     if (!eligibilityPrepared) {
-      const eligibility = await this.hostedTargetEligibility(targetRepo);
+      const eligibility = await hostedTargetEligibility(this.env, targetRepo);
       if (eligibility.outcome !== "eligible") {
         if (eligibility.outcome === "terminal") revoke();
         return eligibility.outcome === "terminal"
@@ -10867,24 +10864,6 @@ export class ExactReviewQueue {
       if (cachedPublicAge() !== null && intake) return { outcome: "public" };
     }
     return admission;
-  }
-
-  private async hostedTargetEligibility(targetRepo: string): Promise<HostedTargetEligibility> {
-    const configuredRepositories = Array.isArray(this.env.hostedTargetConfiguredRepositories)
-      ? this.env.hostedTargetConfiguredRepositories.filter(
-          (value): value is string => typeof value === "string",
-        )
-      : undefined;
-    return resolveHostedTargetEligibility(targetRepo, (input, init) => fetch(input, init), {
-      ...(configuredRepositories ? { configuredRepositories } : {}),
-      ...(typeof this.env.hostedTargetPredicate === "function"
-        ? {
-            predicate: this.env.hostedTargetPredicate as (
-              targetRepo: string,
-            ) => boolean | Promise<boolean>,
-          }
-        : {}),
-    });
   }
 
   private hasPreparedHostedTargetEligibility(request: Request, targetRepo: string): boolean {
