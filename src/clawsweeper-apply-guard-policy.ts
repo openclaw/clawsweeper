@@ -5,6 +5,7 @@ import {
 } from "./clawsweeper-policy.js";
 import type { ApplyCloseGuardBlock, GitHubUser, Item } from "./clawsweeper-types.js";
 import {
+  inactivityWindow,
   issueRecentHumanCommentBlockFromComments,
   lowSignalUnmergeablePrAuthorActivityBlock,
   lowSignalUnmergeablePrConflictBlockReason,
@@ -83,7 +84,13 @@ export function createApplyGuardPolicy(
     if (conflictBlock) return { reason: conflictBlock, verified: pull.mergeable === true };
 
     const timeline = ghPaged<unknown>(`repos/${targetRepo()}/issues/${number}/timeline`);
-    const headActivity = pullRequestHeadActivity(number, pull, timeline, true);
+    const headActivity = pullRequestHeadActivity(
+      number,
+      pull,
+      timeline,
+      true,
+      inactivityWindow("low_signal_unmergeable_pr", staleMinAgeDays),
+    );
     if (headActivity.ciAuthorizationPending)
       return verified("current-head CI requires maintainer authorization");
     return lowSignalUnmergeablePrAuthorActivityBlock({

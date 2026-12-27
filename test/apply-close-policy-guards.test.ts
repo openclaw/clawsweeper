@@ -323,6 +323,105 @@ test("a verified approval takes precedence over unrelated unavailable job histor
   assert.equal(check([run, { ...approval, created_at: "" }])?.closePolicyHoldVerified, undefined);
 });
 
+test("low-signal publication counts skipped activity only for the verified PR", () => {
+  const ago = (days: number) => new Date(Date.now() - days * 86400000).toISOString();
+  const head = { sha: "b".repeat(40), ref: "feature", repo: { full_name: "fork/project" } };
+  const skipped = {
+    id: 8,
+    workflow_id: 1,
+    event: "pull_request",
+    head_sha: head.sha,
+    head_branch: head.ref,
+    head_repository: head.repo,
+    created_at: ago(1),
+    conclusion: "skipped",
+    pull_requests: [],
+  };
+  const old = {
+    ...skipped,
+    id: 7,
+    workflow_id: 2,
+    created_at: ago(75),
+    pull_requests: [{ number: 321 }],
+  };
+  const check = (shared: boolean, runs: unknown[]) =>
+    createApplyGuards({
+      targetRepo: () => "example/project",
+      ghPaged: (path: string) =>
+        path.includes("pulls?state=all")
+          ? [{ number: 321, head }, ...(shared ? [{ number: 322, head }] : [])]
+          : [],
+      ghJson: ([, path]: string[]) =>
+        path.includes("actions/runs?")
+          ? { workflow_runs: runs }
+          : {
+              head,
+              mergeable: false,
+              mergeable_state: "dirty",
+              created_at: ago(100),
+              user: { login: "reporter" },
+            },
+    } as never).lowSignalUnmergeablePrApplyBlockReasonSafe(321, 30);
+  assert.equal(check(true, [old, skipped]), null);
+  assert.equal(check(true, [skipped])?.verified, false);
+  assert.equal(check(false, [old, skipped])?.verified, true);
+  assert.equal(check(true, [{ ...skipped, pull_requests: [{ number: 321 }] }])?.verified, true);
+});
+
+test("verified execution survives an independent job read failure only within the inactivity window", () => {
+  const ago = (days: number) => new Date(Date.now() - days * 86400000).toISOString();
+  const head = { sha: "b".repeat(40), ref: "feature", repo: { full_name: "fork/project" } };
+  const run = {
+    id: 7,
+    workflow_id: 1,
+    event: "pull_request",
+    head_sha: head.sha,
+    created_at: ago(90),
+    conclusion: "failure",
+    pull_requests: [{ number: 321 }],
+  };
+  for (const offset of [80, 95, 40]) {
+    const other = { ...run, id: 8, workflow_id: 2, created_at: ago(offset) };
+    const started_at = ago(40);
+    const observed = offset === 40 ? { ...run, created_at: started_at } : run;
+    const guards = createApplyGuards({
+      targetRepo: () => "example/project",
+      ghPaged: () => [],
+      ghJson: ([, path]: string[]) => {
+        if (path.includes("actions/runs?")) return { workflow_runs: [observed, other] };
+        if (path.includes("runs/8/jobs?")) throw new Error("unavailable second job inventory");
+        if (path.includes("runs/7/jobs?"))
+          return {
+            total_count: 1,
+            jobs: [
+              {
+                run_id: 7,
+                head_sha: head.sha,
+                started_at,
+                steps: [{ status: "completed", conclusion: "failure", started_at }],
+              },
+            ],
+          };
+        return {
+          head,
+          mergeable: false,
+          mergeable_state: "dirty",
+          created_at: ago(100),
+          user: { login: "reporter" },
+        };
+      },
+    } as never);
+    const check = (days: number) =>
+      guards.inactivityHandoffBlock(currentItem, days, "low_signal_unmergeable_pr");
+    assert.match(check(30)?.reason ?? "", /unavailable second job inventory/);
+    assert.equal(check(30)?.closePolicyHoldVerified, undefined);
+    assert.equal(guards.lowSignalUnmergeablePrApplyBlockReasonSafe(321, 30)?.verified, false);
+    assert.equal(check(60)?.closePolicyHoldVerified, true);
+    assert.match(check(60)?.reason ?? "", /60 days since first CI execution/);
+    assert.equal(guards.lowSignalUnmergeablePrApplyBlockReasonSafe(321, 60)?.verified, true);
+  }
+});
+
 test("low-signal rechecks keep verified canceled execution dates but not empty cancellations", () => {
   const ago = (days: number) => new Date(Date.now() - days * 86400000).toISOString();
   const head = { sha: "b".repeat(40), ref: "feature", repo: { full_name: "fork/project" } };
@@ -625,6 +724,30 @@ test("same-author pair holds when service context was not prepared for its count
   const result = counterpartAdmission("implemented_on_main", null, false);
   assert.equal(result.admitted, false);
   assert.deepEqual(result.fileEntries, []);
+});
+
+test("filtered publication protects inactivity verdicts but not independent reasons", () => {
+  const check = (closeReason: string, syncCommentsOnly: boolean) =>
+    evaluateApplyClosePolicy(
+      {
+        closeReasonEnabled: () => false,
+        inactivityHandoffBlock: () => ({ reason: "leased wait", closePolicyHoldVerified: true }),
+      } as never,
+      {
+        closeReason,
+        item: currentItem,
+        state: "open",
+        phase: "before-canonical",
+        isCloseProposal: true,
+        syncCommentsOnly,
+        applyKind: "all",
+        markdown: "review",
+      } as never,
+    ).block;
+  for (const sync of [true, false]) {
+    assert.equal(check("abandoned_pr", sync)?.closePolicyHoldVerified, true);
+    assert.equal(check("implemented_on_main", sync), null);
+  }
 });
 
 test("terminal reason policy bypasses an unchanged live-read generation", () => {

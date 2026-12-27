@@ -761,6 +761,101 @@ test("apply-decisions keeps MERGEABLE UNSTABLE low-signal proposals open", () =>
   );
 });
 
+for (const timing of ["existing", "late", "unassigned"]) {
+  test(`comments-only low-signal publication respects a leased maintainer wait: ${timing}`, () => {
+    const root = mkdtempSync(tmpPrefix);
+    try {
+      const number = 371;
+      const headSha = "b".repeat(40);
+      const waiting = "status: ⏳ waiting on maintainer";
+      const itemsDir = join(root, "items");
+      const plansDir = join(root, "plans");
+      const reportPath = join(root, "apply-report.json");
+      const commentWriteLogPath = join(root, "comment-writes.log");
+      mkdirSync(itemsDir);
+      mkdirSync(plansDir);
+      const title = "Unsynced low-signal close guard fixture";
+      const report = lowSignalCloseReport({
+        number,
+        title,
+        pull_head_sha: headSha,
+        item_created_at: "2026-02-01T00:00:00Z",
+        reviewed_at: "2026-05-01T00:00:00Z",
+        review_lease_owner: "successor",
+        review_lease_comment_id: "9",
+      });
+      writeFileSync(join(itemsDir, "371.md"), report);
+      const comment = [
+        `<!-- clawsweeper-review-state:blocked item=371 sha=${headSha} v=1 hold=maintainer_decision -->`,
+        `<!-- clawsweeper-review-version item=371 reviewed_at=2026-04-01T00:00:00Z sha=${headSha} lease_owner=fixture lease_comment_id=8 v=1 -->`,
+        "<!-- clawsweeper-review item=371 -->",
+      ].join("\n");
+      withMockGh(
+        root,
+        promotionGhMock({
+          number,
+          title,
+          headSha,
+          comment:
+            timing === "unassigned" ? comment.replace(" hold=maintainer_decision", "") : comment,
+          commentWriteLogPath,
+          ...(timing === "late"
+            ? {
+                comments: [],
+                commentsAfterFirstRead: [
+                  {
+                    id: 9371,
+                    user: { login: "clawsweeper[bot]", type: "Bot" },
+                    body: comment,
+                    created_at: "2026-04-01T00:00:00Z",
+                    updated_at: "2026-04-01T00:00:00Z",
+                  },
+                ],
+              }
+            : {}),
+          labels: [waiting],
+          mergeable: false,
+          mergeableState: "dirty",
+          itemCreatedAt: "2026-02-01T00:00:00Z",
+          itemUpdatedAt: "2026-05-01T00:00:00Z",
+          headActivityAt: "2026-05-01T01:00:00Z",
+        }),
+        () => {
+          runApplyDecisionsForTest({
+            targetRepo: "openclaw/openclaw",
+            itemsDir,
+            closedDir: join(root, "closed"),
+            plansDir,
+            reportPath,
+            extraArgs: [
+              "--sync-comments-only",
+              "--apply-kind",
+              "pull_request",
+              "--processed-limit",
+              "1",
+              "--item-numbers",
+              String(number),
+            ],
+          });
+        },
+      );
+      const entries = JSON.parse(readFileSync(reportPath, "utf8"));
+      if (timing === "unassigned") {
+        assert.equal(entries[0]?.action, "review_comment_synced");
+        assert.equal(existsSync(commentWriteLogPath), true);
+        return;
+      }
+      assert.deepEqual(entries, [
+        { number, action: "kept_open", reason: waiting + " blocks inactivity auto-close" },
+      ]);
+      assert.equal(existsSync(commentWriteLogPath), false);
+      assert.equal(existsSync(join(root, "comment-state-371.json")), false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
+
 test("apply-decisions rechecks low-signal liveness before writing an unsynced close comment", () => {
   const root = mkdtempSync(tmpPrefix);
   try {

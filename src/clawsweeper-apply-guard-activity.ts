@@ -393,7 +393,7 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
       const headSha = pull.head?.sha;
       let unavailable: ApplyCloseGuardBlock | null = null;
       try {
-        const activity = pullRequestHeadActivity(item.number, pull, timeline, true);
+        const activity = pullRequestHeadActivity(item.number, pull, timeline, true, days);
         if (activity.ciAuthorizationPending)
           return verified("current-head CI requires maintainer authorization");
         if (
@@ -793,6 +793,7 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
     },
     timeline: readonly unknown[] | null = null,
     checkAuthorization = false,
+    executionWindowDays?: number,
   ): Pick<PullRequestLiveActivity, "headSha" | "headActivityAtMs" | "ciAuthorizationPending"> & {
     firstStartAtMs?: number;
   } {
@@ -870,8 +871,10 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
             pull.head?.repo?.full_name ?? nonBlankStringOrUndefined(runRepo.full_name);
           const forkCancellation =
             terminalCancellation && sourceRepo?.toLowerCase() !== targetRepo().toLowerCase();
-          if (!forkCancellation) observe(record.created_at);
-          if (!checkAuthorization) continue;
+          if (!checkAuthorization) {
+            if (!forkCancellation) observe(record.created_at);
+            continue;
+          }
           const workflow = record.workflow_id ?? record.path ?? record;
           if (decided.has(workflow) && (needsApproval || record.conclusion === "skipped")) {
             if (!Number.isFinite(runCreatedAtMs)) {
@@ -951,20 +954,38 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
           ) {
             executionCandidates.push({ created: runCreatedAtMs, run: record });
           }
+          if (!forkCancellation) observe(record.created_at);
           decided.add(workflow);
         }
       }
       if (approvals.size) return { headSha, headActivityAtMs, ciAuthorizationPending: true };
       if (ambiguous.size) throw ambiguous.values().next().value;
+      let executionError: Error | undefined;
+      let latestExecution: number | undefined;
       for (const { created, run } of executionCandidates) {
-        if (!Number.isFinite(created) || created > Date.now() || run.head_sha !== headSha)
-          throw new Error("current-head CI authorization evidence is incomplete");
-        const at = firstExecution(run, headSha, created);
-        if (at === null) continue;
-        if (at === undefined) throw new Error("first CI execution is unavailable");
-        observe(new Date(at).toISOString());
-        if (at > created || run.conclusion === "cancelled")
-          firstStartAtMs = Math.max(firstStartAtMs ?? 0, at);
+        try {
+          if (!Number.isFinite(created) || created > Date.now() || run.head_sha !== headSha)
+            throw new Error("current-head CI authorization evidence is incomplete");
+          const at = firstExecution(run, headSha, created);
+          if (at === null) continue;
+          if (at === undefined) throw new Error("first CI execution is unavailable");
+          latestExecution = Math.max(latestExecution ?? at, at);
+          observe(new Date(at).toISOString());
+          if (at > created || run.conclusion === "cancelled")
+            firstStartAtMs = Math.max(firstStartAtMs ?? 0, at);
+        } catch (error) {
+          rethrowApplyReadLimit(error);
+          executionError ??= error instanceof Error ? error : new Error(String(error));
+        }
+      }
+      if (executionError) {
+        if (
+          executionWindowDays === undefined ||
+          latestExecution === undefined ||
+          Date.now() - latestExecution > executionWindowDays * DAY_MS
+        )
+          throw executionError;
+        firstStartAtMs = latestExecution;
       }
       for (const event of timeline ?? headRefForcePushedEvents(number)) {
         const record = asRecord(event);

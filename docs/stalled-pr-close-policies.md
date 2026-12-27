@@ -28,7 +28,9 @@ marker](pr-review-comments.md) to the PR number and current head, and reject
 superseding author work. A review request alone is not a published handoff.
 
 Both reasons below and `low_signal_unmergeable_pr` recheck these holds and
-`no-stale` at apply, including immediately before closing. A removal by a bot
+`no-stale` at apply, including immediately before closing. Comment-only sync
+and close-reason filters do not bypass the inactivity check: a close verdict
+must not overwrite the review that proves a current wait. A removal by a bot
 or human restarts the reason's inactivity window: 14 days for stalled proof,
 30 for abandonment, and the larger of 30 and `--stale-min-age-days` (default
 60) for low signal. A PR status alone is not enough: the latest ClawSweeper
@@ -55,7 +57,8 @@ run of each workflow can block closure with `action_required`. Without an
 explicit association, consider every PR on that source branch that could have
 owned the run, including PRs closed after it started. The unique match must
 have the same repository and head. Check newest runs first within a workflow:
-an ambiguous skip cannot displace an associated approval wait, and an older
+an ambiguous skip neither counts as dated activity nor displaces an
+associated approval wait, and an older
 ambiguous run cannot block a verified successor. Ambiguous matches cannot
 certify a hold. A verified pending approval establishes the hold before
 any job-history reads for other workflows. An unavailable job history on
@@ -78,8 +81,9 @@ that executed steps counts from its first execution, not from cancellation.
 A completed step interrupted by cancellation counts when its start is dated
 within the job. Skipped or undated steps are not execution evidence. GitHub
 quota and runtime limits defer apply through the existing retry handler.
-Missing execution history keeps the PR open without a receipt. An older run
-superseded by a newer result does not. A failing job, timeout, arbitrary check
+If one job history is unavailable, a verified first execution on another
+associated run inside the window still establishes a hold. Otherwise the
+missing history keeps the PR open without a receipt. A failing job, timeout, arbitrary check
 name or free-text request is not proof of authorization. No new hold applies
 to independent reasons such as verified implementation or duplicate closure.
 
