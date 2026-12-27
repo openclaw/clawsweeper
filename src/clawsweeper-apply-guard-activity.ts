@@ -8,6 +8,7 @@ import { isGitHubNotFoundError } from "./github-retry.js";
 import {
   ABANDONED_PR_MIN_INACTIVE_DAYS,
   DAY_MS,
+  ISSUE_REPORTER_WORK_LABELS,
   LOW_SIGNAL_UNMERGEABLE_PR_MIN_INACTIVE_DAYS,
   MAINTAINER_HANDOFF,
   NO_STALE_LABEL,
@@ -352,10 +353,7 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
           else state.add(name);
         }
         const paired = () => state.has(waiting) && routes.some((route) => state.has(route));
-        const reporterWork = () =>
-          state.has("clawsweeper:needs-info") ||
-          state.has("clawsweeper:needs-live-repro") ||
-          state.has("clawsweeper:queueable-fix");
+        const reporterWork = () => ISSUE_REPORTER_WORK_LABELS.some((name) => state.has(name));
         let held = paired() && !reporterWork();
         let release: (typeof changes)[number] | undefined;
         for (const change of changes) {
@@ -872,15 +870,20 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
         }
       }
       for (const { created, needsApproval, run } of workflows.values()) {
-        if (run.conclusion === "skipped" && !needsApproval) continue;
+        if (!needsApproval) continue;
+        if (!Number.isFinite(created) || created > Date.now() || run.head_sha !== headSha)
+          throw new Error("current-head CI authorization evidence is incomplete");
+        return { headSha, headActivityAtMs, ciAuthorizationPending: true };
+      }
+      for (const { created, run } of workflows.values()) {
+        if (run.conclusion === "skipped") continue;
         const sourceRepo =
           pull.head?.repo?.full_name ??
           nonBlankStringOrUndefined(asRecord(run.head_repository).full_name);
-        if (!needsApproval && sourceRepo?.toLowerCase() === targetRepo().toLowerCase()) continue;
-        if (!needsApproval && run.id === undefined && run.run_attempt === undefined) continue;
+        if (sourceRepo?.toLowerCase() === targetRepo().toLowerCase()) continue;
+        if (run.id === undefined && run.run_attempt === undefined) continue;
         if (!Number.isFinite(created) || created > Date.now() || run.head_sha !== headSha)
           throw new Error("current-head CI authorization evidence is incomplete");
-        if (needsApproval) continue;
         const at = firstExecution(run, headSha, created);
         if (at === undefined) throw new Error("first CI execution is unavailable");
         observe(new Date(at).toISOString());
@@ -899,9 +902,6 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
       headSha,
       headActivityAtMs,
       ...(firstStartAtMs !== undefined ? { firstStartAtMs } : {}),
-      ...([...workflows.values()].some((run) => run.needsApproval)
-        ? { ciAuthorizationPending: true }
-        : {}),
     };
   }
   function pullRequestLiveActivity(

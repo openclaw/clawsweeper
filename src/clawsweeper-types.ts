@@ -1372,6 +1372,7 @@ export interface FileModeSnapshot {
 
 export interface IssueAdvisoryLabelState {
   maintainerOnly: boolean;
+  renewMaintainerWait?: boolean;
   ownsQueueableExemption?: boolean;
   type: string | undefined;
   itemCategory: string | undefined;

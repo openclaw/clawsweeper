@@ -55,7 +55,9 @@ owned the run, including PRs closed after it started. The unique match must
 have the same repository and head. Check newest runs first within a workflow:
 an ambiguous skip cannot displace an associated approval wait, and an older
 ambiguous run cannot block a verified successor. Ambiguous matches cannot
-certify a hold.
+certify a hold. A verified pending approval establishes the hold before
+any job-history reads for other workflows. An unavailable job history on
+its own still cannot certify a hold.
 Ordinary same-repository CI does not need approval-release evidence; an empty
 canceled run does not block inactivity. For potentially gated fork runs use the
 earliest job start backed by an executed step across all attempts of that run:

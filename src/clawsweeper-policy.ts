@@ -418,6 +418,11 @@ export const GOOD_FIRST_ISSUE_LABEL_DEFINITION = {
   description: "Good for newcomers",
 } as const;
 export const QUEUEABLE_FIX_LABEL = "clawsweeper:queueable-fix";
+export const ISSUE_REPORTER_WORK_LABELS = [
+  "clawsweeper:needs-info",
+  "clawsweeper:needs-live-repro",
+  QUEUEABLE_FIX_LABEL,
+];
 export const ISSUE_ADVISORY_LABELS = [
   MAINTAINER_HANDOFF,
   {

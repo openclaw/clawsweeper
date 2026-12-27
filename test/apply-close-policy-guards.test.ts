@@ -240,6 +240,54 @@ test("policy receipts distinguish pending CI and recovered first attempts from i
   assert.match(check(30)?.reason ?? "", /authorization evidence is incomplete/);
   assert.equal(check(30)?.closePolicyHoldVerified, undefined);
 });
+test("a verified approval takes precedence over unrelated unavailable job history", () => {
+  const sha = "a".repeat(40);
+  const run = {
+    event: "pull_request",
+    head_sha: sha,
+    pull_requests: [{ number: 321 }],
+    created_at: "2026-01-02T00:00:00Z",
+    id: 7,
+    workflow_id: 1,
+    conclusion: "failure",
+  };
+  const approval = {
+    ...run,
+    id: 8,
+    workflow_id: 2,
+    created_at: "2026-01-01T00:00:00Z",
+    conclusion: "action_required",
+  };
+  let jobs = 0;
+  const check = (workflow_runs: unknown[]) =>
+    createApplyGuardActivity({
+      targetRepo: () => "example/project",
+      ghPaged: () => [],
+      ghJson: ([, path]: string[]) => {
+        if (path.includes("/jobs?")) {
+          jobs++;
+          throw new Error("job history unavailable");
+        }
+        if (path.includes("actions/runs?")) return { workflow_runs };
+        return { head: { sha, repo: { full_name: "fork/project" } } };
+      },
+    } as never).inactivityHandoffBlock(currentItem, 30, "low_signal_unmergeable_pr");
+  for (const runs of [
+    [run, approval],
+    [approval, run],
+  ]) {
+    const hold = check(runs);
+    assert.equal(hold?.closePolicyHoldVerified, true);
+    assert.match(hold?.reason ?? "", /requires maintainer authorization/);
+  }
+  assert.equal(jobs, 0);
+  const unknown = check([run]);
+  assert.equal(jobs, 1);
+  assert.match(unknown?.reason ?? "", /job history unavailable/);
+  assert.equal(unknown?.closePolicyHoldVerified, undefined);
+  assert.equal(check([run, { ...approval, created_at: "" }])?.closePolicyHoldVerified, undefined);
+});
+
 test("fresh low-signal Actions failures do not verify a hold", () => {
   const head = { sha: "a".repeat(40), repo: { full_name: "fork/project" }, ref: "feature" };
   const run = {

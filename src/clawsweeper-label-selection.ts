@@ -4,6 +4,7 @@ import {
   IMPACT_LABEL_NAMES,
   ISSUE_ADVISORY_LABELS,
   ISSUE_ADVISORY_LABEL_NAMES,
+  ISSUE_REPORTER_WORK_LABELS,
   MAINTAINER_HANDOFF,
   MATURITY_LABELS,
   MATURITY_LABEL_NAMES,
@@ -274,6 +275,28 @@ export function issueAdvisoryStateNeedsStaleProtection(
 }
 export function issueAdvisoryLabelsHadQueueableProtection(labels: readonly string[]): boolean {
   return labels.some((label) => label.toLowerCase() === QUEUEABLE_FIX_LABEL);
+}
+export function reporterRequestSinceWait(
+  context: Pick<ItemContext, "timeline" | "counts" | typeof completeActivityContextSymbol>,
+  reviewedAt: string | undefined,
+): boolean {
+  const complete = context[completeActivityContextSymbol]?.timeline;
+  if (!complete && context.counts?.timelineTruncated) return false;
+  const last = (complete ?? context.timeline)
+    .map(asRecord)
+    .findLast(
+      (event) =>
+        event.event === "labeled" &&
+        typeof event.label === "string" &&
+        (event.label.toLowerCase() === MAINTAINER_HANDOFF.name ||
+          ISSUE_REPORTER_WORK_LABELS.includes(event.label.toLowerCase())),
+    );
+  return (
+    typeof last?.label === "string" &&
+    last.label.toLowerCase() !== MAINTAINER_HANDOFF.name &&
+    typeof last.createdAt === "string" &&
+    Date.parse(last.createdAt) < Date.parse(reviewedAt ?? "")
+  );
 }
 export function ownsQueueableExemption(
   context: Pick<ItemContext, "timeline" | "counts" | typeof completeActivityContextSymbol>,

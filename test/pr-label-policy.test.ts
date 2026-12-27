@@ -21,6 +21,7 @@ import {
   nextMergeRiskLabels,
   nextPriorityLabels,
   ownsQueueableExemption,
+  reporterRequestSinceWait,
 } from "../dist/clawsweeper-label-selection.js";
 import {
   IMPACT_LABELS,
@@ -91,6 +92,106 @@ test("issue handoff needs a current explicit maintainer step, not routing labels
     assert.ok(protect.every((label) => released.includes(label)));
   }
   assert.ok(!project([], {}, "failed").includes(waiting));
+});
+
+test("a fresh issue assignment after a reporter request publishes a new wait exactly once", () => {
+  const wait = "status: ⏳ waiting on maintainer";
+  const report = withReviewRecord(
+    reportFrontMatter({ type: "issue", number: 42, review_status: "complete" }),
+    {
+      decision: "keep_open",
+      closeReason: "none",
+      workCandidate: "manual_review",
+      reproductionStatus: "not_applicable",
+      requiresProductDecision: true,
+      nextStep: { kind: "maintainer", text: "Choose policy." },
+    },
+  );
+  const state = issueAdvisoryLabelState(report, reportReviewDecision(report));
+  const active = nextIssueAdvisoryLabels(["no-stale"], state);
+  assert.ok(active.includes(wait));
+  for (const batched of [false, true])
+    for (const reporter of ["clawsweeper:needs-info", "clawsweeper:needs-live-repro"]) {
+      const edits: string[][] = [];
+      const mutations = createLabelMutationOperations({
+        readLabelCatalogPages: () => [[]],
+        ghObservedMutationCommand: ({ args }) => {
+          if (args[0] === "issue") edits.push(args);
+          return "";
+        },
+      });
+      const sync = createLabelSyncOperations(mutations);
+      const labels = [...active, reporter];
+      if (batched) mutations.beginIssueLabelMutationBatch(42);
+      assert.equal(
+        sync.syncIssueAdvisoryLabels({ number: 42, labels, state, dryRun: true }).changed,
+        true,
+      );
+      assert.equal(edits.length, 0);
+      const result = sync.syncIssueAdvisoryLabels({ number: 42, labels, state, dryRun: false });
+      if (batched) {
+        assert.equal(edits.length, 0);
+        const receipts: boolean[] = [];
+        mutations.flushIssueLabelMutationBatch(42, undefined, (ok) => receipts.push(ok));
+        assert.deepEqual(receipts, [true, true]);
+      }
+      const events = edits.flatMap((args) =>
+        args
+          .slice(3)
+          .flatMap((arg, index, rest) =>
+            arg.startsWith("--") ? rest[index + 1].split(",").map((label) => [arg, label]) : [],
+          ),
+      );
+      assert.deepEqual(
+        events.filter(([, name]) => name === wait),
+        [
+          ["--remove-label", wait],
+          ["--add-label", wait],
+        ],
+      );
+      assert.deepEqual(events.at(-1), ["--add-label", wait]);
+      assert.ok(events.some(([op, label]) => op === "--remove-label" && label === reporter));
+      assert.ok(!events.some(([, label]) => label === "no-stale"));
+      assert.deepEqual(result.labels, active);
+      assert.equal(
+        sync.syncIssueAdvisoryLabels({ number: 42, labels: result.labels, state, dryRun: false })
+          .changed,
+        false,
+      );
+    }
+});
+
+test("reporter cleanup before a new review needs a new wait, not repeated renewals", () => {
+  const request = {
+    event: "labeled",
+    label: "clawsweeper:needs-info",
+    createdAt: "2026-01-02T00:00:00Z",
+  };
+  const wait = {
+    ...request,
+    label: "status: ⏳ waiting on maintainer",
+    createdAt: "2026-01-01T00:00:00Z",
+  };
+  const timeline = [
+    wait,
+    request,
+    { ...request, event: "unlabeled", createdAt: "2026-01-03T00:00:00Z" },
+  ];
+  const at = "2026-01-04T00:00:00Z";
+  assert.equal(reporterRequestSinceWait({ timeline }, at), true);
+  assert.equal(reporterRequestSinceWait({ timeline }, wait.createdAt), false);
+  assert.equal(
+    reporterRequestSinceWait({ timeline, counts: { timelineTruncated: true } }, at),
+    false,
+  );
+  const complete = [...timeline, { ...wait, createdAt: "2026-01-05T00:00:00Z" }];
+  assert.equal(
+    reporterRequestSinceWait(
+      { timeline, [completeActivityContextSymbol]: { timeline: complete } },
+      at,
+    ),
+    false,
+  );
 });
 
 test("PR proof decisions never hide independent author work; stale heads clear handoffs", () => {

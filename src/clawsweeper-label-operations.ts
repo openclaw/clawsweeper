@@ -3,6 +3,8 @@ import {
   FEATURE_SHOWCASE_LABEL,
   GOOD_FIRST_ISSUE_LABEL,
   IMPACT_LABEL_NAMES,
+  ISSUE_REPORTER_WORK_LABELS,
+  MAINTAINER_HANDOFF,
   MATURITY_LABEL_NAMES,
   MERGE_RISK_LABEL_NAMES,
   NO_STALE_LABEL,
@@ -51,6 +53,7 @@ import { missingLabelError, type LabelMutations } from "./clawsweeper-label-muta
 export function createLabelSyncOperations(mutations: LabelMutations) {
   const {
     removeIssueLabel,
+    renewIssueMaintainerWait,
     ensurePriorityLabel,
     ensureImpactLabel,
     ensureBulkFilerLabel,
@@ -244,6 +247,11 @@ export function createLabelSyncOperations(mutations: LabelMutations) {
     const nextLabels = nextIssueAdvisoryLabels(options.labels, options.state);
     const currentLabelKeys = new Set(options.labels.map((label) => label.toLowerCase()));
     const nextLabelKeys = new Set(nextLabels.map((label) => label.toLowerCase()));
+    const renewWait =
+      currentLabelKeys.has(MAINTAINER_HANDOFF.name) &&
+      nextLabelKeys.has(MAINTAINER_HANDOFF.name) &&
+      (options.state.renewMaintainerWait === true ||
+        ISSUE_REPORTER_WORK_LABELS.some((label) => currentLabelKeys.has(label)));
     const labelsToAdd = nextLabels.filter(
       (label) =>
         (isIssueAdvisoryLabel(label) ||
@@ -258,7 +266,7 @@ export function createLabelSyncOperations(mutations: LabelMutations) {
           label.toLowerCase() === NO_STALE_LABEL) &&
         !nextLabelKeys.has(label.toLowerCase()),
     );
-    const changed = labelsToAdd.length > 0 || labelsToRemove.length > 0;
+    const changed = renewWait || labelsToAdd.length > 0 || labelsToRemove.length > 0;
     if (!changed) return { labels: nextLabels, changed };
     if (options.dryRun) return { labels: nextLabels, changed };
     for (const label of labelsToRemove) {
@@ -280,7 +288,8 @@ export function createLabelSyncOperations(mutations: LabelMutations) {
         added = true;
       }
     }
-    return { labels: syncedLabels, changed: labelsToRemove.length > 0 || added };
+    if (renewWait) renewIssueMaintainerWait(options.number, options.onMutation);
+    return { labels: syncedLabels, changed: labelsToRemove.length > 0 || added || renewWait };
   }
   function syncFeatureShowcaseLabel(options: {
     number: number;
