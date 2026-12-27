@@ -190,6 +190,10 @@ export function isAutoCloseAllowed(
   return Boolean(profile.applyCloseRules[kind]?.includes(reason));
 }
 
+export function requiresProofInPrBody(repo: string): boolean {
+  return normalizeRepo(repo) === "openclaw/clawsweeper";
+}
+
 export function repositoryManagedPullRequestCloseReason(
   item: { repo: string; kind: RepositoryItemKind; author: string },
   readPullRequest: () => unknown,

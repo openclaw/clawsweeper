@@ -1149,6 +1149,33 @@ Full review comments:
   assert.doesNotMatch(markers, /clawsweeper-action:fix-required/);
 });
 
+test("blocked reviews give the proof destination for the reviewed repository", () => {
+  for (const status of ["missing", "mock_only", "not_applicable"]) {
+    for (const repository of ["openclaw/clawsweeper", "openclaw/openclaw"]) {
+      const report = typedProofReport(notApplicableProofReport({ repository }), {
+        realBehaviorProof: {
+          ...recordedNotApplicableProof,
+          status,
+          evidenceKind: status === "not_applicable" ? "not_applicable" : "none",
+          needsContributorAction: status !== "not_applicable",
+          summary:
+            status === "not_applicable"
+              ? "Authority-chain proof required: the nearest forbidden principal was not exercised."
+              : "The PR has no real ingestion-run proof yet.",
+        },
+      });
+      const comment = renderReviewCommentFromReport(report, "none");
+      assert.match(comment, /@clawsweeper re-review/);
+      assert.equal(
+        comment.includes("in the main PR body"),
+        repository === "openclaw/clawsweeper",
+        repository + " " + status,
+      );
+      assert.match(reviewAutomationMarkersFromReport(report), /clawsweeper-verdict:needs-human/);
+    }
+  }
+});
+
 test("proof guidance preserves explicit placement and retires only automatic re-review wording", () => {
   for (const summary of [
     "The PR needs proof.",

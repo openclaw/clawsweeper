@@ -120,23 +120,6 @@ export function reviewFindingLocation(
   return `${finding.file}:${line}`;
 }
 
-function realBehaviorProofReReviewGuidance(): string {
-  return "Share the requested evidence, then ask for a new review with `@clawsweeper re-review`. The PR author or someone with repository write access can request it.";
-}
-
-function realBehaviorProofBlockerSummary(summary: string, fallback: string): string {
-  // Stored proof summaries may still contain the retired automatic-review promise.
-  const body =
-    sentence(summary).replace(
-      /ClawSweeper should re-review automatically/gi,
-      "request a new review with `@clawsweeper re-review`",
-    ) || fallback;
-  if (/@clawsweeper re-review/i.test(body)) {
-    return body;
-  }
-  return `${body} ${realBehaviorProofReReviewGuidance()}`;
-}
-
 export function publicConditionalProofRequest(
   request: string,
   maintainerDecisionPending: boolean,
@@ -147,18 +130,26 @@ export function publicConditionalProofRequest(
 }
 
 // The Before merge item owns the proof ask. Other sections point to it.
-export function publicRealBehaviorProofLine(policy: RealBehaviorProofPolicy): string {
+export function publicRealBehaviorProofLine(
+  policy: RealBehaviorProofPolicy,
+  proofInBody = false,
+): string {
   const proof = policy.assessment;
-  const summary = sentence(proof.summary);
-  if (proof.status === "not_applicable") {
-    return `Required by policy: the recorded not-applicable assessment does not satisfy the current PR proof policy. ${realBehaviorProofReReviewGuidance()}${summary ? ` Recorded reviewer context: ${summary}` : ""}`;
-  }
-  return realBehaviorProofBlockerSummary(
-    summary,
-    proof.status === "mock_only"
-      ? "Tests, mocks, snapshots, lint, typechecks, and CI are supplemental only. Screenshots or videos are preferred when they can show the behavior; terminal screenshots, console output, copied live output, linked artifacts, and redacted logs count. Redact private information like IP addresses, API keys, phone numbers, non-public endpoints, and other private details before posting evidence."
-      : "Show the changed behavior in a real setup. Screenshots or videos are preferred when they can show the behavior; terminal screenshots, console output, copied live output, linked artifacts, and redacted logs count. Redact private information like IP addresses, API keys, phone numbers, non-public endpoints, and other private details before posting evidence.",
+  const summary = sentence(proof.summary).replace(
+    /ClawSweeper should re-review automatically/gi,
+    "request a new review with `@clawsweeper re-review`",
   );
+  const detail =
+    proof.status === "not_applicable"
+      ? `Required by policy: the recorded not-applicable assessment does not satisfy the current PR proof policy.${summary ? ` Recorded reviewer context: ${summary}` : ""}`
+      : summary ||
+        (proof.status === "mock_only"
+          ? "Tests, mocks, snapshots, lint, typechecks, and CI are supplemental only."
+          : "Show the changed behavior in a real setup.") +
+          " Screenshots or videos are preferred when they can show the behavior; terminal screenshots, console output, copied live output, linked artifacts, and redacted logs count. Redact private information like IP addresses, API keys, phone numbers, non-public endpoints, and other private details before posting evidence.";
+  const placement = proofInBody ? " Include the requested evidence in the main PR body." : "";
+  if (/@clawsweeper re-review/i.test(detail)) return detail + placement;
+  return `${detail}${placement} After sharing the evidence, request a new review with \`@clawsweeper re-review\`. The PR author or someone with repository write access can request it.`;
 }
 
 export function publicReviewTextIsSame(left: string, right: string): boolean {
