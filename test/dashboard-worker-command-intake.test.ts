@@ -618,6 +618,16 @@ test("edits with the same review focus keep the original re-review and its recei
   );
   const restored = await submit(command, "2026-08-12T16:26:15Z");
   assert.ok(github.acknowledgements.some((ack) => ack.body.includes(restored.commandStatusMarker)));
+
+  github.permissionStatus = 403;
+  const legacy = await submit(focus, "2026-08-12T16:26:20Z");
+  storage.sql.exec(
+    "UPDATE exact_review_command_receipts SET detail = NULL WHERE command_version_id = ?",
+    legacy.sourceDeliveryId,
+  );
+  github.permissionStatus = 200;
+  const next = await submit(focus, "2026-08-12T16:26:25Z");
+  assert.ok(github.acknowledgements.some((ack) => ack.body.includes(next.commandStatusMarker)));
 });
 
 test("hosted durable command intake deduplicates redelivery and records canonical acknowledgement", async (t) => {

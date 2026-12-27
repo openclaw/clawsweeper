@@ -15416,13 +15416,16 @@ export class ExactReviewQueue {
             continue;
           }
           const { decision, trimmedBodyDigest } = verified;
-          const [hold] = this.storage.sql.exec(
-            `SELECT 1 FROM ${EXACT_REVIEW_QUEUE_ITEM_TABLE}
-              WHERE item_key = ? COLLATE NOCASE
-                AND json_extract(item_json, '$.parkedReason') = 'scanner_refused' LIMIT 1`,
-            exactReviewItemKey(decision),
-          );
-          if (this.commandIntakeStore.resumeUnchangedEdit(verified, Boolean(hold), Date.now()))
+          const scannerRefused = () => {
+            const [hold] = this.storage.sql.exec(
+              `SELECT 1 FROM ${EXACT_REVIEW_QUEUE_ITEM_TABLE}
+                WHERE item_key = ? COLLATE NOCASE
+                  AND json_extract(item_json, '$.parkedReason') = 'scanner_refused' LIMIT 1`,
+              exactReviewItemKey(decision),
+            );
+            return Boolean(hold);
+          };
+          if (this.commandIntakeStore.resumeUnchangedEdit(verified, scannerRefused, Date.now()))
             continue;
           current = { ...current, verifiedDecision: decision };
           const response = await this.fetch(

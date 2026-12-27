@@ -305,27 +305,27 @@ export class ExactReviewCommandIntakeStore {
 
   resumeUnchangedEdit(
     { decision, trimmedBodyDigest, focusDetail }: VerifiedCommand,
-    scannerRefused: boolean,
+    scannerRefused: () => boolean,
     now: number,
   ) {
     const previous = firstRow(
       this.storage.sql.exec(
-        `SELECT e.status_marker, e.status_comment_id, r.outcome, r.detail
+        `SELECT e.status_marker, e.status_comment_id, r.outcome, r.detail,
+                e.trimmed_body_digest = ? AND e.raw_body_digest != ? AS whitespace_edit
          FROM ${ENQUEUED_COMMAND_TABLE} e JOIN ${COMMAND_RECEIPT_TABLE} r USING (command_version_id)
-        WHERE e.source_comment_key = ? AND CASE
-          WHEN ? THEN e.trimmed_body_digest = ? AND e.raw_body_digest != ?
-          WHEN r.detail GLOB 'focus:*' THEN r.detail = ?
-          ELSE e.trimmed_body_digest = ?
-        END`,
-        commandSourceCommentKey(decision),
-        scannerRefused ? 1 : 0,
+        WHERE e.source_comment_key = ?`,
         trimmedBodyDigest,
         decision.commandBodyDigest,
-        focusDetail,
-        trimmedBodyDigest,
+        commandSourceCommentKey(decision),
       ),
     );
     if (!previous) return false;
+    const detail = String(previous.detail);
+    const savedFocus = detail.startsWith("focus:") ? detail : null;
+    if (!previous.whitespace_edit && savedFocus !== focusDetail) return false;
+    if (savedFocus && !scannerRefused()) {
+      if (savedFocus !== focusDetail) return false;
+    } else if (!previous.whitespace_edit) return false;
     // A superseded intake may still owe the acknowledgement for an accepted enqueue.
     const { statusCommentId: _incomingId, ...verified } = decision;
     this.advance(
@@ -340,7 +340,7 @@ export class ExactReviewCommandIntakeStore {
           : {}),
       },
       trimmedBodyDigest,
-      String(previous.detail).startsWith("focus:") ? String(previous.detail) : null,
+      savedFocus,
     );
     if (previous.outcome === "completed")
       this.finish(decision.sourceDeliveryId, "completed", now, null);
