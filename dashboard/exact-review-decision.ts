@@ -47,6 +47,7 @@ export type ExactReviewBaseDecision = {
   sourceContentRevision?: string;
   expectedSourceRevision?: string;
   sourceHeadVerified?: boolean;
+  sourceSizeExempt?: true;
   sourceAuthoritySeq?: number;
   priorIssueReviewAt?: string;
   sourceUpdatedAt?: string;
@@ -79,6 +80,7 @@ export type ExactReviewPublication = {
   producerDecision: ExactReviewBaseDecision & { bayJourneyDeliveryId?: string };
   directLifecycle?: {
     plan: DirectPublicationLifecyclePlan;
+    reviewHold?: "oversized_pull_request";
     receiptOutcome: "accepted" | "deduped" | "superseded";
   };
 };
@@ -171,6 +173,7 @@ export function exactReviewDecisionWithoutSourceAuthority(decision: ExactReviewD
   const {
     sourceAuthoritySeq: _sourceAuthoritySeq,
     sourceHeadVerified: _sourceHeadVerified,
+    sourceSizeExempt: _sourceSizeExempt,
     // These semantic edit fields were added after source-authority reservations
     // already existed. They affect queue admission, not the identity of an
     // already-reserved delivery, so omit them while matching a redelivery.
@@ -502,6 +505,7 @@ export function exactReviewBaseDecisionFrom(value: unknown): ExactReviewBaseDeci
     ...(typeof decision.sourceHeadVerified === "boolean"
       ? { sourceHeadVerified: decision.sourceHeadVerified }
       : {}),
+    ...(decision.sourceSizeExempt === true ? { sourceSizeExempt: true as const } : {}),
     ...(sourceAuthoritySeq === undefined ? {} : { sourceAuthoritySeq }),
     ...(sourceUpdatedAt === undefined ? {} : { sourceUpdatedAt }),
     ...(typeof sourceDeliveryId === "string" ? { sourceDeliveryId } : {}),
@@ -736,6 +740,9 @@ export function exactReviewDirectLifecycleReceiptFrom(
   return {
     plan: { kind: plan.kind as DirectPublicationLifecyclePlan["kind"] },
     receiptOutcome,
+    ...(receipt.reviewHold === "oversized_pull_request"
+      ? { reviewHold: "oversized_pull_request" as const }
+      : {}),
   };
 }
 

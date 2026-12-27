@@ -54,6 +54,10 @@ test("expire-review-lease patches the queued placeholder and preserves unrelated
     `
 const fs = require("node:fs");
 const args = process.argv.slice(2);
+if (args[1] === "repos/${repo}/pulls/357") {
+  console.log(JSON.stringify({state:"open",head:{sha:"a".repeat(40)},additions:220249,deletions:4747,changed_files:1303}));
+  process.exit(0);
+}
 if (args[0] !== "api" || args[1] !== "repos/${repo}/issues/comments/9991") process.exit(1);
 if (args.includes("DELETE")) {
   fs.writeFileSync(${JSON.stringify(patchPath)}, JSON.stringify({ deleted: true }));
@@ -126,8 +130,23 @@ process.stdout.write(JSON.stringify(JSON.parse(fs.readFileSync(${JSON.stringify(
     leaseExpiresAt: expiresAt,
     leaseOwner: "worker-1",
   });
+  const report = join(root, "357.md");
+  const head = "a".repeat(40);
+  writeFileSync(
+    report,
+    `---\ntype: pull_request\nnumber: 357\npull_head_sha: ${head}\nreviewed_at: 2026-09-02T21:00:05Z\nreview_lease_owner: worker-1\nreview_lease_comment_id: 9991\nclose_reason: oversized_pull_request\n---\n`,
+  );
+  const leased = withQuietReviewStartStatusLease(original, {
+    number: 357,
+    kind: "pull_request",
+    purpose: "oversized",
+    title: "Large change",
+    headSha: head,
+    leaseOwner: "worker-1",
+  });
   for (const [fixture, owner, expected, login = "clawsweeper[bot]"] of [
     [quiet, "worker-1", { body: original }],
+    [leased, "worker-1", "oversized"],
     [quiet, "other-worker", null],
     [body, "worker-1", { deleted: true }],
     [body, "worker-1", null, "clawsweeper"],
@@ -149,13 +168,20 @@ process.stdout.write(JSON.stringify(JSON.parse(fs.readFileSync(${JSON.stringify(
         "9991",
         "--release-owner",
         owner,
+        ...(expected === "oversized" ? ["--oversized-report", report] : []),
       ],
       {
         encoding: "utf8",
         env: leaseEnv,
       },
     );
-    if (expected) assert.deepEqual(JSON.parse(readFileSync(patchPath, "utf8")), expected);
+    if (expected === "oversized") {
+      const note = JSON.parse(readFileSync(patchPath, "utf8")).body;
+      assert.doesNotMatch(leased, /review started/);
+      assert.match(note, /skipped automatic review.*224,996.*50,000.*size: accepted-large/);
+      assert.doesNotMatch(note, /Codex review|review-status:started|closed this pull request/);
+      assert.match(note, /<!-- clawsweeper-review item=357 -->$/);
+    } else if (expected) assert.deepEqual(JSON.parse(readFileSync(patchPath, "utf8")), expected);
     else assert.equal(existsSync(patchPath), false);
   }
 });

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { prepareDirectPublicationPayload } from "../dist/repair/exact-review-direct-publication.js";
+import { prepareStateMutationPlan } from "../dist/repair/state-publication-mutation.js";
 import type { ExactReviewQueueState } from "../dashboard/exact-review-queue.ts";
 import {
   exactReviewParkedOperatorEligible,
@@ -518,31 +520,64 @@ test("an oversized PR holds on its head until a push or reconciliation releases 
   });
 });
 
-test("an organic synchronize releases an oversized hold immediately", async () => {
+test("direct publication holds an oversized diff through edits until a push", async () => {
   const live = { head: headA };
   const h = pullHarness(live);
   await withExactReviewAdmissionHarness(h, async () => {
     const number = 119056;
     const key = `${repo}#${number}`;
-    await enqueue(h, "hot-1", pullDecision(number, "scheduled_hot_intake"));
-    await completeHeld(h, number, "oversized_pull_request");
-    assert.equal((await queueState(h)).items[key]!.parkedReason, "oversized_pull_request");
-    live.head = headB;
-    const synchronize = await enqueue(
-      h,
-      "synchronize",
-      pullDecision(number, "synchronize", {
-        supersedesInProgress: true,
-        sourceHeadSha: headB,
+    const edit = (seq: number, digest: string) =>
+      pullDecision(number, "edited", {
+        sourceHeadSha: live.head,
+        sourceBaseSha: "c".repeat(40),
         sourceHeadVerified: true,
-        sourceAuthoritySeq: 2,
-        sourceUpdatedAt: "2026-10-05T00:00:00Z",
+        sourceIsDraft: true,
+        sourceContentRevision: digest.repeat(64),
+        sourceAuthoritySeq: seq,
+        supersedesInProgress: true,
+      });
+    await enqueue(h, "original", edit(1, "a"));
+    const tuple = await claimOnce(h, number);
+    const revision = tuple.lease_revision!;
+    const content = `---\npull_head_sha: ${headA}\nclose_reason: oversized_pull_request\n---\n`;
+    const payload = prepareDirectPublicationPayload({
+      revision,
+      sourceSha: "e".repeat(40),
+      lifecycle: { kind: "guarded_open" },
+      plan: prepareStateMutationPlan({
+        identity: { itemKey: key, revision, claimGeneration: tuple.claim_generation },
+        operations: [{ path: `records/openclaw-openclaw/items/${number}.md`, content }],
       }),
-    );
+    });
+    const publication = await post(h, "/publication-results", payload);
+    assert.equal(publication.body.accepted, true, JSON.stringify(publication.body));
+    const completed = await post(h, "/complete", {
+      ...tuple,
+      outcome: "success",
+      completion_kind: "published",
+      reason_code: "publication_applied",
+    });
+    assert.equal(completed.status, 200, JSON.stringify(completed.body));
+    for (const seq of [2, 3]) {
+      const digest = seq === 2 ? "b" : "a";
+      const response = await enqueue(h, `edit-${seq}`, edit(seq, digest));
+      assert.equal(response.dedupe_reason, "oversized_pull_request");
+      const held = (await queueState(h)).items[key]!;
+      assert.equal(held.decision.sourceContentRevision, digest.repeat(64));
+    }
+    live.head = headB;
+    const synchronize = await enqueue(h, "synchronize", {
+      ...edit(4, "a"),
+      sourceAction: "synchronize",
+      sourceUpdatedAt: "2026-10-05T00:00:00Z",
+    });
     assert.equal(synchronize.queued, true);
     const released = (await queueState(h)).items[key]!;
     assert.equal(released.state, "pending");
     assert.equal(released.decision.sourceHeadSha, headB);
+    await completeHeld(h, number, "oversized_pull_request");
+    const exempt = await enqueue(h, "exempt", { ...edit(5, "c"), sourceSizeExempt: true });
+    assert.equal(exempt.queued, true);
   });
 });
 

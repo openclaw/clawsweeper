@@ -30,7 +30,11 @@ Exact events, scheduled work admitted through the exact queue, and shard
 review share the predicate. The exact-event live-state check saves its raw PR
 payload and invokes the built predicate. Oversized items skip target checkout,
 review-tool setup and reactions, but reserve the same durable review lease as
-ordinary admitted items. Held or throttled reservations defer; superseded queue
+ordinary admitted items without announcing a review start. If protected labels
+prevent closing, the publisher replaces the owned lease with a size notice
+after rechecking the head and size. Direct publication retains the hold
+through title or body edits until the head, base or size exemption changes.
+Held or throttled reservations defer. Superseded queue
 authority blocks publication. After reservation/status writes, the workflow
 waits through the timestamp margin and refreshes PR metadata, rechecking the
 admitted head and size policy. Changed eligibility or head defers to fresh

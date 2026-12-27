@@ -19,6 +19,7 @@ import {
 } from "./exact-review-publication-reasons.ts";
 import { stableJson } from "../src/stable-json.ts";
 import { CLAWSWEEPER_APP_BOT_LOGINS } from "../src/clawsweeper-bot-identity.ts";
+import { hasOversizedPullRequestExemption } from "../src/repair/exact-review-guard-labels.ts";
 import { exactReviewSourceRevisionMaterial } from "./exact-review-source-revision.ts";
 import { requiresVerifiedMaintainerReviewRequest } from "./maintainer-author.ts";
 import {
@@ -2343,8 +2344,6 @@ export class ExactReviewQueue {
           current?.state === "parked" && current.parkedReason === "source_drift_loop"
             ? current
             : undefined;
-        // A deterministic no-op hold is released like a loop park: scheduled
-        // offers and automatic recoveries dedupe, any other admitted input wins.
         const reviewHold =
           current?.state === "parked" ? exactReviewHoldReason(current.parkedReason) : null;
         // A newer scheduled offer may spend one review on the parked item, but
@@ -2410,8 +2409,20 @@ export class ExactReviewQueue {
               state,
             };
           }
-          if (ignoredRecovery && reviewHold) {
-            // Recovering the held source would repeat the same no-op.
+          const sameOversizedDiff =
+            reviewHold === "oversized_pull_request" &&
+            !decision.sourceSizeExempt &&
+            isAutomaticPullRequestReview(decision) &&
+            decision.sourceAction === "edited" &&
+            decision.sourceHeadSha === current.decision.sourceHeadSha &&
+            decision.sourceBaseSha &&
+            decision.sourceBaseSha === current.decision.sourceBaseSha;
+          if (reviewHold && (ignoredRecovery || sameOversizedDiff)) {
+            if (sameOversizedDiff && exactReviewDecisionCanSupersedeReview(current, decision)) {
+              current.decision = mergePendingExactReviewDecision(current.decision, decision);
+              advanceExactReviewSourceAuthorityWatermark(current, decision);
+              if (semanticEdited) this.recordEditedSemanticInputSync(semanticEdited, now);
+            }
             this.writeStateSync(state);
             return { deduped: true as const, reviewHold, key, state };
           }
@@ -4785,6 +4796,17 @@ export class ExactReviewQueue {
           if (!validated.sourceSha) {
             throw new Error("direct publication source SHA is unavailable");
           }
+          const oversizedHold =
+            accepted.outcome !== "superseded" &&
+            accepted.row.lifecycle?.kind === "guarded_open" &&
+            exactReviewHoldApplies("oversized_pull_request", producerDecision) &&
+            validated.operations.some(
+              (op) =>
+                op.section === "items" &&
+                op.content &&
+                frontMatterValue(op.content, "close_reason") === "oversized_pull_request" &&
+                frontMatterValue(op.content, "pull_head_sha") === producerDecision.sourceHeadSha,
+            );
           const publication: ExactReviewPublication = {
             artifactName: `exact-review-${producerRunId}-${producerRunAttempt}`,
             producerRunId,
@@ -4804,6 +4826,7 @@ export class ExactReviewQueue {
                   directLifecycle: {
                     plan: accepted.row.lifecycle,
                     receiptOutcome: accepted.outcome,
+                    ...(oversizedHold ? { reviewHold: "oversized_pull_request" as const } : {}),
                   },
                 }
               : {}),
@@ -15785,10 +15808,10 @@ export class ExactReviewQueue {
         continue;
       }
       try {
-        const liveHeadSha = await exactReviewSourceAuthorityLiveHead(this.env, current);
+        const live = await exactReviewSourceAuthorityLivePull(this.env, current);
         this.recordAuthorityGithubOutcomeSync(current.attempts > 0, "success", Date.now());
         const reservedHeadSha = String(current.decision.sourceHeadSha || "").toLowerCase();
-        if (liveHeadSha !== reservedHeadSha) {
+        if (live?.headSha !== reservedHeadSha) {
           this.completeSourceAuthorityReservationSync(current, "mismatch");
           continue;
         }
@@ -15821,6 +15844,7 @@ export class ExactReviewQueue {
               decision: {
                 ...verified.decision,
                 sourceHeadVerified: true,
+                ...(live.sizeExempt ? { sourceSizeExempt: true } : {}),
               },
             }),
           }),
@@ -17164,7 +17188,15 @@ function finishExactReviewPublicationQueueItem({
     completion.kind === "superseded" ||
     completion.kind === "deferred"
   ) {
-    delete state.items[item.key];
+    const publication = item.decision.publication;
+    const hold = publication?.directLifecycle?.reviewHold;
+    if (completion.kind === "published" && hold && publication?.itemKey === item.key) {
+      const review = { ...item, decision: publication.producerDecision };
+      parkCompletedReview(review, hold, now);
+      state.items[item.key] = review;
+    } else {
+      delete state.items[item.key];
+    }
     return {
       requeued: false,
       retried: false,
@@ -17608,6 +17640,20 @@ function freshScannerRefusalRetry(
   );
 }
 
+function parkCompletedReview(
+  item: ExactReviewQueueItem,
+  reviewHold: ExactReviewHoldReason,
+  now: number,
+) {
+  clearExactReviewLease(item);
+  item.state = "parked";
+  item.parkedReason = reviewHold;
+  item.parkedRecoveryAt = undefined;
+  item.parkedTerminalCheckedAt = now;
+  item.backoffReason = undefined;
+  item.updatedAt = now;
+}
+
 function finishExactReviewQueueItem(
   state: ExactReviewQueueState,
   item: ExactReviewQueueItem,
@@ -17697,13 +17743,7 @@ function finishExactReviewQueueItem(
       // Input that arrived during the lease is a real change and is not held.
       // Organic events, commands, and parked-review reconciliation release it.
       item.decision = leaseDecision;
-      clearExactReviewLease(item);
-      item.state = "parked";
-      item.parkedReason = reviewHold;
-      item.parkedRecoveryAt = undefined;
-      item.parkedTerminalCheckedAt = now;
-      item.backoffReason = undefined;
-      item.updatedAt = now;
+      parkCompletedReview(item, reviewHold, now);
       return { requeued: false, parked: true };
     }
     if (
@@ -19449,7 +19489,7 @@ async function exactReviewDispatchToken(env) {
   return exactReviewRepositoryToken(env, { actions: "write", contents: "write" });
 }
 
-async function exactReviewSourceAuthorityLiveHead(
+async function exactReviewSourceAuthorityLivePull(
   env,
   reservation: ExactReviewSourceAuthorityReservation,
 ) {
@@ -19472,10 +19512,13 @@ async function exactReviewSourceAuthorityLiveHead(
     body: undefined,
     errorLabel: "live pull request head",
   });
-  if (requiresMaintainerReviewRequest(objectValue(pull))) return "";
-  return String(objectValue(objectValue(pull).head).sha || "")
-    .trim()
-    .toLowerCase();
+  if (requiresMaintainerReviewRequest(objectValue(pull))) return null;
+  return {
+    headSha: String(objectValue(objectValue(pull).head).sha || "")
+      .trim()
+      .toLowerCase(),
+    sizeExempt: hasOversizedPullRequestExemption(objectValue(pull).labels),
+  };
 }
 
 async function exactReviewSourceAuthorityAcknowledgement(

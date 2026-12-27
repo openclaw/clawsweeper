@@ -1134,8 +1134,8 @@ not pinned to an older head). None writes a completed review
 the scheduled planners can see, so without the hold the same unchanged item is
 offered and claimed again every tick. The queue keeps the completed row parked instead,
 scheduled offers dedupe against it with that reason, and automatic recoveries
-dedupe with `dedupe_scope: review_hold`. Any other admitted input releases the
-hold: an organic webhook event such as `unlocked` or `synchronize`, an explicit
+dedupe with `dedupe_scope: review_hold`. Title and body edits keep an oversized hold
+on the same head and base. Other inputs can release the hold, including `unlocked` or `synchronize`, an explicit
 command, or a manual review. The periodic terminal check removes closed and
 head-advanced targets, and the parked-review reconciler recovers a row whose
 source identity changed (for example an unlock or a `size: accepted-large`

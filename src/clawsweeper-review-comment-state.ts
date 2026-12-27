@@ -136,7 +136,7 @@ export function withQuietReviewStartStatusLease(
   const index = clean.lastIndexOf(reviewCommentMarker(options.number));
   const leased =
     clean.slice(0, index) + reviewStartStatusCommentMarker(options) + "\n\n" + clean.slice(index);
-  return `${REVIEW_STARTED_STATUS}\n\n${leased}`;
+  return options.purpose === "oversized" ? leased : `${REVIEW_STARTED_STATUS}\n\n${leased}`;
 }
 
 function withReviewStartStatusLeaseIdentity(
@@ -182,6 +182,12 @@ export function renderReviewStartStatusComment(
   acknowledgementCommentId = "",
 ): string {
   const purpose = options.purpose ?? "review";
+  if (purpose === "oversized") {
+    return markedReviewStartLeaseCommentBody(
+      options.number,
+      `ClawSweeper skipped automatic review because this pull request is too large.\n\n${reviewStartStatusCommentMarker(options)}`,
+    );
+  }
   if (purpose === "review" && /^[1-9]\d*$/.test(acknowledgementCommentId)) {
     return markedReviewStartLeaseCommentBody(
       options.number,

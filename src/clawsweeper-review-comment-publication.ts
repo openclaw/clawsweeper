@@ -258,6 +258,7 @@ export function upsertReviewComment(
 ): Record<string, unknown> {
   const lease = options.preserveReviewStartLease;
   let inPlaceMarker: string | undefined;
+  let status = "";
   if (lease && lease.commentId === commentId(existing)) {
     const current = losslessReviewComment(lease.commentId);
     const currentBody = commentBody(current) ?? "";
@@ -270,12 +271,13 @@ export function upsertReviewComment(
       throw new Error("in-place apply lease changed before review publication");
     }
     inPlaceMarker = marker;
+    if (currentBody.startsWith(REVIEW_STARTED_STATUS)) status = `${REVIEW_STARTED_STATUS}\n\n`;
   }
   const retainLease = (value: string): string => {
     if (!inPlaceMarker) return value;
     const clean = clearInPlaceReviewStartStatus(value, number);
     const index = clean.lastIndexOf(reviewCommentMarker(number));
-    return `${REVIEW_STARTED_STATUS}\n\n${clean.slice(0, index)}${inPlaceMarker}\n\n${clean.slice(index)}`;
+    return `${status}${clean.slice(0, index)}${inPlaceMarker}\n\n${clean.slice(index)}`;
   };
   const markedBody = retainLease(markedReviewCommentBody(number, body));
   if (

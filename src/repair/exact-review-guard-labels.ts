@@ -52,6 +52,17 @@ export const PR_AUTO_CLOSE_EXEMPT_LABEL_NAMES = [
   AUTOFIX_LABEL,
 ] as const;
 
+const OVERSIZED_PR_EXEMPT_LABELS = new Set<string>([
+  ...PR_AUTO_CLOSE_EXEMPT_LABEL_NAMES,
+  ACCEPTED_LARGE_LABEL,
+]);
+
+export function hasOversizedPullRequestExemption(labels: unknown): boolean {
+  return reviewSourceRevisionLabels(labels, { preserveAutomationModeLabels: true }).some((label) =>
+    OVERSIZED_PR_EXEMPT_LABELS.has(label),
+  );
+}
+
 export const EXACT_REVIEW_CLOSE_GUARD_LABELS = [
   ACCEPTED_LARGE_LABEL,
   ...CLOSE_PROTECTED_LABEL_NAMES,

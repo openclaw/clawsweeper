@@ -574,6 +574,7 @@ jobs:
           EXACT_REVIEW_SOURCE_HEAD_SHA: ${{ fromJSON(steps.claim-exact-review-queue.outputs.decision).sourceHeadSha || '' }}
           EXACT_REVIEW_SOURCE_REVISION: ${{ steps.live-item.outputs.source_revision || '' }}
           EXACT_REVIEW_LIVE_HEAD_SHA: ${{ steps.live-item.outputs.live_head_sha || '' }}
+          OVERSIZED_PR: ${{ steps.live-item.outputs.oversized }}
           RESOLVED_STATUS_COMMENT_ID: ${{ steps.mark-re-review-command-in-progress.outputs.status_comment_id || '' }}
           REVIEW_ACKNOWLEDGEMENT_COMMENT_ID: ${{ steps.automatic-review-status.outputs.status_comment_id || '' }}
           COMMAND_STATUS_MARKER: ${{ fromJSON(steps.claim-exact-review-queue.outputs.decision).commandStatusMarker || '' }}

@@ -423,6 +423,10 @@ async function publishEventResult(options: EventOptions): Promise<void> {
           commentId,
           "--release-owner",
           owner,
+          ...(guardedOpenAction === "skipped_protected_label" &&
+          reviewedDecision?.closeReason === "oversized_pull_request"
+            ? ["--oversized-report", artifact]
+            : []),
         ]);
       } catch (error) {
         // The lossless comment GET reports only its HTTP status.

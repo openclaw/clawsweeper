@@ -285,7 +285,7 @@ export interface ReviewStartStatusCommentOptions {
   total?: number;
   shardIndex?: number;
   shardCount?: number;
-  purpose?: "review" | "apply";
+  purpose?: "review" | "apply" | "oversized";
 }
 
 export type AcquiredReviewStartLease = {
