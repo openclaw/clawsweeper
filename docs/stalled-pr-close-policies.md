@@ -32,8 +32,7 @@ Both reasons below and `low_signal_unmergeable_pr` recheck these holds and
 and close-reason filters do not bypass the inactivity check: a close verdict
 must not overwrite the review that proves a current wait. A removal by a bot
 or human restarts the reason's inactivity window: 14 days for stalled proof,
-30 for abandonment, and the larger of 30 and `--stale-min-age-days` (default
-60) for low signal. A PR status alone is not enough: the latest ClawSweeper
+30 for abandonment, and the larger of 30 and `--stale-min-age-days` (default 60) for low signal. A PR status alone is not enough: the latest ClawSweeper
 review must have the matching item, lease, live head and state. A generic
 blocked review cannot inherit an older handoff. The typed verdict must assign
 that same wait or proof decision to the maintainer. Newer author work supersedes
@@ -41,7 +40,9 @@ it. Removing a PR status restarts the clock only if a matching review already
 assigned that handoff on the current head. When a same-head review replaces
 the comment, its typed verdict carries the outgoing assignment so the first
 matching removal still starts the window, even when the label was removed
-before the replacement. Later edits do not restart it.
+before the replacement. The still-current assigning verdict uses that same
+first removal. Re-adding and removing its label without a fresh assignment
+does not renew an expired window. Later edits do not restart it.
 Removing `no-stale` does not depend on a review. A required check alone never assigns ownership; it still blocks
 readiness alongside an explicit maintainer decision or approval.
 Stalled and abandoned checks read only label events and the separate
@@ -65,7 +66,11 @@ confirmed PR ownership clears an earlier approval without erasing earlier
 execution. Its own activity date still counts after an empty cancellation.
 For low-signal PRs, an in-window, attributed skip still proves head activity
 when another workflow's approval is ambiguous. It proves neither approval
-nor execution. An expired or unattributed skip cannot settle the ambiguity.
+nor execution. A dated force-push to the current head inside the same window
+also establishes low-signal activity despite unrelated CI ambiguity, without
+confirming approval. Reuse the supplied timeline; when none is supplied, keep
+the bounded force-push-only reader. Expired, undated, future or wrong-head
+events cannot settle the ambiguity.
 Ordinary same-repository CI does not need approval-release evidence; an empty
 canceled run does not block inactivity. For potentially gated fork runs use the
 earliest job start backed by an executed step across all attempts of each

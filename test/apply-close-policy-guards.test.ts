@@ -215,6 +215,193 @@ test("only current paired issue and authenticated PR handoffs verify policy hold
   assert.equal(hold([waiting], "issue")?.closePolicyHoldVerified, true);
 });
 
+test("a still-current assignment uses its first removal, not subsequent label churn", () => {
+  const ago = (days: number) => new Date(Date.now() - days * 86400000).toISOString();
+  const sha = "b".repeat(40);
+  const waiting = "status: ⏳ waiting on maintainer";
+  const change = (event: string, days: number, name = waiting) => ({
+    event,
+    label: { name },
+    created_at: ago(days),
+  });
+  let assigned = ago(80);
+  let timeline = [change("unlabeled", 40), change("labeled", 2), change("unlabeled", 1)];
+  const guards = createApplyGuardActivity({
+    targetRepo: () => "example/project",
+    ghJson: ([, path, ...args]: string[]) => {
+      if (path === "graphql") {
+        assert.ok(args.some((s) => s.includes("itemTypes:[LABELED_EVENT,UNLABELED_EVENT]")));
+        return {
+          data: {
+            repository: {
+              pullRequest: {
+                timelineItems: {
+                  nodes: timeline.map((e) => ({
+                    ...e,
+                    __typename: e.event === "labeled" ? "LabeledEvent" : "UnlabeledEvent",
+                    createdAt: e.created_at,
+                  })),
+                  pageInfo: { hasNextPage: false },
+                },
+              },
+            },
+          },
+        };
+      }
+      return path.includes("actions/runs?") ? { workflow_runs: [] } : { head: { sha } };
+    },
+    ghPaged: (path: string) =>
+      path.endsWith("/timeline")
+        ? timeline
+        : [
+            {
+              user: { login: "clawsweeper[bot]", type: "Bot" },
+              body: [
+                `<!-- clawsweeper-review-state:blocked item=321 sha=${sha} v=1 hold=maintainer_decision -->`,
+                `<!-- clawsweeper-review-version item=321 reviewed_at=${assigned} sha=${sha} lease_owner=fixture lease_comment_id=8 v=1 -->`,
+                "<!-- clawsweeper-review item=321 -->",
+              ].join("\n"),
+            },
+          ],
+  } as never);
+  for (const reason of [
+    "abandoned_pr",
+    "stalled_unproven_pr",
+    "low_signal_unmergeable_pr",
+  ] as const) {
+    const check = (days = 30) =>
+      guards.inactivityHandoffBlock({ ...currentItem, labels: [] }, days, reason);
+    assigned = ago(80);
+    timeline = [change("unlabeled", 40), change("labeled", 2), change("unlabeled", 1)];
+    assert.equal(check(), null, reason + " does not renew an expired release");
+    assert.equal(check(60)?.closePolicyHoldVerified, true);
+    assigned = ago(3);
+    assert.equal(check()?.closePolicyHoldVerified, true);
+    assigned = ago(0.5);
+    assert.equal(check(), null);
+    assigned = ago(80);
+    timeline = [change("unlabeled", 90), change("unlabeled", 1)];
+    assert.equal(check()?.closePolicyHoldVerified, true);
+    timeline = [
+      change("unlabeled", 40, "status: 👀 ready for maintainer look"),
+      change("unlabeled", 1),
+    ];
+    assert.equal(check()?.closePolicyHoldVerified, true);
+    timeline = [{ ...change("unlabeled", 40), created_at: "" }, change("unlabeled", 1)];
+    assert.equal(check()?.closePolicyHoldVerified, undefined);
+    assert.match(check()?.reason ?? "", /cannot date/);
+  }
+});
+
+test("recent current-head force pushes survive unrelated CI ambiguity without confirming approval", () => {
+  const ago = (days: number) => new Date(Date.now() - days * 86400000).toISOString();
+  const head = { sha: "b".repeat(40), ref: "feature", repo: { full_name: "fork/project" } };
+  const push = { event: "head_ref_force_pushed", commit_id: head.sha, created_at: ago(1) };
+  const approval = {
+    id: 8,
+    workflow_id: 2,
+    event: "pull_request",
+    head_sha: head.sha,
+    head_branch: head.ref,
+    head_repository: head.repo,
+    created_at: ago(0.5),
+    status: "completed",
+    conclusion: "action_required",
+    pull_requests: [],
+  };
+  let timeline: unknown[] = [push];
+  let filteredReads = 0;
+  const makeGuards = () =>
+    createApplyGuards({
+      targetRepo: () => "example/project",
+      ghPaged: (path: string) =>
+        path.includes("pulls?state=all")
+          ? [
+              { number: 321, head },
+              { number: 322, head },
+            ]
+          : path.endsWith("/timeline")
+            ? timeline
+            : [],
+      ghJson: ([, path, ...args]: string[]) => {
+        if (path === "graphql") {
+          assert.ok(args.some((s) => s.includes("itemTypes:[HEAD_REF_FORCE_PUSHED_EVENT]")));
+          filteredReads += 1;
+          return {
+            data: {
+              repository: {
+                pullRequest: {
+                  timelineItems: {
+                    nodes: timeline.map((e) => ({
+                      createdAt: e.created_at,
+                      afterCommit: { oid: e.commit_id },
+                    })),
+                    pageInfo: { hasPreviousPage: false },
+                  },
+                },
+              },
+            },
+          };
+        }
+        if (path.includes("actions/runs?")) return { workflow_runs: [approval] };
+        if (path.includes("/jobs?")) assert.fail("ambiguous approval must not read jobs");
+        return {
+          head,
+          mergeable: false,
+          mergeable_state: "dirty",
+          created_at: ago(100),
+          user: { login: "reporter" },
+        };
+      },
+    } as never);
+  const check = (days = 60) => {
+    const guards = makeGuards();
+    return {
+      publication: guards.inactivityHandoffBlock(currentItem, days, "low_signal_unmergeable_pr"),
+      live: guards.lowSignalUnmergeablePrApplyBlockReasonSafe(321, days),
+    };
+  };
+  for (const events of [[push], [{ ...push, created_at: ago(40) }]]) {
+    timeline = events;
+    const result = check();
+    assert.equal(result.publication, null);
+    assert.equal(result.live?.verified, true);
+    assert.match(result.live?.reason ?? "", /60 days without author comments or head activity/);
+    assert.equal(filteredReads, 0, "reuse the supplied low-signal timeline");
+  }
+  for (const events of [
+    [],
+    [{ ...push, created_at: ago(61) }],
+    [{ ...push, commit_id: "e".repeat(40) }],
+    [{ ...push, created_at: "" }],
+    [{ ...push, created_at: ago(-1) }],
+  ]) {
+    timeline = events;
+    const result = check();
+    assert.equal(result.publication?.closePolicyHoldVerified, undefined);
+    assert.match(result.publication?.reason ?? "", /uniquely identify/);
+    assert.equal(result.live?.verified, false);
+    assert.match(result.live?.reason ?? "", /uniquely identify/);
+  }
+  timeline = [{ ...push, created_at: ago(40) }];
+  assert.equal(check(30).live?.verified, false);
+  timeline = [push];
+  const activity = makeGuards().pullRequestHeadActivity(
+    321,
+    { head, created_at: ago(100) },
+    null,
+    true,
+    {
+      days: 60,
+      lowSignal: true,
+    },
+  );
+  assert.equal(activity.headActivityAtMs, Date.parse(push.created_at));
+  assert.equal(activity.ciAuthorizationPending, undefined);
+  assert.equal(activity.firstStartAtMs, undefined);
+  assert.equal(filteredReads, 1, "use the bounded typed reader when no timeline is supplied");
+});
+
 test("policy receipts distinguish pending CI and recovered first attempts from incomplete reads", () => {
   const sha = "b".repeat(40);
   const ago = (days: number) => new Date(Date.now() - days * 86400000).toISOString();

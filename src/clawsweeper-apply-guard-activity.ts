@@ -472,11 +472,18 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
       }
       if (!status) return unavailable;
       const reviewedAt = Date.parse(review.reviewedAt);
-      const removal = removals.findLast((change) => change.name === status.name);
+      const removal = changes.find(
+        (change) =>
+          !change.added &&
+          change.name === status.name &&
+          (!change.at ||
+            !Number.isFinite(Date.parse(change.at)) ||
+            Date.parse(change.at) >= reviewedAt),
+      );
       if (removal && !labels.has(status.name)) {
         if (!removal.at || !Number.isFinite(Date.parse(removal.at)))
           return { reason: "cannot date inactivity handoff removal" };
-        if (Date.parse(removal.at) >= reviewedAt) return releaseBlock(removal);
+        return !isOlderThanDays(removal.at, days) ? releaseBlock(removal) : unavailable;
       }
       if (active.length !== 1 || !labels.has(status.name)) return unavailable;
       const authorWork = PR_STATUS_LABELS.filter((s) => !holds.has(s.name) && labels.has(s.name));
@@ -997,21 +1004,30 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
           executionError ??= error instanceof Error ? error : new Error(String(error));
         }
       }
-      if (executionError) {
-        if (!window) throw executionError;
-        const cutoff = Date.now() - window.days * DAY_MS;
-        if (latestExecution !== undefined && latestExecution >= cutoff) {
-          firstStartAtMs = latestExecution;
-        } else if (!window.lowSignal || latestSkipAtMs === undefined || latestSkipAtMs < cutoff) {
-          throw executionError;
-        }
-      }
+      let latestForcePushAtMs: number | undefined;
       for (const event of timeline ?? headRefForcePushedEvents(number)) {
         const record = asRecord(event);
         const commitId =
           nonBlankStringOrUndefined(record.commitId) ?? nonBlankStringOrUndefined(record.commit_id);
         if (record.event === "head_ref_force_pushed" && commitId === headSha) {
-          observe(nonBlankStringOrUndefined(record.createdAt) ?? record.created_at);
+          const at = nonBlankStringOrUndefined(record.createdAt) ?? record.created_at;
+          const ms = Date.parse(typeof at === "string" ? at : "");
+          if (Number.isFinite(ms) && ms <= Date.now()) {
+            latestForcePushAtMs = Math.max(latestForcePushAtMs ?? ms, ms);
+            observe(at);
+          }
+        }
+      }
+      if (executionError) {
+        if (!window) throw executionError;
+        const cutoff = Date.now() - window.days * DAY_MS;
+        if (latestExecution !== undefined && latestExecution >= cutoff) {
+          firstStartAtMs = latestExecution;
+        } else if (
+          !window.lowSignal ||
+          Math.max(latestSkipAtMs ?? -Infinity, latestForcePushAtMs ?? -Infinity) < cutoff
+        ) {
+          throw executionError;
         }
       }
     }
