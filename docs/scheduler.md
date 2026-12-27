@@ -1271,8 +1271,9 @@ remaining slots, including PRs already behind the cursor. Within each bounded
 page, older verified push receipts take precedence over newer pushes, regardless
 of PR number. If the writer runs out of time on a pending push, the checkpoint
 reserves the first pending slot of the next page for that exact delivery, even
-after page rotation. A newer push supersedes the retry. The ordinary cursor
-still goes first. Default manual maintenance preserves that selected order;
+after page rotation. A newer push supersedes the retry. The writer runs the
+next item in numeric cursor order first. If that item is the retry, it runs
+only once. Default manual maintenance preserves that selected order;
 explicit item requests retain their numeric normalization. Reading a page
 or exhausting the writer's time budget does not consume unexamined pushes.
 After the checkpoint, only terminal results acknowledge their matching

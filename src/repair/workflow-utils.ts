@@ -1926,7 +1926,8 @@ export function commentSyncBatchOutput(
     new Map(pending.map((push, index) => [push.number, { head: push.head, index }])),
   );
   const cursor = readCommentSyncCursor(options.cursorPath);
-  const hasCandidatesAfterCursor = candidates.some((number) => number > cursor);
+  const firstAfterCursor = candidates.find((number) => number > cursor);
+  const hasCandidatesAfterCursor = firstAfterCursor !== undefined;
   const urgentAfterCursor = candidates.filter(
     (number) => number > cursor && urgentCandidates.has(number),
   );
@@ -1964,10 +1965,13 @@ export function commentSyncBatchOutput(
       : candidates
           .filter((number) => number > 0 && !urgentSet.has(number))
           .slice(0, options.batchSize - urgent.length);
-  // The numeric frontier owns cursor progress. Run its first record before
-  // opportunistic urgent repairs so a slow urgent window cannot repeatedly
-  // exhaust the runtime budget without ever reaching the frontier.
-  const selected = regular.length > 0 ? [regular[0]!, ...urgent, ...regular.slice(1)] : urgent;
+  const selected = [...urgent, ...regular];
+  const pendingInWindow = pending.filter((push) => selected.includes(push.number));
+  // A pending push can itself be the writer's numeric frontier. Reserve just
+  // that one slot before the other pushes, even when the cursor wraps.
+  const frontier = pendingInWindow.length ? (firstAfterCursor ?? candidates[0]) : regular[0];
+  const index = frontier === undefined ? -1 : selected.indexOf(frontier);
+  if (index > 0) selected.unshift(...selected.splice(index, 1));
   const highestUrgent = urgent.length > 0 ? Math.max(...urgent) : cursor;
   const urgentCanAdvanceCursor =
     urgent.length > 0 &&
@@ -1979,7 +1983,6 @@ export function commentSyncBatchOutput(
         (number > cursor || !hasCandidatesAfterCursor),
     );
   const nextCursor = regular.at(-1) ?? (urgentCanAdvanceCursor ? highestUrgent : cursor);
-  const pendingInWindow = pending.filter((push) => selected.includes(push.number));
   return {
     ...(pendingInWindow.length ? { pending_pushes: JSON.stringify(pendingInWindow) } : {}),
     item_numbers: selected.join(","),

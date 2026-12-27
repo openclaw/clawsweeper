@@ -3158,6 +3158,9 @@ test("two pending pushes behind the cursor share a window without promoting a ma
     assert.equal(batch.item_numbers, "11,2,1");
     assert.deepEqual(JSON.parse(batch.pending_pushes), pushes.slice(0, 2));
     assert.equal(withCwd(root, () => commentSyncBatchOutput(opts, [])).item_numbers, "11,12,13");
+    writeCommentSyncCursor(cursorPath, 1, targetRepo);
+    const retry = withCwd(root, () => commentSyncBatchOutput(opts, [pushes[1]!, pushes[0]!]));
+    assert.equal(retry.item_numbers, "2,1,3");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
