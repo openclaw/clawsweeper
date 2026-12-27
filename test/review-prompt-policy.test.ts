@@ -316,6 +316,31 @@ test("runtime prompt renders only the applicable PR review instructions", () => 
   assert.match(botReview, /Authority chain, inside the existing outputs/);
 });
 
+test("PR review exempts only the exact OpenClaw attribution footer unless tracked policy bans it", () => {
+  const footer = "🦞 Made with [OpenClaw](https://openclaw.ai)";
+  for (const [repo, author, authorAssociation] of [
+    ["openclaw/openclaw-enterprise", "roboclaw-bot", "MEMBER"],
+    ["openclaw/openclaw", "contributor", "NONE"],
+  ] as const) {
+    const prompt = reviewPromptForTest(
+      item({ kind: "pull_request", repo, author, authorAssociation }),
+      { issue: { body: `Summary.\n\n${footer}` }, comments: [], timeline: [] },
+      { mainSha: "a".repeat(40), latestRelease: null },
+    );
+    const policy = prompt.split("## Repository State")[0]!;
+    const rule = policy
+      .split("\n")
+      .find((line) => line.includes("AI disclosure or workflow boilerplate"));
+    assert.ok(rule?.includes(`exact PR body footer line \`${footer}\``));
+    assert.match(rule, /unless the target repository's tracked policy explicitly bans it/);
+    assert.match(
+      rule,
+      /never request removal or rewriting, report a finding, block merge or lower a rating/i,
+    );
+  }
+  assert.ok(!reviewPrompt("issue").includes(footer));
+});
+
 test("assembled PR prompt scopes optional Team provenance without weakening content or proof rules", () => {
   const body = [
     "Authored by roboclaw-bot, an OpenClaw Team MEMBER.",

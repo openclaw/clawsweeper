@@ -1,0 +1,1 @@
+- Keep the standard OpenClaw attribution footer out of PR review feedback and ratings unless the target repository explicitly bans it in tracked policy.
