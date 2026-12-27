@@ -417,7 +417,12 @@ export function scanAgentInput(options: {
         throw new AgentInputScanError("incomplete_source");
       const mergeBase = reviewMergeBase(cwd, source.baseSha, source.headSha, readOptions);
       if (mergeBase.status !== "verified") throw new AgentInputScanError("incomplete_source");
-      const currentFiles: Array<{ path: string; mode: string; oid: string }> = [];
+      const currentFiles: Array<{
+        path: string;
+        mode: string;
+        oid: string;
+        removedPin?: boolean;
+      }> = [];
       const rawIdentities = new Map<string, string>();
       // Git's built-in text conversion runs only in a private repository with no
       // target config or filter commands. The raw bytes are still scanned below.
@@ -540,6 +545,13 @@ export function scanAgentInput(options: {
             }
             if (entry.mode === "000000") {
               if (!stat.isDirectory()) throw new AgentInputScanError("source_drift");
+              // Files tracked here now are in the diff and scanned. Anything else is
+              // content the removed submodule left behind.
+              if (
+                entry.removedPin &&
+                git(["ls-files", "--others", "-z", "--", `:(literal)${entry.path}`]).length !== 0
+              )
+                throw new AgentInputScanError("unsupported_content");
               continue;
             }
             if (entry.mode === "160000") {
@@ -641,20 +653,25 @@ export function scanAgentInput(options: {
             throw new AgentInputScanError("unsafe_path");
           if (!match) throw new AgentInputScanError("incomplete_source");
           if (source.kind === "committed")
-            currentFiles.push({ path, mode: match[2]!, oid: match[4]! });
-          // A committed, unpopulated submodule update has only the two pins
-          // in the raw diff and patch. Fence the directory on both sides of the scan.
-          if (source.kind === "committed" && match[1] === "160000" && match[2] === "160000") {
-            if (!OBJECT_ID.test(match[3]!) || !OBJECT_ID.test(match[4]!))
-              throw new AgentInputScanError("incomplete_source");
-            continue;
-          }
+            currentFiles.push({
+              path,
+              mode: match[2]!,
+              oid: match[4]!,
+              removedPin: match[1] === "160000",
+            });
           const changedReferences: readonly [string, string, string, ScanSourceRole][] = [
             [match[1]!, match[3]!, from, fromRole],
             [match[2]!, match[4]!, to, toRole],
           ];
           for (const [mode, oid, revision, role] of changedReferences) {
             if (mode === "000000") continue;
+            // A committed submodule pin has no content beyond its object ID, which the
+            // raw diff and patch already stage. Fence its directory on both sides of
+            // the scan; the other side of the change is still scanned here.
+            if (source.kind === "committed" && mode === "160000") {
+              if (!OBJECT_ID.test(oid!)) throw new AgentInputScanError("incomplete_source");
+              continue;
+            }
             if (!["100644", "100755", "120000"].includes(mode!))
               throw new AgentInputScanError("unsupported_content");
             if (!OBJECT_ID.test(oid!)) throw new AgentInputScanError("incomplete_source");
