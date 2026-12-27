@@ -260,6 +260,10 @@ test("only an ambiguous run still in contention can block a verified successor",
     assert.equal(result.ciAuthorizationPending, undefined);
     assert.equal(result.firstStartAtMs, Date.parse(started_at));
   }
+  const approval = { ...executed, conclusion: "action_required" };
+  const newer = { ...pending, created_at: started_at };
+  assert.throws(() => check([approval, newer]), /uniquely identify/);
+  assert.equal(check([approval, { ...newer, workflow_id: 9 }]).ciAuthorizationPending, true);
   assert.throws(() => check([executed, { ...pending, workflow_id: 9 }]), /uniquely identify/);
   assert.throws(
     () => check([executed, { ...pending, created_at: started_at }]),
@@ -267,6 +271,45 @@ test("only an ambiguous run still in contention can block a verified successor",
   );
 });
 
+test("an associated skip supersedes an approval but not a delayed first execution", () => {
+  const head = { ...pull.head, repo: { full_name: "fork/project" } };
+  const ago = (days: number) => new Date(Date.now() - 86400000 * days).toISOString();
+  const run = {
+    event: "pull_request",
+    id: 20,
+    workflow_id: 7,
+    head_sha: head.sha,
+    created_at: ago(70),
+    pull_requests: [{ number: 7 }],
+    conclusion: "failure",
+  };
+  const skip = { ...run, id: 21, created_at: ago(65), conclusion: "skipped" };
+  const started_at = ago(1);
+  const guard = createApplyGuardActivity({
+    targetRepo: () => "example/project",
+    ghPaged: () => assert.fail("unexpected read"),
+    ghJson: ([, path]: string[]) => {
+      if (path.includes("actions/runs?")) return { workflow_runs: [skip, run] };
+      assert.ok(path.includes("runs/20/jobs?filter=all"));
+      return {
+        total_count: 1,
+        jobs: [
+          {
+            run_id: 20,
+            head_sha: head.sha,
+            started_at,
+            steps: [{ status: "completed", conclusion: "failure", started_at }],
+          },
+        ],
+      };
+    },
+  } as never);
+  const check = () => guard.pullRequestHeadActivity(7, { ...pull, head }, [], true);
+  assert.equal(check().firstStartAtMs, Date.parse(started_at));
+  run.conclusion = "action_required";
+  assert.equal(check().ciAuthorizationPending, undefined);
+  assert.equal(check().firstStartAtMs, undefined);
+});
 test("same-repository cancellation does not require jobs, but explicit approval still blocks", () => {
   const head = { ...pull.head, repo: { full_name: "example/project" } };
   const run = {

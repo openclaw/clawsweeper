@@ -154,6 +154,26 @@ test("a leased same-head replacement preserves the original handback without ren
     { event: "unlabeled", label: proofLabel, createdAt: ago(54) },
     { event: "labeled", label: proofLabel, createdAt: ago(53) },
   ]);
+  const pushedHead = "b".repeat(40);
+  let returned = render("required", ago(56), 41, confirmed, [proofLabel], pushedHead);
+  const former = durableReviewCausalIdentity(confirmed, 321);
+  for (let i = 0; i < 11; i++) {
+    assert.ok(
+      returned.body.includes(
+        " prior_head=" + sha + " prior_head_reviewed_at=" + former?.reviewedAt + " -->",
+      ),
+    );
+    returned = render("required", ago(55 - i), 42 + i, returned, [], pushedHead);
+  }
+  for (const reset of [
+    newHead,
+    render("required", ago(30), 62, returned, [], "c".repeat(40)),
+    render("maintainer", ago(30), 63, returned, [], pushedHead),
+    render("required", ago(30), 64, generic, [], pushedHead),
+    render("required", ago(30), 65, { ...confirmed, user: { login: "reporter" } }, [], pushedHead),
+  ]) {
+    assert.doesNotMatch(reset.body, / prior_head=/);
+  }
   for (const reset of [
     decision,
     newHead,

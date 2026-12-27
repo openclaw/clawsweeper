@@ -102,22 +102,6 @@ export function reviewAutomationMarkersFromReport(
         ? { kind: previousKind, reviewedAt: previous.reviewedAt }
         : previous.handback
       : undefined;
-  const baseAttrs = [
-    `item=${markerAttributeValue(number)}`,
-    `sha=${markerAttributeValue(headSha)}`,
-    `confidence=${markerAttributeValue(confidence)}`,
-    `updated_at=${markerAttributeValue(itemUpdatedAt)}`,
-    `reviewed_at=${markerAttributeValue(reviewedAt)}`,
-    `lease_owner=${markerAttributeValue(reviewLeaseOwner)}`,
-    `lease_comment_id=${markerAttributeValue(reviewLeaseCommentId)}`,
-    `source_revision=${markerAttributeValue(sourceRevision)}`,
-    ...(handback
-      ? [
-          `handback=${handback.kind}`,
-          `handoff_reviewed_at=${markerAttributeValue(handback.reviewedAt)}`,
-        ]
-      : []),
-  ].join(" ");
   const reviewReadiness =
     precomputedReadiness?.headSha === headSha.toLowerCase()
       ? precomputedReadiness
@@ -131,6 +115,42 @@ export function reviewAutomationMarkersFromReport(
   const awaitingMaintainer = reviewReadiness.state === "awaiting-maintainer";
   const markerState: PullRequestReviewMarkerState =
     reviewReadiness.state === "awaiting-maintainer" ? "blocked" : reviewReadiness.state;
+  const priorHead =
+    hasDurableReviewIdentity &&
+    decision === "keep_open" &&
+    markerState === "needs-changes" &&
+    previous?.headSha &&
+    Date.parse(previous.reviewedAt) <= Date.parse(reviewedAt)
+      ? previous.headSha === headSha
+        ? previous.state === "needs-changes"
+          ? previous.priorHead
+          : undefined
+        : previous.assignedToMaintainer && Date.parse(previous.reviewedAt) < Date.parse(reviewedAt)
+          ? { sha: previous.headSha, reviewedAt: previous.reviewedAt }
+          : undefined
+      : undefined;
+  const baseAttrs = [
+    `item=${markerAttributeValue(number)}`,
+    `sha=${markerAttributeValue(headSha)}`,
+    `confidence=${markerAttributeValue(confidence)}`,
+    `updated_at=${markerAttributeValue(itemUpdatedAt)}`,
+    `reviewed_at=${markerAttributeValue(reviewedAt)}`,
+    `lease_owner=${markerAttributeValue(reviewLeaseOwner)}`,
+    `lease_comment_id=${markerAttributeValue(reviewLeaseCommentId)}`,
+    `source_revision=${markerAttributeValue(sourceRevision)}`,
+    ...(priorHead
+      ? [
+          `prior_head=${markerAttributeValue(priorHead.sha)}`,
+          `prior_head_reviewed_at=${markerAttributeValue(priorHead.reviewedAt)}`,
+        ]
+      : []),
+    ...(handback
+      ? [
+          `handback=${handback.kind}`,
+          `handoff_reviewed_at=${markerAttributeValue(handback.reviewedAt)}`,
+        ]
+      : []),
+  ].join(" ");
   const reviewStateMarker =
     hasDurableReviewIdentity && hasExactItemNumber && /^[0-9a-f]{40}$/i.test(headSha)
       ? `<!-- clawsweeper-review-state:${markerState} ` +

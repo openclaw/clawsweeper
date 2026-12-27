@@ -610,6 +610,8 @@ export interface ReviewCommentRenderOptions {
     state: PullRequestReviewMarkerState | null;
     handoff?: "waiting_on_maintainer" | "needs_maintainer_proof_decision";
     handoffSince?: string;
+    assignedToMaintainer?: true;
+    priorHead?: { sha: string; reviewedAt: string };
     handback?: PrHandback;
   } | null;
   suppressAutomationMarkers?: boolean;

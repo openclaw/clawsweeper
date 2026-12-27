@@ -375,14 +375,24 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
         "api",
         path + "/pulls/" + item.number,
       ]);
-      const activity = pullRequestHeadActivity(item.number, pull, timeline, true);
-      if (activity.ciAuthorizationPending)
-        return verified("current-head CI requires maintainer authorization");
-      if (
-        activity.firstStartAtMs !== undefined &&
-        Date.now() - activity.firstStartAtMs <= days * DAY_MS
-      ) {
-        return verified("inactivity requires " + days + " days since first CI execution");
+      const headSha = pull.head?.sha;
+      let unavailable: ApplyCloseGuardBlock | null = null;
+      try {
+        const activity = pullRequestHeadActivity(item.number, pull, timeline, true);
+        if (activity.ciAuthorizationPending)
+          return verified("current-head CI requires maintainer authorization");
+        if (
+          activity.firstStartAtMs !== undefined &&
+          Date.now() - activity.firstStartAtMs <= days * DAY_MS
+        ) {
+          return verified("inactivity requires " + days + " days since first CI execution");
+        }
+      } catch (error) {
+        unavailable = {
+          reason:
+            "cannot verify inactivity handoff history: " +
+            (error instanceof Error ? error.message : String(error)),
+        };
       }
       const active = statuses.filter((status) => labels.has(status.name));
       const removals = changes.filter(
@@ -392,8 +402,8 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
           change.name !== NO_STALE_LABEL &&
           !isOlderThanDays(change.at, days),
       );
-      if (!active.length && !removals.length) return null;
-      if (!/^[a-f0-9]{40}$/i.test(activity.headSha))
+      if (!active.length && !removals.length) return unavailable;
+      if (!/^[a-f0-9]{40}$/i.test(headSha ?? ""))
         return { reason: "cannot verify inactivity handoff head" };
       const comments = ghPaged<Record<string, unknown>>(issue + "/comments");
       const latest = comments
@@ -409,7 +419,7 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
             Number(b.id) - Number(a.id),
         )[0];
       const review = durableReviewCausalIdentity(latest, item.number);
-      if (!review || review.headSha !== activity.headSha) return null;
+      if (!review || review.headSha !== headSha) return unavailable;
       const status = statuses.find((s) =>
         s.kind === "ready_for_maintainer_look"
           ? review.state === "ready"
@@ -429,7 +439,7 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
         if (released && !labels.has(released.name) && !isOlderThanDays(released.at, days))
           return releaseBlock(released);
       }
-      if (!status) return null;
+      if (!status) return unavailable;
       const reviewedAt = Date.parse(review.reviewedAt);
       const removal = removals.findLast((change) => change.name === status.name);
       if (removal && !labels.has(status.name)) {
@@ -437,30 +447,30 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
           return { reason: "cannot date inactivity handoff removal" };
         if (Date.parse(removal.at) >= reviewedAt) return releaseBlock(removal);
       }
-      if (active.length !== 1 || !labels.has(status.name)) return null;
+      if (active.length !== 1 || !labels.has(status.name)) return unavailable;
       const authorWork = PR_STATUS_LABELS.filter((s) => !holds.has(s.name) && labels.has(s.name));
       for (const authorStatus of authorWork) {
         const added = timeline
           .map(asRecord)
           .findLast((e) => e.event === "labeled" && asRecord(e.label).name === authorStatus.name);
         const at = githubActivityTimestampMs(added);
-        if (!at) return null;
+        if (!at) return unavailable;
         if (at > reviewedAt)
           return Date.now() - at <= days * DAY_MS
             ? verified("inactivity requires " + days + " days since return to author")
-            : null;
+            : unavailable;
       }
       const reviews = ghPaged<Record<string, unknown>>(path + "/pulls/" + item.number + "/reviews");
       if (
         reviews.some(
           (r) =>
             r.state === "CHANGES_REQUESTED" &&
-            r.commit_id === activity.headSha &&
+            r.commit_id === headSha &&
             isMaintainerAuthorAssociation(r.author_association) &&
             (githubActivityTimestampMs(r) ?? 0) > reviewedAt,
         )
       )
-        return null;
+        return unavailable;
       return verified(status.name + " blocks inactivity auto-close");
     } catch (error) {
       return {
@@ -758,6 +768,8 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
   } {
     let firstStartAtMs: number | undefined;
     const headSha = typeof pull.head?.sha === "string" ? pull.head.sha : "";
+    const ambiguous = new Map<unknown, Error>();
+    const clearedApprovals = new Set<unknown>();
     const workflows = new Map<
       unknown,
       { created: number; needsApproval: boolean; run: Record<string, unknown> }
@@ -827,9 +839,15 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
           observe(record.created_at);
           if (!checkAuthorization) continue;
           const workflow = record.workflow_id ?? record.path ?? record;
-          if (workflows.has(workflow)) {
-            if (!Number.isFinite(runCreatedAtMs))
-              throw new Error("current-head CI authorization evidence is incomplete");
+          if (ambiguous.has(workflow)) continue;
+          if (workflows.has(workflow) || (clearedApprovals.has(workflow) && needsApproval)) {
+            if (!Number.isFinite(runCreatedAtMs)) {
+              workflows.delete(workflow);
+              ambiguous.set(
+                workflow,
+                new Error("current-head CI authorization evidence is incomplete"),
+              );
+            }
             continue;
           }
           if (
@@ -839,44 +857,67 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
             record.run_attempt === undefined
           )
             continue;
-          if (!directlyAssociated) {
-            const source = pull.head?.repo?.full_name;
-            const ref = pull.head?.ref;
-            if (!source || !ref) {
-              if (record.conclusion === "skipped" && !needsApproval) continue;
-              throw new Error("CI source is unconfirmed");
+          try {
+            if (!directlyAssociated) {
+              const source = pull.head?.repo?.full_name;
+              const ref = pull.head?.ref;
+              if (!source || !ref) {
+                if (record.conclusion === "skipped" && !needsApproval) continue;
+                throw new Error("CI source is unconfirmed");
+              }
+              const head = encodeURIComponent(source.split("/")[0] + ":" + ref);
+              const matches = ghPaged<unknown>(
+                `repos/${targetRepo()}/pulls?state=all&head=${head}`,
+              );
+              const candidates = matches.map(asRecord).filter((pr) => {
+                const opened = Date.parse(nonBlankStringOrUndefined(pr.created_at) ?? "");
+                const closed = Date.parse(nonBlankStringOrUndefined(pr.closed_at) ?? "");
+                return !(opened > runCreatedAtMs || closed < runCreatedAtMs);
+              });
+              const only = asRecord(candidates[0]);
+              const candidate = asRecord(only.head);
+              if (
+                candidates.length !== 1 ||
+                only.number !== number ||
+                candidate.sha !== headSha ||
+                candidate.ref !== ref ||
+                asRecord(candidate.repo).full_name !== source
+              ) {
+                if (record.conclusion === "skipped" && !needsApproval) continue;
+                throw new Error("CI source does not uniquely identify this pull request");
+              }
             }
-            const head = encodeURIComponent(source.split("/")[0] + ":" + ref);
-            const matches = ghPaged<unknown>(`repos/${targetRepo()}/pulls?state=all&head=${head}`);
-            const candidates = matches.map(asRecord).filter((pr) => {
-              const opened = Date.parse(nonBlankStringOrUndefined(pr.created_at) ?? "");
-              const closed = Date.parse(nonBlankStringOrUndefined(pr.closed_at) ?? "");
-              return !(opened > runCreatedAtMs || closed < runCreatedAtMs);
-            });
-            const only = asRecord(candidates[0]);
-            const candidate = asRecord(only.head);
+          } catch (error) {
+            if (record.conclusion === "skipped" && !needsApproval) continue;
+            ambiguous.set(workflow, error instanceof Error ? error : new Error(String(error)));
+            continue;
+          }
+          if (record.conclusion === "skipped" && !needsApproval) {
             if (
-              candidates.length !== 1 ||
-              only.number !== number ||
-              candidate.sha !== headSha ||
-              candidate.ref !== ref ||
-              asRecord(candidate.repo).full_name !== source
-            ) {
-              if (record.conclusion === "skipped" && !needsApproval) continue;
-              throw new Error("CI source does not uniquely identify this pull request");
-            }
+              !Number.isFinite(runCreatedAtMs) ||
+              runCreatedAtMs > Date.now() ||
+              record.head_sha !== headSha
+            )
+              continue;
+            clearedApprovals.add(workflow);
+            continue;
           }
           workflows.set(workflow, { created: runCreatedAtMs, needsApproval, run: record });
         }
       }
-      for (const { created, needsApproval, run } of workflows.values()) {
+      for (const [workflow, { created, needsApproval, run }] of workflows) {
         if (!needsApproval) continue;
-        if (!Number.isFinite(created) || created > Date.now() || run.head_sha !== headSha)
-          throw new Error("current-head CI authorization evidence is incomplete");
+        if (!Number.isFinite(created) || created > Date.now() || run.head_sha !== headSha) {
+          ambiguous.set(
+            workflow,
+            new Error("current-head CI authorization evidence is incomplete"),
+          );
+          continue;
+        }
         return { headSha, headActivityAtMs, ciAuthorizationPending: true };
       }
+      if (ambiguous.size) throw ambiguous.values().next().value;
       for (const { created, run } of workflows.values()) {
-        if (run.conclusion === "skipped") continue;
         const sourceRepo =
           pull.head?.repo?.full_name ??
           nonBlankStringOrUndefined(asRecord(run.head_repository).full_name);

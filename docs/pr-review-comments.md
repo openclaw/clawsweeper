@@ -1107,6 +1107,13 @@ reminders only. It does not authorize a hold or date a handback. Without it,
 use the current typed review time. A push, changed assignment, intervening
 removal or untyped block breaks continuity.
 
+When a verified maintainer assignment on one head becomes `needs-changes` on
+another, the verdict may carry `prior_head` and `prior_head_reviewed_at` after
+`source_revision` and before any `handback`. They identify the previous head and
+its review, not the push time. Same-head author confirmations retain the pair
+independently of the visible history limit. A different state or another push
+clears it. Consumers still need independent evidence of the new head.
+
 Every PR `needs-human` verdict has two required typed attributes for review consumers.
 Neither attribute enrolls a repair or merge workflow.
 

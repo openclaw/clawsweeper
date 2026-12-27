@@ -146,6 +146,39 @@ test("only current paired issue and authenticated PR handoffs verify policy hold
   assert.equal(hold([waiting])?.closePolicyHoldVerified, true);
   const owned = comment.body;
   const generic = owned.replace(" hold=maintainer_decision", "");
+  const failedActions = createApplyGuardActivity({
+    targetRepo: () => "example/repo",
+    ghJson: ([, path]: string[]) => {
+      if (path.includes("actions/runs?"))
+        return {
+          workflow_runs: [
+            {
+              id: 7,
+              workflow_id: 1,
+              event: "pull_request",
+              head_sha: sha,
+              pull_requests: [{ number: 321 }],
+              conclusion: "failure",
+              created_at: "2026-01-01T00:00:00Z",
+            },
+          ],
+        };
+      if (path.includes("/jobs?")) throw new Error("job history unavailable");
+      return { head: { sha } };
+    },
+    ghPaged: (path: string) => (path.endsWith("/comments") ? [comment] : []),
+  } as never);
+  const independentlyHeld = () =>
+    failedActions.inactivityHandoffBlock(
+      { ...currentItem, labels: [waiting] },
+      60,
+      "low_signal_unmergeable_pr",
+    );
+  assert.equal(independentlyHeld()?.closePolicyHoldVerified, true);
+  comment.body = generic;
+  assert.equal(independentlyHeld()?.closePolicyHoldVerified, undefined);
+  assert.match(independentlyHeld()?.reason ?? "", /job history unavailable/);
+  comment.body = owned;
   const verdict =
     "<!-- clawsweeper-verdict:needs-human item=321 sha=" +
     sha +

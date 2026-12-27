@@ -578,6 +578,8 @@ export function durableReviewCausalIdentityFromBody(
   state: PullRequestReviewMarkerState | null;
   handoff?: "waiting_on_maintainer" | "needs_maintainer_proof_decision";
   handoffSince?: string;
+  assignedToMaintainer?: true;
+  priorHead?: { sha: string; reviewedAt: string };
   handback?: PrHandback;
 } | null {
   const identity = reviewCommentMarker(number);
@@ -665,18 +667,42 @@ export function durableReviewCausalIdentityFromBody(
       ? attr("handoff")
       : null;
   const assigned = attr("handoff_since") ?? version.reviewedAt;
+  const priorSha = attr("prior_head");
+  const priorAt = attr("prior_head_reviewed_at");
+  const boundVerdict =
+    sameReview && attr("source_revision") === (version.sourceRevision ?? "unknown");
+  const priorHead =
+    state === "needs-changes" &&
+    boundVerdict &&
+    verdict?.match(/^<!-- clawsweeper-verdict:(needs-changes|needs-human|human-review) /) &&
+    priorSha &&
+    /^[0-9a-f]{40}$/.test(priorSha) &&
+    priorSha !== versionHeadSha &&
+    priorAt &&
+    isIsoTimestamp(priorAt, { allowOffset: false }) &&
+    Date.parse(priorAt) < Date.parse(version.reviewedAt)
+      ? { sha: priorSha, reviewedAt: priorAt }
+      : undefined;
   const typedAssignment =
+    state === "blocked" &&
     matchingVerdict &&
+    boundVerdict &&
+    (handoff === "waiting_on_maintainer" || handoff === "needs_maintainer_proof_decision") &&
     attr("handoff") === handoff &&
-    attr("source_revision") === (version.sourceRevision ?? "unknown") &&
-    ["proof", "blocked", "maintainer_decision"].includes(attr("hold") ?? "") &&
+    ["proof", "blocked", "maintainer_decision"].includes(attr("hold") ?? "");
+  const assignedToMaintainer =
+    typedAssignment ||
+    (state === "ready" && boundVerdict && verdict?.startsWith("<!-- clawsweeper-verdict:pass "));
+  const validSince =
     isIsoTimestamp(assigned, { allowOffset: false }) &&
     Date.parse(assigned) <= Date.parse(version.reviewedAt);
   return {
+    ...(assignedToMaintainer ? { assignedToMaintainer: true } : {}),
+    ...(priorHead ? { priorHead } : {}),
     ...(handback ? { handback } : {}),
     ...(state === "blocked" &&
     (handoff === "waiting_on_maintainer" || handoff === "needs_maintainer_proof_decision")
-      ? { handoff, ...(typedAssignment ? { handoffSince: assigned } : {}) }
+      ? { handoff, ...(typedAssignment && validSince ? { handoffSince: assigned } : {}) }
       : {}),
     reviewedAt: version.reviewedAt,
     headSha: versionHeadSha,

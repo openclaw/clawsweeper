@@ -57,7 +57,10 @@ an ambiguous skip cannot displace an associated approval wait, and an older
 ambiguous run cannot block a verified successor. Ambiguous matches cannot
 certify a hold. A verified pending approval establishes the hold before
 any job-history reads for other workflows. An unavailable job history on
-its own still cannot certify a hold.
+its own still cannot certify a hold. Ambiguity affects only that workflow;
+an independent verified approval or current leased review can still establish
+a hold. An associated skip clears a prior approval but does not erase the last
+non-skipped run's execution date.
 Ordinary same-repository CI does not need approval-release evidence; an empty
 canceled run does not block inactivity. For potentially gated fork runs use the
 earliest job start backed by an executed step across all attempts of that run:
