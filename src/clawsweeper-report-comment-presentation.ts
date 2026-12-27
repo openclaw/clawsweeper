@@ -53,6 +53,7 @@ import {
   pullRequestReviewReadinessFromReport,
   renderCloseCommentFromReport,
   REVIEW_HISTORY_RENDER_SLOT,
+  reviewCheckpoint,
   reviewFreshnessText,
   reviewHistoryForRender,
   reviewWorkflowCallout,
@@ -513,6 +514,8 @@ function renderKeepOpenCommentFromReport(
     if (!reviewFailed) {
       const action = reviewActionFromReport(markdown, reviewReadiness);
       lines.push("", `**Next action:** ${reviewActionText[action]}`);
+      const checkpoint = reviewCheckpoint(markdown, reviewReadiness, reviewHistory.cycles);
+      if (checkpoint) lines.push("", `**Checkpoint:** ${checkpoint}`);
     }
     if (decisionPacketBlock) {
       appendHeadingSection(lines, "Decision needed", decisionPacketBlock);

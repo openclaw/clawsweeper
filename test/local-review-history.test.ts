@@ -29,6 +29,7 @@ import { prepareReviewCommand } from "../dist/clawsweeper-review-preparation.js"
 import { repositoryProfileFor } from "../dist/repository-profiles.js";
 import { extractClawSweeperReviewCommentBody as extract } from "../dist/clawsweeper-context-hydration.js";
 import { openLocalHistory } from "../dist/local-review-history.js";
+import { emitReviewOutput } from "../dist/review-output-policy.js";
 import {
   findingReconciliation,
   MAX_REVIEW_HISTORY_CYCLES,
@@ -59,6 +60,78 @@ function fixture(t: import("node:test").TestContext) {
     open: (...args: string[]) => openLocalHistory(parseArgs(args), checkout),
   };
 }
+
+test(
+  "local checkpoint uses loaded history only for a completed, current result",
+  privatePosixStore,
+  (t) => {
+    const { open, path } = fixture(t);
+    const stdout = t.mock.method(console, "log", () => {});
+    const stderr = t.mock.method(console, "error", () => {});
+    const selection = {
+      retention: "none",
+      resultFormat: "json",
+      explicitDestination: false,
+      compatibilityRetention: false,
+    } as const;
+    const options = { item, context: {}, extract };
+    for (const [i, head] of [..."abc"].entries()) {
+      const history = open("--local-history");
+      const loaded = history.load(options);
+      const markdown = withReviewRecord(
+        reviewReportFrontMatter({
+          type: item.kind,
+          repository: item.repo,
+          number: item.number,
+          review_status: "complete",
+          reviewed_at: new Date(Date.UTC(2026, 0, i + 1)).toISOString(),
+          pull_head_sha: head.repeat(40),
+        }),
+        changelogReviewDecision({ reviewFindings: [reviewFinding({ priority: 1 })] }),
+      );
+      const rendered = renderReviewCommentFromReport(markdown, "none", {
+        destination: "local-history",
+        previousReviewCommentBody: loaded.historyBody,
+      });
+      loaded.stage(rendered, markdown);
+      history.save();
+      const results = [{ itemNumber: item.number, path: null, markdown }];
+      emitReviewOutput(selection, "completed", results, undefined, history);
+      const report = JSON.parse(String(stdout.mock.calls.at(-1)!.arguments[0])).reports[0];
+      assert.equal(report.review_action, "fix_blockers");
+      assert.equal(Boolean(report.review_checkpoint), i === 2);
+      if (i !== 2) continue;
+      assert.ok(rendered.includes("**Checkpoint:** " + report.review_checkpoint));
+      assert.doesNotMatch(readFileSync(path, "utf8"), /Checkpoint|Consecutive reviews/);
+      emitReviewOutput(
+        { ...selection, resultFormat: "text" },
+        "completed",
+        results,
+        undefined,
+        history,
+      );
+      assert.ok(
+        stderr.mock.calls.some(({ arguments: [line] }) =>
+          String(line).endsWith("review_checkpoint=" + report.review_checkpoint),
+        ),
+      );
+      assert.equal(stdout.mock.calls.at(-1)!.arguments[0], markdown.trimEnd());
+      const disabled = open("--no-local-history");
+      disabled.load(options);
+      for (const [status, current, source] of [
+        ["failed", true, history],
+        ["completed", false, history],
+        ["completed", true, disabled],
+      ] as const) {
+        emitReviewOutput(selection, status, results, undefined, source, current);
+        assert.equal(
+          JSON.parse(String(stdout.mock.calls.at(-1)!.arguments[0])).reports[0].review_checkpoint,
+          undefined,
+        );
+      }
+    }
+  },
+);
 
 test("local history follows clean descendants without keeping reports or debug files", (t) => {
   useFakeScanner(t);

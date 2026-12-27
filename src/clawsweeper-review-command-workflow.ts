@@ -314,13 +314,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
     const emitLocalOutput = (status: "completed" | "failed"): void => {
       if (!localOnly || outputEmitted) return;
       if (!localReviewOutputHasPayload(status, localOutputResults.length)) return;
-      emitReviewOutput(
-        outputSelection,
-        status,
-        localOutputResults,
-        undefined,
-        localHistory?.statuses,
-      );
+      emitReviewOutput(outputSelection, status, localOutputResults, undefined, localHistory);
       outputEmitted = true;
     };
     let { git } = preparation;
