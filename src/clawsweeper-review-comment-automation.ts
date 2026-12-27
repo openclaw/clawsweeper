@@ -1,4 +1,4 @@
-import { prStatusLabelKindFromReport } from "./clawsweeper-label-policy.js";
+import { prStatusLabelForKind, prStatusLabelKindFromReport } from "./clawsweeper-label-policy.js";
 import { reportReviewDecision } from "./report-review-decision.js";
 import { reportAllowsAutomation } from "./manual-publication-policy.js";
 import { validReviewLeaseIdentity, type NeedsHumanHold } from "./review-comment-markers.js";
@@ -6,6 +6,7 @@ import { markerAttributeValue } from "./clawsweeper-review-comment-identity.js";
 import type {
   PullRequestReviewMarkerState,
   PullRequestReviewReadiness,
+  ReviewCommentRenderOptions,
 } from "./clawsweeper-types.js";
 import { parseIsoMs } from "./iso-time.js";
 import { frontMatterValue } from "./report-front-matter.js";
@@ -50,6 +51,7 @@ export function reviewVersionMarkerFromReport(markdown: string): string {
 export function reviewAutomationMarkersFromReport(
   markdown: string,
   precomputedReadiness?: PullRequestReviewReadiness,
+  options: ReviewCommentRenderOptions = {},
 ): string {
   if (!reportAllowsAutomation(markdown)) return "";
   const itemKind = frontMatterValue(markdown, "type");
@@ -88,6 +90,19 @@ export function reviewAutomationMarkersFromReport(
   const reviewLeaseOwner = frontMatterValue(markdown, "review_lease_owner") ?? "unknown";
   const reviewLeaseCommentId = frontMatterValue(markdown, "review_lease_comment_id") ?? "unknown";
   const sourceRevision = frontMatterValue(markdown, "item_source_revision") ?? "unknown";
+  const previous = options.previousReviewIdentity;
+  const previousKind =
+    previous?.state === "ready" ? "ready_for_maintainer_look" : previous?.handoff;
+  const handback =
+    previous &&
+    previous.headSha === headSha &&
+    Date.parse(previous.reviewedAt) <= Date.parse(reviewedAt)
+      ? previousKind &&
+        options.previousLabels?.includes(prStatusLabelForKind(previousKind).name) &&
+        options.prStatusKind !== previousKind
+        ? { kind: previousKind, reviewedAt: previous.reviewedAt }
+        : previous.handback
+      : undefined;
   const baseAttrs = [
     `item=${markerAttributeValue(number)}`,
     `sha=${markerAttributeValue(headSha)}`,
@@ -97,6 +112,12 @@ export function reviewAutomationMarkersFromReport(
     `lease_owner=${markerAttributeValue(reviewLeaseOwner)}`,
     `lease_comment_id=${markerAttributeValue(reviewLeaseCommentId)}`,
     `source_revision=${markerAttributeValue(sourceRevision)}`,
+    ...(handback
+      ? [
+          `handback=${handback.kind}`,
+          `handoff_reviewed_at=${markerAttributeValue(handback.reviewedAt)}`,
+        ]
+      : []),
   ].join(" ");
   const reviewReadiness =
     precomputedReadiness?.headSha === headSha.toLowerCase()

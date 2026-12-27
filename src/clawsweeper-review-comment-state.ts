@@ -12,6 +12,7 @@ import type {
   AcquiredReviewStartLease,
   CloseReason,
   ItemContext,
+  PrHandback,
   PullRequestReviewMarkerState,
   ReviewStartStatusCommentOptions,
 } from "./clawsweeper-types.js";
@@ -576,6 +577,7 @@ export function durableReviewCausalIdentityFromBody(
   leaseCommentId: number;
   state: PullRequestReviewMarkerState | null;
   handoff?: "waiting_on_maintainer" | "needs_maintainer_proof_decision";
+  handback?: PrHandback;
 } | null {
   const identity = reviewCommentMarker(number);
   const identityIndex = body.lastIndexOf(identity);
@@ -635,13 +637,24 @@ export function durableReviewCausalIdentityFromBody(
       ?.split(" ")
       .find((field) => field.startsWith(key + "="))
       ?.slice(key.length + 1);
-  const matchingVerdict =
-    verdict?.startsWith("<!-- clawsweeper-verdict:needs-human ") &&
+  const sameReview =
     attr("item") === String(number) &&
     attr("sha") === versionHeadSha &&
     attr("reviewed_at") === version.reviewedAt &&
     attr("lease_owner") === leaseOwner &&
     attr("lease_comment_id") === leaseCommentId;
+  const matchingVerdict =
+    sameReview && verdict?.startsWith("<!-- clawsweeper-verdict:needs-human ");
+  const released = sameReview ? attr("handback") : undefined;
+  const since = attr("handoff_reviewed_at");
+  const handback: PrHandback | undefined =
+    (released === "ready_for_maintainer_look" ||
+      released === "waiting_on_maintainer" ||
+      released === "needs_maintainer_proof_decision") &&
+    since &&
+    Date.parse(since) <= Date.parse(version.reviewedAt)
+      ? { kind: released, reviewedAt: since }
+      : undefined;
   const legacyDecision =
     stateAttribute("hold") === "maintainer_decision" &&
     (verdicts.length === 0 || (matchingVerdict && attr("hold") === "maintainer_decision"));
@@ -651,6 +664,7 @@ export function durableReviewCausalIdentityFromBody(
       ? attr("handoff")
       : null;
   return {
+    ...(handback ? { handback } : {}),
     ...(state === "blocked" &&
     (handoff === "waiting_on_maintainer" || handoff === "needs_maintainer_proof_decision")
       ? { handoff }

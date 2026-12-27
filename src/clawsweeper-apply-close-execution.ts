@@ -485,8 +485,8 @@ export function executeApplyClose(
   }
 
   if (closeReason === "low_signal_unmergeable_pr") {
-    const reason = lowSignalUnmergeablePrApplyBlockReasonSafe(number, staleMinAgeDays);
-    if (reason) return skip("skipped_low_signal_live_guard", reason, true);
+    const block = lowSignalUnmergeablePrApplyBlockReasonSafe(number, staleMinAgeDays);
+    if (block) return skip("skipped_low_signal_live_guard", block.reason, block.verified);
   }
   const currentTerminalCloseBlock = (
     checkPair = true,
@@ -562,8 +562,8 @@ export function executeApplyClose(
           : {}),
       };
     if (closeReason === "low_signal_unmergeable_pr") {
-      const reason = lowSignalUnmergeablePrApplyBlockReasonSafe(number, staleMinAgeDays);
-      if (reason) return { actionTaken: "skipped_low_signal_live_guard", reason };
+      const block = lowSignalUnmergeablePrApplyBlockReasonSafe(number, staleMinAgeDays);
+      if (block) return { actionTaken: "skipped_low_signal_live_guard", reason: block.reason };
     }
     const pairReason = checkPair ? currentSameAuthorPairBlockReason() : null;
     if (pairReason) return { actionTaken: "skipped_same_author_pair", reason: pairReason };

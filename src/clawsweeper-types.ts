@@ -589,6 +589,11 @@ export interface ReviewMetric {
   reason: string;
 }
 
+export interface PrHandback {
+  kind: "ready_for_maintainer_look" | "waiting_on_maintainer" | "needs_maintainer_proof_decision";
+  reviewedAt: string;
+}
+
 export interface ReviewCommentRenderOptions {
   destination?: "local-history" | "publication";
   compactHistory?: boolean;
@@ -598,6 +603,13 @@ export interface ReviewCommentRenderOptions {
   publishedLabels?: readonly string[];
   hasOpenLinkedPullRequest?: boolean;
   previousReviewCommentBody?: string;
+  previousReviewIdentity?: {
+    headSha: string | null;
+    reviewedAt: string;
+    state: PullRequestReviewMarkerState | null;
+    handoff?: "waiting_on_maintainer" | "needs_maintainer_proof_decision";
+    handback?: PrHandback;
+  } | null;
   suppressAutomationMarkers?: boolean;
 }
 

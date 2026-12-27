@@ -79,9 +79,7 @@ export function createApplyGuardPolicy(
     if (conflictBlock) return conflictBlock;
 
     const timeline = ghPaged<unknown>(`repos/${targetRepo()}/issues/${number}/timeline`);
-    const headActivity = pullRequestHeadActivity(number, pull, timeline, true);
-    if (headActivity.ciAuthorizationPending)
-      return "current-head CI requires maintainer authorization";
+    const headActivity = pullRequestHeadActivity(number, pull, timeline);
     return lowSignalUnmergeablePrAuthorActivityBlockReason({
       author: pull.user?.login ?? "",
       createdAt: pull.created_at ?? "",
@@ -97,13 +95,17 @@ export function createApplyGuardPolicy(
   function lowSignalUnmergeablePrApplyBlockReasonSafe(
     number: number,
     staleMinAgeDays: number,
-  ): string | null {
+  ): { reason: string; verified: boolean } | null {
     try {
-      return lowSignalUnmergeablePrApplyBlockReason(number, staleMinAgeDays);
+      const reason = lowSignalUnmergeablePrApplyBlockReason(number, staleMinAgeDays);
+      return reason ? { reason, verified: true } : null;
     } catch (error) {
-      return `low-signal conflict/activity check failed: ${
-        error instanceof Error ? error.message : String(error)
-      }`;
+      return {
+        reason: `low-signal conflict/activity check failed: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+        verified: false,
+      };
     }
   }
   function unconfirmedProductDirectionApplyBlock(

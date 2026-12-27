@@ -86,6 +86,7 @@ import {
 import { rawCommentBody } from "./clawsweeper-review-comments.js";
 import {
   canPatchReviewComment,
+  durableReviewCausalIdentity,
   losslessReviewComment,
 } from "./clawsweeper-review-comment-state.js";
 import { DurableReviewPublicationBlockedError } from "./clawsweeper-review-comment-publication.js";
@@ -1819,7 +1820,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           staleMinAgeDays,
         );
         if (lowSignalBlockReason) {
-          if (markApplySkipped("skipped_low_signal_live_guard", lowSignalBlockReason, true)) break;
+          if (markApplySkipped("skipped_low_signal_live_guard", lowSignalBlockReason.reason, lowSignalBlockReason.verified)) break;
           continue;
         }
       }
@@ -2116,6 +2117,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       const renderOptions: ReviewCommentRenderOptions = {
         pullChecks: pullContext?.pullChecks,
         prStatusKind: currentPrStatusKind,
+        previousReviewIdentity: durableReviewCausalIdentity(existingReviewComment, number),
         previousLabels,
         suppressAutomationMarkers,
       };
@@ -2543,7 +2545,8 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
             if (finalCanonicalGuard.stopApply) break;
             if (finalCanonicalGuard.skipCurrentItem) continue;
             existingReviewComment = latestLeaseState.comment;
-            if (staleCanonicalCommentSyncPending) {
+            renderOptions.previousReviewIdentity = durableReviewCausalIdentity(existingReviewComment, number);
+            if (staleCanonicalCommentSyncPending || (item.kind === "pull_request" && renderOptions.previousReviewIdentity)) {
               const latestReviewCommentBody = rawCommentBody(existingReviewComment);
               if (latestReviewCommentBody.trim()) {
                 renderOptions.previousReviewCommentBody = latestReviewCommentBody;
@@ -2577,22 +2580,22 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
               if (processedCount >= processedLimit) break;
               continue;
             }
-            const lowSignalCommentSyncBlockReason =
-              closeReason === "low_signal_unmergeable_pr"
-                ? withGuardReadOptions({ bypassGenerationCache: true }, () =>
-                    lowSignalUnmergeablePrApplyBlockReasonSafe(number, staleMinAgeDays),
-                  )
-                : null;
-            if (lowSignalCommentSyncBlockReason) {
-              if (
-                markApplySkipped(
-                  "skipped_low_signal_live_guard",
-                  lowSignalCommentSyncBlockReason,
-                  true,
-                )
-              )
-                break;
-              continue;
+            if (closeReason === "low_signal_unmergeable_pr") {
+              resetGuardReadCache();
+              const freshPolicy = withGuardReadOptions({ bypassGenerationCache: true }, () =>
+                applyClosePolicy("before-canonical"),
+              );
+              if (freshPolicy.block) {
+                if (recordClosePolicyBlock(freshPolicy.block)) break;
+                continue;
+              }
+              const block = withGuardReadOptions({ bypassGenerationCache: true }, () =>
+                lowSignalUnmergeablePrApplyBlockReasonSafe(number, staleMinAgeDays),
+              );
+              if (block) {
+                if (markApplySkipped("skipped_low_signal_live_guard", block.reason, block.verified)) break;
+                continue;
+              }
             }
             const delayIssueLabelBatchForRecoveryCleanup = Boolean(
               exactEventPublication &&

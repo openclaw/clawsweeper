@@ -1094,6 +1094,11 @@ status, item, head, review timestamp and lease to the same durable review. A
 generic `blocked` marker does not assign ownership. The explicit v1
 `hold=maintainer_decision` state remains readable.
 
+A replacement verdict on the same head may preserve `handback` (the outgoing
+maintainer status kind) and `handoff_reviewed_at` (its original review time).
+These fields travel with the current item, head and lease. They are evidence
+for the matching label removal, not a standalone release or an active hold.
+
 Every PR `needs-human` verdict has two required typed attributes for review consumers.
 Neither attribute enrolls a repair or merge workflow.
 

@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 
+import { createApplyGuards } from "../dist/clawsweeper-apply-guards.js";
 import { createApplyCloseGuards } from "../dist/clawsweeper-apply-close-guards.js";
 import {
   createApplyGuardActivity,
@@ -239,6 +240,57 @@ test("policy receipts distinguish pending CI and recovered first attempts from i
   assert.match(check(30)?.reason ?? "", /authorization evidence is incomplete/);
   assert.equal(check(30)?.closePolicyHoldVerified, undefined);
 });
+test("fresh low-signal Actions failures do not verify a hold", () => {
+  const head = { sha: "a".repeat(40), repo: { full_name: "fork/project" }, ref: "feature" };
+  const run = {
+    id: 71,
+    head_sha: head.sha,
+    event: "pull_request",
+    created_at: "2026-01-01T00:00:00Z",
+    pull_requests: [{ number: 321 }],
+    conclusion: "failure",
+    workflow_id: 3,
+  };
+  let failed = false;
+  const guard = createApplyGuards({
+    targetRepo: () => "example/project",
+    ghPaged: () => [],
+    ghJson: ([, path]: string[]) => {
+      if (path.includes("/jobs?")) {
+        if (failed) throw new Error("job history unavailable");
+        return {
+          total_count: 1,
+          jobs: [
+            {
+              run_id: 71,
+              head_sha: head.sha,
+              started_at: run.created_at,
+              steps: [{ status: "completed", conclusion: "failure", started_at: run.created_at }],
+            },
+          ],
+        };
+      }
+      if (path.includes("/actions/runs?")) return { workflow_runs: [run] };
+      return { head, mergeable: false, mergeable_state: "dirty" };
+    },
+  } as never);
+  const check = () => guard.inactivityHandoffBlock(currentItem, 60, "low_signal_unmergeable_pr");
+  assert.equal(check(), null);
+  failed = true;
+  guard.resetGuardReadCache();
+  const block = guard.withGuardReadOptions({ bypassGenerationCache: true }, check);
+  assert.match(block.reason, /job history unavailable/);
+  assert.equal(block.closePolicyHoldVerified, undefined);
+  const unavailable = createApplyGuards({
+    targetRepo: () => "example/project",
+    ghPaged: () => [],
+    ghJson: () => {
+      throw new Error("unavailable");
+    },
+  });
+  assert.equal(unavailable.lowSignalUnmergeablePrApplyBlockReasonSafe(321, 60)?.verified, false);
+});
+
 const currentMarkdown = withReviewRecord(
   reviewReportFrontMatter({
     repository: currentItem.repo,

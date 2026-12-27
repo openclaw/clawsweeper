@@ -3,10 +3,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { join } from "node:path";
 import test from "node:test";
 
+import { durableReviewCausalIdentity } from "../dist/clawsweeper-review-comment-state.js";
+import { renderReviewCommentFromReport } from "../dist/clawsweeper-report-comment-presentation.js";
 import { createApplyGuardActivity } from "../dist/clawsweeper-apply-guard-activity.js";
 import { prStatusLabelKindFromReport } from "../dist/clawsweeper-label-policy.js";
 import { reviewAutomationMarkersFromReport } from "../dist/clawsweeper-review-comment-automation.js";
 import {
+  markedReviewCommentForTest,
   reviewReportFrontMatter,
   withReviewRecord,
   reportWithSyncedReviewComment,
@@ -68,6 +71,86 @@ test("independent decisions and approvals keep their owner alongside a required 
         status === "waiting_on_maintainer",
       );
     }
+});
+
+test("a leased same-head replacement preserves the original handback without renewing it", () => {
+  const sha = "a".repeat(40);
+  const wait = "status: ⏳ waiting on maintainer";
+  const ago = (n: number) => new Date(Date.now() - n * 86400000).toISOString();
+  const render = (
+    kind: string,
+    at: string,
+    lease: number,
+    previous?: Record<string, unknown>,
+    labels: string[] = [],
+    head = sha,
+  ) => {
+    const nextStep = { kind, text: "Verify this behavior." };
+    const report = withReviewRecord(
+      reviewReportFrontMatter({
+        number: 321,
+        type: "pull_request",
+        review_status: "complete",
+        reviewed_at: at,
+        pull_head_sha: head,
+        review_lease_comment_id: lease,
+        next_step: JSON.stringify(nextStep),
+      }),
+      {
+        decision: "keep_open",
+        closeReason: "none",
+        overallCorrectness: "patch is correct",
+        nextStep,
+      },
+    );
+    const body = renderReviewCommentFromReport(report, "none", {
+      previousReviewIdentity: durableReviewCausalIdentity(previous, 321),
+      previousLabels: labels,
+      prStatusKind: prStatusLabelKindFromReport(report, { comments: [], timeline: [] }, []),
+    });
+    return {
+      user: { type: "Bot", login: "clawsweeper[bot]" },
+      body: markedReviewCommentForTest(321, body),
+    };
+  };
+  const assigned = ago(80);
+  const prior = render("maintainer", assigned, 8);
+  const back = render("required", ago(2), 9, prior, [wait]);
+  const current = render("required", ago(1), 10, back);
+  assert.deepEqual(durableReviewCausalIdentity(current, 321)?.handback, {
+    kind: "waiting_on_maintainer",
+    reviewedAt: assigned,
+  });
+  assert.equal(
+    durableReviewCausalIdentity(render("required", ago(1), 11, prior, [wait], "b".repeat(40)), 321)
+      ?.handback,
+    undefined,
+  );
+  assert.equal(
+    durableReviewCausalIdentity(
+      render("required", ago(1), 12, { ...prior, user: { login: "reporter" } }, [wait]),
+      321,
+    )?.handback,
+    undefined,
+  );
+  const removal = { event: "unlabeled", label: { name: wait }, created_at: ago(2) };
+  const history = [removal];
+  const guard = createApplyGuardActivity({
+    targetRepo: () => "example/project",
+    ghJson: ([, path]: string[]) =>
+      path.includes("actions/runs?") ? { workflow_runs: [] } : { head: { sha } },
+    ghPaged: (path: string) => (path.endsWith("/timeline") ? history : [current]),
+  } as never);
+  const hold = () =>
+    guard.inactivityHandoffBlock(
+      { number: 321, kind: "pull_request", labels: [] },
+      30,
+      "low_signal_unmergeable_pr",
+    );
+  assert.equal(hold()?.closePolicyHoldVerified, true);
+  removal.created_at = ago(40);
+  history.push({ ...removal, created_at: ago(1) });
+  assert.equal(hold(), null);
 });
 
 function stalledUnprovenCloseReport(overrides = {}) {

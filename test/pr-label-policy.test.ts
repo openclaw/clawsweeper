@@ -1,3 +1,4 @@
+import { completeActivityContextSymbol } from "../dist/clawsweeper-types.js";
 import { labelJustificationsMarkdown } from "../dist/clawsweeper-label-presentation.js";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -1430,6 +1431,30 @@ test("ClawSweeper issue advisory labels do not stale-proof non-queueable issues"
 
   const added = { event: "labeled", actor: "clawsweeper[bot]", label: "no-stale" };
   const prior = ["bug", "no-stale", "clawsweeper:queueable-fix"];
+  const full = [added, ...Array.from({ length: 80 }, () => ({ event: "mentioned" }))];
+  const window = {
+    timeline: full.slice(-80),
+    counts: { comments: 0, timeline: 81, timelineTruncated: true },
+  };
+  assert.equal(ownsQueueableExemption(window), false);
+  assert.equal(
+    ownsQueueableExemption({
+      ...window,
+      [completeActivityContextSymbol]: { timeline: full, comments: [], pullReviewComments: [] },
+    }),
+    true,
+  );
+  assert.equal(
+    ownsQueueableExemption({
+      ...window,
+      [completeActivityContextSymbol]: {
+        timeline: [...full, { ...added, actor: "human" }],
+        comments: [],
+        pullReviewComments: [],
+      },
+    }),
+    false,
+  );
   for (const context of [
     { timeline: [] },
     { timeline: [added], counts: { comments: 0, timeline: 90, timelineTruncated: true } },

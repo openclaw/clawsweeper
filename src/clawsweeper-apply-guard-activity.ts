@@ -417,6 +417,20 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
           ? review.state === "ready"
           : review.state === "blocked" && review.handoff === s.kind,
       );
+      if (review.handback) {
+        const prior = statuses.find((s) => s.kind === review.handback?.kind);
+        const assignedAt = Date.parse(review.handback.reviewedAt);
+        const released = changes.find(
+          (change) =>
+            !change.added &&
+            change.name === prior?.name &&
+            (!change.at ||
+              !Number.isFinite(Date.parse(change.at)) ||
+              Date.parse(change.at) >= assignedAt),
+        );
+        if (released && !labels.has(released.name) && !isOlderThanDays(released.at, days))
+          return releaseBlock(released);
+      }
       if (!status) return null;
       const reviewedAt = Date.parse(review.reviewedAt);
       const removal = removals.findLast((change) => change.name === status.name);
@@ -748,7 +762,7 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
     const headSha = typeof pull.head?.sha === "string" ? pull.head.sha : "";
     const workflows = new Map<
       unknown,
-      { created: number; needsApproval: boolean; run: Record<string, unknown>; associated: boolean }
+      { created: number; needsApproval: boolean; run: Record<string, unknown> }
     >();
     let headActivityAtMs: number | null = null;
     const observe = (value: unknown): void => {
@@ -803,6 +817,40 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
           if (!checkAuthorization) continue;
           const needsApproval =
             record.conclusion === "action_required" || record.status === "action_required";
+          if (
+            !directlyAssociated &&
+            !needsApproval &&
+            record.id === undefined &&
+            record.run_attempt === undefined
+          )
+            continue;
+          if (!directlyAssociated) {
+            const source = pull.head?.repo?.full_name;
+            const ref = pull.head?.ref;
+            if (!source || !ref) {
+              if (record.conclusion === "skipped" && !needsApproval) continue;
+              throw new Error("CI source is unconfirmed");
+            }
+            const head = encodeURIComponent(source.split("/")[0] + ":" + ref);
+            const matches = ghPaged<unknown>(`repos/${targetRepo()}/pulls?state=all&head=${head}`);
+            const candidates = matches.map(asRecord).filter((pr) => {
+              const opened = Date.parse(nonBlankStringOrUndefined(pr.created_at) ?? "");
+              const closed = Date.parse(nonBlankStringOrUndefined(pr.closed_at) ?? "");
+              return !(opened > runCreatedAtMs || closed < runCreatedAtMs);
+            });
+            const only = asRecord(candidates[0]);
+            const candidate = asRecord(only.head);
+            if (
+              candidates.length !== 1 ||
+              only.number !== number ||
+              candidate.sha !== headSha ||
+              candidate.ref !== ref ||
+              asRecord(candidate.repo).full_name !== source
+            ) {
+              if (record.conclusion === "skipped" && !needsApproval) continue;
+              throw new Error("CI source does not uniquely identify this pull request");
+            }
+          }
           const workflow = record.workflow_id ?? record.path ?? record;
           const previous = workflows.get(workflow);
           if (
@@ -816,12 +864,11 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
               created: runCreatedAtMs,
               needsApproval,
               run: record,
-              associated: directlyAssociated,
             });
           }
         }
       }
-      for (const { created, needsApproval, run, associated } of workflows.values()) {
+      for (const { created, needsApproval, run } of workflows.values()) {
         if (run.conclusion === "skipped" && !needsApproval) continue;
         const sourceRepo =
           pull.head?.repo?.full_name ??
@@ -830,28 +877,6 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
         if (!needsApproval && run.id === undefined && run.run_attempt === undefined) continue;
         if (!Number.isFinite(created) || created > Date.now() || run.head_sha !== headSha)
           throw new Error("current-head CI authorization evidence is incomplete");
-        if (!associated) {
-          const source = pull.head?.repo?.full_name;
-          const ref = pull.head?.ref;
-          if (!source || !ref) throw new Error("CI source is unconfirmed");
-          const head = encodeURIComponent(source.split("/")[0] + ":" + ref);
-          const matches = ghPaged<unknown>(`repos/${targetRepo()}/pulls?state=all&head=${head}`);
-          const candidates = matches.map(asRecord).filter((pr) => {
-            const opened = Date.parse(nonBlankStringOrUndefined(pr.created_at) ?? "");
-            const closed = Date.parse(nonBlankStringOrUndefined(pr.closed_at) ?? "");
-            return !(opened > created || closed < created);
-          });
-          const only = asRecord(candidates[0]);
-          const candidate = asRecord(only.head);
-          if (
-            candidates.length !== 1 ||
-            only.number !== number ||
-            candidate.sha !== headSha ||
-            candidate.ref !== ref ||
-            asRecord(candidate.repo).full_name !== source
-          )
-            throw new Error("CI source does not uniquely identify this pull request");
-        }
         if (needsApproval) continue;
         const at = firstExecution(run, headSha, created);
         if (at === undefined) throw new Error("first CI execution is unavailable");

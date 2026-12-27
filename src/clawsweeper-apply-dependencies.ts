@@ -258,7 +258,7 @@ export interface CreateApplyDecisionWorkflowDependencies {
   lowSignalUnmergeablePrApplyBlockReasonSafe: (
     number: number,
     staleMinAgeDays: number,
-  ) => string | null;
+  ) => { reason: string; verified: boolean } | null;
   markedReviewCommentBody: (number: number, body: string) => string;
   mutationErrorMessage: (error: unknown) => string;
   normalizeAuthorAssociation: (value: unknown) => string;

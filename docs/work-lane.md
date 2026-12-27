@@ -87,7 +87,9 @@ the target repository's durable `no-stale` exemption and removes an existing
 advisory states do not receive `no-stale` from this sync. If a later sync
 clears an existing `clawsweeper:queueable-fix` advisory label, it also clears
 the `no-stale` exemption only when the complete timeline identifies ClawSweeper
-as its latest writer. A human add or re-add, missing or truncated history, or
+as its latest writer. Apply uses the full hydrated activity history, even when
+the review prompt shows only 80 events. A human add or re-add, missing or
+incomplete history, or
 an exemption without prior queueable advisory state leaves `no-stale` intact.
 
 Except for that queueable-issue stale transition, the advisory-label sync owns

@@ -172,6 +172,41 @@ test("pending CI without a PR number requires a unique matching source", () => {
   assert.throws(activity, /uniquely identify/);
 });
 
+test("a skipped ambiguous run cannot supersede an explicitly associated approval", () => {
+  const head = { ...pull.head, repo: { id: 44, full_name: "fork/project" } };
+  const approval = {
+    id: 12,
+    workflow_id: 8,
+    head_sha: head.sha,
+    event: "pull_request",
+    head_branch: head.ref,
+    head_repository: head.repo,
+    created_at: "2026-01-02T00:00:00Z",
+    conclusion: "action_required",
+    pull_requests: [{ number: 7 }],
+  };
+  const skipped = {
+    ...approval,
+    id: 13,
+    created_at: "2026-01-03T00:00:00Z",
+    conclusion: "skipped",
+    pull_requests: [],
+  };
+  const prs = [
+    { number: 7, head },
+    { number: 8, head },
+  ];
+  const guard = createApplyGuardActivity({
+    targetRepo: () => "example/project",
+    ghPaged: () => prs,
+    ghJson: () => ({ workflow_runs: [skipped, approval] }),
+  } as never);
+  const check = () => guard.pullRequestHeadActivity(7, { ...pull, head }, [], true);
+  assert.equal(check().ciAuthorizationPending, true);
+  prs.pop();
+  assert.equal(check().ciAuthorizationPending, undefined);
+});
+
 test("same-repository cancellation does not require jobs, but explicit approval still blocks", () => {
   const head = { ...pull.head, repo: { full_name: "example/project" } };
   const run = {

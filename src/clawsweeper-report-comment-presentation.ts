@@ -714,7 +714,7 @@ export function renderReviewCommentFromReport(
   }
   const markers = options.suppressAutomationMarkers
     ? ""
-    : reviewAutomationMarkersFromReport(markdown, reviewReadiness);
+    : reviewAutomationMarkersFromReport(markdown, reviewReadiness, options);
   return [body.trimEnd(), markers, reviewVersionMarkerFromReport(markdown)]
     .filter(Boolean)
     .join("\n\n");

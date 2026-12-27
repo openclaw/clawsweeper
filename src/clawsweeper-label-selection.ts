@@ -19,6 +19,7 @@ import {
   STALE_LABEL,
   type MergeRiskLabelName,
 } from "./clawsweeper-policy.js";
+import { completeActivityContextSymbol } from "./clawsweeper-types.js";
 import type {
   ImpactLabelName,
   IssueAdvisoryLabelState,
@@ -274,9 +275,12 @@ export function issueAdvisoryStateNeedsStaleProtection(
 export function issueAdvisoryLabelsHadQueueableProtection(labels: readonly string[]): boolean {
   return labels.some((label) => label.toLowerCase() === QUEUEABLE_FIX_LABEL);
 }
-export function ownsQueueableExemption(context: Pick<ItemContext, "timeline" | "counts">): boolean {
-  if (context.counts?.timelineTruncated) return false;
-  const last = context.timeline
+export function ownsQueueableExemption(
+  context: Pick<ItemContext, "timeline" | "counts" | typeof completeActivityContextSymbol>,
+): boolean {
+  const complete = context[completeActivityContextSymbol]?.timeline;
+  if (!complete && context.counts?.timelineTruncated) return false;
+  const last = (complete ?? context.timeline)
     .map(asRecord)
     .findLast(
       (entry) =>
