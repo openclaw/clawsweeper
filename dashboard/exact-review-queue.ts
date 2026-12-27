@@ -983,6 +983,7 @@ type AlarmScheduleDecision = readonly [AlarmWakeReason, number, number];
 const DEFAULT_STATE_WRITER_COORDINATOR_MAX_LEASE_AGE_MS = 30 * 60_000;
 const PENDING_COMMENT_SYNC_PREFIX = "pending-comment-sync:";
 const PENDING_COMMENT_SYNC_CURSOR = "pending-comment-sync-cursor";
+const PENDING_COMMENT_SYNC_RETRY = "pending-comment-sync-retry";
 const PENDING_COMMENT_SYNC_LIMIT = 40;
 type CommentSyncObservation = PendingCommentSync & { sequence: number; digest?: string };
 const RECORD_EXPORT_DEFAULT_LIMIT = 200;
@@ -4993,11 +4994,12 @@ export class ExactReviewQueue {
       if (body.repository !== "openclaw/openclaw")
         return json({ error: "invalid_repository" }, 400);
       if (Object.hasOwn(body, "completed")) {
-        const { completed } = body;
+        const { completed, interrupted } = body;
         if (
           !Array.isArray(completed) ||
           completed.length > PENDING_COMMENT_SYNC_LIMIT ||
-          !completed.every(isPendingCommentSync)
+          !completed.every(isPendingCommentSync) ||
+          (interrupted !== undefined && !isPendingCommentSync(interrupted))
         )
           return json({ error: "invalid_completed" }, 400);
         this.storage.transactionSync(() => {
@@ -5006,10 +5008,23 @@ export class ExactReviewQueue {
             const mark = this.storage.kv.get(key) as CommentSyncObservation | undefined;
             if (mark?.head === head && mark.delivery === delivery) this.storage.kv.delete(key);
           }
+          if (interrupted) this.storage.kv.put(PENDING_COMMENT_SYNC_RETRY, interrupted);
         });
         return json({ ok: true });
       }
-      const options = { prefix: PENDING_COMMENT_SYNC_PREFIX, limit: PENDING_COMMENT_SYNC_LIMIT };
+      const interrupted = this.storage.kv.get(PENDING_COMMENT_SYNC_RETRY) as
+        | PendingCommentSync
+        | undefined;
+      let retry: CommentSyncObservation | undefined;
+      if (interrupted) {
+        this.storage.kv.delete(PENDING_COMMENT_SYNC_RETRY);
+        const mark = this.storage.kv.get(PENDING_COMMENT_SYNC_PREFIX + interrupted.number);
+        if (mark?.delivery === interrupted.delivery && mark.head === interrupted.head) retry = mark;
+      }
+      const options = {
+        prefix: PENDING_COMMENT_SYNC_PREFIX,
+        limit: PENDING_COMMENT_SYNC_LIMIT - (retry ? 1 : 0),
+      };
       const startAfter = this.storage.kv.get(PENDING_COMMENT_SYNC_CURSOR);
       let page: Map<string, CommentSyncObservation> = await this.storage.list({
         ...options,
@@ -5020,7 +5035,10 @@ export class ExactReviewQueue {
         this.storage.kv.put(PENDING_COMMENT_SYNC_CURSOR, Array.from(page.keys()).at(-1));
       else if (startAfter) this.storage.kv.delete(PENDING_COMMENT_SYNC_CURSOR);
       const pending: PendingCommentSync[] = [];
-      for (const observation of [...page.values()].sort((a, b) => a.sequence - b.sequence)) {
+      if (retry) page.delete(PENDING_COMMENT_SYNC_PREFIX + retry.number);
+      const observations = [...page.values()].sort((a, b) => a.sequence - b.sequence);
+      if (retry) observations.unshift(retry);
+      for (const observation of observations) {
         try {
           const mark = await this.confirmPendingCommentSync(observation);
           if (mark) pending.push(mark);
