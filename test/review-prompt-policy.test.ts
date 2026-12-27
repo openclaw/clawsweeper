@@ -1200,18 +1200,22 @@ Reason: Maintainers should review the proof before merge.
 });
 
 test("ClawSweeper proof judgement controls the sufficient proof label", () => {
-  assert.deepEqual(nextRealBehaviorProofSufficientLabels(["bug"], { status: "sufficient" }), [
-    "bug",
-    "proof: sufficient",
-  ]);
-  assert.deepEqual(
-    nextRealBehaviorProofSufficientLabels(["bug", "proof: sufficient"], { status: "insufficient" }),
-    ["bug"],
-  );
-  assert.deepEqual(
-    nextRealBehaviorProofSufficientLabels(["proof: sufficient"], { status: "missing" }),
-    [],
-  );
+  const proof = {
+    status: "sufficient",
+    evidenceKind: "terminal",
+    summary: "The transcript covers the CLI.",
+    needsContributorAction: false,
+  } as const;
+  const labels = ["bug", "proof: sufficient"];
+  assert.deepEqual(nextRealBehaviorProofSufficientLabels(["bug"], proof), labels);
+  for (const change of [
+    { status: "insufficient" },
+    { status: "missing" },
+    { needsContributorAction: true },
+  ] as const) {
+    const next = nextRealBehaviorProofSufficientLabels(labels, { ...proof, ...change });
+    assert.deepEqual(next, ["bug"]);
+  }
 });
 
 test("ClawSweeper proof evidence kind controls media proof labels", () => {
