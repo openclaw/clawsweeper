@@ -178,6 +178,7 @@ import {
 import {
   ExactReviewCommandIntakeStore,
   type ExactReviewCommandIntakeRecord,
+  type VerifiedCommand,
 } from "./exact-review-command-intake.ts";
 import { recentDurablePublicationEvents } from "./recent-durable-publication-events.ts";
 import { sanitizedServerError } from "./error-safety.ts";
@@ -15360,7 +15361,7 @@ export class ExactReviewQueue {
       const token = () => (tokenPromise ??= exactReviewCommandTargetToken(this.env, record.intake));
       try {
         let current = record;
-        let verified: { decision: DirectReReviewDecision; trimmedBodyDigest: string } | null = null;
+        let verified: VerifiedCommand | null = null;
         if (current.stage === "verify_pending") {
           verified = await this.verifyCommandIntake(current, token());
           if (!verified) continue;
@@ -15397,8 +15398,9 @@ export class ExactReviewQueue {
             continue;
           }
           const { decision, trimmedBodyDigest } = verified;
-          if (this.commandIntakeStore.resumeWhitespaceEdit(trimmedBodyDigest, decision, Date.now()))
-            continue;
+          const scanHeld =
+            this.readItemSync(exactReviewItemKey(decision))?.parkedReason === "scanner_refused";
+          if (this.commandIntakeStore.resumeUnchangedEdit(verified, scanHeld, Date.now())) continue;
           current = { ...current, verifiedDecision: decision };
           const response = await this.fetch(
             new Request("https://clawsweeper-exact-review-queue/enqueue", {
@@ -15471,7 +15473,7 @@ export class ExactReviewQueue {
             current.intake.commandVersionId,
             "completed",
             Date.now(),
-            null,
+            verified?.focusDetail ?? (await commandFocusDetail(decision)),
           );
         }
       } catch (error) {
@@ -15699,6 +15701,7 @@ export class ExactReviewQueue {
     const trimmed = liveBody.trimEnd();
     return {
       decision,
+      focusDetail: await commandFocusDetail(decision),
       trimmedBodyDigest:
         trimmed === liveBody
           ? liveCommentDigest
@@ -19507,6 +19510,10 @@ async function exactReviewCommandTargetToken(
     repositories: [repoName(intake.decision.targetRepo)],
     permissions: { issues: "write", pull_requests: "write" },
   });
+}
+
+async function commandFocusDetail(decision: DirectReReviewDecision) {
+  return `focus:${await sha256Hex(new TextEncoder().encode(decision.additionalPrompt))}`;
 }
 
 export async function convergeCommandAcknowledgement(options: {

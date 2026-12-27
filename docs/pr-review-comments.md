@@ -224,10 +224,16 @@ editing its acknowledgement, then converges on one status comment containing
 both `clawsweeper-command-ack:<source-comment-id>` and a version-specific
 `clawsweeper-command-status` marker. Retries may repeat GitHub reads and writes,
 but they must reuse the command receipt and must not enqueue the same comment
-version twice. An edit that only adds or removes trailing whitespace on an
-accepted re-review keeps the original review and status marker. Editing the
-requested focus creates a new version with its own receipt. The first progress update replaces the queued notice, so the
-receipt shows the current command state.
+version twice. Editing an accepted command keeps the original review and status
+marker when the reviewer gets the same focus. Text before the command and notes
+from authors without write access do not supply focus. Changing the authorized
+focus or posting a new command creates a separate request with its own receipt.
+[Scanner retries](scheduler.md) keep their existing rules. Until a receipt
+records the focus, including on the first edit after an upgrade, the queue
+can only match identical text or changes to trailing whitespace.
+
+The first progress update replaces the queued notice, so the receipt shows
+the current command state.
 
 Automatically received pull requests keep their lightweight
 `clawsweeper-pr-ack` receipt separate from command status. The opening text only

@@ -21,6 +21,12 @@ type CommandIntakeStorage = {
   transactionSync: <T>(callback: () => T) => T;
 };
 
+export type VerifiedCommand = {
+  decision: DirectReReviewDecision;
+  trimmedBodyDigest: string;
+  focusDetail: string;
+};
+
 export type CommandIntakeStage = "verify_pending" | "enqueue_pending" | "effects_pending";
 
 export type ExactReviewCommandIntakeRecord = {
@@ -294,15 +300,26 @@ export class ExactReviewCommandIntakeStore {
     });
   }
 
-  resumeWhitespaceEdit(trimmedBodyDigest: string, decision: DirectReReviewDecision, now: number) {
+  resumeUnchangedEdit(
+    { decision, trimmedBodyDigest, focusDetail }: VerifiedCommand,
+    scannerRefused: boolean,
+    now: number,
+  ) {
     const previous = firstRow(
       this.storage.sql.exec(
         `SELECT e.status_marker, e.status_comment_id, r.outcome
          FROM ${ENQUEUED_COMMAND_TABLE} e JOIN ${COMMAND_RECEIPT_TABLE} r USING (command_version_id)
-        WHERE e.source_comment_key = ? AND e.trimmed_body_digest = ? AND e.raw_body_digest != ?`,
+        WHERE e.source_comment_key = ? AND CASE
+          WHEN ? THEN e.trimmed_body_digest = ? AND e.raw_body_digest != ?
+          WHEN r.outcome = 'completed' AND r.detail IS NOT NULL THEN r.detail = ?
+          ELSE e.trimmed_body_digest = ?
+        END`,
         commandSourceCommentKey(decision),
+        scannerRefused ? 1 : 0,
         trimmedBodyDigest,
         decision.commandBodyDigest,
+        focusDetail,
+        trimmedBodyDigest,
       ),
     );
     if (!previous) return false;
@@ -322,7 +339,7 @@ export class ExactReviewCommandIntakeStore {
       trimmedBodyDigest,
     );
     if (previous.outcome === "completed")
-      this.finish(decision.sourceDeliveryId, "completed", now, null);
+      this.finish(decision.sourceDeliveryId, "completed", now, focusDetail);
     return true;
   }
 

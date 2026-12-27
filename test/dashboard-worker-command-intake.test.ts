@@ -579,7 +579,7 @@ async function startCommandIntakeFixture(t: TestContext) {
   return { fixture, storage, env, queue };
 }
 
-test("removing a trailing newline keeps the original re-review and its receipt", async (t) => {
+test("edits with the same review focus keep the original re-review and its receipt", async (t) => {
   const { fixture: github, storage, queue } = await startCommandIntakeFixture(t);
   const submit = async (body: string, updatedAt: string) => {
     github.sourceCommentBody = body;
@@ -595,13 +595,18 @@ test("removing a trailing newline keeps the original re-review and its receipt",
   const [receipt] = github.acknowledgements;
 
   await submit(command, "2026-08-12T16:25:45Z");
+  await submit(command, "2026-08-12T16:25:46Z");
+  await submit(`Corrected commit.\n\n${command}`, "2026-08-12T16:25:47Z");
+  const focus = command + " check retries";
+  github.permissionStatus = 403;
+  await submit(focus, "2026-08-12T16:25:48Z");
+  github.permissionStatus = 200;
   assert.deepEqual(github.acknowledgements, [receipt]);
   const state = (await storage.get("exact-review-queue")) as ExactReviewQueueState;
   const queued = state.items["openclaw/openclaw#42"];
   assert.equal(queued.decision.sourceDeliveryId, original.sourceDeliveryId);
 
   github.failAcknowledgement = true;
-  const focus = command + " check retries";
   const changed = await submit(focus, "2026-08-12T16:26:00Z");
   assert.deepEqual(github.acknowledgements, [receipt]);
   github.failAcknowledgement = false;
