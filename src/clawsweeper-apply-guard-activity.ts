@@ -293,7 +293,7 @@ const inactivityWindows: Partial<Record<CloseReason, number>> = {
   abandoned_pr: ABANDONED_PR_MIN_INACTIVE_DAYS,
 };
 
-function lowSignalWindow(days: number): number {
+export function lowSignalWindow(days: number): number {
   return Math.max(LOW_SIGNAL_UNMERGEABLE_PR_MIN_INACTIVE_DAYS, Number.isFinite(days) ? days : 0);
 }
 
@@ -404,7 +404,10 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
       const headSha = pull.head?.sha;
       let unavailable: ApplyCloseGuardBlock | null = null;
       try {
-        const activity = pullRequestHeadActivity(item.number, pull, timeline, true, days);
+        const activity = pullRequestHeadActivity(item.number, pull, timeline, true, {
+          days,
+          lowSignal: reason === "low_signal_unmergeable_pr",
+        });
         if (activity.ciAuthorizationPending)
           return verified("current-head CI requires maintainer authorization");
         if (
@@ -805,11 +808,12 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
     },
     timeline: readonly unknown[] | null = null,
     checkAuthorization = false,
-    executionWindowDays?: number,
+    window?: { days: number; lowSignal: boolean },
   ): Pick<PullRequestLiveActivity, "headSha" | "headActivityAtMs" | "ciAuthorizationPending"> & {
     firstStartAtMs?: number;
   } {
     let firstStartAtMs: number | undefined;
+    let latestSkipAtMs: number | undefined;
     const headSha = typeof pull.head?.sha === "string" ? pull.head.sha : "";
     const decided = new Set<unknown>();
     const approvals = new Set<unknown>();
@@ -963,6 +967,7 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
               continue;
             }
             if (needsApproval) approvals.add(workflow);
+            else latestSkipAtMs = Math.max(latestSkipAtMs ?? runCreatedAtMs, runCreatedAtMs);
           } else if (
             sourceRepo?.toLowerCase() !== targetRepo().toLowerCase() &&
             (record.id !== undefined || record.run_attempt !== undefined)
@@ -993,13 +998,13 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
         }
       }
       if (executionError) {
-        if (
-          executionWindowDays === undefined ||
-          latestExecution === undefined ||
-          Date.now() - latestExecution > executionWindowDays * DAY_MS
-        )
+        if (!window) throw executionError;
+        const cutoff = Date.now() - window.days * DAY_MS;
+        if (latestExecution !== undefined && latestExecution >= cutoff) {
+          firstStartAtMs = latestExecution;
+        } else if (!window.lowSignal || latestSkipAtMs === undefined || latestSkipAtMs < cutoff) {
           throw executionError;
-        firstStartAtMs = latestExecution;
+        }
       }
       for (const event of timeline ?? headRefForcePushedEvents(number)) {
         const record = asRecord(event);

@@ -63,6 +63,9 @@ successor. A verified pending approval establishes a hold even when label
 history is unavailable, before reading other workflows' jobs. A skip with
 confirmed PR ownership clears an earlier approval without erasing earlier
 execution. Its own activity date still counts after an empty cancellation.
+For low-signal PRs, an in-window, attributed skip still proves head activity
+when another workflow's approval is ambiguous. It proves neither approval
+nor execution. An expired or unattributed skip cannot settle the ambiguity.
 Ordinary same-repository CI does not need approval-release evidence; an empty
 canceled run does not block inactivity. For potentially gated fork runs use the
 earliest job start backed by an executed step across all attempts of each

@@ -5,10 +5,10 @@ import {
 } from "./clawsweeper-policy.js";
 import type { ApplyCloseGuardBlock, GitHubUser, Item } from "./clawsweeper-types.js";
 import {
-  inactivityWindow,
   issueRecentHumanCommentBlockFromComments,
   lowSignalUnmergeablePrAuthorActivityBlock,
   lowSignalUnmergeablePrConflictBlockReason,
+  lowSignalWindow,
   maintainerAssociatedEntries,
   prAutoCloseExemptLabel,
   readInactivityTimeline,
@@ -87,13 +87,10 @@ export function createApplyGuardPolicy(
     const { timeline, error: timelineError } = readInactivityTimeline(() =>
       ghPaged<unknown>(`repos/${targetRepo()}/issues/${number}/timeline`),
     );
-    const headActivity = pullRequestHeadActivity(
-      number,
-      pull,
-      timeline,
-      true,
-      inactivityWindow("low_signal_unmergeable_pr", staleMinAgeDays),
-    );
+    const headActivity = pullRequestHeadActivity(number, pull, timeline, true, {
+      days: lowSignalWindow(staleMinAgeDays),
+      lowSignal: true,
+    });
     if (headActivity.ciAuthorizationPending)
       return verified("current-head CI requires maintainer authorization");
     const block = lowSignalUnmergeablePrAuthorActivityBlock({

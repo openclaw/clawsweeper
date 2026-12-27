@@ -414,6 +414,86 @@ test("an empty cancellation does not erase an attributed skip on the same workfl
   assert.equal(check([cancelled, { ...skip, created_at: ago(70) }]), null);
 });
 
+test("low-signal holds retain verified skip activity without certifying an ambiguous approval", () => {
+  const ago = (days: number) => new Date(Date.now() - days * 86400000).toISOString();
+  const head = { sha: "b".repeat(40), ref: "feature", repo: { full_name: "fork/project" } };
+  const skip = {
+    id: 7,
+    workflow_id: 1,
+    event: "pull_request",
+    head_sha: head.sha,
+    head_branch: head.ref,
+    head_repository: head.repo,
+    created_at: ago(1),
+    status: "completed",
+    conclusion: "skipped",
+    pull_requests: [{ number: 321 }],
+  };
+  const approval = {
+    ...skip,
+    id: 8,
+    workflow_id: 2,
+    created_at: ago(0.5),
+    conclusion: "action_required",
+    pull_requests: [],
+  };
+  const check = (runs: unknown[], days = 60) => {
+    const guards = createApplyGuards({
+      targetRepo: () => "example/project",
+      ghPaged: (path: string) =>
+        path.includes("pulls?state=all")
+          ? [
+              { number: 321, head },
+              { number: 322, head },
+            ]
+          : [],
+      ghJson: ([, path]: string[]) => {
+        if (path.includes("actions/runs?")) return { workflow_runs: runs };
+        if (path.includes("/jobs?")) throw new Error("job history unavailable");
+        return {
+          head,
+          mergeable: false,
+          mergeable_state: "dirty",
+          created_at: ago(100),
+          user: { login: "reporter" },
+        };
+      },
+    } as never);
+    return {
+      publication: guards.inactivityHandoffBlock(currentItem, days, "low_signal_unmergeable_pr"),
+      live: guards.lowSignalUnmergeablePrApplyBlockReasonSafe(321, days),
+    };
+  };
+  for (const other of [
+    [],
+    [{ ...skip, created_at: ago(61) }],
+    [{ ...skip, pull_requests: [] }],
+    [{ ...skip, head_sha: "e".repeat(40) }],
+    [{ ...skip, pull_requests: [{ number: 322 }] }],
+    [{ ...skip, created_at: ago(-1) }],
+    [{ ...skip, conclusion: "failure" }],
+  ]) {
+    const { publication, live } = check([approval, ...other]);
+    assert.equal(publication?.closePolicyHoldVerified, undefined);
+    assert.match(publication?.reason ?? "", /uniquely identify/);
+    assert.equal(live?.verified, false);
+    assert.match(live?.reason ?? "", /uniquely identify/);
+  }
+  const older = { ...skip, created_at: ago(40) };
+  assert.equal(check([older, approval], 30).live?.verified, false);
+  for (const runs of [
+    [skip, approval],
+    [approval, skip],
+    [older, approval],
+    [skip, { ...approval, id: 9, conclusion: "failure", pull_requests: [{ number: 321 }] }],
+  ]) {
+    const { publication, live } = check(runs);
+    assert.equal(live?.verified, true);
+    assert.match(live?.reason ?? "", /60 days without author comments or head activity/);
+    assert.equal(publication, null);
+  }
+});
+
 test("an attributed first execution can settle a hold despite unrelated workflow ambiguity", () => {
   const ago = (days: number) => new Date(Date.now() - days * 86400000).toISOString();
   const head = { sha: "b".repeat(40), ref: "feature", repo: { full_name: "fork/project" } };
