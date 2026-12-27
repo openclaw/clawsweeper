@@ -480,7 +480,7 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
             !Number.isFinite(Date.parse(change.at)) ||
             Date.parse(change.at) >= reviewedAt),
       );
-      if (removal && !labels.has(status.name)) {
+      if (removal) {
         if (!removal.at || !Number.isFinite(Date.parse(removal.at)))
           return { reason: "cannot date inactivity handoff removal" };
         return !isOlderThanDays(removal.at, days) ? releaseBlock(removal) : unavailable;
@@ -838,14 +838,11 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
         "api",
         `repos/${targetRepo()}/actions/runs?head_sha=${encodeURIComponent(headSha)}&event=pull_request&per_page=100`,
       ]);
-      if (
+      const incompleteInventory =
         checkAuthorization &&
         (!Array.isArray(sourceRuns.workflow_runs) ||
-          (sourceRuns.total_count ?? 0) > sourceRuns.workflow_runs.length)
-      ) {
-        throw new Error("current-head workflow run inventory is incomplete");
-      }
-      const runs = (sourceRuns.workflow_runs ?? []).map((value) => {
+          (sourceRuns.total_count ?? 0) > sourceRuns.workflow_runs.length);
+      const runs = (incompleteInventory ? [] : (sourceRuns.workflow_runs ?? [])).map((value) => {
         const record = asRecord(value);
         return {
           record,
@@ -986,7 +983,9 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
         }
       }
       if (approvals.size) return { headSha, headActivityAtMs, ciAuthorizationPending: true };
-      let executionError = ambiguous.values().next().value;
+      let executionError = incompleteInventory
+        ? new Error("current-head workflow run inventory is incomplete")
+        : ambiguous.values().next().value;
       let latestExecution: number | undefined;
       for (const { created, run } of executionCandidates) {
         try {

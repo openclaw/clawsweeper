@@ -269,9 +269,22 @@ test("a still-current assignment uses its first removal, not subsequent label ch
     "stalled_unproven_pr",
     "low_signal_unmergeable_pr",
   ] as const) {
-    const check = (days = 30) =>
-      guards.inactivityHandoffBlock({ ...currentItem, labels: [] }, days, reason);
+    const check = (days = 30, labels: string[] = []) =>
+      guards.inactivityHandoffBlock({ ...currentItem, labels }, days, reason);
     assigned = ago(80);
+    timeline = [change("labeled", 80), change("unlabeled", 40)];
+    assert.equal(check(), null);
+    timeline.push(change("labeled", 1));
+    assert.equal(check(30, [waiting]), null, reason + " cannot revive an expired assignment");
+    assert.match(check(60, [waiting])?.reason ?? "", /since removal of/);
+    assert.equal(check(30, [waiting, "no-stale"])?.closePolicyHoldVerified, true);
+    assigned = ago(0.5);
+    assert.match(check(30, [waiting])?.reason ?? "", /blocks inactivity auto-close/);
+    assert.equal(check(30, [waiting])?.closePolicyHoldVerified, true);
+    assigned = ago(80);
+    timeline[1].created_at = "";
+    assert.match(check(30, [waiting])?.reason ?? "", /cannot date/);
+    assert.equal(check(30, [waiting])?.closePolicyHoldVerified, undefined);
     timeline = [change("unlabeled", 40), change("labeled", 2), change("unlabeled", 1)];
     assert.equal(check(), null, reason + " does not renew an expired release");
     assert.equal(check(60)?.closePolicyHoldVerified, true);
@@ -310,6 +323,7 @@ test("recent current-head force pushes survive unrelated CI ambiguity without co
     pull_requests: [],
   };
   let timeline: unknown[] = [push];
+  let inventory: { workflow_runs: unknown[]; total_count?: number } = { workflow_runs: [approval] };
   let filteredReads = 0;
   const makeGuards = () =>
     createApplyGuards({
@@ -343,7 +357,7 @@ test("recent current-head force pushes survive unrelated CI ambiguity without co
             },
           };
         }
-        if (path.includes("actions/runs?")) return { workflow_runs: [approval] };
+        if (path.includes("actions/runs?")) return inventory;
         if (path.includes("/jobs?")) assert.fail("ambiguous approval must not read jobs");
         return {
           head,
@@ -400,6 +414,47 @@ test("recent current-head force pushes survive unrelated CI ambiguity without co
   assert.equal(activity.ciAuthorizationPending, undefined);
   assert.equal(activity.firstStartAtMs, undefined);
   assert.equal(filteredReads, 1, "use the bounded typed reader when no timeline is supplied");
+  const skips = Array.from({ length: 100 }, (_, index) => ({
+    ...approval,
+    id: 100 + index,
+    workflow_id: 200 + index,
+    created_at: ago(80),
+    conclusion: "skipped",
+    pull_requests: [{ number: 321 }],
+  }));
+  for (const page of [
+    { workflow_runs: skips, total_count: 100 },
+    { workflow_runs: skips, total_count: 101 },
+    { workflow_runs: [{ ...approval, pull_requests: [{ number: 321 }] }], total_count: 2 },
+  ]) {
+    inventory = page;
+    const result = check();
+    assert.equal(result.publication, null);
+    assert.equal(result.live?.verified, true);
+    assert.match(result.live?.reason ?? "", /60 days without author comments or head activity/);
+    const activity = makeGuards().pullRequestHeadActivity(321, { head }, timeline, true, {
+      days: 60,
+      lowSignal: true,
+    });
+    assert.equal(activity.headActivityAtMs, Date.parse(push.created_at));
+    assert.equal(activity.ciAuthorizationPending, undefined);
+    assert.equal(activity.firstStartAtMs, undefined);
+  }
+  inventory = { workflow_runs: skips, total_count: 101 };
+  for (const events of [
+    [],
+    [{ ...push, created_at: ago(61) }],
+    [{ ...push, commit_id: "e".repeat(40) }],
+    [{ ...push, created_at: "" }],
+    [{ ...push, created_at: ago(-1) }],
+  ]) {
+    timeline = events;
+    const result = check();
+    assert.equal(result.publication?.closePolicyHoldVerified, undefined);
+    assert.match(result.publication?.reason ?? "", /run inventory is incomplete/);
+    assert.equal(result.live?.verified, false);
+    assert.match(result.live?.reason ?? "", /run inventory is incomplete/);
+  }
 });
 
 test("policy receipts distinguish pending CI and recovered first attempts from incomplete reads", () => {
