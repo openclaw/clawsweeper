@@ -297,7 +297,11 @@ function graphqlNode(kind: "issue" | "pull_request") {
   };
 }
 
-function graphqlRecord(kind: "issue" | "pull_request", node = graphqlNode(kind)) {
+function graphqlRecord(
+  kind: "issue" | "pull_request",
+  node = graphqlNode(kind),
+  repo = "openclaw/openclaw",
+) {
   return reviewStructuralRecordFromGraphql({
     response: {
       data: {
@@ -306,7 +310,7 @@ function graphqlRecord(kind: "issue" | "pull_request", node = graphqlNode(kind))
         },
       },
     },
-    repo: "openclaw/openclaw",
+    repo,
     number: 123,
     kind,
     targetHeadSha: TARGET_SHA,
@@ -604,6 +608,22 @@ test("relation-sensitive records always force full hydration", () => {
     hit: false,
     reason: "relation_context_present",
   });
+});
+
+test("relation scans skip plain text and reset cached matches per repository", () => {
+  const node = graphqlNode("issue");
+  const related = (repo: string, body: string) =>
+    graphqlRecord("issue", { ...node, body }, repo)?.relationSensitive;
+  const repo = "example/a.b";
+  const link = "https://github.com/example/a.b/issues/456";
+  assert.equal(related(repo, "Plain text without references"), false);
+  assert.equal(related(repo, link), true);
+  assert.equal(related(repo, "#456"), true);
+  assert.equal(related("example/other", link), false);
+  assert.equal(related(repo, link), true);
+  assert.equal(related(repo, "https://github.com/example/axb/pull/456"), false);
+  assert.equal(related(repo, "#123 #0 word#456 /#456"), false);
+  assert.equal(related(repo, "#123 then https://github.com/example/a.b/pull/789"), true);
 });
 
 test("GraphQL decoder detects explicit and external relation sources", () => {
