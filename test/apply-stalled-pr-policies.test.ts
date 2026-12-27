@@ -91,7 +91,7 @@ test("a leased same-head replacement preserves the original handback without ren
     priorLabelEvents: unknown[] = [],
     failedCheck = false,
   ) => {
-    const proofDecision = kind === "proof-decision";
+    const proofDecision = kind === "proof-decision" || kind === "author-proof";
     const nextStep =
       proofDecision || kind === "none"
         ? { kind: "none", text: "" }
@@ -120,8 +120,11 @@ test("a leased same-head replacement preserves the original handback without ren
               realBehaviorProof: {
                 status: "insufficient",
                 evidenceKind: "not_applicable",
-                needsContributorAction: false,
-                summary: "Maintainer proof decision required.",
+                needsContributorAction: kind === "author-proof",
+                summary:
+                  kind === "author-proof"
+                    ? "Show the runtime behavior."
+                    : "Maintainer proof decision required.",
               },
             }
           : {}),
@@ -180,6 +183,31 @@ test("a leased same-head replacement preserves the original handback without ren
   assert.equal(durableReviewCausalIdentity(stale, 321), null);
   assert.doesNotMatch(stale.body, /clawsweeper-(verdict|review-state|review-version)[: ]/);
   const afterCleanup = render("required", ago(10), 100, stale, [], pushedHead);
+  const proofReturn = render("author-proof", ago(10), 106, stale, [], pushedHead, [], true);
+  const proofOnly = render("author-proof", ago(9), 108, proofReturn, [], pushedHead);
+  assert.deepEqual(durableReviewCausalIdentity(proofOnly, 321)?.priorHead, {
+    kind: "waiting_on_maintainer",
+    sha,
+    reviewedAt: assigned,
+  });
+  assert.match(proofOnly.body, /clawsweeper-verdict:needs-human .* hold=proof findings=0/);
+  assert.match(proofOnly.body, /Blocked before merge/);
+  assert.match(proofReturn.body, /Add real behavior proof/);
+  assert.match(proofReturn.body, /build did not pass/);
+  assert.match(proofReturn.body, /Blocked before merge/);
+  assert.match(proofReturn.body, /clawsweeper-verdict:needs-human .* hold=blocked findings=0/);
+  assert.doesNotMatch(proofReturn.body, /clawsweeper-verdict:pass | handoff=/);
+  assert.deepEqual(durableReviewCausalIdentity(proofReturn, 321)?.priorHead, {
+    kind: "waiting_on_maintainer",
+    sha,
+    reviewedAt: assigned,
+  });
+  const maintainerProof = render("proof-decision", ago(10), 107, stale, [], pushedHead, [], true);
+  assert.equal(durableReviewCausalIdentity(maintainerProof, 321)?.priorHead, undefined);
+  assert.equal(
+    durableReviewCausalIdentity(maintainerProof, 321)?.handoff,
+    "needs_maintainer_proof_decision",
+  );
   const mixed = render("required", ago(10), 103, stale, [], pushedHead, [], true);
   assert.match(mixed.body, /Required check/);
   assert.match(mixed.body, /clawsweeper-verdict:needs-human .* hold=blocked /);
@@ -503,6 +531,7 @@ function stalledPrApplyGhMock(
     headCommittedAt?: string;
     sourceRunCreatedAts?: string[];
     sourceRunConclusions?: string[];
+    executions?: string[];
     sharedSource?: boolean;
     handoffReleasedAt?: string;
     sourceRunHeadBranch?: string;
@@ -533,6 +562,7 @@ function stalledPrApplyGhMock(
       run_attempt: 1,
       head_sha: "head-sha",
       conclusion: options.sourceRunConclusions?.[index],
+      ...(options.executions ? { status: "completed" } : {}),
       created_at,
       head_branch: options.sourceRunHeadBranch ?? "branch",
       head_repository: { full_name: "fork/openclaw", id: 99 },
@@ -716,7 +746,10 @@ if (args[0] === "api" && args[1] === "graphql") {
   console.log(JSON.stringify(args.includes("--slurp") ? [prs] : prs));
 } else if(path.includes("/jobs?filter=all&")) {
   const run = ${JSON.stringify(sourceRuns)}.find(r=>path.includes("/runs/"+r.id+"/jobs?"));
-  console.log(JSON.stringify({total_count:1,jobs:[{run_id:run.id,head_sha:run.head_sha,started_at:run.created_at,steps:[{status:"completed",conclusion:"failure",started_at:run.created_at}]}]}));
+  const execution = ${JSON.stringify(options.executions ?? [])}[run.id-1] ?? run.created_at;
+  const retained = ["cancelled", "skipped", "undated"].includes(execution);
+  const job = retained ? {status:"completed", conclusion:execution==="undated"?"cancelled":execution,steps:execution==="undated"?[{status:"completed",conclusion:"failure"}]:[]} : {started_at:execution,steps:[{status:"completed",conclusion:"failure",started_at:execution}]};
+  console.log(JSON.stringify({total_count:1,jobs:[{run_id:run.id,head_sha:run.head_sha,...job}]}));
 } else if (args[0] === "api" && /\\/commits\\/head-sha\\/status(?:\\?|$)/.test(path)) {
   console.log(JSON.stringify({ state: ${JSON.stringify(combinedStatusState)}, total_count: 0, statuses: [] }));
 } else if (args[0] === "api" && /\\/commits\\/head-sha\\/check-runs(?:\\?|$)/.test(path)) {
@@ -1075,6 +1108,49 @@ test("public publication reads cannot hide maintainer identity from destructive 
   }
 });
 
+test("abandonment respects the latest first execution regardless of run creation order", () => {
+  const ago = (days: number) => new Date(Date.now() - days * 86400000).toISOString();
+  for (const reverse of [true, false]) {
+    const ordered = (values: string[]) => (reverse ? values.reverse() : values);
+    const check = (days: number) =>
+      runStalledPrApply({
+        report: abandonedCloseReport(),
+        closeReason: "abandoned_pr",
+        ghOptions: {
+          sourceRunPullNumber: 321,
+          sourceRunCreatedAts: ordered([ago(90), ago(50)]),
+          sourceRunConclusions: ["failure", "failure"],
+          executions: ordered([ago(days), ago(40)]),
+        },
+      }).entries[0];
+    const recent = check(1);
+    assert.equal(recent?.action, "kept_open");
+    assert.match(recent?.reason ?? "", /30 days since first CI execution/);
+    assert.equal(check(45)?.action, "closed");
+  }
+});
+test("abandonment distinguishes terminal unstarted jobs from missing execution dates", () => {
+  const ago = (days: number) => new Date(Date.now() - days * 86400000).toISOString();
+  for (const execution of ["cancelled", "skipped", "undated"]) {
+    const result = runStalledPrApply({
+      report: abandonedCloseReport(),
+      closeReason: "abandoned_pr",
+      ghOptions: {
+        sourceRunPullNumber: 321,
+        sourceRunCreatedAts: [ago(50), ago(1)],
+        sourceRunConclusions: ["failure", "cancelled"],
+        executions: [ago(45), execution],
+      },
+    });
+    assert.equal(
+      result.entries[0]?.action,
+      execution === "undated" ? "kept_open" : "closed",
+      execution,
+    );
+    if (execution === "undated")
+      assert.match(result.entries[0]?.reason ?? "", /first CI execution is unavailable/);
+  }
+});
 test("apply dry-run closes an abandoned PR with failing checks", () => {
   const result = runStalledPrApply({
     report: abandonedCloseReport(),

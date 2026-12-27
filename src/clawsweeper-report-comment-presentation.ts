@@ -33,7 +33,7 @@ import {
   labelTransitionJustificationsMarkdown,
 } from "./clawsweeper-label-presentation.js";
 import {
-  authorHandbackWithRequiredCheck,
+  blockedAuthorHandback,
   reviewAutomationMarkersFromReport,
   reviewVersionMarkerFromReport,
 } from "./clawsweeper-review-comment-automation.js";
@@ -363,7 +363,7 @@ function renderKeepOpenCommentFromReport(
     );
   const verdictLine = reviewFailed
     ? "ClawSweeper review: did not complete due to Codex infrastructure failure."
-    : reviewReadiness && authorHandbackWithRequiredCheck(reviewReadiness, options)
+    : reviewReadiness && blockedAuthorHandback(reviewReadiness, options)
       ? "Codex review: needs changes before merge."
       : reviewReadiness?.state === "blocked"
         ? hasRealBehaviorProofBlocker

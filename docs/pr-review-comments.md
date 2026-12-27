@@ -1128,7 +1128,9 @@ fields do not establish an assignment.
 When a required check also blocks a verified return to the author, the
 review state and history record `needs-changes` for the handback. The human
 verdict, merge-readiness block and failed-check checklist remain in place.
-A required check alone is not a return to the author.
+An explicit contributor proof request preserves the same handback even
+after the check recovers. Neither a required check alone nor a proof
+decision owned by a maintainer is a return to the author.
 
 Every PR `needs-human` verdict has two required typed attributes for review consumers.
 Neither attribute enrolls a repair or merge workflow.

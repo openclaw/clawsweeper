@@ -738,6 +738,7 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
     )
       throw new Error("CI execution identity is incomplete");
     let earliest: number | undefined;
+    let unexecuted = run.status === "completed" && run.conclusion === "cancelled";
     let count = 0;
     for (let page = 1; page <= 10; page++) {
       const response = ghJson<{ jobs?: unknown[]; total_count?: number }>([
@@ -750,6 +751,14 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
         const entry = asRecord(job);
         if (entry.run_id !== id || entry.head_sha !== headSha)
           throw new Error("CI job identity changed");
+        unexecuted &&=
+          entry.status === "completed" &&
+          (entry.conclusion === "cancelled" || entry.conclusion === "skipped") &&
+          Array.isArray(entry.steps) &&
+          entry.steps.every((step) => {
+            const s = asRecord(step);
+            return (s.conclusion === "skipped" || s.conclusion === "cancelled") && !s.started_at;
+          });
         const start = Date.parse(nonBlankStringOrUndefined(entry.started_at) ?? "");
         if (
           !Array.isArray(entry.steps) ||
@@ -770,14 +779,7 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
         if (start >= created && start <= Date.now()) earliest = Math.min(earliest ?? start, start);
       }
       count += response.jobs.length;
-      if (
-        count === 0 &&
-        response.total_count === 0 &&
-        run.status === "completed" &&
-        run.conclusion === "cancelled"
-      )
-        return null;
-      if (count === response.total_count) return earliest;
+      if (count === response.total_count) return unexecuted ? null : earliest;
       if (response.jobs.length < 100) break;
     }
     throw new Error("CI job history incomplete");
@@ -796,16 +798,10 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
   } {
     let firstStartAtMs: number | undefined;
     const headSha = typeof pull.head?.sha === "string" ? pull.head.sha : "";
+    const decided = new Set<unknown>();
+    const approvals = new Set<unknown>();
+    const executionCandidates: { created: number; run: Record<string, unknown> }[] = [];
     const ambiguous = new Map<unknown, Error>();
-    const clearedApprovals = new Set<unknown>();
-    const executionCandidates = new Map<
-      unknown,
-      { created: number; run: Record<string, unknown> }[]
-    >();
-    const workflows = new Map<
-      unknown,
-      { created: number; needsApproval: boolean; run: Record<string, unknown> }
-    >();
     let headActivityAtMs: number | null = null;
     const observe = (value: unknown): void => {
       const ms = Date.parse(typeof value === "string" ? value : "");
@@ -877,10 +873,9 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
           if (!forkCancellation) observe(record.created_at);
           if (!checkAuthorization) continue;
           const workflow = record.workflow_id ?? record.path ?? record;
-          if (ambiguous.has(workflow)) continue;
-          if (workflows.has(workflow) || (clearedApprovals.has(workflow) && needsApproval)) {
+          if (decided.has(workflow) && (needsApproval || record.conclusion === "skipped")) {
             if (!Number.isFinite(runCreatedAtMs)) {
-              workflows.delete(workflow);
+              approvals.delete(workflow);
               ambiguous.set(
                 workflow,
                 new Error("current-head CI authorization evidence is incomplete"),
@@ -928,65 +923,49 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
           } catch (error) {
             rethrowApplyReadLimit(error);
             if (record.conclusion === "skipped" && !needsApproval) continue;
-            ambiguous.set(workflow, error instanceof Error ? error : new Error(String(error)));
+            if (!decided.has(workflow)) {
+              ambiguous.set(workflow, error instanceof Error ? error : new Error(String(error)));
+              decided.add(workflow);
+            }
             continue;
           }
-          if (record.conclusion === "skipped" && !needsApproval) {
+          if (needsApproval || record.conclusion === "skipped") {
             if (
               !Number.isFinite(runCreatedAtMs) ||
               runCreatedAtMs > Date.now() ||
               record.head_sha !== headSha
-            )
+            ) {
+              if (needsApproval) {
+                ambiguous.set(
+                  workflow,
+                  new Error("current-head CI authorization evidence is incomplete"),
+                );
+                decided.add(workflow);
+              }
               continue;
-            clearedApprovals.add(workflow);
-            continue;
+            }
+            if (needsApproval) approvals.add(workflow);
+          } else if (
+            sourceRepo?.toLowerCase() !== targetRepo().toLowerCase() &&
+            (record.id !== undefined || record.run_attempt !== undefined)
+          ) {
+            executionCandidates.push({ created: runCreatedAtMs, run: record });
           }
-          if (terminalCancellation) {
-            const history = executionCandidates.get(workflow) ?? [];
-            history.push({ created: runCreatedAtMs, run: record });
-            executionCandidates.set(workflow, history);
-            clearedApprovals.add(workflow);
-            continue;
-          }
-          workflows.set(workflow, { created: runCreatedAtMs, needsApproval, run: record });
+          decided.add(workflow);
         }
       }
-      for (const [workflow, { created, needsApproval, run }] of workflows) {
-        if (!needsApproval) continue;
-        if (!Number.isFinite(created) || created > Date.now() || run.head_sha !== headSha) {
-          ambiguous.set(
-            workflow,
-            new Error("current-head CI authorization evidence is incomplete"),
-          );
-          continue;
-        }
-        return { headSha, headActivityAtMs, ciAuthorizationPending: true };
-      }
-      for (const [workflow, selected] of workflows) {
-        const history = executionCandidates.get(workflow) ?? [];
-        history.push(selected);
-        executionCandidates.set(workflow, history);
-      }
-      for (const [workflow, history] of executionCandidates) {
-        for (const { created, run } of history) {
-          const sourceRepo =
-            pull.head?.repo?.full_name ??
-            nonBlankStringOrUndefined(asRecord(run.head_repository).full_name);
-          if (sourceRepo?.toLowerCase() === targetRepo().toLowerCase()) break;
-          if (run.id === undefined && run.run_attempt === undefined) break;
-          if (!Number.isFinite(created) || created > Date.now() || run.head_sha !== headSha)
-            throw new Error("current-head CI authorization evidence is incomplete");
-          const at = firstExecution(run, headSha, created);
-          if (at === null) continue;
-          if (at === undefined) throw new Error("first CI execution is unavailable");
-          observe(new Date(at).toISOString());
-          if (at > created || run.conclusion === "cancelled")
-            firstStartAtMs = Math.max(firstStartAtMs ?? 0, at);
-          ambiguous.delete(workflow);
-          break;
-        }
-      }
+      if (approvals.size) return { headSha, headActivityAtMs, ciAuthorizationPending: true };
       if (ambiguous.size) throw ambiguous.values().next().value;
+      for (const { created, run } of executionCandidates) {
+        if (!Number.isFinite(created) || created > Date.now() || run.head_sha !== headSha)
+          throw new Error("current-head CI authorization evidence is incomplete");
+        const at = firstExecution(run, headSha, created);
+        if (at === null) continue;
+        if (at === undefined) throw new Error("first CI execution is unavailable");
+        observe(new Date(at).toISOString());
+        if (at > created || run.conclusion === "cancelled")
+          firstStartAtMs = Math.max(firstStartAtMs ?? 0, at);
+      }
       for (const event of timeline ?? headRefForcePushedEvents(number)) {
         const record = asRecord(event);
         const commitId =

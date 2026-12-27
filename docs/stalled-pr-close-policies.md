@@ -65,9 +65,11 @@ a hold. An associated skip clears a prior approval but does not erase the last
 non-skipped run's execution date.
 Ordinary same-repository CI does not need approval-release evidence; an empty
 canceled run does not block inactivity. For potentially gated fork runs use the
-earliest job start backed by an executed step across all attempts of that run:
-an approval-only attempt does not start the clock, and a later retry cannot
-restart it. A completed fork cancellation with a verified empty jobs inventory
+earliest job start backed by an executed step across all attempts of each
+associated run. The latest of those first executions counts, even if an
+older run waited longer for authorization. A retry of one run cannot reset
+its first execution. A complete terminal cancellation with no jobs, or only
+canceled or skipped jobs whose steps demonstrably never started,
 does not erase an earlier execution or extend the inactivity clock on its own.
 Its creation date does not count as source activity. Without another dated
 source event, the existing missing-evidence guard still keeps the PR open.
