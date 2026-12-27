@@ -89,11 +89,13 @@ test("a leased same-head replacement preserves the original handback without ren
     labels: string[] = [],
     head = sha,
     priorLabelEvents: unknown[] = [],
+    failedCheck = false,
   ) => {
     const proofDecision = kind === "proof-decision";
-    const nextStep = proofDecision
-      ? { kind: "none", text: "" }
-      : { kind, text: "Verify this behavior." };
+    const nextStep =
+      proofDecision || kind === "none"
+        ? { kind: "none", text: "" }
+        : { kind, text: "Verify this behavior." };
     const report = withReviewRecord(
       reviewReportFrontMatter({
         number: 321,
@@ -103,6 +105,9 @@ test("a leased same-head replacement preserves the original handback without ren
         ...(proofDecision ? { author_association: "CONTRIBUTOR" } : {}),
         pull_head_sha: head,
         review_lease_comment_id: lease,
+        ...(failedCheck
+          ? { reviewed_required_checks: JSON.stringify([{ name: "build", failed: true }]) }
+          : {}),
         next_step: JSON.stringify(nextStep),
       }),
       {
@@ -175,6 +180,28 @@ test("a leased same-head replacement preserves the original handback without ren
   assert.equal(durableReviewCausalIdentity(stale, 321), null);
   assert.doesNotMatch(stale.body, /clawsweeper-(verdict|review-state|review-version)[: ]/);
   const afterCleanup = render("required", ago(10), 100, stale, [], pushedHead);
+  const mixed = render("required", ago(10), 103, stale, [], pushedHead, [], true);
+  assert.match(mixed.body, /Required check/);
+  assert.match(mixed.body, /clawsweeper-verdict:needs-human .* hold=blocked /);
+  assert.doesNotMatch(mixed.body, /clawsweeper-verdict:pass /);
+  assert.match(mixed.body, /^Codex review: needs changes/);
+  assert.match(mixed.body, /Blocked before merge/);
+  assert.match(mixed.body, /build did not pass/);
+  const repeatedMixed = render("required", ago(9), 105, mixed, [], pushedHead, [], true);
+  assert.deepEqual(durableReviewCausalIdentity(repeatedMixed, 321)?.priorHead, {
+    kind: "waiting_on_maintainer",
+    sha,
+    reviewedAt: assigned,
+  });
+  assert.match(repeatedMixed.body, /build did not pass/);
+  assert.deepEqual(durableReviewCausalIdentity(mixed, 321)?.priorHead, {
+    kind: "waiting_on_maintainer",
+    sha,
+    reviewedAt: assigned,
+  });
+  const checkOnly = render("none", ago(10), 104, stale, [], pushedHead, [], true);
+  assert.equal(durableReviewCausalIdentity(checkOnly, 321)?.state, "blocked");
+  assert.equal(durableReviewCausalIdentity(checkOnly, 321)?.priorHead, undefined);
   assert.deepEqual(durableReviewCausalIdentity(afterCleanup, 321)?.priorHead, {
     kind: "waiting_on_maintainer",
     sha,

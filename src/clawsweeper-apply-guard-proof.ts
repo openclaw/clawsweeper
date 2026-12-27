@@ -12,6 +12,7 @@ import {
 import type { Item } from "./clawsweeper-types.js";
 import {
   prAutoCloseExemptLabel,
+  rethrowApplyReadLimit,
   type ApplyGuardActivity,
   type GuardReads,
 } from "./clawsweeper-apply-guard-activity.js";
@@ -132,6 +133,7 @@ export function createApplyGuardProof(
     try {
       return stalledUnprovenPrApplyBlockReason(number, item);
     } catch (error) {
+      rethrowApplyReadLimit(error);
       return `stalled-unproven liveness check failed: ${
         error instanceof Error ? error.message : String(error)
       }`;
@@ -170,6 +172,7 @@ export function createApplyGuardProof(
     try {
       return abandonedPrApplyBlockReason(number, item);
     } catch (error) {
+      rethrowApplyReadLimit(error);
       return `abandoned-PR liveness check failed: ${
         error instanceof Error ? error.message : String(error)
       }`;

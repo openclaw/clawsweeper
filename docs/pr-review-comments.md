@@ -1125,6 +1125,11 @@ verdict or a live hold. Only a later author verdict on that specific current
 head can carry the assignment forward. Older stale notices without those
 fields do not establish an assignment.
 
+When a required check also blocks a verified return to the author, the
+review state and history record `needs-changes` for the handback. The human
+verdict, merge-readiness block and failed-check checklist remain in place.
+A required check alone is not a return to the author.
+
 Every PR `needs-human` verdict has two required typed attributes for review consumers.
 Neither attribute enrolls a repair or merge workflow.
 

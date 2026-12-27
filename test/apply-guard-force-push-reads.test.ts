@@ -356,6 +356,31 @@ test("only a complete terminal fork cancellation can lack jobs without losing ea
   const ran = check({ total_count: 1, jobs: [immediate] }, [recent]);
   assert.equal(ran.headActivityAtMs, Date.parse(recent.created_at));
   assert.equal(ran.firstStartAtMs, Date.parse(recent.created_at));
+  const interrupted = {
+    ...executed,
+    run_id: 31,
+    steps: [
+      {
+        status: "completed",
+        conclusion: "cancelled",
+        started_at,
+        completed_at: "2026-02-10T00:01:00Z",
+      },
+    ],
+  };
+  const interruptedActivity = check({ total_count: 1, jobs: [interrupted] });
+  assert.equal(interruptedActivity.headActivityAtMs, Date.parse(started_at));
+  assert.equal(interruptedActivity.firstStartAtMs, Date.parse(started_at));
+  for (const step of [
+    { status: "completed", conclusion: "cancelled" },
+    { status: "completed", conclusion: "skipped", started_at },
+    { status: "completed", conclusion: "cancelled", started_at: "2026-01-01T00:00:00Z" },
+  ]) {
+    assert.throws(
+      () => check({ total_count: 1, jobs: [{ ...interrupted, steps: [step] }] }),
+      /first CI execution/,
+    );
+  }
   assert.equal(check(empty, [prior, cancelled]).firstStartAtMs, Date.parse(started_at));
   assert.equal(
     check({ total_count: 1, jobs: [{ ...executed, run_id: 31 }] }).firstStartAtMs,

@@ -10,6 +10,7 @@ import {
   lowSignalUnmergeablePrConflictBlockReason,
   maintainerAssociatedEntries,
   prAutoCloseExemptLabel,
+  rethrowApplyReadLimit,
   type ApplyGuardActivity,
   type GuardReads,
 } from "./clawsweeper-apply-guard-activity.js";
@@ -104,6 +105,7 @@ export function createApplyGuardPolicy(
     try {
       return lowSignalUnmergeablePrApplyBlock(number, staleMinAgeDays);
     } catch (error) {
+      rethrowApplyReadLimit(error);
       return {
         reason: `low-signal conflict/activity check failed: ${
           error instanceof Error ? error.message : String(error)

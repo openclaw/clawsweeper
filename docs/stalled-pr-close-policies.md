@@ -73,6 +73,9 @@ Its creation date does not count as source activity. Without another dated
 source event, the existing missing-evidence guard still keeps the PR open.
 Low-signal rechecks use the same verified execution dates: a canceled run
 that executed steps counts from its first execution, not from cancellation.
+A completed step interrupted by cancellation counts when its start is dated
+within the job. Skipped or undated steps are not execution evidence. GitHub
+quota and runtime limits defer apply through the existing retry handler.
 Missing execution history keeps the PR open without a receipt. An older run
 superseded by a newer result does not. A failing job, timeout, arbitrary check
 name or free-text request is not proof of authorization. No new hold applies

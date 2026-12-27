@@ -49,6 +49,26 @@ export function reviewVersionMarkerFromReport(markdown: string): string {
   return `<!-- clawsweeper-review-version ${attrs} -->`;
 }
 
+export function authorHandbackWithRequiredCheck(
+  readiness: PullRequestReviewReadiness,
+  options: ReviewCommentRenderOptions,
+): boolean {
+  const previous = options.previousReviewIdentity;
+  return (
+    readiness.state === "blocked" &&
+    !readiness.normalizationFailed &&
+    (options.prStatusKind === "waiting_on_author" ||
+      options.prStatusKind === "actively_grinding" ||
+      options.prStatusKind === "needs_proof") &&
+    readiness.items.some((item) => item.requiredCheck) &&
+    readiness.items.some((item) => item.state === "needs-changes" && !item.requiredCheck) &&
+    Boolean(
+      previous?.headSha &&
+      (previous.headSha === readiness.headSha ? previous.priorHead : previous.assignedToMaintainer),
+    )
+  );
+}
+
 export function reviewAutomationMarkersFromReport(
   markdown: string,
   precomputedReadiness?: PullRequestReviewReadiness,
@@ -113,8 +133,14 @@ export function reviewAutomationMarkersFromReport(
   // other value. An awaiting-maintainer review therefore publishes `blocked` plus an
   // additive `hold=maintainer_decision` attribute, which v1 readers ignore.
   const awaitingMaintainer = reviewReadiness.state === "awaiting-maintainer";
-  const markerState: PullRequestReviewMarkerState =
-    reviewReadiness.state === "awaiting-maintainer" ? "blocked" : reviewReadiness.state;
+  const markerState: PullRequestReviewMarkerState = authorHandbackWithRequiredCheck(
+    reviewReadiness,
+    options,
+  )
+    ? "needs-changes"
+    : reviewReadiness.state === "awaiting-maintainer"
+      ? "blocked"
+      : reviewReadiness.state;
   const priorHead =
     hasDurableReviewIdentity &&
     decision === "keep_open" &&

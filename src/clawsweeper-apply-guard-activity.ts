@@ -4,7 +4,8 @@ import {
   NEEDS_MAINTAINER_REVIEW_LABEL,
   NEEDS_PRODUCT_DECISION_LABEL,
 } from "./repair/exact-review-guard-labels.js";
-import { isGitHubNotFoundError } from "./github-retry.js";
+import { GitHubRateLimitError, isGitHubNotFoundError } from "./github-retry.js";
+import { GitHubRuntimeBudgetError } from "./clawsweeper-github-runtime.js";
 import {
   ABANDONED_PR_MIN_INACTIVE_DAYS,
   DAY_MS,
@@ -32,6 +33,11 @@ import { isOlderThanDays } from "./iso-time.js";
 import { reportReviewDecision } from "./report-review-decision.js";
 import { githubHumanContentEditTimes } from "./github-content-edits.js";
 import { readCommitChecks } from "./github-commit-checks.js";
+
+export function rethrowApplyReadLimit(error: unknown): void {
+  if (error instanceof GitHubRateLimitError || error instanceof GitHubRuntimeBudgetError)
+    throw error;
+}
 
 export function maintainerAssociatedEntries(entries: readonly unknown[]): unknown[] {
   return entries.filter((entry) =>
@@ -397,6 +403,7 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
           return verified("inactivity requires " + days + " days since first CI execution");
         }
       } catch (error) {
+        rethrowApplyReadLimit(error);
         unavailable = {
           reason:
             "cannot verify inactivity handoff history: " +
@@ -482,6 +489,7 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
         return unavailable;
       return verified(status.name + " blocks inactivity auto-close");
     } catch (error) {
+      rethrowApplyReadLimit(error);
       return {
         reason:
           "cannot verify inactivity handoff history: " +
@@ -747,10 +755,14 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
           !Array.isArray(entry.steps) ||
           !entry.steps.some((step) => {
             const s = asRecord(step);
+            const stepStart = Date.parse(nonBlankStringOrUndefined(s.started_at) ?? "");
             return (
               s.status === "completed" &&
-              (s.conclusion === "success" || s.conclusion === "failure") &&
-              Date.parse(nonBlankStringOrUndefined(s.started_at) ?? "") >= start
+              (s.conclusion === "success" ||
+                s.conclusion === "failure" ||
+                s.conclusion === "cancelled") &&
+              stepStart >= start &&
+              stepStart <= Date.now()
             );
           })
         )
@@ -914,6 +926,7 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
               }
             }
           } catch (error) {
+            rethrowApplyReadLimit(error);
             if (record.conclusion === "skipped" && !needsApproval) continue;
             ambiguous.set(workflow, error instanceof Error ? error : new Error(String(error)));
             continue;

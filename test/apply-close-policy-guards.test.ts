@@ -15,6 +15,8 @@ import {
   liveApplyCloseReasonPolicyBlock,
 } from "../dist/clawsweeper-apply-close-policies.js";
 import { LiveReadGeneration } from "../dist/live-read-generation.js";
+import { GitHubRateLimitError } from "../dist/github-retry.js";
+import { GitHubRuntimeBudgetError } from "../dist/clawsweeper-github-runtime.js";
 import { GitcrawlContextNotPreparedError } from "../dist/gitcrawl-cluster-service.js";
 import type { ReportEntry } from "../src/clawsweeper-types.ts";
 import {
@@ -365,6 +367,56 @@ test("low-signal rechecks keep verified canceled execution dates but not empty c
   assert.equal(check(ago(70)), null);
   assert.equal(check(ago(1))?.verified, true);
   assert.equal(check(null)?.verified, false);
+});
+
+test("handoff reads preserve the typed retry error at each boundary", () => {
+  const head = { sha: "e".repeat(40), ref: "feature", repo: { full_name: "fork/project" } };
+  const run = {
+    id: 33,
+    workflow_id: 1,
+    head_sha: head.sha,
+    event: "pull_request",
+    head_branch: head.ref,
+    head_repository: head.repo,
+    pull_requests: [],
+    created_at: "2026-03-01T00:00:00Z",
+    conclusion: "failure",
+  };
+  for (const error of [
+    new GitHubRateLimitError(new Error("rate limited until 2027-01-01T00:00:00Z")),
+    new GitHubRuntimeBudgetError("budget reached"),
+  ]) {
+    for (const endpoint of ["/timeline", "actions/runs?", "pulls?state=all", "/jobs?"]) {
+      const read = (path: string) => {
+        if (path.includes(endpoint)) throw error;
+        if (path.includes("actions/runs?")) return { workflow_runs: [run] };
+        if (path.includes("pulls?state=all")) return [{ number: 321, head }];
+        if (path.endsWith("/pulls/321"))
+          return {
+            head,
+            created_at: "2026-01-01T00:00:00Z",
+            mergeable: false,
+            mergeable_state: "dirty",
+          };
+        return [];
+      };
+      const guards = createApplyGuards({
+        targetRepo: () => "example/project",
+        ghPaged: read,
+        ghJson: ([, path]: string[]) => read(path),
+      } as never);
+      assert.throws(
+        () => guards.inactivityHandoffBlock(currentItem, 60, "low_signal_unmergeable_pr"),
+        (e) => e === error,
+        endpoint,
+      );
+      assert.throws(
+        () => guards.lowSignalUnmergeablePrApplyBlockReasonSafe(321, 60),
+        (e) => e === error,
+        endpoint,
+      );
+    }
+  }
 });
 
 test("fresh low-signal Actions failures do not verify a hold", () => {
