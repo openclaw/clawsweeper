@@ -368,6 +368,181 @@ test("low-signal publication counts skipped activity only for the verified PR", 
   assert.equal(check(true, [{ ...skipped, pull_requests: [{ number: 321 }] }])?.verified, true);
 });
 
+test("an empty cancellation does not erase an attributed skip on the same workflow", () => {
+  const ago = (days: number) => new Date(Date.now() - days * 86400000).toISOString();
+  const head = { sha: "b".repeat(40), ref: "feature", repo: { full_name: "fork/project" } };
+  const skip = {
+    id: 7,
+    workflow_id: 1,
+    event: "pull_request",
+    head_sha: head.sha,
+    head_branch: head.ref,
+    head_repository: head.repo,
+    created_at: ago(1),
+    status: "completed",
+    conclusion: "skipped",
+    pull_requests: [{ number: 321 }],
+  };
+  const cancelled = { ...skip, id: 8, created_at: ago(0.5), conclusion: "cancelled" };
+  const check = (runs: unknown[], shared = false) =>
+    createApplyGuards({
+      targetRepo: () => "example/project",
+      ghPaged: (path: string) => {
+        if (path.endsWith("/timeline"))
+          return [{ event: "head_ref_force_pushed", commit_id: head.sha, created_at: ago(95) }];
+        if (path.includes("pulls?state=all"))
+          return [{ number: 321, head }, ...(shared ? [{ number: 322, head }] : [])];
+        return [];
+      },
+      ghJson: ([, path]: string[]) => {
+        if (path.includes("actions/runs?")) return { workflow_runs: runs };
+        if (path.includes("/runs/8/jobs?")) return { total_count: 0, jobs: [] };
+        return {
+          head,
+          mergeable: false,
+          mergeable_state: "dirty",
+          created_at: ago(100),
+          user: { login: "reporter" },
+        };
+      },
+    } as never).lowSignalUnmergeablePrApplyBlockReasonSafe(321, 60);
+  const unnumbered = { ...skip, pull_requests: [] };
+  assert.equal(check([cancelled]), null);
+  assert.equal(check([cancelled, unnumbered], true), null);
+  assert.equal(check([skip, cancelled])?.verified, true);
+  assert.equal(check([cancelled, unnumbered])?.verified, true);
+  assert.equal(check([cancelled, { ...skip, created_at: ago(70) }]), null);
+});
+
+test("an attributed first execution can settle a hold despite unrelated workflow ambiguity", () => {
+  const ago = (days: number) => new Date(Date.now() - days * 86400000).toISOString();
+  const head = { sha: "b".repeat(40), ref: "feature", repo: { full_name: "fork/project" } };
+  const run = {
+    id: 7,
+    workflow_id: 1,
+    event: "pull_request",
+    head_sha: head.sha,
+    head_branch: head.ref,
+    head_repository: head.repo,
+    created_at: ago(90),
+    conclusion: "failure",
+    pull_requests: [{ number: 321 }],
+  };
+  const approval = {
+    ...run,
+    id: 8,
+    workflow_id: 2,
+    created_at: ago(80),
+    conclusion: "action_required",
+    pull_requests: [],
+  };
+  for (const started_at of [ago(1), ago(70)]) {
+    const guards = createApplyGuards({
+      targetRepo: () => "example/project",
+      ghPaged: (path: string) =>
+        path.includes("pulls?state=all")
+          ? [
+              { number: 321, head },
+              { number: 322, head },
+            ]
+          : [],
+      ghJson: ([, path]: string[]) => {
+        if (path.includes("actions/runs?")) return { workflow_runs: [run, approval] };
+        if (path.includes("/runs/7/jobs?"))
+          return {
+            total_count: 1,
+            jobs: [
+              {
+                run_id: 7,
+                head_sha: head.sha,
+                started_at,
+                steps: [{ status: "completed", conclusion: "failure", started_at }],
+              },
+            ],
+          };
+        return {
+          head,
+          created_at: ago(100),
+          mergeable: false,
+          mergeable_state: "dirty",
+          user: { login: "reporter" },
+        };
+      },
+    } as never);
+    const block = guards.inactivityHandoffBlock(currentItem, 60, "low_signal_unmergeable_pr");
+    const recent = Date.parse(started_at) > Date.parse(ago(60));
+    assert.equal(block?.closePolicyHoldVerified, recent ? true : undefined);
+    assert.match(
+      block?.reason ?? "",
+      recent ? /60 days since first CI execution/ : /uniquely identify/,
+    );
+    assert.equal(guards.lowSignalUnmergeablePrApplyBlockReasonSafe(321, 60)?.verified, recent);
+  }
+});
+
+test("approval is independent of unavailable PR label history but not typed read limits", () => {
+  const head = { sha: "b".repeat(40), ref: "feature", repo: { full_name: "fork/project" } };
+  const approval = {
+    id: 7,
+    workflow_id: 1,
+    event: "pull_request",
+    head_sha: head.sha,
+    created_at: "2026-02-01T00:00:00Z",
+    conclusion: "action_required",
+    pull_requests: [{ number: 321 }],
+  };
+  for (const reason of [
+    "abandoned_pr",
+    "stalled_unproven_pr",
+    "low_signal_unmergeable_pr",
+  ] as const) {
+    const check = (workflow_runs: unknown[], failure = new Error("labels unavailable")) => {
+      const read = (path: string) => {
+        if (path === "graphql" || path.endsWith("/timeline")) throw failure;
+        if (path.includes("actions/runs?")) return { workflow_runs };
+        if (path.endsWith("/pulls/321"))
+          return {
+            head,
+            created_at: "2026-01-01T00:00:00Z",
+            mergeable: false,
+            mergeable_state: "dirty",
+          };
+        return [];
+      };
+      return createApplyGuards({
+        targetRepo: () => "example/project",
+        ghPaged: read,
+        ghJson: ([, path]: string[]) => read(path),
+      } as never);
+    };
+    const block = (runs: unknown[], error?: Error) =>
+      check(runs, error).inactivityHandoffBlock(currentItem, inactivityWindow(reason)!, reason);
+    assert.match(block([])?.reason ?? "", /labels unavailable/);
+    assert.equal(block([])?.closePolicyHoldVerified, undefined);
+    assert.equal(
+      block([{ ...approval, head_sha: "a".repeat(40) }])?.closePolicyHoldVerified,
+      undefined,
+    );
+    for (const error of [
+      new GitHubRateLimitError(new Error("rate limited")),
+      new GitHubRuntimeBudgetError("budget reached"),
+    ])
+      assert.throws(
+        () => block([approval], error),
+        (e) => e === error,
+      );
+    assert.equal(block([approval])?.closePolicyHoldVerified, true);
+    assert.match(block([approval])?.reason ?? "", /requires maintainer authorization/);
+    if (reason === "low_signal_unmergeable_pr") {
+      assert.equal(
+        check([approval]).lowSignalUnmergeablePrApplyBlockReasonSafe(321, 60)?.verified,
+        true,
+      );
+      assert.equal(check([]).lowSignalUnmergeablePrApplyBlockReasonSafe(321, 60)?.verified, false);
+    }
+  }
+});
+
 test("verified execution survives an independent job read failure only within the inactivity window", () => {
   const ago = (days: number) => new Date(Date.now() - days * 86400000).toISOString();
   const head = { sha: "b".repeat(40), ref: "feature", repo: { full_name: "fork/project" } };

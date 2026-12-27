@@ -11,6 +11,7 @@ import {
   lowSignalUnmergeablePrConflictBlockReason,
   maintainerAssociatedEntries,
   prAutoCloseExemptLabel,
+  readInactivityTimeline,
   rethrowApplyReadLimit,
   type ApplyGuardActivity,
   type GuardReads,
@@ -83,7 +84,9 @@ export function createApplyGuardPolicy(
     const conflictBlock = lowSignalUnmergeablePrConflictBlockReason(pull);
     if (conflictBlock) return { reason: conflictBlock, verified: pull.mergeable === true };
 
-    const timeline = ghPaged<unknown>(`repos/${targetRepo()}/issues/${number}/timeline`);
+    const { timeline, error: timelineError } = readInactivityTimeline(() =>
+      ghPaged<unknown>(`repos/${targetRepo()}/issues/${number}/timeline`),
+    );
     const headActivity = pullRequestHeadActivity(
       number,
       pull,
@@ -93,7 +96,7 @@ export function createApplyGuardPolicy(
     );
     if (headActivity.ciAuthorizationPending)
       return verified("current-head CI requires maintainer authorization");
-    return lowSignalUnmergeablePrAuthorActivityBlock({
+    const block = lowSignalUnmergeablePrAuthorActivityBlock({
       author: pull.user?.login ?? "",
       createdAt: pull.created_at ?? "",
       comments,
@@ -104,6 +107,8 @@ export function createApplyGuardPolicy(
       staleMinAgeDays,
       requireHeadActivityEvidence: true,
     });
+    if (timelineError && !block?.verified) throw timelineError;
+    return block;
   }
   function lowSignalUnmergeablePrApplyBlockReasonSafe(
     number: number,

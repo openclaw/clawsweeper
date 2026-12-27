@@ -58,14 +58,11 @@ explicit association, consider every PR on that source branch that could have
 owned the run, including PRs closed after it started. The unique match must
 have the same repository and head. Check newest runs first within a workflow:
 an ambiguous skip neither counts as dated activity nor displaces an
-associated approval wait, and an older
-ambiguous run cannot block a verified successor. Ambiguous matches cannot
-certify a hold. A verified pending approval establishes the hold before
-any job-history reads for other workflows. An unavailable job history on
-its own still cannot certify a hold. Ambiguity affects only that workflow;
-an independent verified approval or current leased review can still establish
-a hold. An associated skip clears a prior approval but does not erase the last
-non-skipped run's execution date.
+associated approval wait. An older ambiguous run cannot block a verified
+successor. A verified pending approval establishes a hold even when label
+history is unavailable, before reading other workflows' jobs. A skip with
+confirmed PR ownership clears an earlier approval without erasing earlier
+execution. Its own activity date still counts after an empty cancellation.
 Ordinary same-repository CI does not need approval-release evidence; an empty
 canceled run does not block inactivity. For potentially gated fork runs use the
 earliest job start backed by an executed step across all attempts of each
@@ -81,9 +78,10 @@ that executed steps counts from its first execution, not from cancellation.
 A completed step interrupted by cancellation counts when its start is dated
 within the job. Skipped or undated steps are not execution evidence. GitHub
 quota and runtime limits defer apply through the existing retry handler.
-If one job history is unavailable, a verified first execution on another
-associated run inside the window still establishes a hold. Otherwise the
-missing history keeps the PR open without a receipt. A failing job, timeout, arbitrary check
+An ambiguous approval or missing job history cannot certify a hold. A
+verified first execution on another associated run inside the window still
+can. Without independent evidence, missing history keeps the PR open
+without a receipt. A failing job, timeout, arbitrary check
 name or free-text request is not proof of authorization. No new hold applies
 to independent reasons such as verified implementation or duplicate closure.
 

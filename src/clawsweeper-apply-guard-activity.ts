@@ -39,6 +39,15 @@ export function rethrowApplyReadLimit(error: unknown): void {
     throw error;
 }
 
+export function readInactivityTimeline(read: () => unknown[]) {
+  try {
+    return { timeline: read(), error: null };
+  } catch (error) {
+    rethrowApplyReadLimit(error);
+    return { timeline: [], error: error instanceof Error ? error : new Error(String(error)) };
+  }
+}
+
 export function maintainerAssociatedEntries(entries: readonly unknown[]): unknown[] {
   return entries.filter((entry) =>
     isMaintainerAuthorAssociation(asRecord(entry).author_association),
@@ -335,10 +344,12 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
     const path = "repos/" + targetRepo();
     const issue = path + "/issues/" + item.number;
     try {
-      const timeline =
+      const { timeline, error: timelineError } = readInactivityTimeline(() =>
         isPr && reason !== "low_signal_unmergeable_pr"
           ? pullLabelEvents(item.number)
-          : ghPaged<unknown>(issue + "/timeline");
+          : ghPaged<unknown>(issue + "/timeline"),
+      );
+      if (!isPr && timelineError) throw timelineError;
       const changes = timeline.map(asRecord).flatMap((event) => {
         const name = asRecord(event.label).name;
         if (typeof name !== "string" || (event.event !== "labeled" && event.event !== "unlabeled"))
@@ -410,6 +421,7 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
             (error instanceof Error ? error.message : String(error)),
         };
       }
+      if (timelineError) throw timelineError;
       const active = statuses.filter((status) => labels.has(status.name));
       const removals = changes.filter(
         (change) =>
@@ -876,15 +888,18 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
             continue;
           }
           const workflow = record.workflow_id ?? record.path ?? record;
-          if (decided.has(workflow) && (needsApproval || record.conclusion === "skipped")) {
-            if (!Number.isFinite(runCreatedAtMs)) {
+          if (decided.has(workflow)) {
+            if (
+              !Number.isFinite(runCreatedAtMs) &&
+              (needsApproval || record.conclusion === "skipped")
+            ) {
               approvals.delete(workflow);
               ambiguous.set(
                 workflow,
                 new Error("current-head CI authorization evidence is incomplete"),
               );
             }
-            continue;
+            if (needsApproval) continue;
           }
           if (
             !directlyAssociated &&
@@ -959,8 +974,7 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
         }
       }
       if (approvals.size) return { headSha, headActivityAtMs, ciAuthorizationPending: true };
-      if (ambiguous.size) throw ambiguous.values().next().value;
-      let executionError: Error | undefined;
+      let executionError = ambiguous.values().next().value;
       let latestExecution: number | undefined;
       for (const { created, run } of executionCandidates) {
         try {

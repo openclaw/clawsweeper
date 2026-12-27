@@ -451,10 +451,20 @@ test("same-repository cancellation does not require jobs, but explicit approval 
 
 test("handoff reads only label events, paginates and fails closed on partial history", () => {
   const calls: string[][] = [];
+  const fallbackReads: string[] = [];
   const guard = createApplyGuardActivity({
     targetRepo: () => "example/project",
     ghPaged: () => assert.fail("unexpected REST timeline"),
     ghJson: (args: string[]) => {
+      if (args[1] !== "graphql") {
+        fallbackReads.push(args[1]!);
+        if (args[1] === "repos/example/project/pulls/7") return pull;
+        assert.equal(
+          args[1],
+          "repos/example/project/actions/runs?head_sha=head-sha&event=pull_request&per_page=100",
+        );
+        return { workflow_runs: [] };
+      }
       calls.push(args);
       assert.ok(args.some((a) => a.includes("itemTypes:[LABELED_EVENT,UNLABELED_EVENT]")));
       if (calls.length > 2) return { errors: [{ message: "unavailable" }] };
@@ -489,9 +499,14 @@ test("handoff reads only label events, paginates and fails closed on partial his
     );
   assert.equal(check()?.closePolicyHoldVerified, true);
   assert.equal(calls.length, 2);
+  assert.deepEqual(fallbackReads, []);
   const missing = check();
   assert.match(missing.reason, /history unavailable/);
   assert.equal(missing.closePolicyHoldVerified, undefined);
+  assert.deepEqual(fallbackReads, [
+    "repos/example/project/pulls/7",
+    "repos/example/project/actions/runs?head_sha=head-sha&event=pull_request&per_page=100",
+  ]);
 });
 
 test("head activity fails closed when force-push history exceeds its read bound", () => {
