@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -174,7 +174,28 @@ globalThis.fetch = async (url, init) => {
 };
 `,
   );
-  const run = (id: string, env: Record<string, string>, reply = { status: 0, body: {} }) => {
+  const bin = join(root, "bin");
+  mkdirSync(bin);
+  writeFileSync(
+    join(bin, "git"),
+    `#!${process.execPath}
+const fs = require("node:fs");
+const args = process.argv.slice(4);
+const reply = JSON.parse(process.env.FETCH_REPLY);
+if (args[0] === "fetch") {
+  fs.appendFileSync(process.env.FETCH_LOG, JSON.stringify({ git: args }) + "\\n");
+  const attempts = fs.readFileSync(process.env.FETCH_LOG, "utf8").trim().split("\\n").length;
+  process.exit(reply.status === 200 && attempts > (reply.failures ?? 0) ? 0 : 1);
+}
+if (args[0] === "show") process.stdout.write(JSON.stringify(reply.body));
+`,
+    { mode: 0o755 },
+  );
+  const run = (
+    id: string,
+    env: Record<string, string>,
+    reply: { status: number; body: unknown; failures?: number } = { status: 0, body: {} },
+  ) => {
     const output = join(root, "output");
     const log = join(root, "fetch.log");
     writeFileSync(output, "");
@@ -185,7 +206,7 @@ globalThis.fetch = async (url, init) => {
       )?.[1],
       encoding: "utf8",
       env: {
-        PATH: process.env.PATH,
+        PATH: `${bin}:${process.env.PATH}`,
         GITHUB_OUTPUT: output,
         FETCH_LOG: log,
         FETCH_REPLY: JSON.stringify(reply),
@@ -215,24 +236,21 @@ globalThis.fetch = async (url, init) => {
     },
   };
   try {
-    for (const [target, reply, outcome] of [
-      ["partner/configured", registry, "eligible"],
-      ["openclaw/new-plugin", registry, "eligible"],
-      ["openclaw/clawsweeper-state", registry, "terminal"],
-      ["partner/unlisted", registry, "terminal"],
-      ["partner/configured", { status: 500, body: {} }, "retryable"],
-      ["partner/configured", { status: 0, body: {} }, "retryable"],
+    for (const [target, reply, outcome, fetches] of [
+      ["partner/configured", registry, "eligible", 1],
+      ["openclaw/new-plugin", registry, "eligible", 1],
+      ["openclaw/clawsweeper-state", registry, "terminal", 1],
+      ["partner/unlisted", registry, "terminal", 1],
+      ["partner/configured", { ...registry, failures: 1 }, "eligible", 2],
+      ["partner/configured", { status: 500, body: {} }, "retryable", 3],
     ] as const) {
       const result = run("eligibility", { TARGET_REPO: target, REGISTRY_REF: "main" }, reply);
       assert.equal(result.outcome, `outcome=${outcome}\n`, `${target} ${reply.status}`);
-      assert.equal(result.requests.length, 1);
-      assert.equal(
-        result.requests[0].url,
-        "https://raw.githubusercontent.com/openclaw/clawsweeper/main/config/target-repositories.json",
-      );
-      assert.equal(result.requests[0].cache, "no-store");
-      assert.equal(result.requests[0].redirect, "manual");
-      assert.equal(result.requests[0].signal, true);
+      assert.equal(result.requests.length, fetches);
+      assert.deepEqual(result.requests[0].git.slice(-2), [
+        "https://github.com/openclaw/clawsweeper",
+        "main",
+      ]);
     }
     for (const env of [
       { TARGET_REPO: "invalid", REGISTRY_REF: "main" },
