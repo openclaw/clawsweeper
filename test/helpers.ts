@@ -798,6 +798,8 @@ export function promotionGhMock(options: {
   mergeableState?: string | null;
   headActivityAt?: string | null;
   headRunPullRequests?: unknown[];
+  headRunSourceNumbers?: number[];
+  headRunTotalCount?: number;
   authorLogin?: string;
   authorAssociation?: string;
   openPrCount?: number;
@@ -1115,7 +1117,9 @@ export function promotionGhMock(options: {
   }));
 	} else if (args[0] === "api" && /\\/actions\\/runs\\?/.test(path)) {
 	  console.log(JSON.stringify({
+	    total_count: ${JSON.stringify(options.headRunTotalCount)},
 	    workflow_runs: headActivityAt ? [{
+	      ...(${Boolean(options.headRunSourceNumbers)} ? { id: 71, workflow_id: 1, head_sha: ${JSON.stringify(options.headSha ?? "head-sha")}, conclusion: "failure" } : {}),
 	      event: "pull_request",
 	      created_at: headActivityAt,
 	      head_branch: "branch",
@@ -1123,6 +1127,12 @@ export function promotionGhMock(options: {
 	      pull_requests: ${JSON.stringify(options.headRunPullRequests ?? [{ number: options.number }])}
 	    }] : []
 	  }));
+	} else if (${Boolean(options.headRunSourceNumbers)} && path === "repos/openclaw/openclaw/pulls?state=all&head=fork%3Abranch&per_page=100") {
+	  const head = { sha: ${JSON.stringify(options.headSha ?? "head-sha")}, ref: "branch", repo: { full_name: "fork/openclaw" } };
+	  console.log(JSON.stringify([${JSON.stringify(options.headRunSourceNumbers ?? [])}.map(number => ({ number, head, created_at: itemCreatedAt }))]));
+	} else if (${Boolean(options.headRunSourceNumbers)} && path === "repos/openclaw/openclaw/actions/runs/71/jobs?filter=all&per_page=100&page=1") {
+	  console.log(JSON.stringify({total_count:1, jobs:[{run_id:71, head_sha:${JSON.stringify(options.headSha ?? "head-sha")}, started_at:headActivityAt,
+	    steps:[{status:"completed",conclusion:"failure",started_at:headActivityAt}]}]}));
 	} else if (args[0] === "api" && /\\/commits\\/head-sha\\/status(?:\\?|$)/.test(path)) {
 	  console.log(JSON.stringify({
 	    state: "success",

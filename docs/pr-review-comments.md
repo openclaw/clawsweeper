@@ -1107,7 +1107,52 @@ hands, ClawSweeper emits a human-only verdict:
 <!-- clawsweeper-verdict:needs-human item=<number> sha=<pull-head-sha> confidence=<confidence> hold=<hold> findings=<count> -->
 ```
 
-Every PR `needs-human` verdict has two typed attributes for review consumers.
+A blocked `needs-human` verdict may also carry `handoff=waiting_on_maintainer`
+or `handoff=needs_maintainer_proof_decision`. This is the review’s ownership
+assessment, not permission to merge. For inactivity decisions, match the live
+status, item, head, review timestamp and lease to the same durable review. A
+generic `blocked` marker does not assign ownership. The explicit v1
+`hold=maintainer_decision` state remains readable.
+
+A replacement verdict on the same head may preserve `handback` (the outgoing
+maintainer status kind) and `handoff_reviewed_at` (its original review time).
+These fields travel with the current item, head and lease. They are evidence
+for the matching label removal, not a standalone release or an active hold.
+They follow `source_revision` and precede any incoming `handoff`, so switching
+from review to a proof decision preserves both assignments in the verdict.
+
+On a confirmed continuation, optional `handoff_since=<UTC timestamp>` follows
+`handoff=<kind>` before `hold`. On a `pass` verdict it follows `source_revision`
+and any outgoing handback pair, without `handoff`. It preserves the first typed review time for
+reminders only. It does not authorize a hold or date a handback. Without it,
+use the current typed review time. A push, changed assignment, intervening
+removal or untyped block breaks continuity.
+
+When a verified maintainer assignment on one head becomes `needs-changes` on
+another, the verdict may carry `prior_head`, `prior_head_reviewed_at` and
+`prior_handoff` after `source_revision` and before any `handback`. These identify
+the previous head, its review and the assigned status kind, not the push time.
+An older pair without the kind remains readable but cannot identify which
+wait ended. Never infer the kind from leftover labels. Same-head author confirmations retain the three fields
+independently of the visible history limit. A different state or another push
+clears it. A leased v1 `blocked` decision with `hold=maintainer_decision` also
+qualifies as the prior assignment without a newer `handoff` field. Consumers
+still need independent evidence of the new head.
+
+If stale-head cleanup runs first, the stale status records the old assignment
+kind and review date against the reviewed and current heads. It is not a
+verdict or a live hold. Only a later author verdict on that specific current
+head can carry the assignment forward. Older stale notices without those
+fields do not establish an assignment.
+
+When a required check also blocks a verified return to the author, the
+review state and history record `needs-changes` for the handback. The human
+verdict, merge-readiness block and failed-check checklist remain in place.
+An explicit contributor proof request preserves the same handback even
+after the check recovers. Neither a required check alone nor a proof
+decision owned by a maintainer is a return to the author.
+
+Every PR `needs-human` verdict has two required typed attributes for review consumers.
 Neither attribute enrolls a repair or merge workflow.
 
 - `hold` tells why the verdict is human-only: `normalization_failed`,

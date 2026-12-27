@@ -953,6 +953,12 @@ export function createDecisionParser({
     const record: Record<string, unknown> = modelKind
       ? { ...input, ...MODEL_DECISION_DEFAULTS[modelKind] }
       : input;
+    if (
+      modelKind === "issue" &&
+      (record.nextStep === undefined || Array.isArray(record.nextStep))
+    ) {
+      record.nextStep = { kind: "none", text: "" };
+    }
     rejectUnexpectedKeys(record, DECISION_SCHEMA_KEYS, "decision");
     const optional = <
       K extends

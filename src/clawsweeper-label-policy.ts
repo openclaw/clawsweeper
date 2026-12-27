@@ -105,9 +105,9 @@ export function prStatusLabelKind(options: {
   if (options.hasRecentReReviewRequest) return "re_review_loop";
   if (options.hasRecentAuthorActivity && unresolvedWork) return "actively_grinding";
   if (options.proofPolicy.needsContributorAction) return "needs_proof";
-  if (options.proofPolicy.blocksMerge) return "needs_maintainer_proof_decision";
   if (options.reviewFailed) return null;
   if (unresolvedWork) return "waiting_on_author";
+  if (options.proofPolicy.blocksMerge) return "needs_maintainer_proof_decision";
   if (options.beforeMergeItems.length === 0) {
     return options.maintainerDecisionPending
       ? "waiting_on_maintainer"
@@ -217,13 +217,14 @@ export function prStatusLabelKindFromReport(
   const decision = reportReviewDecision(markdown);
   const readiness = pullRequestReviewReadinessFromReport(markdown);
   const proof = reportRealBehaviorProofPolicy(markdown);
-  return prStatusLabelKind({
+  const routingItems = readiness.items.filter((item) => !item.requiredCheck);
+  const status = prStatusLabelKind({
     reviewFailed: frontMatterValue(markdown, "review_status") === "failed",
     proofPolicy: {
       blocksMerge: proof.proofBlocksMerge,
       needsContributorAction: proof.needsContributorAction,
     },
-    beforeMergeItems: readiness.items,
+    beforeMergeItems: routingItems,
     maintainerDecisionPending: readiness.maintainerDecisionPending,
     securityReview: decision.securityReview,
     mergeRiskOptions: decision.mergeRiskOptions,
@@ -237,6 +238,9 @@ export function prStatusLabelKindFromReport(
       author: frontMatterValue(markdown, "author"),
     }),
   });
+  if (status === "ready_for_maintainer_look" && routingItems.length !== readiness.items.length)
+    return null;
+  return status;
 }
 
 export const reviewActionText = {

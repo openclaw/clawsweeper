@@ -1,3 +1,5 @@
+import { prStatusLabelForKind, prStatusLabelKindFromReport } from "./clawsweeper-label-policy.js";
+import { asRecord } from "./value-coerce.js";
 import { reportReviewDecision } from "./report-review-decision.js";
 import { reportAllowsAutomation } from "./manual-publication-policy.js";
 import { validReviewLeaseIdentity, type NeedsHumanHold } from "./review-comment-markers.js";
@@ -5,6 +7,7 @@ import { markerAttributeValue } from "./clawsweeper-review-comment-identity.js";
 import type {
   PullRequestReviewMarkerState,
   PullRequestReviewReadiness,
+  ReviewCommentRenderOptions,
 } from "./clawsweeper-types.js";
 import { parseIsoMs } from "./iso-time.js";
 import { frontMatterValue } from "./report-front-matter.js";
@@ -46,9 +49,31 @@ export function reviewVersionMarkerFromReport(markdown: string): string {
   return `<!-- clawsweeper-review-version ${attrs} -->`;
 }
 
+export function blockedAuthorHandback(
+  readiness: PullRequestReviewReadiness,
+  options: ReviewCommentRenderOptions,
+): boolean {
+  const previous = options.previousReviewIdentity;
+  return (
+    readiness.state === "blocked" &&
+    !readiness.normalizationFailed &&
+    (options.prStatusKind === "waiting_on_author" ||
+      options.prStatusKind === "actively_grinding" ||
+      options.prStatusKind === "needs_proof") &&
+    (readiness.items.some((item) => item.proofAction === "provide_proof") ||
+      (readiness.items.some((item) => item.requiredCheck) &&
+        readiness.items.some((item) => item.state === "needs-changes" && !item.requiredCheck))) &&
+    Boolean(
+      previous?.headSha &&
+      (previous.headSha === readiness.headSha ? previous.priorHead : previous.assignedToMaintainer),
+    )
+  );
+}
+
 export function reviewAutomationMarkersFromReport(
   markdown: string,
   precomputedReadiness?: PullRequestReviewReadiness,
+  options: ReviewCommentRenderOptions = {},
 ): string {
   if (!reportAllowsAutomation(markdown)) return "";
   const itemKind = frontMatterValue(markdown, "type");
@@ -87,16 +112,17 @@ export function reviewAutomationMarkersFromReport(
   const reviewLeaseOwner = frontMatterValue(markdown, "review_lease_owner") ?? "unknown";
   const reviewLeaseCommentId = frontMatterValue(markdown, "review_lease_comment_id") ?? "unknown";
   const sourceRevision = frontMatterValue(markdown, "item_source_revision") ?? "unknown";
-  const baseAttrs = [
-    `item=${markerAttributeValue(number)}`,
-    `sha=${markerAttributeValue(headSha)}`,
-    `confidence=${markerAttributeValue(confidence)}`,
-    `updated_at=${markerAttributeValue(itemUpdatedAt)}`,
-    `reviewed_at=${markerAttributeValue(reviewedAt)}`,
-    `lease_owner=${markerAttributeValue(reviewLeaseOwner)}`,
-    `lease_comment_id=${markerAttributeValue(reviewLeaseCommentId)}`,
-    `source_revision=${markerAttributeValue(sourceRevision)}`,
-  ].join(" ");
+  const previous = options.previousReviewIdentity;
+  const previousKind =
+    previous?.state === "ready" ? "ready_for_maintainer_look" : previous?.handoff;
+  const handback =
+    previous &&
+    previous.headSha === headSha &&
+    Date.parse(previous.reviewedAt) <= Date.parse(reviewedAt)
+      ? previousKind && options.prStatusKind !== previousKind
+        ? { kind: previousKind, reviewedAt: previous.reviewedAt }
+        : previous.handback
+      : undefined;
   const reviewReadiness =
     precomputedReadiness?.headSha === headSha.toLowerCase()
       ? precomputedReadiness
@@ -108,8 +134,50 @@ export function reviewAutomationMarkersFromReport(
   // other value. An awaiting-maintainer review therefore publishes `blocked` plus an
   // additive `hold=maintainer_decision` attribute, which v1 readers ignore.
   const awaitingMaintainer = reviewReadiness.state === "awaiting-maintainer";
-  const markerState: PullRequestReviewMarkerState =
-    reviewReadiness.state === "awaiting-maintainer" ? "blocked" : reviewReadiness.state;
+  const markerState: PullRequestReviewMarkerState = blockedAuthorHandback(reviewReadiness, options)
+    ? "needs-changes"
+    : reviewReadiness.state === "awaiting-maintainer"
+      ? "blocked"
+      : reviewReadiness.state;
+  const priorHead =
+    hasDurableReviewIdentity &&
+    decision === "keep_open" &&
+    markerState === "needs-changes" &&
+    previous?.headSha &&
+    Date.parse(previous.reviewedAt) <= Date.parse(reviewedAt)
+      ? previous.headSha === headSha
+        ? previous.state === "needs-changes" || previous.state === null
+          ? previous.priorHead
+          : undefined
+        : previous.assignedToMaintainer &&
+            previousKind &&
+            Date.parse(previous.reviewedAt) < Date.parse(reviewedAt)
+          ? { sha: previous.headSha, reviewedAt: previous.reviewedAt, kind: previousKind }
+          : undefined
+      : undefined;
+  const baseAttrs = [
+    `item=${markerAttributeValue(number)}`,
+    `sha=${markerAttributeValue(headSha)}`,
+    `confidence=${markerAttributeValue(confidence)}`,
+    `updated_at=${markerAttributeValue(itemUpdatedAt)}`,
+    `reviewed_at=${markerAttributeValue(reviewedAt)}`,
+    `lease_owner=${markerAttributeValue(reviewLeaseOwner)}`,
+    `lease_comment_id=${markerAttributeValue(reviewLeaseCommentId)}`,
+    `source_revision=${markerAttributeValue(sourceRevision)}`,
+    ...(priorHead
+      ? [
+          `prior_head=${markerAttributeValue(priorHead.sha)}`,
+          `prior_head_reviewed_at=${markerAttributeValue(priorHead.reviewedAt)}`,
+          `prior_handoff=${priorHead.kind}`,
+        ]
+      : []),
+    ...(handback
+      ? [
+          `handback=${handback.kind}`,
+          `handoff_reviewed_at=${markerAttributeValue(handback.reviewedAt)}`,
+        ]
+      : []),
+  ].join(" ");
   const reviewStateMarker =
     hasDurableReviewIdentity && hasExactItemNumber && /^[0-9a-f]{40}$/i.test(headSha)
       ? `<!-- clawsweeper-review-state:${markerState} ` +
@@ -125,8 +193,50 @@ export function reviewAutomationMarkersFromReport(
     reviewReadiness.normalizationFailed || frontMatterValue(markdown, "review_status") === "failed"
       ? 0
       : reviewed.reviewFindings.length;
+  const handoff =
+    hasDurableReviewIdentity &&
+    markerState === "blocked" &&
+    decision === "keep_open" &&
+    !reviewReadiness.normalizationFailed
+      ? prStatusLabelKindFromReport(markdown, { comments: [], timeline: [] }, [])
+      : null;
+  const assignment =
+    markerState === "ready"
+      ? "ready_for_maintainer_look"
+      : handoff === "waiting_on_maintainer" || handoff === "needs_maintainer_proof_decision"
+        ? handoff
+        : null;
+  const handoffAttr =
+    assignment && assignment !== "ready_for_maintainer_look" ? ` handoff=${assignment}` : "";
+  let sinceAttr = "";
+  if (assignment) {
+    const label = prStatusLabelForKind(assignment).name;
+    if (
+      previous?.handoffSince &&
+      previousKind === assignment &&
+      previous.headSha === headSha &&
+      options.prStatusKind === assignment &&
+      options.previousLabels?.includes(label) &&
+      Date.parse(previous.reviewedAt) <= Date.parse(reviewedAt) &&
+      Date.parse(previous.handoffSince) < Date.parse(reviewedAt) &&
+      options.priorLabelEvents &&
+      !options.priorLabelEvents.some((value) => {
+        const event = asRecord(value);
+        return (
+          event.event === "unlabeled" &&
+          event.label === label &&
+          !(
+            typeof event.createdAt === "string" &&
+            Date.parse(event.createdAt) < Date.parse(previous.reviewedAt)
+          )
+        );
+      })
+    ) {
+      sinceAttr = ` handoff_since=${markerAttributeValue(previous.handoffSince)}`;
+    }
+  }
   const needsHumanVerdict = (hold: NeedsHumanHold): string =>
-    `<!-- clawsweeper-verdict:${decision === "keep_open" && nextStepAssessments(reviewed.nextStep).some((step) => step.kind === "author_hold") ? "human-review" : "needs-human"} ${baseAttrs} hold=${hold} findings=${findingCount} -->`;
+    `<!-- clawsweeper-verdict:${decision === "keep_open" && nextStepAssessments(reviewed.nextStep).some((step) => step.kind === "author_hold") ? "human-review" : "needs-human"} ${baseAttrs}${handoffAttr}${handoffAttr ? sinceAttr : ""} hold=${hold} findings=${findingCount} -->`;
   if (reviewReadiness.normalizationFailed) {
     return withReviewState(needsHumanVerdict("normalization_failed"));
   }
@@ -162,7 +272,7 @@ export function reviewAutomationMarkersFromReport(
   }
   if (decision === "keep_open") {
     if (reviewReadiness.state === "ready") {
-      return withReviewState(`<!-- clawsweeper-verdict:pass ${baseAttrs} -->`);
+      return withReviewState(`<!-- clawsweeper-verdict:pass ${baseAttrs}${sinceAttr} -->`);
     }
     if (reviewReadiness.state === "needs-changes") {
       return withReviewState(`<!-- clawsweeper-verdict:needs-changes ${baseAttrs} -->`);

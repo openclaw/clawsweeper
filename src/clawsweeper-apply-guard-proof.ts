@@ -12,6 +12,7 @@ import {
 import type { Item } from "./clawsweeper-types.js";
 import {
   prAutoCloseExemptLabel,
+  rethrowApplyReadLimit,
   type ApplyGuardActivity,
   type GuardReads,
 } from "./clawsweeper-apply-guard-activity.js";
@@ -46,9 +47,17 @@ const STALLED_PROOF_REQUEST_LABELS = new Set([
 
 export function createApplyGuardProof(
   { ghPaged, targetRepo }: GuardReads,
-  { pullRequestHumanEngagementBlockReason, pullRequestLiveActivity }: ApplyGuardActivity,
+  {
+    pullLabelEvents,
+    pullRequestHumanEngagementBlockReason,
+    pullRequestLiveActivity,
+  }: ApplyGuardActivity,
 ) {
-  function stalledUnprovenProofRequestBlockReason(number: number, now = Date.now()): string | null {
+  function stalledUnprovenProofRequestBlockReason(
+    number: number,
+    now = Date.now(),
+    events = ghPaged<unknown>(`repos/${targetRepo()}/issues/${number}/timeline`),
+  ): string | null {
     let latestRequestAtMs: number | null = null;
     const observe = (value: unknown): void => {
       const ms = Date.parse(typeof value === "string" ? value : "");
@@ -56,7 +65,7 @@ export function createApplyGuardProof(
         latestRequestAtMs = ms;
       }
     };
-    for (const event of ghPaged<unknown>(`repos/${targetRepo()}/issues/${number}/timeline`)) {
+    for (const event of events) {
       const record = asRecord(event);
       if (record.event !== "labeled") continue;
       const labelName = asRecord(record.label).name;
@@ -95,9 +104,14 @@ export function createApplyGuardProof(
           label === normalizeLabelName(PROOF_OVERRIDE_LABEL),
       );
     if (proofLabel) return `${proofLabel} marks the requested proof as resolved`;
-    const proofRequestBlock = stalledUnprovenProofRequestBlockReason(number);
+    const proofRequestBlock = stalledUnprovenProofRequestBlockReason(
+      number,
+      Date.now(),
+      pullLabelEvents(number),
+    );
     if (proofRequestBlock) return proofRequestBlock;
-    const activity = pullRequestLiveActivity(number);
+    const activity = pullRequestLiveActivity(number, true);
+    if (activity.ciAuthorizationPending) return "current-head CI requires maintainer authorization";
     if (activity.draft)
       return "draft PR is handled by the abandoned-PR policy, not stalled-unproven";
     if (
@@ -119,6 +133,7 @@ export function createApplyGuardProof(
     try {
       return stalledUnprovenPrApplyBlockReason(number, item);
     } catch (error) {
+      rethrowApplyReadLimit(error);
       return `stalled-unproven liveness check failed: ${
         error instanceof Error ? error.message : String(error)
       }`;
@@ -132,7 +147,8 @@ export function createApplyGuardProof(
     if (ageBlock) return ageBlock;
     const exemptLabel = prAutoCloseExemptLabel(item.labels);
     if (exemptLabel) return `${exemptLabel} exempts this PR from abandoned-PR auto-close`;
-    const activity = pullRequestLiveActivity(number);
+    const activity = pullRequestLiveActivity(number, true);
+    if (activity.ciAuthorizationPending) return "current-head CI requires maintainer authorization";
     if (
       activity.headActivityAtMs === null ||
       Date.now() - activity.headActivityAtMs <= ABANDONED_PR_MIN_INACTIVE_DAYS * DAY_MS
@@ -156,6 +172,7 @@ export function createApplyGuardProof(
     try {
       return abandonedPrApplyBlockReason(number, item);
     } catch (error) {
+      rethrowApplyReadLimit(error);
       return `abandoned-PR liveness check failed: ${
         error instanceof Error ? error.message : String(error)
       }`;

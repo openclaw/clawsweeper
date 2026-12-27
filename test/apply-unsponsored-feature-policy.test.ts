@@ -343,6 +343,21 @@ for (const closeReason of [
   }
 }
 
+test("insufficient-info inactivity respects a maintainer decision and a human hold", () => {
+  for (const labels of [
+    ["status: ⏳ waiting on maintainer", "clawsweeper:needs-maintainer-review"],
+    ["no-stale"],
+  ]) {
+    const result = runUnsponsoredApply({
+      gateEnabled: true,
+      closeReason: "stale_insufficient_info",
+      labels,
+    });
+    assert.equal(result.entries[0]?.action, "kept_open");
+    assert.match(result.entries[0]?.reason ?? "", /blocks inactivity/);
+  }
+});
+
 test("stale-insufficient-info apply blocks a recent non-bot comment", () => {
   const result = runUnsponsoredApply({
     gateEnabled: true,

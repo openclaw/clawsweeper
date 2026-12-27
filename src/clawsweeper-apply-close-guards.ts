@@ -262,6 +262,7 @@ export function createApplyCloseGuards(
     if (
       liveApplyCloseReasonPolicyBlock(dependencies, {
         closeReason,
+        staleMinAgeDays,
         currentAuthorPrBudgetApplyGate,
         currentObsoleteFixPrBlock,
         currentStaleVersionBugBlock,
@@ -410,6 +411,7 @@ export function createApplyCloseGuards(
           );
           const counterpartPolicyBlock = liveApplyCloseReasonPolicyBlock(dependencies, {
             closeReason: counterpartReason,
+            staleMinAgeDays,
             comments: counterpartReviewState.comments,
             currentAuthorPrBudgetApplyGate: () =>
               dependencies.authorPrBudgetApplyGateSafe(

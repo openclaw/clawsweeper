@@ -589,15 +589,31 @@ export interface ReviewMetric {
   reason: string;
 }
 
+export interface PrHandback {
+  kind: "ready_for_maintainer_look" | "waiting_on_maintainer" | "needs_maintainer_proof_decision";
+  reviewedAt: string;
+}
+
 export interface ReviewCommentRenderOptions {
   destination?: "local-history" | "publication";
   compactHistory?: boolean;
   pullChecks?: ItemContext["pullChecks"];
   prStatusKind?: PrStatusLabelKind | null;
+  priorLabelEvents?: readonly unknown[] | undefined;
   previousLabels?: readonly string[];
   publishedLabels?: readonly string[];
   hasOpenLinkedPullRequest?: boolean;
   previousReviewCommentBody?: string;
+  previousReviewIdentity?: {
+    headSha: string | null;
+    reviewedAt: string;
+    state: PullRequestReviewMarkerState | null;
+    handoff?: "waiting_on_maintainer" | "needs_maintainer_proof_decision";
+    handoffSince?: string;
+    assignedToMaintainer?: true;
+    priorHead?: PrHandback & { sha: string };
+    handback?: PrHandback;
+  } | null;
   suppressAutomationMarkers?: boolean;
 }
 
@@ -1232,6 +1248,7 @@ export interface PullRequestLiveActivity {
   headActivityAtMs: number | null;
   headStatusActivityAtMs: number | null;
   headChecksFailing: boolean;
+  ciAuthorizationPending?: boolean;
   headConflicted: boolean;
 }
 
@@ -1358,6 +1375,9 @@ export interface FileModeSnapshot {
 }
 
 export interface IssueAdvisoryLabelState {
+  maintainerOnly: boolean;
+  renewMaintainerWait?: boolean;
+  ownsQueueableExemption?: boolean;
   type: string | undefined;
   itemCategory: string | undefined;
   reproductionStatus: string | undefined;
@@ -1457,6 +1477,7 @@ export type PullRequestReviewMarkerState = Exclude<PullRequestReviewState, "awai
 export interface PublicBeforeMergeItem {
   location?: string;
   proofAction?: "provide_proof" | "ask_maintainer";
+  requiredCheck?: true;
   label: string;
   detail: string;
   state: Exclude<PullRequestReviewState, "ready" | "awaiting-maintainer">;

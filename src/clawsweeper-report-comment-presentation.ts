@@ -33,6 +33,7 @@ import {
   labelTransitionJustificationsMarkdown,
 } from "./clawsweeper-label-presentation.js";
 import {
+  blockedAuthorHandback,
   reviewAutomationMarkersFromReport,
   reviewVersionMarkerFromReport,
 } from "./clawsweeper-review-comment-automation.js";
@@ -363,21 +364,23 @@ function renderKeepOpenCommentFromReport(
     );
   const verdictLine = reviewFailed
     ? "ClawSweeper review: did not complete due to Codex infrastructure failure."
-    : reviewReadiness?.state === "blocked"
-      ? hasRealBehaviorProofBlocker
-        ? "Codex review: needs real behavior proof before merge."
-        : "Codex review: blocked before merge."
-      : reviewReadiness?.state === "needs-changes"
-        ? "Codex review: needs changes before merge."
-        : reviewReadiness?.state === "awaiting-maintainer"
-          ? "Codex review: ready, awaiting a maintainer decision."
-          : requiredCheckFailed
-            ? `${CODE_PASS_WITH_FAILED_CHECKS}(${repoUrl(`/pull/${frontMatterValue(markdown, "number")}`)}).`
-            : reviewReadiness?.state === "ready" && reviewDecision.decision === "keep_open"
-              ? "Codex review: passed."
-              : isPullRequest
-                ? "Codex review: needs maintainer review before merge."
-                : "Codex review: this still needs some work.";
+    : reviewReadiness && blockedAuthorHandback(reviewReadiness, options)
+      ? "Codex review: needs changes before merge."
+      : reviewReadiness?.state === "blocked"
+        ? hasRealBehaviorProofBlocker
+          ? "Codex review: needs real behavior proof before merge."
+          : "Codex review: blocked before merge."
+        : reviewReadiness?.state === "needs-changes"
+          ? "Codex review: needs changes before merge."
+          : reviewReadiness?.state === "awaiting-maintainer"
+            ? "Codex review: ready, awaiting a maintainer decision."
+            : requiredCheckFailed
+              ? `${CODE_PASS_WITH_FAILED_CHECKS}(${repoUrl(`/pull/${frontMatterValue(markdown, "number")}`)}).`
+              : reviewReadiness?.state === "ready" && reviewDecision.decision === "keep_open"
+                ? "Codex review: passed."
+                : isPullRequest
+                  ? "Codex review: needs maintainer review before merge."
+                  : "Codex review: this still needs some work.";
   const revision = reviewHistory.totalCompletedCycles + 1;
   const lines = [verdictLine, ""];
   const prSurface = renderOpenClawPrSurfaceFromReport(markdown);
@@ -717,7 +720,7 @@ export function renderReviewCommentFromReport(
   }
   const markers = options.suppressAutomationMarkers
     ? ""
-    : reviewAutomationMarkersFromReport(markdown, reviewReadiness);
+    : reviewAutomationMarkersFromReport(markdown, reviewReadiness, options);
   return [body.trimEnd(), markers, reviewVersionMarkerFromReport(markdown)]
     .filter(Boolean)
     .join("\n\n");

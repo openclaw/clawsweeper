@@ -226,6 +226,11 @@ export interface CreateApplyDecisionWorkflowDependencies {
   isBulkFilerExemptAuthorAssociation: (value: unknown) => boolean;
   isExactEventSourceRevisionChange: (itemKind: Item["kind"], reason: string) => boolean;
   isMaintainerAuthorAssociation: (value: unknown) => boolean;
+  inactivityHandoffBlock: (
+    item: Item,
+    days: number,
+    reason: CloseReason,
+  ) => ApplyCloseGuardBlock | null;
   issueRecentHumanCommentBlockSafe: (number: number, days: number) => ApplyCloseGuardBlock | null;
   issueReviewComment: (
     number: number,
@@ -253,7 +258,7 @@ export interface CreateApplyDecisionWorkflowDependencies {
   lowSignalUnmergeablePrApplyBlockReasonSafe: (
     number: number,
     staleMinAgeDays: number,
-  ) => string | null;
+  ) => { reason: string; verified: boolean } | null;
   markedReviewCommentBody: (number: number, body: string) => string;
   mutationErrorMessage: (error: unknown) => string;
   normalizeAuthorAssociation: (value: unknown) => string;
@@ -377,6 +382,7 @@ export interface CreateApplyDecisionWorkflowDependencies {
   stalePullRequestReviewComment: (options: {
     number: number;
     stale: StalePullRequestReviewHead;
+    previousReviewIdentity?: ReviewCommentRenderOptions["previousReviewIdentity"];
     previousReviewCommentBody?: string;
   }) => string;
   stalePullRequestReviewHead: (

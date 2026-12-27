@@ -284,6 +284,25 @@ test("the last queued operation wins for each normalized label", () => {
   );
 });
 
+test("a failed wait renewal cannot acknowledge the second edit or retry a discarded batch", () => {
+  const { operations, mutations } = createOperations({
+    mutate: ({ args }) => {
+      if (args.includes("--add-label")) throw new Error("wait publication failed");
+    },
+  });
+  const receipts: boolean[] = [];
+  operations.beginIssueLabelMutationBatch(321);
+  operations.removeIssueLabel(321, "clawsweeper:needs-info");
+  operations.renewIssueMaintainerWait(321);
+  assert.throws(
+    () => operations.flushIssueLabelMutationBatch(321, undefined, (ok) => receipts.push(ok)),
+    /wait publication failed/,
+  );
+  assert.deepEqual(receipts, [true]);
+  assert.equal(operations.flushIssueLabelMutationBatch(321).itemMutationPublished, false);
+  assert.equal(mutations.length, 2);
+});
+
 test("discarded batches cannot mutate after publication is skipped", () => {
   const { mutations, operations, reads } = createOperations();
 
