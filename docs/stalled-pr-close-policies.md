@@ -35,7 +35,11 @@ or human restarts the reason's inactivity window: 14 days for stalled proof,
 review must have the matching item, lease, live head and state. A generic
 blocked review cannot inherit an older handoff. The typed verdict must assign
 that same wait or proof decision to the maintainer. Newer author work supersedes
-it. Stalled and abandoned checks read only label events and the separate
+it. Removing a PR status restarts the clock only if a matching review already
+assigned that handoff on the current head. Removing `no-stale` does not depend
+on a review. A required check alone never assigns ownership; it still blocks
+readiness alongside an explicit maintainer decision or approval.
+Stalled and abandoned checks read only label events and the separate
 force-push history, not the full PR timeline. Failed reads and undated releases
 keep the PR open without certifying a successful publication.
 Barnacle owns warnings, fresh notice grace and maintainer reminders; ClawSweeper
@@ -43,8 +47,11 @@ does not issue a second reminder or edit human exemptions for handoffs.
 
 For current-head `pull_request` Actions runs associated with this PR, the latest
 run of each workflow can block closure with `action_required`. Without an
-explicit association, the source branch must identify one open PR with the
-same repository and head. Ambiguous matches cannot certify a hold. Use the
+explicit association, consider every PR on that source branch that could have
+owned the run, including PRs closed after it started. The unique match must
+have the same repository and head. Ambiguous matches cannot certify a hold.
+Ordinary same-repository CI does not need approval-release evidence; an empty
+canceled run does not block inactivity. For potentially gated fork runs use the
 earliest job start backed by an executed step across all attempts of that run:
 an approval-only attempt does not start the clock, and a later retry cannot
 restart it. Missing execution history keeps the PR open without a receipt. An older run

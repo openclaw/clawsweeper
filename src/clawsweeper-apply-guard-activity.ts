@@ -307,15 +307,7 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
     const labels = new Set(item.labels.map(normalizeLabelName));
     if (labels.has(NO_STALE_LABEL)) return verified("no-stale blocks inactivity auto-close");
     const isPr = item.kind === "pull_request";
-    const routes = [NEEDS_MAINTAINER_REVIEW_LABEL, NEEDS_PRODUCT_DECISION_LABEL];
     const waiting = MAINTAINER_HANDOFF.name;
-    const issueHeld = (state: Set<string>) =>
-      state.has(waiting) &&
-      routes.some((name) => state.has(name)) &&
-      !state.has("clawsweeper:needs-info") &&
-      !state.has("clawsweeper:needs-live-repro") &&
-      !state.has("clawsweeper:queueable-fix");
-    if (!isPr && issueHeld(labels)) return verified(waiting + " blocks inactivity auto-close");
     const statuses = PR_STATUS_LABELS.filter(
       ({ kind }) =>
         kind === "ready_for_maintainer_look" ||
@@ -331,31 +323,56 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
         isPr && reason !== "low_signal_unmergeable_pr"
           ? pullLabelEvents(item.number)
           : ghPaged<unknown>(issue + "/timeline");
-      const historical = new Set(labels);
-      for (const entry of timeline.toReversed()) {
-        const event = asRecord(entry);
-        const label = asRecord(event.label).name;
-        if (typeof label !== "string") continue;
-        const name = normalizeLabelName(label);
-        const wasHeld = !isPr && issueHeld(historical);
-        if (event.event === "labeled") historical.delete(name);
-        else if (event.event === "unlabeled") historical.add(name);
-        else continue;
-        const released =
-          event.event === "unlabeled" && (name === NO_STALE_LABEL || (isPr && holds.has(name)));
-        if (!released && (isPr || wasHeld || !issueHeld(historical))) continue;
-        const at = nonBlankStringOrUndefined(event.created_at);
-        if (!isOlderThanDays(at, days)) {
-          const reason =
-            "inactivity requires " +
-            days +
-            " days since " +
-            (event.event === "labeled" ? "reporter handback via " : "removal of ") +
-            name;
-          return at && Date.parse(at) <= Date.now() ? verified(reason) : { reason };
+      const changes = timeline.map(asRecord).flatMap((event) => {
+        const name = asRecord(event.label).name;
+        if (typeof name !== "string" || (event.event !== "labeled" && event.event !== "unlabeled"))
+          return [];
+        return [
+          {
+            name: normalizeLabelName(name),
+            added: event.event === "labeled",
+            at: nonBlankStringOrUndefined(event.created_at),
+          },
+        ];
+      });
+      const releaseBlock = (change: (typeof changes)[number]) => {
+        const reason = `inactivity requires ${days} days since ${change.added ? "reporter handback via " : "removal of "}${change.name}`;
+        return change.at && Date.parse(change.at) <= Date.now() ? verified(reason) : { reason };
+      };
+      const exemption = changes.findLast(
+        (change) =>
+          !change.added && change.name === NO_STALE_LABEL && !isOlderThanDays(change.at, days),
+      );
+      if (exemption) return releaseBlock(exemption);
+      if (!isPr) {
+        const routes = [NEEDS_MAINTAINER_REVIEW_LABEL, NEEDS_PRODUCT_DECISION_LABEL];
+        const state = new Set(labels);
+        for (const { added, name } of changes.toReversed()) {
+          if (added) state.delete(name);
+          else state.add(name);
         }
+        const paired = () => state.has(waiting) && routes.some((route) => state.has(route));
+        const reporterWork = () =>
+          state.has("clawsweeper:needs-info") ||
+          state.has("clawsweeper:needs-live-repro") ||
+          state.has("clawsweeper:queueable-fix");
+        let held = paired() && !reporterWork();
+        let release: (typeof changes)[number] | undefined;
+        for (const change of changes) {
+          const wasPaired = paired();
+          if (change.added) state.add(change.name);
+          else state.delete(change.name);
+          if (held && (!paired() || reporterWork())) {
+            held = false;
+            release = change;
+          } else if (!wasPaired && paired() && !reporterWork()) {
+            held = true;
+          }
+        }
+        if (held && labels.has(waiting) && routes.some((route) => labels.has(route)))
+          return verified(waiting + " blocks inactivity auto-close");
+        return release && !isOlderThanDays(release.at, days) ? releaseBlock(release) : null;
       }
-      if (!isPr) return null;
       const pull = ghJson<Parameters<typeof pullRequestHeadActivity>[1]>([
         "api",
         path + "/pulls/" + item.number,
@@ -370,8 +387,14 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
         return verified("inactivity requires " + days + " days since first CI execution");
       }
       const active = statuses.filter((status) => labels.has(status.name));
-      const [status] = active;
-      if (!status || active.length !== 1) return null;
+      const removals = changes.filter(
+        (change) =>
+          !change.added &&
+          holds.has(change.name) &&
+          change.name !== NO_STALE_LABEL &&
+          !isOlderThanDays(change.at, days),
+      );
+      if (!active.length && !removals.length) return null;
       if (!/^[a-f0-9]{40}$/i.test(activity.headSha))
         return { reason: "cannot verify inactivity handoff head" };
       const comments = ghPaged<Record<string, unknown>>(issue + "/comments");
@@ -388,17 +411,22 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
             Number(b.id) - Number(a.id),
         )[0];
       const review = durableReviewCausalIdentity(latest, item.number);
-      if (
-        !review ||
-        !activity.headSha ||
-        review.headSha !== activity.headSha ||
-        (status.kind === "ready_for_maintainer_look"
-          ? review.state !== "ready"
-          : review.state !== "blocked" || review.handoff !== status.kind)
-      )
-        return null;
-      const authorWork = PR_STATUS_LABELS.filter((s) => !holds.has(s.name) && labels.has(s.name));
+      if (!review || review.headSha !== activity.headSha) return null;
+      const status = statuses.find((s) =>
+        s.kind === "ready_for_maintainer_look"
+          ? review.state === "ready"
+          : review.state === "blocked" && review.handoff === s.kind,
+      );
+      if (!status) return null;
       const reviewedAt = Date.parse(review.reviewedAt);
+      const removal = removals.findLast((change) => change.name === status.name);
+      if (removal && !labels.has(status.name)) {
+        if (!removal.at || !Number.isFinite(Date.parse(removal.at)))
+          return { reason: "cannot date inactivity handoff removal" };
+        if (Date.parse(removal.at) >= reviewedAt) return releaseBlock(removal);
+      }
+      if (active.length !== 1 || !labels.has(status.name)) return null;
+      const authorWork = PR_STATUS_LABELS.filter((s) => !holds.has(s.name) && labels.has(s.name));
       for (const authorStatus of authorWork) {
         const added = timeline
           .map(asRecord)
@@ -795,6 +823,10 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
       }
       for (const { created, needsApproval, run, associated } of workflows.values()) {
         if (run.conclusion === "skipped" && !needsApproval) continue;
+        const sourceRepo =
+          pull.head?.repo?.full_name ??
+          nonBlankStringOrUndefined(asRecord(run.head_repository).full_name);
+        if (!needsApproval && sourceRepo?.toLowerCase() === targetRepo().toLowerCase()) continue;
         if (!needsApproval && run.id === undefined && run.run_attempt === undefined) continue;
         if (!Number.isFinite(created) || created > Date.now() || run.head_sha !== headSha)
           throw new Error("current-head CI authorization evidence is incomplete");
@@ -803,14 +835,15 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
           const ref = pull.head?.ref;
           if (!source || !ref) throw new Error("CI source is unconfirmed");
           const head = encodeURIComponent(source.split("/")[0] + ":" + ref);
-          const candidates = ghJson<unknown[]>([
-            "api",
-            `repos/${targetRepo()}/pulls?state=open&head=${head}&per_page=2`,
-          ]);
-          const only = asRecord(candidates?.[0]);
+          const matches = ghPaged<unknown>(`repos/${targetRepo()}/pulls?state=all&head=${head}`);
+          const candidates = matches.map(asRecord).filter((pr) => {
+            const opened = Date.parse(nonBlankStringOrUndefined(pr.created_at) ?? "");
+            const closed = Date.parse(nonBlankStringOrUndefined(pr.closed_at) ?? "");
+            return !(opened > created || closed < created);
+          });
+          const only = asRecord(candidates[0]);
           const candidate = asRecord(only.head);
           if (
-            !Array.isArray(candidates) ||
             candidates.length !== 1 ||
             only.number !== number ||
             candidate.sha !== headSha ||

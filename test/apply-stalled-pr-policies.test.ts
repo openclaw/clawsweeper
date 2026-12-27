@@ -3,13 +3,72 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { join } from "node:path";
 import test from "node:test";
 
+import { createApplyGuardActivity } from "../dist/clawsweeper-apply-guard-activity.js";
+import { prStatusLabelKindFromReport } from "../dist/clawsweeper-label-policy.js";
+import { reviewAutomationMarkersFromReport } from "../dist/clawsweeper-review-comment-automation.js";
 import {
+  reviewReportFrontMatter,
+  withReviewRecord,
   reportWithSyncedReviewComment,
   runApplyDecisionsForTest,
   tmpPrefix,
   withMockGh,
   workPlanCandidateReport,
 } from "./helpers.ts";
+
+test("independent decisions and approvals keep their owner alongside a required check", () => {
+  const maintainerDecision = {
+    required: true,
+    kind: "product_direction",
+    question: "Which policy?",
+    rationale: "An owner must decide.",
+    options: [
+      { title: "Keep", body: "Keep the current policy.", recommended: true },
+      { title: "Change", body: "Change the current policy.", recommended: false },
+    ],
+    likelyOwner: { person: "@owner", reason: "Owns the policy.", confidence: "high" },
+  };
+  for (const failed of [true, null])
+    for (const kind of ["decision", "maintainer", "none", "required"]) {
+      const nextStep = {
+        kind: kind === "decision" ? "none" : kind,
+        text: ["decision", "none"].includes(kind) ? "" : "Confirm the behavior.",
+      };
+      const report = withReviewRecord(
+        reviewReportFrontMatter({
+          number: 321,
+          type: "pull_request",
+          review_status: "complete",
+          pull_head_sha: "a".repeat(40),
+          next_step: JSON.stringify(nextStep),
+          reviewed_required_checks: JSON.stringify([{ name: "build", failed }]),
+        }),
+        {
+          decision: "keep_open",
+          closeReason: "none",
+          overallCorrectness: "patch is correct",
+          nextStep,
+          ...(kind === "decision" ? { maintainerDecision } : {}),
+        },
+      );
+      const status = prStatusLabelKindFromReport(report, { comments: [], timeline: [] }, []);
+      assert.equal(
+        status,
+        kind === "none"
+          ? null
+          : kind === "required"
+            ? "waiting_on_author"
+            : "waiting_on_maintainer",
+        kind,
+      );
+      const markers = reviewAutomationMarkersFromReport(report);
+      assert.match(markers, /clawsweeper-review-state:blocked/);
+      assert.equal(
+        markers.includes("handoff=waiting_on_maintainer"),
+        status === "waiting_on_maintainer",
+      );
+    }
+});
 
 function stalledUnprovenCloseReport(overrides = {}) {
   return `${workPlanCandidateReport(
@@ -358,9 +417,10 @@ if (args[0] === "api" && args[1] === "graphql") {
   console.log(JSON.stringify([[]]));
 } else if (args[0] === "api" && /\\/actions\\/runs\\?/.test(path)) {
   console.log(JSON.stringify({ workflow_runs: ${JSON.stringify(sourceRuns)} }));
-} else if(path === "repos/openclaw/openclaw/pulls?state=open&head=fork%3Abranch&per_page=2") {
+} else if(path === "repos/openclaw/openclaw/pulls?state=all&head=fork%3Abranch&per_page=100") {
   const head = {sha:"head-sha",ref:"branch",repo:{full_name:"fork/openclaw"}};
-  console.log(JSON.stringify([{number:321,head},...(${Boolean(options.sharedSource)} ? [{number:322,head}] : [])]));
+  const prs = [{number:321,head},...(${Boolean(options.sharedSource)} ? [{number:322,head,closed_at:"2026-06-01T00:00:00Z"}] : [])];
+  console.log(JSON.stringify(args.includes("--slurp") ? [prs] : prs));
 } else if(path.includes("/jobs?filter=all&")) {
   const run = ${JSON.stringify(sourceRuns)}.find(r=>path.includes("/runs/"+r.id+"/jobs?"));
   console.log(JSON.stringify({total_count:1,jobs:[{run_id:run.id,head_sha:run.head_sha,started_at:run.created_at,steps:[{status:"completed",conclusion:"failure",started_at:run.created_at}]}]}));
@@ -793,6 +853,60 @@ test("abandoned apply keeps unknown mergeability open when no other stalled stat
   });
   assert.match(result.entries[0]?.reason ?? "", /not draft.*merge-conflicted/);
   assert.equal(result.closedExists, false);
+});
+
+test("removed PR statuses require matching leased ownership before the removal", () => {
+  const sha = "b".repeat(40);
+  const waiting = "status: ⏳ waiting on maintainer";
+  const recent = new Date(Date.now() - 86400000).toISOString();
+  const event = { __typename: "UnlabeledEvent", label: { name: waiting }, createdAt: recent };
+  const review = (head: string, hold: string, at = "2026-01-01T00:00:00Z") => ({
+    user: { login: "clawsweeper[bot]", type: "Bot" },
+    body: [
+      `<!-- clawsweeper-review-state:blocked item=321 sha=${head} v=1${hold} -->`,
+      `<!-- clawsweeper-review-version item=321 reviewed_at=${at} sha=${head} lease_owner=fixture lease_comment_id=8 v=1 -->`,
+      "<!-- clawsweeper-review item=321 -->",
+    ].join("\n"),
+  });
+  const decision = " hold=maintainer_decision";
+  let comments = [review(sha, decision)];
+  const guard = createApplyGuardActivity({
+    targetRepo: () => "example/repo",
+    ghJson: ([, path]: string[]) =>
+      path === "graphql"
+        ? {
+            data: {
+              repository: {
+                pullRequest: {
+                  timelineItems: { nodes: [event], pageInfo: { hasNextPage: false } },
+                },
+              },
+            },
+          }
+        : path.includes("actions/runs?")
+          ? { workflow_runs: [] }
+          : { head: { sha } },
+    ghPaged: () => comments,
+  } as never);
+  for (const reason of ["abandoned_pr", "stalled_unproven_pr"] as const) {
+    const check = () =>
+      guard.inactivityHandoffBlock({ kind: "pull_request", number: 321, labels: [] }, 30, reason);
+    event.label.name = waiting;
+    comments = [review(sha, decision)];
+    assert.equal(check()?.closePolicyHoldVerified, true);
+    for (const stale of [
+      review("a".repeat(40), decision),
+      review(sha, ""),
+      review(sha, decision, new Date().toISOString()),
+    ]) {
+      comments = [stale];
+      assert.equal(check(), null);
+    }
+    comments = [];
+    assert.equal(check(), null);
+    event.label.name = "no-stale";
+    assert.equal(check()?.closePolicyHoldVerified, true);
+  }
 });
 
 const boundary = "merge-risk: 🚨 security-boundary";

@@ -364,6 +364,7 @@ export function pullRequestReviewReadinessFromReport(
       if (condition) items.push({ state: "blocked", label, detail, ...(owner ? { owner } : {}) });
     };
     // Required results gate readiness. Only findings and explicit next steps assign work.
+    const checkStart = items.length;
     const checks = reviewedRequiredChecks(markdown);
     block(
       checks === null,
@@ -394,6 +395,7 @@ export function pullRequestReviewReadinessFromReport(
         );
       }
     }
+    for (const item of items.slice(checkStart)) item.requiredCheck = true;
     const number = frontMatterValue(markdown, "number") ?? "";
     block(
       !headSha ||

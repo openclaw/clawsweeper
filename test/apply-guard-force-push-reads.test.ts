@@ -2,6 +2,30 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createApplyGuardActivity } from "../dist/clawsweeper-apply-guard-activity.js";
 
+test("reporter cleanup does not revive a handoff until a new pairing", () => {
+  const wait = "status: ⏳ waiting on maintainer";
+  const route = "clawsweeper:needs-product-decision";
+  const ask = "clawsweeper:needs-info";
+  const change = (event: string, name: string, days: number) => ({
+    event,
+    label: { name },
+    created_at: new Date(Date.now() - days * 86400000).toISOString(),
+  });
+  const timeline = [change("labeled", ask, 1), change("unlabeled", ask, 0)];
+  const guard = createApplyGuardActivity({
+    targetRepo: () => "example/project",
+    ghPaged: () => timeline,
+    ghJson: () => assert.fail("unexpected PR read"),
+  } as never);
+  const check = () =>
+    guard.inactivityHandoffBlock({ kind: "issue", number: 7, labels: [route, wait] }, 60);
+  assert.match(check()?.reason ?? "", /reporter handback/);
+  timeline[0] = change("labeled", ask, 80);
+  assert.equal(check(), null);
+  timeline.push(change("unlabeled", wait, 0), change("labeled", wait, 0));
+  assert.match(check()?.reason ?? "", /blocks inactivity/);
+});
+
 const pull = { created_at: "2026-01-01T00:00:00Z", head: { sha: "head-sha", ref: "feature" } };
 
 function guardWithForcePushPages(pages: Array<{ nodes: unknown[]; startCursor: string | null }>) {
@@ -122,22 +146,56 @@ test("pending CI without a PR number requires a unique matching source", () => {
     workflow_id: 8,
     pull_requests: [],
   };
-  const prs = [{ number: 7, head }];
+  const prs = [{ number: 7, head, closed_at: null as string | null }];
   const guard = createApplyGuardActivity({
     targetRepo: () => "example/project",
-    ghPaged: () => assert.fail("unexpected REST timeline"),
-    ghJson: ([, path]: string[]) => {
-      if (path.includes("actions/runs?")) return { workflow_runs: [run] };
-      assert.equal(path, "repos/example/project/pulls?state=open&head=fork%3Afeature&per_page=2");
+    ghPaged: (path: string) => {
+      assert.equal(path, "repos/example/project/pulls?state=all&head=fork%3Afeature");
       return prs;
+    },
+    ghJson: ([, path]: string[]) => {
+      assert.match(path, /actions\/runs[?]/);
+      return { workflow_runs: [run] };
     },
   } as never);
   const activity = () => guard.pullRequestHeadActivity(7, { ...pull, head }, [], true);
   assert.equal(activity().ciAuthorizationPending, true);
-  prs.push({ number: 8, head });
+  const other = { number: 8, head, closed_at: null as string | null };
+  prs.push(other);
   assert.throws(activity, /uniquely identify/);
+  other.closed_at = "2026-01-05T00:00:00Z";
+  assert.throws(activity, /uniquely identify/);
+  other.closed_at = "2025-12-01T00:00:00Z";
+  assert.equal(activity().ciAuthorizationPending, true);
+  other.closed_at = null;
   prs.shift();
   assert.throws(activity, /uniquely identify/);
+});
+
+test("same-repository cancellation does not require jobs, but explicit approval still blocks", () => {
+  const head = { ...pull.head, repo: { full_name: "example/project" } };
+  const run = {
+    id: 44,
+    head_sha: head.sha,
+    workflow_id: 7,
+    event: "pull_request",
+    pull_requests: [{ number: 7 }],
+    created_at: pull.created_at,
+    conclusion: "cancelled",
+  };
+  const guard = createApplyGuardActivity({
+    targetRepo: () => "example/project",
+    ghPaged: () => assert.fail("unexpected lookup"),
+    ghJson: ([, path]: string[]) => {
+      assert.match(path, /actions\/runs[?]/);
+      return { workflow_runs: [run] };
+    },
+  } as never);
+  const activity = () => guard.pullRequestHeadActivity(7, { ...pull, head }, [], true);
+  assert.equal(activity().ciAuthorizationPending, undefined);
+  assert.equal(activity().firstStartAtMs, undefined);
+  run.conclusion = "action_required";
+  assert.equal(activity().ciAuthorizationPending, true);
 });
 
 test("handoff reads only label events, paginates and fails closed on partial history", () => {

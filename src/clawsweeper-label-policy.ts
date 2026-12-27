@@ -32,7 +32,6 @@ import type {
 import { asRecord, nonBlankStringOrUndefined } from "./value-coerce.js";
 import { parseIsoMs } from "./iso-time.js";
 import { nextStepAssessments } from "./clawsweeper-next-step.js";
-import { reviewedRequiredChecks } from "./required-check-readiness.js";
 import { frontMatterStringArray, frontMatterValue } from "./report-front-matter.js";
 
 export function shouldApplyFeatureShowcaseLabel(options: {
@@ -218,13 +217,14 @@ export function prStatusLabelKindFromReport(
   const decision = reportReviewDecision(markdown);
   const readiness = pullRequestReviewReadinessFromReport(markdown);
   const proof = reportRealBehaviorProofPolicy(markdown);
+  const routingItems = readiness.items.filter((item) => !item.requiredCheck);
   const status = prStatusLabelKind({
     reviewFailed: frontMatterValue(markdown, "review_status") === "failed",
     proofPolicy: {
       blocksMerge: proof.proofBlocksMerge,
       needsContributorAction: proof.needsContributorAction,
     },
-    beforeMergeItems: readiness.items,
+    beforeMergeItems: routingItems,
     maintainerDecisionPending: readiness.maintainerDecisionPending,
     securityReview: decision.securityReview,
     mergeRiskOptions: decision.mergeRiskOptions,
@@ -238,10 +238,7 @@ export function prStatusLabelKindFromReport(
       author: frontMatterValue(markdown, "author"),
     }),
   });
-  if (
-    (status === "waiting_on_maintainer" || status === "needs_maintainer_proof_decision") &&
-    reviewedRequiredChecks(markdown)?.length !== 0
-  )
+  if (status === "ready_for_maintainer_look" && routingItems.length !== readiness.items.length)
     return null;
   return status;
 }

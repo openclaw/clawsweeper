@@ -71,7 +71,9 @@ ClawSweeper also rechecks live holds and removal history before an inactivity
 close. A wait without a review or product route, or with outstanding reporter
 work, does not establish a maintainer handoff. The clock restarts when the
 combined hold ends, including a request for reporter evidence while the old
-route and wait remain. Removing a standalone wait without a route is not a
+route and wait remain. Cleaning up the reporter request does not revive the
+old wait. A new wait/route pairing without reporter work can restore it.
+Removing a standalone wait without a route is not a
 release. A handback or removal of `no-stale` restarts the 60-day `stale_insufficient_info`
 or 90-day `stale_version_bug` window, including bot removals. Missing history
 or an unreadable release date keeps the issue open. Independent close reasons
