@@ -28,6 +28,7 @@ function runLowSignalApplyFixture(options: {
   itemUpdatedAt?: string;
   headSha?: string;
   headActivityAt?: string | null;
+  headRunSourceNumbers?: number[];
   mergeable?: boolean | null;
   mergeableState?: string | null;
   comments?: (reviewComment: string) => unknown[];
@@ -69,6 +70,9 @@ function runLowSignalApplyFixture(options: {
         ...(options.itemUpdatedAt ? { itemUpdatedAt: options.itemUpdatedAt } : {}),
         ...(options.headSha ? { headSha: options.headSha } : {}),
         ...(options.headActivityAt !== undefined ? { headActivityAt: options.headActivityAt } : {}),
+        ...(options.headRunSourceNumbers
+          ? { headRunPullRequests: [], headRunSourceNumbers: options.headRunSourceNumbers }
+          : {}),
         ...(options.mergeable !== undefined ? { mergeable: options.mergeable } : {}),
         ...(options.mergeableState !== undefined ? { mergeableState: options.mergeableState } : {}),
         ...(options.comments ? { comments: options.comments(synced.comment) } : {}),
@@ -517,7 +521,13 @@ test("stale F-rated promotion uses the host proof override", () => {
       writeFileSync(join(itemsDir, `${number}.md`), synced.report);
       withMockGh(
         root,
-        promotionGhMock({ number, labels, comment: synced.comment, headRunPullRequests: [] }),
+        promotionGhMock({
+          number,
+          labels,
+          comment: synced.comment,
+          headRunPullRequests: [],
+          headRunSourceNumbers: [number],
+        }),
         () =>
           runOpenClawApplyDecisionsForTest({
             itemsDir,
@@ -594,6 +604,7 @@ test("apply-decisions promotes old F-rated stale PRs with low-signal close seman
         number: 330,
         comment: synced.comment,
         headRunPullRequests: [],
+        headRunSourceNumbers: [330],
         closeAppliedBodyLogPath,
         linkedPulls: {
           400: {
@@ -1007,6 +1018,23 @@ test("apply-decisions keeps recently updated DIRTY low-signal proposals open", (
     report.some((entry) => entry.action === "closed"),
     false,
   );
+});
+
+test("low-signal apply cannot certify an unnumbered run on a shared fork branch", () => {
+  const report = runLowSignalApplyFixture({
+    number: 343,
+    reportOverrides: { item_created_at: "2026-02-01T00:00:00Z", pull_head_sha: "head-sha" },
+    headRunSourceNumbers: [343, 344],
+    eventApplyProof: true,
+  });
+  assert.deepEqual(report, [
+    {
+      number: 343,
+      action: "kept_open",
+      reason:
+        "cannot verify inactivity handoff history: CI source does not uniquely identify this pull request",
+    },
+  ]);
 });
 
 test("apply-decisions still closes old DIRTY low-signal proposals", () => {
