@@ -989,8 +989,12 @@ The review lane feeds the parsed ledger back to the reviewer as
 `previousClawSweeperReview.earlierReviewCycles` plus a
 `completedReviewCycles` count, and the review prompt requires re-review
 continuity. The first pass covers the full introduced change and reports
-independent defects together, even when one would already block the PR. Later
-passes verify repairs and inspect new changes and their effects, including
+independent defects together, even when one would already block the PR.
+On each pass, reviewers check a nearby path governed by the same rule and
+group confirmed cases that need the same repair. For example, evidence that
+a PR must stay open does not by itself require an approval reminder.
+
+Later passes verify repairs and inspect new changes and their effects, including
 failures outside the latest diff. An unresolved failure, a regression and a
 previously missed blocker all still need reporting.
 
