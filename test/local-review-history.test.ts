@@ -29,7 +29,12 @@ import { prepareReviewCommand } from "../dist/clawsweeper-review-preparation.js"
 import { repositoryProfileFor } from "../dist/repository-profiles.js";
 import { extractClawSweeperReviewCommentBody as extract } from "../dist/clawsweeper-context-hydration.js";
 import { openLocalHistory } from "../dist/local-review-history.js";
-import { parseReviewHistory } from "../dist/review-history.js";
+import { emitReviewOutput } from "../dist/review-output-policy.js";
+import {
+  findingReconciliation,
+  MAX_REVIEW_HISTORY_CYCLES,
+  parseReviewHistory,
+} from "../dist/review-history.js";
 import { renderReviewCommentFromReport } from "../dist/clawsweeper-report-comment-presentation.js";
 
 const privatePosixStore = {
@@ -55,6 +60,78 @@ function fixture(t: import("node:test").TestContext) {
     open: (...args: string[]) => openLocalHistory(parseArgs(args), checkout),
   };
 }
+
+test(
+  "local checkpoint uses loaded history only for a completed, current result",
+  privatePosixStore,
+  (t) => {
+    const { open, path } = fixture(t);
+    const stdout = t.mock.method(console, "log", () => {});
+    const stderr = t.mock.method(console, "error", () => {});
+    const selection = {
+      retention: "none",
+      resultFormat: "json",
+      explicitDestination: false,
+      compatibilityRetention: false,
+    } as const;
+    const options = { item, context: {}, extract };
+    for (const [i, head] of [..."abc"].entries()) {
+      const history = open("--local-history");
+      const loaded = history.load(options);
+      const markdown = withReviewRecord(
+        reviewReportFrontMatter({
+          type: item.kind,
+          repository: item.repo,
+          number: item.number,
+          review_status: "complete",
+          reviewed_at: new Date(Date.UTC(2026, 0, i + 1)).toISOString(),
+          pull_head_sha: head.repeat(40),
+        }),
+        changelogReviewDecision({ reviewFindings: [reviewFinding({ priority: 1 })] }),
+      );
+      const rendered = renderReviewCommentFromReport(markdown, "none", {
+        destination: "local-history",
+        previousReviewCommentBody: loaded.historyBody,
+      });
+      loaded.stage(rendered, markdown);
+      history.save();
+      const results = [{ itemNumber: item.number, path: null, markdown }];
+      emitReviewOutput(selection, "completed", results, undefined, history);
+      const report = JSON.parse(String(stdout.mock.calls.at(-1)!.arguments[0])).reports[0];
+      assert.equal(report.review_action, "fix_blockers");
+      assert.equal(Boolean(report.review_checkpoint), i === 2);
+      if (i !== 2) continue;
+      assert.ok(rendered.includes("**Checkpoint:** " + report.review_checkpoint));
+      assert.doesNotMatch(readFileSync(path, "utf8"), /Checkpoint|Consecutive reviews/);
+      emitReviewOutput(
+        { ...selection, resultFormat: "text" },
+        "completed",
+        results,
+        undefined,
+        history,
+      );
+      assert.ok(
+        stderr.mock.calls.some(({ arguments: [line] }) =>
+          String(line).endsWith("review_checkpoint=" + report.review_checkpoint),
+        ),
+      );
+      assert.equal(stdout.mock.calls.at(-1)!.arguments[0], markdown.trimEnd());
+      const disabled = open("--no-local-history");
+      disabled.load(options);
+      for (const [status, current, source] of [
+        ["failed", true, history],
+        ["completed", false, history],
+        ["completed", true, disabled],
+      ] as const) {
+        emitReviewOutput(selection, status, results, undefined, source, current);
+        assert.equal(
+          JSON.parse(String(stdout.mock.calls.at(-1)!.arguments[0])).reports[0].review_checkpoint,
+          undefined,
+        );
+      }
+    }
+  },
+);
 
 test("local history follows clean descendants without keeping reports or debug files", (t) => {
   useFakeScanner(t);
@@ -395,6 +472,74 @@ test(
       history.stage(debug, report);
       state.save();
     }
+  },
+);
+
+test(
+  "compact history matches a blocker across clean reviews but not a same-title finding after rollover",
+  privatePosixStore,
+  (t) => {
+    const { open } = fixture(t);
+    let round = 0;
+    function complete(findings: string[]) {
+      round++;
+      const reviewedAt = new Date(Date.UTC(2026, 0, round)).toISOString();
+      const head = round.toString(16).padStart(40, "0");
+      const body = [
+        findings.length ? "Codex review: needs changes before merge." : "Codex review: passed.",
+        "## Findings",
+        findings.join("\n") || "- None.",
+        "",
+        `<!-- clawsweeper-verdict:local sha=${head} reviewed_at=${reviewedAt} -->`,
+      ].join("\n");
+      const writer = open("--local-history");
+      writer.load({ item, context: {}, extract }).stage(body, "");
+      writer.save();
+      const context = {};
+      open().load({ item, context, extract });
+      assert.equal(context.previousClawSweeperReview.completedReviewCycles, round);
+      return context;
+    }
+
+    const blocker = "- [P1] Retry lost writes";
+    const advice = Array.from(
+      { length: extract(comment).coverage.history.findingLimit },
+      (_, i) => "- [P3] Note " + i,
+    );
+    const first = complete([...advice, blocker]);
+    assert.deepEqual(first.previousClawSweeperReview.findings.at(-1), {
+      priority: "P1",
+      title: "Retry lost writes",
+    });
+    const original = findingReconciliation(item, first).latest.at(-1);
+    let context = complete(["- [P2] Reject stale reads"]);
+    const other = findingReconciliation(item, context).latest[0];
+    const request = original + " resolved " + other + " disputed";
+    while (round < MAX_REVIEW_HISTORY_CYCLES) context = complete([]);
+
+    const prior = context.previousClawSweeperReview;
+    assert.equal(prior.coverage.history.omittedCycles, 0);
+    assert.equal(prior.earlierReviewCycles[0].findingLoss.omitted, 1);
+    const full = findingReconciliation(item, context, request);
+    assert.deepEqual(full.latest, []);
+    assert.deepEqual(full.mentions, [
+      { ref: original, source: "Maintainer Request", claim: "resolved" },
+      { ref: other, source: "Maintainer Request", claim: "disputed" },
+    ]);
+    assert.equal(full.disposition, "unknown");
+
+    const next = complete([blocker]);
+    assert.deepEqual(next.previousClawSweeperReview.findings, [
+      first.previousClawSweeperReview.findings.at(-1),
+    ]);
+    assert.equal(next.previousClawSweeperReview.coverage.history.status, "truncated");
+    assert.equal(next.previousClawSweeperReview.coverage.history.omittedCycles, 1);
+    const rolled = findingReconciliation(item, next, request);
+    assert.match(rolled.latest[0], /^cs-[0-9a-f]{16}$/);
+    assert.notEqual(rolled.latest[0], original);
+    assert.deepEqual(rolled.mentions, [full.mentions[1]]);
+    assert.equal(rolled.omittedMentions, 0);
+    assert.equal(rolled.disposition, "unknown");
   },
 );
 

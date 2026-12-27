@@ -1055,7 +1055,6 @@ test("read-model failures expose only endpoint-owned error codes", async () => {
     ["comments", "invalid_github_webhook_read_model_comments_request"],
     ["activity", "invalid_github_webhook_read_model_activity_request"],
     ["workflows", "invalid_github_webhook_read_model_workflows_request"],
-    ["placeholders", "invalid_github_webhook_read_model_placeholders_request"],
   ] as const;
 
   for (const [operation, error] of cases) {

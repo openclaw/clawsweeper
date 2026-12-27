@@ -13,6 +13,11 @@ The local package contains the full committed-range reviewer. It
 does not contain hosted admission, publication, or service state. The scoped
 package uses private npm metadata under `@openclaw/clawsweeper` and exposes
 the `clawsweeper` command. It does not require npm registry publication.
+The OpenClaw checkout inspector loads its receipt plugin from the packaged
+`dist/clawsweeper-read-receipt/` directory, which contains its entrypoint
+and manifest.
+
+In the development candidate, the review checkout keeps committed Git LFS pointers. When an unchanged pointer matches a regular file in the caller’s checkout, the reviewer can read those bytes from the private review workspace. The limits are 16 MiB per file and 64 MiB across the review. Missing or mismatched assets stay unavailable. Checkout preparation never downloads LFS media.
 
 The [v0.3.3 release](https://github.com/openclaw/clawsweeper/releases/tag/v0.3.3)
 provides `clawsweeper-local-envelope.tar.gz`. It contains `clawsweeper-local.tgz`,

@@ -19,8 +19,14 @@ Use $local-clawsweeper-review to run a local ClawSweeper review for PR <number>.
 
 For a full proof-aware review before a PR exists, ask it to review the current
 clean branch with `--local-range`. That path reviews committed work against a
-base ref without reading or writing GitHub; the Codex model call itself still
-uses its configured network service.
+base ref. Host-side provenance can query GitHub and history preparation can
+fetch missing blobs. The model uses its configured inference service.
+Local range and commit reviewers read the selected commit in a temporary
+detached checkout. Local issue reviews use the pinned target branch commit,
+and local PR reviews use the selected PR head. The target’s committed
+root and scoped `AGENTS.md` files are available there. Ignored files and
+working-copy overrides stay in the caller’s checkout. Local Codex authentication
+still uses the configured profile, whose global instructions Codex may load.
 
 ## Request history from review one
 

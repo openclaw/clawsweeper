@@ -180,10 +180,13 @@ HMAC-SHA256 of the exact body bytes, keyed by `CLAWSWEEPER_WEBHOOK_SECRET`. It
 sends the body with `--data-binary` and `content-type: application/json` through
 `control_plane_curl`, so signed calls get the same retries.
 
-Before a job's source checkout, the workflow downloads this single helper from
-`raw.githubusercontent.com`, pinned to `GITHUB_REPOSITORY` and `GITHUB_SHA`,
-with three curl retries into `RUNNER_TEMP`. The bootstrap fails if the download
-fails, is empty, or does not define `control_plane_curl`. These steps source the
+Before a job's source checkout, the workflow copies this helper and any typed
+queue commands the job needs into `RUNNER_TEMP`. It fetches them over git from
+`GITHUB_REPOSITORY`, pinned to `GITHUB_SHA`, with a shallow blob-filtered fetch in
+a separate directory under `RUNNER_TEMP`. Five attempts wait 2, 4, 8, and 16
+seconds. It does not use `raw.githubusercontent.com`, whose 503 responses can
+outlast short retries. The bootstrap fails if every fetch fails, or if the helper
+is empty or does not define `control_plane_curl`. These steps source the
 temporary copy; after the full checkout, steps source the repository copy.
 Claimed-lease completion and terminal retry steps select the repository copy
 only when the source checkout succeeded. They use the validated temporary copy

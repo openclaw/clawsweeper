@@ -242,7 +242,8 @@ export function prStatusLabelKindFromReport(
 export const reviewActionText = {
   hand_off:
     "Stop iterating on P3 findings or rating guidance alone. Once proof and checks are current and passing, hand off for maintainer review, not merge.",
-  fix_blockers: "Address the contributor blockers together before another review.",
+  fix_blockers:
+    "Address the contributor blockers together before another review. For code fixes, test the result the user or caller receives.",
   provide_proof: "Provide the requested evidence in the PR body.",
   ask_maintainer: "Wait for a maintainer decision. Do not start another repair round.",
   wait_for_author: "Respect the author hold. Do not start another repair round.",

@@ -169,6 +169,80 @@ Full review comments:
   });
 }
 
+test("one checkpoint follows consecutive patch findings on distinct reviewed heads", () => {
+  let previousReviewCommentBody = "";
+  const checkpoint =
+    /\*\*Checkpoint:\*\* Consecutive reviews found P0–P2 patch blockers across at least 3 distinct commits\./g;
+  for (const [i, head] of [..."aAbacde"].entries()) {
+    const report = keepOpenPullReport(
+      {
+        reviewed_at: new Date(Date.UTC(2026, 6, i + 1)).toISOString(),
+        pull_head_sha: head.repeat(40),
+      },
+      { reviewFindings: [reviewFinding({ priority: i % 3, title: "Fix path " + i })] },
+    );
+    const comment = renderReviewCommentFromReport(report, "none", { previousReviewCommentBody });
+    assert.equal(comment.match(checkpoint)?.length ?? 0, i >= 4 ? 1 : 0);
+    assert.equal(parseReviewHistory(comment).totalCompletedCycles, i);
+    const withoutHistory = renderReviewCommentFromReport(report, "none");
+    assert.deepEqual(
+      comment.match(/^\*\*Next action:.*|^<!-- clawsweeper-(?:verdict|review-state):.*/gm),
+      withoutHistory.match(/^\*\*Next action:.*|^<!-- clawsweeper-(?:verdict|review-state):.*/gm),
+    );
+    assert.equal(
+      renderReviewCommentFromReport(report, "none", { previousReviewCommentBody: comment }),
+      comment,
+    );
+    previousReviewCommentBody = comment;
+  }
+});
+
+test("a missing or nonblocking cycle breaks the checkpoint even with a large lifetime count", () => {
+  const blocked = { verdict: "needs changes before merge.", findings: ["[P1] Fix the cache"] };
+  const cycles = [..."abcd"].map((head, i) => ({
+    ...blocked,
+    sha: head.repeat(40),
+    reviewedAt: new Date(Date.UTC(2026, 5, i + 1)).toISOString(),
+  }));
+  const report = keepOpenPullReport({}, { reviewFindings: [reviewFinding({ priority: 2 })] });
+  for (const gap of [
+    { sha: "abc1234" },
+    { sha: "0".repeat(40) },
+    { reviewedAt: "unknown" },
+    { verdict: "passed." },
+    { verdict: "unknown" },
+    { verdict: "ready, awaiting a maintainer decision." },
+    { verdict: "needs real behavior proof before merge.", findings: [] },
+    { findings: ["[P3] Discuss [P1] findings"] },
+    { findings: ["P2: malformed"] },
+  ]) {
+    const previousReviewCommentBody = renderReviewHistorySection({
+      cycles: cycles.map((cycle, i) => (i === 2 ? { ...cycle, ...gap } : cycle)),
+      totalCompletedCycles: 120,
+    });
+    assert.doesNotMatch(
+      renderReviewCommentFromReport(report, "none", { previousReviewCommentBody }),
+      /\*\*Checkpoint:/,
+    );
+  }
+  const previousReviewCommentBody = renderReviewHistorySection({
+    cycles,
+    totalCompletedCycles: 120,
+  });
+  for (const current of [
+    keepOpenPullReport(),
+    keepOpenPullReport({}, { reviewFindings: [reviewFinding({ priority: 3 })] }),
+    keepOpenPullReport(
+      { review_status: "failed" },
+      { reviewFindings: [reviewFinding({ priority: 0 })] },
+    ),
+  ])
+    assert.doesNotMatch(
+      renderReviewCommentFromReport(current, "none", { previousReviewCommentBody }),
+      /\*\*Checkpoint:/,
+    );
+});
+
 test("review history ledger renders and parses round-trip", () => {
   const cycles = [
     {

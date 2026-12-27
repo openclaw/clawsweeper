@@ -421,6 +421,10 @@ test("local PR actions and hosted guidance agree without treating completion as 
       "review_action=" + expected + ": ",
     )[1];
     assert.ok(guidance);
+    assert.equal(
+      guidance.includes("test the result the user or caller receives"),
+      expected === "fix_blockers",
+    );
     const comment = renderReviewCommentFromReport(markdown, "none");
     assert.ok(comment.includes("**Next action:** " + guidance));
     if ("maintainerDecision" in changes)

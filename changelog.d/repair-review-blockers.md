@@ -1,0 +1,1 @@
+- Guide PR authors to test the result users or callers receive when fixing blockers in local and hosted reviews.
