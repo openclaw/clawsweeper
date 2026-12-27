@@ -192,6 +192,10 @@ off for maintainer review, not merge. Do not request another review just for P3
 findings or rating guidance. Respect proof, author and maintainer holds. A
 failed, incomplete or stale run cannot establish readiness.
 
+For `fix_blockers`, group the confirmed blockers into one repair plan. For code
+fixes, name a regression check for the promised result and a nearby case that
+should stay unchanged. A review request alone does not authorize edits.
+
 Summarize:
 
 - `review_status`
