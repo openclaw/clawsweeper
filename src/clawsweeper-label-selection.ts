@@ -51,12 +51,20 @@ export function selectedLabelJustifications(
   }));
 }
 
+export function shouldApplyProofSufficientLabel(proof: RealBehaviorProof): boolean {
+  return (
+    proof.status === "sufficient" &&
+    !proof.needsContributorAction &&
+    proof.dataModelCompatibility !== "insufficient"
+  );
+}
+
 export function nextRealBehaviorProofSufficientLabels(
   labels: readonly string[],
-  proof: Pick<RealBehaviorProof, "status">,
+  proof: RealBehaviorProof,
 ): string[] {
   const nextLabels = labels.filter((label) => label !== PROOF_SUFFICIENT_LABEL);
-  if (proof.status === "sufficient") nextLabels.push(PROOF_SUFFICIENT_LABEL);
+  if (shouldApplyProofSufficientLabel(proof)) nextLabels.push(PROOF_SUFFICIENT_LABEL);
   return nextLabels;
 }
 export function nextRealBehaviorProofMediaLabels(

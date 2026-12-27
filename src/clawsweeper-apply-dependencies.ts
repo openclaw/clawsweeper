@@ -504,7 +504,7 @@ export interface CreateApplyDecisionWorkflowDependencies {
   syncRealBehaviorProofSufficientLabel: (options: {
     number: number;
     labels: readonly string[];
-    proof: Pick<RealBehaviorProof, "status">;
+    proof: RealBehaviorProof;
     dryRun: boolean;
     onMutation?: () => void;
   }) => { labels: string[]; changed: boolean };

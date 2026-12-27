@@ -337,7 +337,7 @@ test("completed PR rejects webhook and scheduled repeats, even with automation l
   }
 });
 
-test("two answered PR pushes remain pending for scheduled maintenance without dispatching work", async () => {
+test("scheduled maintenance retries an interrupted push across pages without dispatching work", async () => {
   const target = "openclaw/openclaw",
     original = "a".repeat(40),
     pushed = "b".repeat(40);
@@ -347,12 +347,12 @@ test("two answered PR pushes remain pending for scheduled maintenance without di
   );
   const h = createExactReviewAdmissionHarness(() => jsonResponse(pull()));
   await withExactReviewAdmissionHarness(h, async () => {
-    const pending = async (completed?: unknown) =>
+    const pending = async (completed?: unknown, interrupted?: unknown) =>
       (
         await h.queue.fetch(
           new Request("https://queue/github-read-model/pending-comment-sync", {
             method: "POST",
-            body: JSON.stringify({ repository: target, completed }),
+            body: JSON.stringify({ repository: target, completed, interrupted }),
           }),
         )
       ).json();
@@ -375,11 +375,18 @@ test("two answered PR pushes remain pending for scheduled maintenance without di
     }
     const page = { ok: true, pending: [second, first] };
     assert.deepEqual(await pending(), page);
+    for (let number = 43; number <= 81; number++) {
+      await publish(h.storage, 1, content, "router", target, number);
+      await synchronize(number, number === 81 ? pushed : original, "push-" + number, 1);
+    }
     assert.deepEqual(await pending(), page);
+    const last = { number: 81, head: pushed, delivery: "push-81" };
+    await pending([second], first);
+    assert.deepEqual(await pending(), { ok: true, pending: [first, last] });
     const next = { ...first, delivery: "new-push-a" };
     await synchronize(next.number, next.head, next.delivery, 4);
     await synchronize(first.number, "c".repeat(40), "late-a", 3);
-    assert.deepEqual(await pending([first, second]), { ok: true });
+    assert.deepEqual(await pending([first, last]), { ok: true });
     assert.deepEqual(await pending(), { ok: true, pending: [next] });
     await publish(
       h.storage,

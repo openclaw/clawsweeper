@@ -55,6 +55,7 @@ test("accepted persistent-state design needs no landing sign-off but still needs
     );
     assert.doesNotMatch(comment, /## Findings\n\nNone\./);
     assertHold(report, compatibility === "insufficient");
+    assert.equal(comment.includes("`proof: sufficient`"), compatibility === "sufficient");
     if (compatibility === "sufficient") {
       assert.match(comment, /## Before merge\s+None\./);
     }
@@ -102,11 +103,15 @@ test("the contributor can submit runtime and stored-data evidence together witho
     summary,
     compatibility: "insufficient",
     metadata: {
-      real_behavior_proof_status: "insufficient",
+      real_behavior_proof_status: "sufficient",
       real_behavior_proof_needs_contributor_action: "true",
     },
   });
-  const comment = renderReviewCommentFromReport(report, "none");
+  const comment = renderReviewCommentFromReport(report, "none", {
+    previousLabels: ["proof: sufficient"],
+  });
+  assert.match(comment, /- remove `proof: sufficient`:/);
+  assert.doesNotMatch(comment, /- `proof: sufficient`:/);
   assert.match(comment, /Blocked before merge - 1 item remains/);
   const [checkbox] = comment.match(/^- \[ \] .+$/gm) ?? [];
   assert.ok(checkbox?.includes(summary) && checkbox.includes("existing data"));

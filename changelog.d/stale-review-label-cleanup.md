@@ -1,0 +1,1 @@
+- Retry interrupted PR review and label cleanup on the next maintenance pass instead of waiting for the queue to cycle back.
