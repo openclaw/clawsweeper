@@ -4,7 +4,10 @@ import { createHmac } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { withQuietReviewStartStatusLease } from "../dist/clawsweeper-review-comment-state.js";
+import {
+  renderReviewStartStatusComment,
+  withQuietReviewStartStatusLease,
+} from "../dist/clawsweeper-review-comment-state.js";
 import { isBackgroundReviewDecision } from "../dist/clawsweeper-review-lease.js";
 import test from "node:test";
 
@@ -23,9 +26,10 @@ for (const state of ["open", "closed"] as const) {
       "Codex review: keep open.\n\nPrior findings stay available.\n\n<!-- clawsweeper-review item=42 -->";
     const leased = withQuietReviewStartStatusLease(original, {
       number: 42,
-      kind: "issue",
+      kind: "pull_request",
+      purpose: state === "closed" ? "oversized" : "review",
       title: "fixture",
-      headSha: "a".repeat(64),
+      headSha: "a".repeat(40),
       leaseOwner: "dead-worker",
       startedAt: "2026-08-14T08:00:00Z",
       leaseExpiresAt: "2026-08-14T09:00:00Z",
@@ -338,7 +342,7 @@ test("review placeholder runner fails open and sends a signed exact-review decis
     if (url.pathname === "/search/issues") {
       const query = url.searchParams.get("q") ?? "";
       assert.match(query, /repo:openclaw\/openclaw/);
-      assert.match(query, /ClawSweeper status: review started\./);
+      assert.match(query, /"ClawSweeper status: review"/);
       assert.match(query, /updated:>=2026-07-15T12:00:00\.000Z/);
       assert.match(query, /is:(open|closed)/);
       if (query.includes("is:closed")) return Response.json({ items: [] });
@@ -625,6 +629,16 @@ test("stuck escalation without a target write token is a visible error, not a wr
 });
 
 test("orphaned placeholders on closed items are deleted instead of re-enqueued", async () => {
+  const body = renderReviewStartStatusComment({
+    number: 401,
+    kind: "pull_request",
+    purpose: "oversized",
+    title: "Large change",
+    headSha: "a".repeat(40),
+    leaseOwner: "dead-worker",
+    startedAt: "2026-07-17T08:00:00Z",
+    leaseExpiresAt: "2026-07-17T09:00:00Z",
+  });
   const deletedComments: string[] = [];
   const mockFetch = async (
     input: string | URL | Request,
@@ -633,7 +647,7 @@ test("orphaned placeholders on closed items are deleted instead of re-enqueued",
     const url = new URL(input instanceof Request ? input.url : input.toString());
     if (url.pathname === "/search/issues") {
       const query = url.searchParams.get("q") ?? "";
-      if (query.includes("is:closed")) {
+      if (query.includes("is:closed") && body.includes(query.split('"')[1]!)) {
         return Response.json({
           items: [{ number: 401, pull_request: { url: "https://api.github.test/pulls/401" } }],
         });
@@ -644,7 +658,7 @@ test("orphaned placeholders on closed items are deleted instead of re-enqueued",
       return Response.json([
         {
           id: 9001,
-          body: REVIEW_PLACEHOLDER_MARKER,
+          body,
           created_at: "2026-07-17T08:00:00.000Z",
           user: bot,
         },
@@ -657,7 +671,7 @@ test("orphaned placeholders on closed items are deleted instead of re-enqueued",
       if ((init?.method ?? "GET") === "GET") {
         return Response.json({
           id: 9001,
-          body: `${REVIEW_PLACEHOLDER_MARKER}\n\n<!-- clawsweeper-review-status:started item=401 sha=abc lease_expires_at=2026-07-17T09:00:00.000Z owner=github-run-1-1 v=1 -->`,
+          body,
           created_at: "2026-07-17T08:00:00.000Z",
           user: bot,
         });

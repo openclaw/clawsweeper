@@ -29,6 +29,7 @@ import {
   trailingHtmlComments,
   validReviewLeaseIdentity,
   clearInPlaceReviewStartStatus,
+  OVERSIZED_REVIEW_STATUS,
   REVIEW_STARTED_STATUS,
 } from "./review-comment-markers.js";
 import { CODE_PASS_WITH_FAILED_CHECKS } from "./clawsweeper-markdown.js";
@@ -136,7 +137,8 @@ export function withQuietReviewStartStatusLease(
   const index = clean.lastIndexOf(reviewCommentMarker(options.number));
   const leased =
     clean.slice(0, index) + reviewStartStatusCommentMarker(options) + "\n\n" + clean.slice(index);
-  return `${REVIEW_STARTED_STATUS}\n\n${leased}`;
+  const status = options.purpose === "oversized" ? OVERSIZED_REVIEW_STATUS : REVIEW_STARTED_STATUS;
+  return `${status}\n\n${leased}`;
 }
 
 function withReviewStartStatusLeaseIdentity(
@@ -182,6 +184,12 @@ export function renderReviewStartStatusComment(
   acknowledgementCommentId = "",
 ): string {
   const purpose = options.purpose ?? "review";
+  if (purpose === "oversized") {
+    return markedReviewStartLeaseCommentBody(
+      options.number,
+      `${OVERSIZED_REVIEW_STATUS}\n\n${reviewStartStatusCommentMarker(options)}`,
+    );
+  }
   if (purpose === "review" && /^[1-9]\d*$/.test(acknowledgementCommentId)) {
     return markedReviewStartLeaseCommentBody(
       options.number,

@@ -23,8 +23,17 @@ import {
 } from "./clawsweeper-review-comment-state.js";
 import {
   deleteOwnedReviewStartPlaceholder,
+  type postReviewStartStatusComment,
   ReviewLeaseSupersededError,
 } from "./clawsweeper-review-comment-leases.js";
+import {
+  oversizedPullRequestAdmission,
+  oversizedReviewSkipped,
+} from "./clawsweeper-oversized-pr-policy.js";
+import { reviewVersionMarkerFromReport } from "./clawsweeper-review-comment-automation.js";
+import { upsertReviewComment } from "./clawsweeper-review-comment-publication.js";
+import { scheduledSecurityHoldMarker } from "./scheduled-advisory-policy.js";
+import { reviewCommentMarker } from "./clawsweeper-review-comment-identity.js";
 import { backgroundReviewFromEnv } from "./clawsweeper-review-lease.js";
 import {
   clearInPlaceReviewStartStatus,
@@ -104,19 +113,9 @@ interface CreateCommandOperationsDependencies {
   GitHubRuntimeBudgetError: new (reason: string) => Error & { readonly reason: string };
   isMarkdownForActiveRepo: (markdown: string, file?: string) => boolean;
   itemSourceRevisionSha256: (issue: unknown, comments?: unknown[]) => string;
-  postReviewStartStatusComment: (options: {
-    item: Item;
-    headSha?: string;
-    reviewTimeoutMs: number;
-    position: number;
-    total: number;
-    shardIndex: number;
-    shardCount: number;
-    purpose?: "review" | "apply";
-    queueAuthority?: ExactReviewQueueAuthority | null;
-    allowSupersededLeaseCleanup?: boolean;
-    backgroundReview?: boolean;
-  }) => ReviewStartStatusCommentResult;
+  postReviewStartStatusComment: (
+    options: Parameters<typeof postReviewStartStatusComment>[0],
+  ) => ReviewStartStatusCommentResult;
   reconcileFolders: (options: {
     itemsDir: string;
     closedDir: string;
@@ -263,7 +262,39 @@ export function createCommandOperations(dependencies: CreateCommandOperationsDep
     const startedMarker = markers.at(-2) ?? "";
     const expectedOwner = releaseOwner || stringArg(args.review_lease_owner, "");
     if (expectedOwner && startedMarker.match(/\bowner=([^\s>]+)/)?.[1] !== expectedOwner) return;
-    if (releaseOwner && markers.at(-1) === reviewStartLeaseCommentMarker(itemNumber)) {
+    const dedicated = markers.at(-1) === reviewStartLeaseCommentMarker(itemNumber);
+    const oversizedReport = stringArg(args.oversized_report, "");
+    if (
+      releaseOwner &&
+      oversizedReport &&
+      (dedicated || markers.at(-1) === reviewCommentMarker(itemNumber)) &&
+      startedMarker.startsWith(`<!-- clawsweeper-review-status:started item=${itemNumber} `)
+    ) {
+      const report = readFileSync(oversizedReport, "utf8");
+      const version = reviewVersionMarkerFromReport(report);
+      const live = oversizedPullRequestAdmission(
+        ghJson<Record<string, unknown>>(["api", `repos/${targetRepo()}/pulls/${itemNumber}`]),
+      );
+      if (
+        !live.admitted &&
+        version &&
+        frontMatterValue(report, "number") === String(itemNumber) &&
+        frontMatterValue(report, "close_reason") === "oversized_pull_request" &&
+        frontMatterValue(report, "review_lease_owner") === releaseOwner &&
+        frontMatterValue(report, "review_lease_comment_id") === String(commentId) &&
+        reviewLeaseRevisionFromReport(report) === live.decision.head &&
+        startedMarker.includes(` sha=${live.decision.head} `)
+      ) {
+        const security = scheduledSecurityHoldMarker([comment], itemNumber, live.decision.head);
+        const note = [oversizedReviewSkipped(live.decision), security, version].filter(Boolean);
+        upsertReviewComment(itemNumber, note.join("\n\n"), comment);
+        return;
+      }
+      if (live.admitted || reviewLeaseRevisionFromReport(report) !== live.decision.head) {
+        console.log("requeue_latest");
+      }
+    }
+    if (releaseOwner && dedicated) {
       if (/\sitem=(\d+)(?=\s|-->)/.exec(startedMarker)?.[1] === String(itemNumber)) {
         deleteOwnedReviewStartPlaceholder(itemNumber, { owner: releaseOwner, commentId }, comment);
       }
@@ -339,6 +370,7 @@ export function createCommandOperations(dependencies: CreateCommandOperationsDep
         shardIndex: 0,
         shardCount: 1,
         queueAuthority: reservationAuthority,
+        purpose: process.env.OVERSIZED_PR === "true" ? "oversized" : "review",
         backgroundReview: backgroundReviewFromEnv(),
         allowSupersededLeaseCleanup:
           item.kind !== "pull_request" || Boolean(queueAuthority?.sourceHeadSha),

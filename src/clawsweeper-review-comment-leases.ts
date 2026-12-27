@@ -216,7 +216,7 @@ export function postReviewStartStatusComment(
     total: number;
     shardIndex: number;
     shardCount: number;
-    purpose?: "review" | "apply";
+    purpose?: ReviewStartStatusCommentOptions["purpose"];
     leaseCleanupBudget?: GitHubRuntimeBudget;
     queueAuthority?: ExactReviewQueueAuthority | null;
     allowSupersededLeaseCleanup?: boolean;
@@ -279,9 +279,9 @@ export function postReviewStartStatusComment(
   // Queue ownership serializes updates to an existing id; uncoordinated
   // callers still need a fresh server id for the competing-POST election.
   let quiet =
-    options.backgroundReview &&
+    (options.purpose === "oversized" ||
+      (options.backgroundReview && options.purpose !== "apply")) &&
     options.queueAuthority &&
-    (options.purpose ?? "review") === "review" &&
     canPatchReviewComment(durable) &&
     (commentId(durable) ?? 0) > 0 &&
     (durableReviewVersion(durable, options.item.number) !== null ||

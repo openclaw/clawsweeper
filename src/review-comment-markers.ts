@@ -43,7 +43,9 @@ export function hasReviewStartLeaseCommentMarker(body: string, itemNumber: numbe
   );
 }
 
-export const REVIEW_STARTED_STATUS = "ClawSweeper status: review started.";
+export const REVIEW_STATUS_PREFIX = "ClawSweeper status: review";
+export const REVIEW_STARTED_STATUS = `${REVIEW_STATUS_PREFIX} started.`;
+export const OVERSIZED_REVIEW_STATUS = `${REVIEW_STATUS_PREFIX} skipped because this pull request is too large.`;
 
 // A combined lease ends at the durable identity, never at a dedicated lease
 // identity. Only remove that canonical tail; quoted markers are review text.
@@ -59,10 +61,12 @@ export function clearInPlaceReviewStartStatus(body: string, itemNumber?: number)
   ) {
     return body;
   }
-  return (body.slice(0, tail.index) + tail[2]).replace(
-    /^ClawSweeper status: review started\.(?:\r?\n){2}/,
-    "",
-  );
+  const clean = body.slice(0, tail.index) + tail[2];
+  const prefix = /^([^\r\n]+)(?:\r?\n){2}/.exec(clean);
+  if (prefix && (prefix[1] === REVIEW_STARTED_STATUS || prefix[1] === OVERSIZED_REVIEW_STATUS)) {
+    return clean.slice(prefix[0].length);
+  }
+  return clean;
 }
 
 export function trailingHtmlComments(value: string): string[] {

@@ -4,7 +4,7 @@ import { emptyMaintainerDecision } from "./decision-packets.js";
 import { envFlagEnabled } from "./policy-flags.js";
 import {
   ACCEPTED_LARGE_LABEL,
-  PR_AUTO_CLOSE_EXEMPT_LABEL_NAMES,
+  hasOversizedPullRequestExemption,
 } from "./repair/exact-review-guard-labels.js";
 import type { Decision, ItemContext } from "./clawsweeper-types.js";
 
@@ -43,19 +43,7 @@ export function evaluateOversizedPullRequest(options: {
 }): { admitted: true } | { admitted: false; decision: OversizedPullRequestEvidence } {
   const { additions, deletions, changedFiles, head } = options;
   const threshold = options.threshold ?? DEFAULT_MAX_PR_CHANGED_LINES;
-  const labels = Array.isArray(options.labels) ? options.labels : [];
-  const exempt = new Set<string>([...PR_AUTO_CLOSE_EXEMPT_LABEL_NAMES, ACCEPTED_LARGE_LABEL]);
-  if (
-    labels.some((label) =>
-      exempt.has(
-        String(typeof label === "object" && label !== null ? label.name : label)
-          .trim()
-          .toLowerCase(),
-      ),
-    )
-  ) {
-    return { admitted: true };
-  }
+  if (hasOversizedPullRequestExemption(options.labels)) return { admitted: true };
   // Incomplete metadata is not evidence for a destructive policy decision.
   if (
     !count(additions) ||
@@ -109,6 +97,11 @@ export function parseOversizedPullRequestEvidence(
 }
 
 const oversizedPrNextSteps = `Start a fresh branch from the latest commit on this pull request's base branch. Open one or more focused pull requests against that same base. A maintainer can apply \`${ACCEPTED_LARGE_LABEL}\` to exempt a deliberately large change.`;
+
+export function oversizedReviewSkipped(size: OversizedPullRequestEvidence): string {
+  const total = (size.additions + size.deletions).toLocaleString("en-US");
+  return `ClawSweeper skipped automatic review of \`${size.head.slice(0, 12)}\`. This pull request changes ${total} lines, above the ${size.threshold.toLocaleString("en-US")}-line review limit. Split it into smaller pull requests or ask a maintainer to apply \`${ACCEPTED_LARGE_LABEL}\` if it needs to stay together.`;
+}
 
 export function oversizedPullRequestComment(
   size: OversizedPullRequestEvidence,

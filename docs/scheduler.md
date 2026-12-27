@@ -904,8 +904,9 @@ durable-source ownership test the claim-time no-op uses; its normal cadence
 review stays with backfill. The queue also keeps a completed locked or
 oversized-PR generation parked as `locked_conversation` or
 `oversized_pull_request`, so other automatic producers and ClawSweeper's own
-lease-comment writes on an oversized PR cannot reclaim it. Organic events,
-commands, a pushed head, and parked-review reconciliation release the hold.
+lease-comment writes on an oversized PR cannot reclaim it. Verified title or body
+edits keep the size hold on the same diff. Other organic events, commands and
+parked-review reconciliation can release it.
 
 Apply posts its own mutation lease comment only right before its first write to an
 item, and deletes it when the item is done. Deleting a comment moves the item's

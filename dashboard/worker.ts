@@ -38,7 +38,10 @@ import { legacyCommandCommentId } from "../src/repair/command-ack-convergence.ts
 import { commandAckMarker } from "../src/repair/markers.ts";
 import { directReReviewIntake } from "../src/repair/direct-re-review-admission.ts";
 import { reviewCommandAccess } from "../src/repair/comment-router/admission.ts";
-import { closeGuardRemovalRequestsReview } from "../src/repair/exact-review-guard-labels.ts";
+import {
+  closeGuardRemovalRequestsReview,
+  hasOversizedPullRequestExemption,
+} from "../src/repair/exact-review-guard-labels.ts";
 import { sha256Hex } from "./exact-review-direct-publication.ts";
 import { exactReviewSourceRevisionMaterial } from "./exact-review-source-revision.ts";
 import {
@@ -4545,9 +4548,17 @@ async function bindLivePullRequestHeadAuthority({
   const liveHeadSha = String(objectValue(objectValue(pull).head).sha || "")
     .trim()
     .toLowerCase();
-  return !requiresMaintainerReviewRequest(objectValue(pull)) && liveHeadSha === sourceHeadSha
-    ? { ...decision, sourceHeadVerified: true, sourceAuthoritySeq: Number(sourceAuthoritySeq) }
-    : null;
+  if (requiresMaintainerReviewRequest(objectValue(pull)) || liveHeadSha !== sourceHeadSha) {
+    return null;
+  }
+  return {
+    ...decision,
+    sourceHeadVerified: true,
+    sourceAuthoritySeq: Number(sourceAuthoritySeq),
+    ...(hasOversizedPullRequestExemption(objectValue(pull).labels)
+      ? { sourceSizeExempt: true }
+      : {}),
+  };
 }
 
 async function exactReviewPullRequestIngress({
