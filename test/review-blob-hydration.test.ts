@@ -4383,6 +4383,23 @@ setTimeout(() => process.stdout.write(JSON.stringify(response)), 300);`,
   }
 });
 
+test("a slow blob size lookup is not reported as a scanner refusal", () => {
+  const root = mkdtempSync(join(tmpdir(), "review-blob-sizes-slow-"));
+  const ids = Array.from({ length: 3000 }, (_, index) => index.toString(16).padStart(40, "0"));
+  try {
+    withMockGh(root, `setTimeout(() => process.stdout.write("{}"), 10_000);`, () =>
+      withGitHubRun(() =>
+        assert.throws(
+          () => resolveReviewBlobSizes(ids, 1_000),
+          (error: unknown) => error instanceof gitHubRuntime.GitHubOperationDeadlineError,
+        ),
+      ),
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("large pinned deltas hydrate historical blobs after head checkout and produce the full offline binary patch", (t) => {
   const fixture = partialCloneFixture({
     extraFiles: 170,

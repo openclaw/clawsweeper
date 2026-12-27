@@ -886,6 +886,9 @@ function compactPullCommit(value: unknown): unknown {
 export { authorPrBudget, ensurePullRequestReviewHead, removePullRequestReviewTree };
 
 export function resolveReviewBlobSizes(objectIds: readonly string[], timeoutMs: number) {
+  // A missed deadline here means GitHub was slow, so it stays a retryable checkout
+  // failure. An AgentInputScanError would park the item as scanner_refused until an
+  // explicit request, though nothing in its content was refused.
   const deadlineAt = Date.now() + timeoutMs;
   return githubReviewBlobSizes({
     repository: targetRepo(),
