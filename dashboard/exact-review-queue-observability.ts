@@ -104,7 +104,6 @@ const EXACT_REVIEW_QUEUE_ENDPOINTS = new Map<string, string>([
   ["/github-read-model/ingest", "github_read_model_ingest"],
   ["/github-read-model/item", "github_read_model_item"],
   ["/github-read-model/lease-item", "github_read_model_lease_item"],
-  ["/github-read-model/placeholders", "github_read_model_placeholders"],
   ["/github-read-model/repair", "github_read_model_repair"],
   ["/github-read-model/workflows", "github_read_model_workflows"],
   ["/heartbeat", "heartbeat"],

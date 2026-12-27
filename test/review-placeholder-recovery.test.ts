@@ -40,18 +40,13 @@ for (const state of ["open", "closed"] as const) {
     let enqueues = 0;
     const fetchImpl: typeof fetch = async (input, init) => {
       const url = new URL(input instanceof Request ? input.url : input.toString());
-      if (url.pathname.endsWith("/github-read-model/placeholders")) {
-        const query = JSON.parse(String(init?.body));
+      if (url.pathname === "/search/issues") {
+        const matches = (url.searchParams.get("q") ?? "").includes(`is:${state}`);
         return Response.json({
-          usable: true,
-          candidates:
-            query.state === state
-              ? [{ number: 42, item: { number: 42, state, labels: [] }, comments: [comment] }]
-              : [],
+          total_count: matches ? 1 : 0,
+          items: matches ? [{ number: 42, state, labels: [] }] : [],
         });
       }
-      if (url.pathname.endsWith("/github-read-model/repair"))
-        return Response.json({ accepted: true });
       if (url.pathname === "/internal/exact-review/enqueue") {
         assert.equal(isBackgroundReviewDecision(JSON.parse(String(init?.body)).decision), true);
         enqueues++;
@@ -90,7 +85,7 @@ for (const state of ["open", "closed"] as const) {
   });
 }
 
-test("placeholder snapshot and repair poll choose the same recovery with fewer GitHub reads", async () => {
+test("placeholder discovery reads GitHub and never loads the queue's comment store", async () => {
   const now = new Date("2026-08-14T12:00:00.000Z");
   const candidate = {
     number: 42,
@@ -109,7 +104,8 @@ test("placeholder snapshot and repair poll choose the same recovery with fewer G
     updated_at: "2026-08-14T08:00:00.000Z",
     user: { login: "clawsweeper[bot]", type: "Bot" },
   };
-  const run = async (snapshotUsable: boolean, completed = false) => {
+  const run = async (completed = false) => {
+    const queueReads: string[] = [];
     let githubReads = 0;
     let enqueues = 0;
     const fetchImpl = async (
@@ -117,24 +113,9 @@ test("placeholder snapshot and repair poll choose the same recovery with fewer G
       init?: RequestInit,
     ): Promise<Response> => {
       const url = new URL(input instanceof Request ? input.url : input.toString());
-      if (url.pathname.endsWith("/internal/state/github-read-model/placeholders")) {
-        const body =
-          input instanceof Request
-            ? await input.clone().json()
-            : JSON.parse(String(init?.body || "{}"));
-        const state = String((body as Record<string, unknown>).state || "");
-        return Response.json(
-          snapshotUsable
-            ? {
-                usable: true,
-                candidates:
-                  state === "open" ? [{ number: 42, item: candidate, comments: [comment] }] : [],
-              }
-            : { usable: false, class_state: { reason: "never_observed" } },
-        );
-      }
-      if (url.pathname.endsWith("/internal/state/github-read-model/repair")) {
-        return Response.json({ accepted: true });
+      if (url.pathname.includes("/github-read-model/")) {
+        queueReads.push(url.pathname);
+        return Response.json({ usable: false });
       }
       if (url.pathname === "/internal/exact-review/enqueue") {
         enqueues += 1;
@@ -179,22 +160,18 @@ test("placeholder snapshot and repair poll choose the same recovery with fewer G
         REVIEW_PLACEHOLDER_MIN_AGE_HOURS: "2",
       },
     });
-    return { summary, githubReads, enqueues };
+    return { summary, githubReads, enqueues, queueReads };
   };
 
-  const polled = await run(false);
-  const snapshotted = await run(true);
-  assert.deepEqual(snapshotted.summary, polled.summary);
-  assert.equal(snapshotted.enqueues, 1);
-  assert.equal(polled.enqueues, 1);
-  for (const snapshot of [true, false]) {
-    const { summary, enqueues } = await run(snapshot, true);
-    assert.equal(summary.orphaned, 0);
-    assert.equal(summary.errors, 0);
-    assert.equal(enqueues, 0);
-  }
-  assert.equal(snapshotted.githubReads, 1);
-  assert.equal(polled.githubReads, 3);
+  const pending = await run();
+  assert.equal(pending.summary.orphaned, 1);
+  assert.equal(pending.enqueues, 1);
+  assert.equal(pending.githubReads, 3);
+  assert.deepEqual(pending.queueReads, []);
+  const completed = await run(true);
+  assert.equal(completed.summary.orphaned, 0);
+  assert.equal(completed.summary.errors, 0);
+  assert.equal(completed.enqueues, 0);
 });
 
 test("the scheduled recovery CLI clears the recovery label of an exact-head completed PR", async () => {

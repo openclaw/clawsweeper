@@ -121,7 +121,7 @@ the SQLite access path, not retention, constraints, transaction rollback, or
 the public read-model contract. Building it on existing history has a one-time
 initialization cost and adds storage and receipt-write work.
 
-Item snapshots are stale after 15 minutes, comment and review collections after 30 minutes, and workflow state after 5 minutes. Placeholder discovery additionally requires a successful repair census within 6 hours. Missing, stale, incomplete, unsubscribed, or gap-detected snapshots fall back to GitHub. Item, comment, and placeholder repairs persist only after the event class required by their reader has been observed. Otherwise the repair returns `accepted: false` with `reason: event_class_unavailable` and leaves snapshots, watermarks, completeness receipts, and retirement deadlines unchanged. Live polling still returns its result; it does not make an unsubscribed cache usable. Placeholder repairs require issue-comment coverage, including when they also carry parent issue or PR snapshots.
+Item snapshots are stale after 15 minutes, comment and review collections after 30 minutes, and workflow state after 5 minutes. Missing, stale, incomplete, unsubscribed, or gap-detected snapshots fall back to GitHub. Item, comment, and placeholder repairs persist only after the event class required by their reader has been observed. Otherwise the repair returns `accepted: false` with `reason: event_class_unavailable` and leaves snapshots, watermarks, completeness receipts, and retirement deadlines unchanged. Live polling still returns its result; it does not make an unsubscribed cache usable. Placeholder repairs require issue-comment coverage, including when they also carry parent issue or PR snapshots.
 
 Item and placeholder projections preserve the stored issue/PR kind using the
 Issues API's `pull_request` marker, including older rows whose JSON lacks that
@@ -131,7 +131,7 @@ source digest; the live head-drift and mutation guards are unchanged.
 
 ## Read and repair endpoints
 
-Publisher-authenticated POST routes live below `/internal/state/github-read-model/`: `item`, `comments`, `activity`, `workflows`, `placeholders`, and `repair`. Authentication uses the same body HMAC as the other automated queue data-plane routes. Responses carry `watermark`, per-class subscription state, `freshness`, and `usable`; callers must not infer freshness from a successful HTTP response alone.
+Publisher-authenticated POST routes live below `/internal/state/github-read-model/`: `item`, `comments`, `activity`, `workflows`, and `repair`. Authentication uses the same body HMAC as the other automated queue data-plane routes. Responses carry `watermark`, per-class subscription state, `freshness`, and `usable`; callers must not infer freshness from a successful HTTP response alone.
 
 The publisher-authenticated `pending-comment-sync` route exposes scheduling
 receipts for OpenClaw's shared comment-maintenance cursor. A read returns a
@@ -140,9 +140,9 @@ does not consume them. A checkpoint can acknowledge only the matching
 deliveries it finished. These receipts order work, not GitHub reads or writes
 used as mutation guards; see [the scheduler](scheduler.md#apply).
 
-The snapshot consumers are exact-item review planning and review-placeholder discovery.
-Each retains a bounded repair poll. The comment router and dashboard workflow
-health use GitHub polling directly.
+The snapshot consumer is exact-item review planning, which retains a bounded
+repair poll. Review-placeholder discovery, the comment router and dashboard
+workflow health use GitHub polling directly.
 
 Placeholder repairs retain bodies only for unresolved placeholder comments.
 Other live comments retain ordering metadata with an empty, retired payload;
