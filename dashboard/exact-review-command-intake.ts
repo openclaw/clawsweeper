@@ -126,9 +126,10 @@ export class ExactReviewCommandIntakeStore {
       if (receipt) {
         const outcome = String(receipt.outcome || "");
         if (outcome === "rejected" || outcome === "superseded") {
+          const reason = String(receipt.detail || outcome);
           return {
             accepted: false,
-            reason: String(receipt.detail || outcome),
+            reason: reason.startsWith("focus:") ? outcome : reason,
             commandVersionId: intake.commandVersionId,
           };
         }
@@ -169,7 +170,8 @@ export class ExactReviewCommandIntakeStore {
       if (watermark && watermarkUpdatedAt < sourceUpdatedAt) {
         this.storage.sql.exec(
           `UPDATE ${COMMAND_RECEIPT_TABLE}
-              SET outcome = 'superseded', observed_at = ?, detail = 'newer_comment_version'
+              SET outcome = 'superseded', observed_at = ?,
+                  detail = CASE WHEN detail GLOB 'focus:*' THEN detail ELSE 'newer_comment_version' END
             WHERE source_comment_key = ? AND outcome = 'pending'`,
           now,
           sourceCommentKey,
@@ -284,7 +286,8 @@ export class ExactReviewCommandIntakeStore {
       );
       this.storage.sql.exec(
         `UPDATE ${COMMAND_RECEIPT_TABLE}
-            SET outcome = 'superseded', observed_at = ?, detail = 'verified_sibling_version'
+            SET outcome = 'superseded', observed_at = ?,
+                detail = CASE WHEN detail GLOB 'focus:*' THEN detail ELSE 'verified_sibling_version' END
           WHERE source_comment_key = ? AND command_version_id != ? AND outcome = 'pending'`,
         now,
         sourceCommentKey,
@@ -307,11 +310,11 @@ export class ExactReviewCommandIntakeStore {
   ) {
     const previous = firstRow(
       this.storage.sql.exec(
-        `SELECT e.status_marker, e.status_comment_id, r.outcome
+        `SELECT e.status_marker, e.status_comment_id, r.outcome, r.detail
          FROM ${ENQUEUED_COMMAND_TABLE} e JOIN ${COMMAND_RECEIPT_TABLE} r USING (command_version_id)
         WHERE e.source_comment_key = ? AND CASE
           WHEN ? THEN e.trimmed_body_digest = ? AND e.raw_body_digest != ?
-          WHEN r.outcome = 'completed' AND r.detail IS NOT NULL THEN r.detail = ?
+          WHEN r.detail GLOB 'focus:*' THEN r.detail = ?
           ELSE e.trimmed_body_digest = ?
         END`,
         commandSourceCommentKey(decision),
@@ -337,9 +340,10 @@ export class ExactReviewCommandIntakeStore {
           : {}),
       },
       trimmedBodyDigest,
+      String(previous.detail).startsWith("focus:") ? String(previous.detail) : null,
     );
     if (previous.outcome === "completed")
-      this.finish(decision.sourceDeliveryId, "completed", now, focusDetail);
+      this.finish(decision.sourceDeliveryId, "completed", now, null);
     return true;
   }
 
@@ -349,9 +353,15 @@ export class ExactReviewCommandIntakeStore {
     now: number,
     verifiedDecision: DirectReReviewDecision,
     enqueuedBodyDigest?: string,
+    focusDetail: string | null = null,
   ) {
     this.storage.transactionSync(() => {
       if (enqueuedBodyDigest) {
+        this.storage.sql.exec(
+          `UPDATE ${COMMAND_RECEIPT_TABLE} SET detail = ? WHERE command_version_id = ?`,
+          focusDetail,
+          commandVersionId,
+        );
         this.storage.sql.exec(
           `INSERT OR REPLACE INTO ${ENQUEUED_COMMAND_TABLE}
              (source_comment_key, command_version_id, raw_body_digest, trimmed_body_digest, status_marker, status_comment_id)
@@ -386,7 +396,9 @@ export class ExactReviewCommandIntakeStore {
     this.storage.transactionSync(() => {
       this.storage.sql.exec(
         `UPDATE ${COMMAND_RECEIPT_TABLE}
-            SET outcome = ?, observed_at = ?, detail = ? WHERE command_version_id = ?`,
+            SET outcome = ?, observed_at = ?,
+                detail = CASE WHEN detail GLOB 'focus:*' THEN detail ELSE ? END
+          WHERE command_version_id = ?`,
         outcome,
         now,
         detail,
@@ -424,7 +436,8 @@ export class ExactReviewCommandIntakeStore {
       this.write(next);
       this.storage.sql.exec(
         `UPDATE ${COMMAND_RECEIPT_TABLE}
-            SET observed_at = ?, detail = ? WHERE command_version_id = ? AND outcome = 'pending'`,
+            SET observed_at = ?, detail = CASE WHEN detail GLOB 'focus:*' THEN detail ELSE ? END
+          WHERE command_version_id = ? AND outcome = 'pending'`,
         now,
         detail.slice(0, 500),
         record.intake.commandVersionId,

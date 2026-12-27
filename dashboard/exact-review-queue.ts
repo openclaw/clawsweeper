@@ -15398,9 +15398,14 @@ export class ExactReviewQueue {
             continue;
           }
           const { decision, trimmedBodyDigest } = verified;
-          const scanHeld =
-            this.readItemSync(exactReviewItemKey(decision))?.parkedReason === "scanner_refused";
-          if (this.commandIntakeStore.resumeUnchangedEdit(verified, scanHeld, Date.now())) continue;
+          const [hold] = this.storage.sql.exec(
+            `SELECT 1 FROM ${EXACT_REVIEW_QUEUE_ITEM_TABLE}
+              WHERE item_key = ? COLLATE NOCASE
+                AND json_extract(item_json, '$.parkedReason') = 'scanner_refused' LIMIT 1`,
+            exactReviewItemKey(decision),
+          );
+          if (this.commandIntakeStore.resumeUnchangedEdit(verified, Boolean(hold), Date.now()))
+            continue;
           current = { ...current, verifiedDecision: decision };
           const response = await this.fetch(
             new Request("https://clawsweeper-exact-review-queue/enqueue", {
@@ -15440,6 +15445,7 @@ export class ExactReviewQueue {
             Date.now(),
             decision,
             trimmedBodyDigest,
+            verified.focusDetail,
           );
           current = { ...current, stage: "effects_pending" };
         }
@@ -15473,7 +15479,7 @@ export class ExactReviewQueue {
             current.intake.commandVersionId,
             "completed",
             Date.now(),
-            verified?.focusDetail ?? (await commandFocusDetail(decision)),
+            null,
           );
         }
       } catch (error) {
@@ -15701,7 +15707,7 @@ export class ExactReviewQueue {
     const trimmed = liveBody.trimEnd();
     return {
       decision,
-      focusDetail: await commandFocusDetail(decision),
+      focusDetail: `focus:${await sha256Hex(new TextEncoder().encode(decision.additionalPrompt))}`,
       trimmedBodyDigest:
         trimmed === liveBody
           ? liveCommentDigest
@@ -19510,10 +19516,6 @@ async function exactReviewCommandTargetToken(
     repositories: [repoName(intake.decision.targetRepo)],
     permissions: { issues: "write", pull_requests: "write" },
   });
-}
-
-async function commandFocusDetail(decision: DirectReReviewDecision) {
-  return `focus:${await sha256Hex(new TextEncoder().encode(decision.additionalPrompt))}`;
 }
 
 export async function convergeCommandAcknowledgement(options: {

@@ -228,9 +228,10 @@ version twice. Editing an accepted command keeps the original review and status
 marker when the reviewer gets the same focus. Text before the command and notes
 from authors without write access do not supply focus. Changing the authorized
 focus or posting a new command creates a separate request with its own receipt.
-[Scanner retries](scheduler.md) keep their existing rules. Until a receipt
-records the focus, including on the first edit after an upgrade, the queue
-can only match identical text or changes to trailing whitespace.
+[Scanner retries](scheduler.md) keep their existing rules. For older receipts
+without a saved focus, the queue can only match identical text or changes to
+trailing whitespace. Reusing a reply keeps the original focus unknown until
+the queue accepts a new request.
 
 The first progress update replaces the queued notice, so the receipt shows
 the current command state.

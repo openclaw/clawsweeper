@@ -610,7 +610,7 @@ test("edits with the same review focus keep the original re-review and its recei
   const changed = await submit(focus, "2026-08-12T16:26:00Z");
   assert.deepEqual(github.acknowledgements, [receipt]);
   github.failAcknowledgement = false;
-  await submit(focus + "\n", "2026-08-12T16:26:10Z");
+  await submit(`Updated context.\n\n${focus}\n`, "2026-08-12T16:26:10Z");
   await queue.alarm();
   assert.deepEqual(
     github.acknowledgements.map((ack) => ack.body.split("\n")[1]),
