@@ -222,16 +222,23 @@ export function readLocalReviewSettings(
     windowsHide: true,
   });
   if (result.error || result.status !== 0) {
-    const reason =
+    const reason = result.stdout?.trim();
+    // Only the parent observes the outer deadline. Accept only fixed server/phase
+    // labels from the worker, never its arbitrary output, in a public diagnostic.
+    const timeoutPhase =
       (result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT"
-        ? "timeout"
-        : result.stdout?.trim();
+        ? "outer worker"
+        : /^timeout ((?:original|staged) (?:initialize|effective config|requirements|close)|original project config)$/.exec(
+            reason ?? "",
+          )?.[1];
+    if (timeoutPhase)
+      throw new UserFacingCommandError(
+        `Codex settings discovery timed out (${timeoutPhase}). Check that the configured launcher responds to app-server requests.`,
+      );
     const position = /^config ([1-9]\d{0,6}) ([1-9]\d{0,6})$/.exec(reason ?? "");
     const messages: Record<string, string> = {
       launcher:
         "Could not start the Codex launcher. Check CODEX_BIN, PATH and executable permissions.",
-      timeout:
-        "Codex settings discovery timed out. Check that the configured launcher responds to app-server requests.",
       unsupported:
         "The Codex launcher lacks a required app-server settings method. Set CODEX_BIN to an installed CLI with config/read support and configRequirements/read, or update the wrapper to forward app-server.",
       config:

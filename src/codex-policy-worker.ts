@@ -25,9 +25,16 @@ function configFailure(message: unknown) {
 }
 
 type Reply = Record<string, unknown>;
-type Request = (method: string, params: unknown) => Promise<Reply>;
+const methods = {
+  initialize: "initialize",
+  "project config": "config/read",
+  "effective config": "config/read",
+  requirements: "configRequirements/read",
+} as const;
+type Request = (phase: keyof typeof methods, params: unknown) => Promise<Reply>;
 
 async function withServer<T>(
+  role: "original" | "staged",
   env: NodeJS.ProcessEnv,
   run: (request: Request, initialized: Reply) => Promise<T>,
 ): Promise<T> {
@@ -44,7 +51,8 @@ async function withServer<T>(
     if (!closed) terminateCodexProcessTree(child, "SIGKILL");
   };
   const interrupted = () => abort("interrupted");
-  const timer = setTimeout(() => abort("timeout"), 10_000);
+  let phase: keyof typeof methods | "close" = "initialize";
+  const timer = setTimeout(() => abort(`timeout ${role} ${phase}`), 10_000);
   process.on("SIGTERM", interrupted);
   process.on("SIGINT", interrupted);
   child.on("error", () => abort("launcher"));
@@ -68,7 +76,9 @@ async function withServer<T>(
   const lines = reader[Symbol.asyncIterator]();
   const send = (message: unknown) => child.stdin.write(JSON.stringify(message) + "\n");
   let id = 0;
-  const request: Request = async (method, params) => {
+  const request: Request = async (nextPhase, params) => {
+    phase = nextPhase;
+    const method = methods[phase];
     send({ id: ++id, method, params });
     while (true) {
       const { done, value } = await lines.next();
@@ -94,6 +104,7 @@ async function withServer<T>(
     });
     send({ method: "initialized", params: {} });
     const value = await run(request, initialized);
+    phase = "close";
     child.stdin.end();
     if ((await exited) !== 0 || reason) throw new ProfileError(reason ?? "exit");
     return value;
@@ -139,14 +150,14 @@ function projectSettings(config: unknown) {
 
 async function authority(request: Request) {
   // With cwd omitted, the vendor config loader does not add ANY project layers.
-  const result = await request("config/read", { includeLayers: false, excludeOrigins: false });
+  const result = await request("effective config", { includeLayers: false, excludeOrigins: false });
   if (!isRecord(result.origins)) throw new ProfileError("protocol");
   for (const origin of Object.values(result.origins)) {
     const name = asRecord(asRecord(origin).name);
     if (name.type === "user" && name.profile) throw new ProfileError("profile");
   }
   const policy = executionPolicy(result.config, source);
-  const managed = await request("configRequirements/read", null);
+  const managed = await request("requirements", null);
   if (!Object.hasOwn(managed, "requirements")) throw new ProfileError("protocol");
   return { policy, requirements: managed.requirements };
 }
@@ -154,13 +165,13 @@ async function authority(request: Request) {
 try {
   const configured = process.env.CODEX_HOME || join(homedir(), ".codex");
   checkOperatorHome(source, configured);
-  const original = await withServer(process.env, async (request, initialized) => {
+  const original = await withServer("original", process.env, async (request, initialized) => {
     const operator = initialized.codexHome;
     if (typeof operator !== "string") throw new ProfileError("protocol");
     // A forwarding launcher can select another home. Check its inputs before
     // asking that server to resolve project settings or managed requirements.
     if (operator !== configured) checkOperatorHome(source, operator);
-    const project = await request("config/read", {
+    const project = await request("project config", {
       cwd: source,
       includeLayers: false,
       excludeOrigins: true,
@@ -170,14 +181,18 @@ try {
     const home = stageLocalProfile(process.cwd(), source, operator, effective.policy);
     return { settings, effective, home };
   });
-  await withServer({ ...process.env, CODEX_HOME: original.home }, async (request, initialized) => {
-    if (
-      typeof initialized.codexHome !== "string" ||
-      realpathSync.native(initialized.codexHome) !== realpathSync.native(original.home) ||
-      !isDeepStrictEqual(await authority(request), original.effective)
-    )
-      throw new ProfileError("parity");
-  });
+  await withServer(
+    "staged",
+    { ...process.env, CODEX_HOME: original.home },
+    async (request, initialized) => {
+      if (
+        typeof initialized.codexHome !== "string" ||
+        realpathSync.native(initialized.codexHome) !== realpathSync.native(original.home) ||
+        !isDeepStrictEqual(await authority(request), original.effective)
+      )
+        throw new ProfileError("parity");
+    },
+  );
   process.stdout.write(
     JSON.stringify({ ...original.settings, localCodexEnv: { CODEX_HOME: original.home } }),
   );

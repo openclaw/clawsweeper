@@ -20,6 +20,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, delimiter, dirname, isAbsolute, join, relative } from "node:path";
+import { pathToFileURL } from "node:url";
 import test from "node:test";
 import { readLocalReviewSettings, localPolicyHash } from "../dist/local-review-policy.js";
 import { executionPolicy, stageLocalProfile } from "../dist/local-codex-profile.js";
@@ -523,7 +524,42 @@ test("Codex settings failures identify the recovery action without exposing conf
       return true;
     });
     writeFileSync(script, "process.stdin.resume();");
-    assert.throws(read, /settings discovery timed out/);
+    assert.throws(read, /settings discovery timed out \(original initialize\)\. Check/);
+  } finally {
+    owner.cleanup();
+  }
+});
+
+test("settings deadlines distinguish staged shutdown from the outer policy worker", (t) => {
+  const owner = createTransientReviewOutput("policy-deadline-");
+  try {
+    const source = join(owner.path, "source");
+    const profile = join(owner.path, "profile");
+    mkdirSync(source);
+    mkdirSync(profile);
+    const launcher = writeNodeCodex(owner.path, "");
+    t.mock.property(process, "env", {
+      ...process.env,
+      CLAWSWEEPER_RUNNER: "codex",
+      CODEX_BIN: launcher,
+      CODEX_BIN_ARGS: "",
+      CODEX_HOME: profile,
+      FIXTURE_PROFILE: profile,
+    });
+    const read = () => readLocalReviewSettings(source, owner.path, "internal");
+    writeFileSync(
+      join(owner.path, "fake-codex.mjs"),
+      `${policyServerFixture}
+      if (process.env.CODEX_HOME !== process.env.FIXTURE_PROFILE) setInterval(() => {}, 60_000);`,
+    );
+    assert.throws(read, /settings discovery timed out \(staged close\)\. Check/);
+
+    // Stall only this disposable worker before it can spawn a server. Its parent
+    // must report the actual spawnSync deadline even without any worker output.
+    const preload = join(owner.path, "wait.mjs");
+    writeFileSync(preload, "await new Promise(resolve => setTimeout(resolve, 60_000));");
+    process.env.NODE_OPTIONS = "--import=" + pathToFileURL(preload).href;
+    assert.throws(read, /settings discovery timed out \(outer worker\)\. Check/);
   } finally {
     owner.cleanup();
   }
