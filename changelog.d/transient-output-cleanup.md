@@ -1,0 +1,1 @@
+- Allow temporary review output cleanup to resume after a failed child cleanup or directory removal, and briefly retry Windows file-sharing errors.

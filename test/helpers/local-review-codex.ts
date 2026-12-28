@@ -1,5 +1,39 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { TestContext } from "node:test";
+
+export async function runPolicyFixture(
+  test: TestContext,
+  owner: { cleanup: () => void },
+  exercise: (markStage: (stage: string) => void) => Promise<void>,
+) {
+  let stage = "fixture setup";
+  let bodyFailure: { error: unknown } | undefined;
+  try {
+    await exercise((next) => {
+      stage = next;
+    });
+  } catch (error) {
+    bodyFailure = { error };
+  }
+  let cleanupFailure: { error: unknown } | undefined;
+  try {
+    owner.cleanup();
+  } catch (error) {
+    cleanupFailure = { error };
+  }
+  if (bodyFailure) test.diagnostic(`Source-policy check failed during ${stage}`);
+  if (cleanupFailure) {
+    test.diagnostic(`Source-policy cleanup failed after ${stage}`);
+    if (!bodyFailure) throw cleanupFailure.error;
+    // TAP prints the aggregate message without its errors array.
+    throw new AggregateError(
+      [bodyFailure.error, cleanupFailure.error],
+      `Source-policy check: ${String(bodyFailure.error)}\nFixture cleanup: ${String(cleanupFailure.error)}`,
+    );
+  }
+  if (bodyFailure) throw bodyFailure.error;
+}
 
 // The decision repair matrix runs extra installed CLI invocations, each with its own
 // existing deadline. Allow their combined time only in the enclosing fixture.
