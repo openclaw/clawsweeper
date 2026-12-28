@@ -534,7 +534,15 @@ for (const uncertain of [false, true])
         targetRepo: () => "openclaw/clawsweeper",
       };
       const localDependencies = new Proxy(
-        { ...dependencies, readLocalReviewSettings: () => ({ fallbacks: [], model: null }) },
+        {
+          ...dependencies,
+          readLocalReviewSettings: (_source: string, workspace: string) => {
+            const profileDirectory = join(workspace, "codex-profiles");
+            mkdirSync(profileDirectory);
+            writeFileSync(join(profileDirectory, "transient-marker"), "fixture");
+            return { fallbacks: [], model: null };
+          },
+        },
         {
           get(target, key) {
             if (key in target) return target[key as keyof typeof target];
@@ -563,7 +571,10 @@ for (const uncertain of [false, true])
       if (uncertain) {
         const retained = readdirSync(scratch).map((name) => join(scratch, name));
         assert.equal(retained.length, 2);
-        for (const path of retained) assert.ok(recovery.recoveryPaths.has(path));
+        for (const path of retained) {
+          assert.ok(recovery.recoveryPaths.has(path));
+          assert.equal(existsSync(join(path, "codex-profiles")), false);
+        }
       } else assert.deepEqual(readdirSync(scratch), []);
     } finally {
       if (previousTmpdir === undefined) delete process.env.TMPDIR;

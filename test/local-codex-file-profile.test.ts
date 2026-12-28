@@ -1,0 +1,449 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { createHmac } from "node:crypto";
+import { once } from "node:events";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { createServer } from "node:http";
+import { homedir, tmpdir } from "node:os";
+import { delimiter, isAbsolute, join, relative, sep } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { zstdDecompressSync } from "node:zlib";
+import test from "node:test";
+import { resolveSpawnCommand } from "../dist/command.js";
+import { spawnCodex, terminateCodexProcessTree } from "../dist/codex-spawn.js";
+
+async function finish(child: ChildProcessWithoutNullStreams, input = "") {
+  const exit = once(child, "close");
+  let out = "",
+    err = "",
+    bytes = 0;
+  child.stdout.on("data", (chunk) => {
+    bytes += chunk.length;
+    if (bytes <= 2 * 1024 * 1024) out += chunk;
+  });
+  child.stderr.on("data", (chunk) => {
+    err = (err + chunk).slice(-8192);
+  });
+  child.stdin.end(input);
+  const [code] = await exit;
+  assert.equal(code, 0, [err, out.slice(-8192)].filter(Boolean).join("\n"));
+  assert.ok(bytes <= 2 * 1024 * 1024, "fixture result exceeded its output budget");
+  return out;
+}
+
+test(
+  "file login retains native refresh locking and committed guidance across Codex turns",
+  {
+    skip: process.env.CLAWSWEEPER_TEST_REAL_POLICY !== "1",
+    timeout: 90_000,
+  },
+  async () => {
+    // The scanner deliberately excludes the ClawSweeper installation itself.
+    // CI can put TMPDIR inside that installation; the synthetic operator home
+    // must be external, just like the profile of an installed-package caller.
+    const packageRoot = realpathSync(fileURLToPath(new URL("../", import.meta.url)));
+    const platformTemp =
+      process.platform === "win32" ? join(homedir(), "AppData", "Local", "Temp") : "/tmp";
+    const parent = [platformTemp, tmpdir()].find((path) => {
+      if (!path || !existsSync(path)) return false;
+      const rel = relative(packageRoot, realpathSync(path));
+      return isAbsolute(rel) || rel === ".." || rel.startsWith(".." + sep);
+    });
+    assert.ok(
+      parent,
+      "genuine local review needs a temporary operator directory outside the package",
+    );
+    const root = realpathSync(mkdtempSync(join(parent, "clawsweeper-file-profile-")));
+    const operator = join(root, "operator"),
+      work = join(root, "work"),
+      source = join(root, "source");
+    const checkout = join(work, "checkout"),
+      auth = join(operator, "auth.json");
+    const env: NodeJS.ProcessEnv = {
+      PATH: process.env.PATH,
+      SystemRoot: process.env.SystemRoot,
+      LOCALAPPDATA: join(root, "local"),
+      HOME: root,
+      USERPROFILE: root,
+      CODEX_HOME: operator,
+      CODEX_BIN: process.env.CLAWSWEEPER_TEST_CODEX_BIN,
+      TMPDIR: join(root, "runtime-temp"),
+      TEMP: join(root, "runtime-temp"),
+      TMP: join(root, "runtime-temp"),
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: join(root, "empty-config"),
+      LANG: "C",
+    };
+    const segment = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+    const prefix =
+      segment({ alg: "HS256", typ: "JWT" }) +
+      "." +
+      segment({
+        "https://api.openai.com/auth": {
+          chatgpt_plan_type: "enterprise",
+          chatgpt_account_id: "fixture-account",
+        },
+      });
+    const idToken =
+      prefix + "." + createHmac("sha256", "test issuer").update(prefix).digest("base64url");
+    const save = (stale: boolean) =>
+      writeFileSync(
+        auth,
+        JSON.stringify({
+          auth_mode: "chatgpt",
+          tokens: {
+            id_token: idToken,
+            access_token: "fixture-initial",
+            refresh_token: "fixture-first",
+            account_id: "fixture-account",
+          },
+          last_refresh: stale ? "2001-01-01T00:00:00Z" : "2099-01-01T00:00:00Z",
+        }),
+        { mode: 0o600 },
+      );
+    let turns = 0,
+      policies = 0,
+      refreshes = 0,
+      serverError: unknown;
+    let finalMessage = "review complete";
+    let reviewedCheckout: string | undefined;
+    let refreshed!: () => void;
+    const sawRefresh = new Promise<void>((resolve) => {
+      refreshed = resolve;
+    });
+    const server = createServer(async (req, res) => {
+      try {
+        if (req.url === "/oauth/token") {
+          refreshes++;
+          res.writeHead(200, { "content-type": "application/json" }).end(
+            JSON.stringify({
+              id_token: idToken,
+              access_token: "fixture-next",
+              refresh_token: "fixture-rotated",
+            }),
+          );
+          refreshed();
+          return;
+        }
+        if (req.url === "/backend-api/wham/config/bundle") {
+          policies++;
+          assert.equal(req.headers["chatgpt-account-id"], "fixture-account");
+          res.writeHead(200, { "content-type": "application/json" }).end(
+            JSON.stringify({
+              requirements_toml: {
+                enterprise_managed: [
+                  {
+                    id: "fixture",
+                    name: "Fixture permission",
+                    contents: 'allowed_approval_policies=["never"]',
+                  },
+                ],
+              },
+            }),
+          );
+          return;
+        }
+        if (req.url !== "/v1/responses" || req.method !== "POST") {
+          res.writeHead(404).end();
+          return;
+        }
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        const bytes = Buffer.concat(chunks);
+        const body = JSON.parse(
+          (req.headers["content-encoding"] === "zstd"
+            ? zstdDecompressSync(bytes)
+            : bytes
+          ).toString(),
+        );
+        assert.equal(req.headers.authorization, "Bearer fixture-next");
+        assert.equal(req.headers["chatgpt-account-id"], "fixture-account");
+        assert.equal(body.model, "gpt-5.5");
+        assert.equal(body.service_tier, "priority");
+        assert.doesNotMatch(JSON.stringify(body), /personal-guide-marker/);
+        const firstTurn = ++turns % 2 === 1;
+        const cmd =
+          process.platform === "win32"
+            ? "(Get-Location).Path; Get-Content AGENTS.md,src/AGENTS.md"
+            : "pwd && cat AGENTS.md src/AGENTS.md";
+        const tool = body.tools.find(
+          (tool: { name?: string }) =>
+            tool.name === "exec_command" || tool.name === "shell_command",
+        );
+        assert.ok(tool, "Codex must advertise a read-capable shell");
+        const item = firstTurn
+          ? {
+              type: "function_call",
+              id: "fc_policy",
+              name: tool.name,
+              call_id: "read_committed",
+              arguments: JSON.stringify(
+                tool.name === "exec_command"
+                  ? { cmd, login: false }
+                  : { command: cmd, login: false },
+              ),
+            }
+          : {
+              type: "message",
+              role: "assistant",
+              id: "msg_review",
+              content: [{ type: "output_text", text: finalMessage }],
+            };
+        if (firstTurn)
+          writeFileSync(join(operator, "AGENTS.override.md"), "personal-guide-marker-updated");
+        else {
+          const output = body.input.find(
+            (i: Record<string, unknown>) =>
+              i.type === "function_call_output" && i.call_id === "read_committed",
+          )?.output;
+          assert.match(output, /committed-root-guide/);
+          assert.match(output, /committed-scoped-guide/);
+          reviewedCheckout = output.split(/\r?\n/).find((line: string) => isAbsolute(line));
+          assert.ok(reviewedCheckout && existsSync(reviewedCheckout));
+          assert.notEqual(realpathSync(reviewedCheckout), source);
+        }
+        const response = { id: "resp_review", status: "completed" };
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        for (const event of [
+          { type: "response.created", response },
+          { type: "response.output_item.done", item },
+          {
+            type: "response.completed",
+            response: {
+              ...response,
+              output: [item],
+              usage: { input_tokens: 10, output_tokens: 10, total_tokens: 20 },
+            },
+          },
+        ])
+          res.write("event: " + event.type + "\ndata: " + JSON.stringify(event) + "\n\n");
+        res.end();
+      } catch (error) {
+        serverError = error;
+        res.writeHead(500).end();
+      }
+    });
+    let locker: ChildProcessWithoutNullStreams | undefined;
+    let native: ChildProcessWithoutNullStreams | undefined;
+    let reviewed: Promise<string> | undefined;
+    try {
+      mkdirSync(join(root, "runtime-temp"), { mode: 0o700 });
+      for (const dir of [operator, work, source, join(source, "src")])
+        mkdirSync(dir, { mode: 0o700 });
+      const unavailable = join(root, "unavailable-tools");
+      mkdirSync(unavailable);
+      const pythonAttempt = join(root, "python-invoked");
+      env.CLAWSWEEPER_TEST_PYTHON_ATTEMPT = pythonAttempt;
+      for (const name of ["python", "python3"]) {
+        if (process.platform === "win32") {
+          writeFileSync(
+            join(unavailable, name + ".cmd"),
+            '@echo off\r\necho attempted>"%CLAWSWEEPER_TEST_PYTHON_ATTEMPT%"\r\nexit /b 86\r\n',
+          );
+        } else {
+          writeFileSync(
+            join(unavailable, name),
+            '#!/bin/sh\necho attempted > "$CLAWSWEEPER_TEST_PYTHON_ATTEMPT"\nexit 86\n',
+            { mode: 0o700 },
+          );
+        }
+      }
+      env.PATH = unavailable + delimiter + env.PATH;
+      const git = (...args: string[]) =>
+        execFileSync("git", args, { cwd: source, env, encoding: "utf8" }).trim();
+      git("init", "--quiet", "--template=");
+      git(
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "base",
+      );
+      git("branch", "review-base");
+      writeFileSync(join(source, ".gitignore"), "AGENTS.override.md\n");
+      writeFileSync(join(source, "AGENTS.md"), "committed-root-guide\n");
+      writeFileSync(join(source, "src", "AGENTS.md"), "committed-scoped-guide\n");
+      git("add", ".");
+      git(
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "commit",
+        "-qm",
+        "fixture",
+      );
+      git("clone", "--quiet", "--no-local", source, checkout);
+      writeFileSync(join(source, "AGENTS.override.md"), "personal-guide-marker-checkout");
+      writeFileSync(join(operator, "AGENTS.md"), "personal-guide-marker-original");
+      const callerState = () => [
+        git("rev-parse", "HEAD"),
+        git("ls-files", "--stage"),
+        git("status", "--porcelain"),
+        readFileSync(join(source, "AGENTS.override.md"), "utf8"),
+      ];
+      const before = callerState();
+      server.listen(0, "127.0.0.1");
+      await once(server, "listening");
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const endpoint = "http://127.0.0.1:" + address.port;
+      env.CODEX_REFRESH_TOKEN_URL_OVERRIDE = endpoint + "/oauth/token";
+      writeFileSync(
+        join(operator, "config.toml"),
+        [
+          'model="gpt-5.5"',
+          'model_provider="fixture"',
+          'service_tier="fast"',
+          'cli_auth_credentials_store="file"',
+          'forced_login_method="chatgpt"',
+          'forced_chatgpt_workspace_id="fixture-account"',
+          'approval_policy="never"',
+          'sandbox_mode="read-only"',
+          'chatgpt_base_url="' + endpoint + '/backend-api"',
+          "[model_providers.fixture]",
+          'name="Fixture"',
+          'base_url="' + endpoint + '/v1"',
+          "requires_openai_auth=true",
+          "stream_max_retries=0",
+          "request_max_retries=0",
+        ].join("\n"),
+      );
+      save(false);
+      const worker = fileURLToPath(new URL("../dist/codex-policy-worker.js", import.meta.url));
+      const prepared = JSON.parse(
+        await finish(spawn(process.execPath, [worker, source], { cwd: work, env })),
+      );
+      assert.equal(prepared.model, "gpt-5.5");
+      const privateHome = prepared.localCodexEnv.CODEX_HOME;
+      assert.equal(realpathSync(join(privateHome, "auth.json")), auth);
+      // Hold the actual source lock at the native ABI boundary. A per-review lock
+      // lets Codex persist the new token before the holder releases its descriptor.
+      const lockCode = `use std::{env, fs::OpenOptions, io};
+
+fn main() -> io::Result<()> {
+    let path = env::args_os().nth(1).unwrap();
+    let file = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(path)?;
+    file.lock()?;
+    println!("locked");
+    io::stdin().read_line(&mut String::new())?;
+    Ok(())
+}`;
+      const helper = join(root, process.platform === "win32" ? "lock.exe" : "lock");
+      execFileSync("rustc", ["-", "-o", helper], {
+        input: lockCode,
+        cwd: root,
+        stdio: ["pipe", "ignore", "pipe"],
+      });
+      locker = spawn(helper, [join(operator, "auth.lock")]);
+      await once(locker.stdout, "data");
+      assert.equal(realpathSync(join(privateHome, "auth.lock")), join(operator, "auth.lock"));
+      save(true);
+      native = spawnCodex(
+        [
+          "exec",
+          "--ephemeral",
+          "-c",
+          "project_doc_max_bytes=0",
+          "--sandbox",
+          "read-only",
+          "-C",
+          checkout,
+          "-",
+        ],
+        {
+          cwd: checkout,
+          env: { ...env, CODEX_HOME: privateHome },
+        },
+      );
+      reviewed = finish(native, "Read both committed guides and return the result.");
+      reviewed.catch(() => {});
+      const timeout = delay(12_000, "timeout", { ref: false });
+      assert.equal(
+        await Promise.race([
+          sawRefresh.then(() => "requested"),
+          reviewed.then(() => "finished"),
+          timeout,
+        ]),
+        "requested",
+      );
+      await delay(150);
+      assert.equal(JSON.parse(readFileSync(auth, "utf8")).tokens.refresh_token, "fixture-first");
+      locker.stdin.end();
+      try {
+        await reviewed;
+      } catch (error) {
+        throw serverError ?? error;
+      }
+      assert.equal(serverError, undefined);
+      assert.equal(JSON.parse(readFileSync(auth, "utf8")).tokens.refresh_token, "fixture-rotated");
+      assert.ok(policies > 0);
+      assert.equal(refreshes, 1);
+      assert.equal(turns, 2);
+      assert.equal(existsSync(join(privateHome, "sessions")), false);
+      // Exercise the separate package entrypoint, including source capture, checkout
+      // inspection, settings propagation, report validation and transient cleanup.
+      const { changelogReviewDecision } = await import("./helpers.ts");
+      finalMessage = JSON.stringify(changelogReviewDecision());
+      const cli =
+        process.env.CLAWSWEEPER_TEST_LOCAL_ENTRY_PATH ??
+        fileURLToPath(new URL("../dist/clawsweeper-local.js", import.meta.url));
+      const args = [
+        "review",
+        "--base",
+        "review-base",
+        "--target-repo",
+        "openclaw/clawsweeper",
+        "--target-dir",
+        source,
+        "--result-format",
+        "json",
+        "--codex-timeout-ms",
+        "60000",
+      ];
+      const batch = cli.endsWith(".cmd");
+      // The offline installer supplies a guarded Node loader for its package entrypoint.
+      const cliEnv = process.env.CLAWSWEEPER_TEST_LOCAL_ENTRY_PATH
+        ? { ...env, NODE_OPTIONS: process.env.NODE_OPTIONS }
+        : env;
+      const invocation = resolveSpawnCommand(
+        batch ? cli : process.execPath,
+        batch ? args : [cli, ...args],
+        { cwd: source, env: cliEnv },
+      );
+      const result = await finish(
+        spawn(invocation.command, invocation.args, {
+          cwd: source,
+          env: cliEnv,
+          windowsVerbatimArguments: invocation.windowsVerbatimArguments,
+        }),
+      );
+      assert.equal(JSON.parse(result).status, "completed");
+      assert.equal(refreshes, 1);
+      assert.equal(turns, 4);
+      assert.equal(existsSync(pythonAttempt), false);
+      assert.deepEqual(callerState(), before);
+      assert.ok(reviewedCheckout && !existsSync(reviewedCheckout));
+    } finally {
+      locker?.stdin.end();
+      if (native && native.exitCode === null && native.signalCode === null)
+        terminateCodexProcessTree(native, "SIGKILL");
+      await reviewed?.catch(() => {});
+      server.closeAllConnections();
+      server.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);

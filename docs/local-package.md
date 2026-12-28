@@ -56,6 +56,16 @@ The scanner uses the existing pinned TruffleHog bootstrap; no scanner binary,
 auth file, or tool cache is packaged. Install does not log in, download a
 scanner, install target dependencies, or call a review model.
 
+Local Codex reviews use a private Codex home for the lifetime of the review.
+The reviewer reads the committed root and scoped guides from its checkout. Codex excludes
+the operator profile’s global `AGENTS.md` and `AGENTS.override.md` on every turn. The shell
+keeps its normal home directory. Codex resolves the trusted project’s model,
+then checks the operator’s inference route and managed requirements in the private home.
+A file-backed login shares the original login file and its refresh lock. Windows requires
+file symlink permission for a saved login. Ephemeral profiles can use environment-backed
+credentials. Keyring and auto stores, profiles with active execution rules, and providers
+with inline secrets require a separately configured supported review profile.
+
 Run from a clean target repository or pass its path explicitly:
 
 ```sh

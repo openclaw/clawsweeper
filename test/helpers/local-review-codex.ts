@@ -12,9 +12,10 @@ process.stdin.on("data", (data) => {
   for (const line of lines) {
     const request = JSON.parse(line);
     if (request.method === "initialized") continue;
-    const config = { model: process.env.FIXTURE_POLICY_MODEL ?? null, project_doc_fallback_filenames: JSON.parse(process.env.FIXTURE_POLICY_NAMES || "[]") };
-    if (request.method === "config/read" && process.env.FIXTURE_POLICY_SOURCE && request.params.cwd !== process.env.FIXTURE_POLICY_SOURCE) process.exit(7);
-    const result = request.method === "initialize" ? { userAgent: "fixture" } : { config };
+    const config = { cli_auth_credentials_store: "ephemeral", model: process.env.FIXTURE_POLICY_MODEL ?? null, project_doc_fallback_filenames: JSON.parse(process.env.FIXTURE_POLICY_NAMES || "[]") };
+    if (request.method === "config/read" && request.params.cwd !== undefined && process.env.FIXTURE_POLICY_SOURCE && request.params.cwd !== process.env.FIXTURE_POLICY_SOURCE) process.exit(7);
+    const result = request.method === "initialize" ? { userAgent: "fixture", codexHome: process.env.CODEX_HOME?.includes("codex-home-") ? process.env.CODEX_HOME : (process.env.FIXTURE_PROFILE || process.cwd()) } :
+      request.method === "configRequirements/read" ? { requirements: null } : { config, origins: {} };
     process.stdout.write(JSON.stringify({ id: request.id, result }) + "\\n");
   }
 });`;

@@ -406,6 +406,9 @@ export function codexAgentArgs(options: RunAgentProcessOptions): string[] {
     : codexModelArgs(options.model);
   return [
     "exec",
+    // The run-owned Codex home is retired with the checkout. Keep operator
+    // sessions and ClawSweeper’s separately selected report retention intact.
+    ...(options.localReview && !extraArgs.includes("--ephemeral") ? ["--ephemeral"] : []),
     ...(hasOrderedModelArgs ? [] : modelArgs),
     ...(reasoningEffort && !hasOrderedReasoningConfig
       ? ["-c", `model_reasoning_effort=${JSON.stringify(reasoningEffort)}`]

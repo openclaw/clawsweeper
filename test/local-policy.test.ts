@@ -19,8 +19,21 @@ import {
 import { basename, delimiter, dirname, isAbsolute, join, relative } from "node:path";
 import test from "node:test";
 import { readLocalReviewSettings, localPolicyHash } from "../dist/local-review-policy.js";
+import { executionPolicy, stageLocalProfile } from "../dist/local-codex-profile.js";
 import { createTransientReviewOutput } from "../dist/review-output-policy.js";
 import { policyServerFixture, writeNodeCodex } from "./helpers/local-review-codex.ts";
+
+function readIsolatedSettings(source: string, workspace: string, model: string) {
+  const result = readLocalReviewSettings(source, workspace, model);
+  const { CODEX_HOME: home, ...launcher } = result.localCodexEnv!;
+  assert.ok(home);
+  assert.equal(dirname(home), join(realpathSync.native(workspace), "codex-profiles"));
+  return {
+    fallbacks: result.fallbacks,
+    model: result.model,
+    ...(Object.keys(launcher).length ? { localCodexEnv: launcher } : {}),
+  };
+}
 
 test("local Codex reads only source policy names and the selected model", (t) => {
   const owner = createTransientReviewOutput("local-policy-config-");
@@ -46,18 +59,18 @@ test("local Codex reads only source policy names and the selected model", (t) =>
       process.platform === "win32"
         ? ["Local rules.md", "REVIEW.md"]
         : ["Optional\\rules.md", "Local rules.md", "REVIEW.md"];
-    assert.deepEqual(readLocalReviewSettings(source, owner.path, "internal"), {
+    assert.deepEqual(readIsolatedSettings(source, owner.path, "internal"), {
       fallbacks,
       model: null,
     });
-    assert.deepEqual(readLocalReviewSettings(source, owner.path, "explicit-fixture"), {
+    assert.deepEqual(readIsolatedSettings(source, owner.path, "explicit-fixture"), {
       fallbacks,
       model: "explicit-fixture",
     });
     const launcher = process.env.CODEX_BIN!;
     const configured = relative(source, launcher);
     process.env.CODEX_BIN = configured;
-    assert.deepEqual(readLocalReviewSettings(source, owner.path, "internal"), {
+    assert.deepEqual(readIsolatedSettings(source, owner.path, "internal"), {
       fallbacks,
       model: null,
       localCodexEnv: { CODEX_BIN: realpathSync.native(launcher) },
@@ -75,12 +88,11 @@ test("local Codex reads only source policy names and the selected model", (t) =>
       const profile = join(release, "profile with space ");
       mkdirSync(profile);
       process.env.CODEX_HOME = "../tools/current/../profile with space ";
-      assert.deepEqual(readLocalReviewSettings(source, owner.path, "internal"), {
+      assert.deepEqual(readIsolatedSettings(source, owner.path, "internal"), {
         fallbacks,
         model: null,
         localCodexEnv: {
           CODEX_BIN: realpathSync.native(physical),
-          CODEX_HOME: realpathSync.native(profile),
         },
       });
     }
@@ -161,7 +173,7 @@ test("bare Codex launchers bind to the operator PATH before entering scratch", (
       FIXTURE_POLICY_NAMES: '["TEAM.md"]',
     });
     delete process.env.CODEX_BIN_ARGS;
-    const settings = () => readLocalReviewSettings(source, workspace, "internal");
+    const settings = () => readIsolatedSettings(source, workspace, "internal");
     assert.deepEqual(settings(), {
       fallbacks: ["TEAM.md"],
       model: null,
@@ -226,7 +238,7 @@ test(
       copyFileSync(process.execPath, desktop);
       writeFileSync(
         join(scratch, "app-server"),
-        "if (process.env.CODEX_HOME !== process.env.FIXTURE_PROFILE) process.exit(9);\n" +
+        "if (!process.env.CODEX_HOME.includes('codex-home-') && process.env.CODEX_HOME !== process.env.FIXTURE_PROFILE) process.exit(9);\n" +
           policyServerFixture,
       );
       const inherited = Object.fromEntries(
@@ -252,7 +264,10 @@ test(
       const settings = readLocalReviewSettings(source, scratch, "internal");
       assert.deepEqual(settings.fallbacks, ["TEAM.md"]);
       assert.equal(settings.localCodexEnv?.CODEX_BIN, realpathSync.native(desktop));
-      assert.equal(settings.localCodexEnv?.CODEX_HOME, realpathSync.native(profile));
+      assert.equal(
+        dirname(settings.localCodexEnv!.CODEX_HOME!),
+        join(realpathSync.native(scratch), "codex-profiles"),
+      );
       assert.equal(settings.localCodexEnv?.CODEX_BIN_ARGS, "");
       const run = (env: NodeJS.ProcessEnv) =>
         runCodexProcess({
@@ -306,6 +321,7 @@ if (["GH_TOKEN", "CLAWSWEEPER_PROOF_INSPECTION_TOKEN", "EXACT_REVIEW_FIXTURE"].s
       CLAWSWEEPER_RUNNER: "codex",
       CODEX_BIN: launcher,
       CODEX_BIN_ARGS: "",
+      CODEX_HOME: owner.path,
       CODEX_API_KEY: "fixture-only",
       GH_TOKEN: "fixture-only",
       CLAWSWEEPER_PROOF_INSPECTION_TOKEN: "fixture-only",
@@ -322,6 +338,11 @@ if (["GH_TOKEN", "CLAWSWEEPER_PROOF_INSPECTION_TOKEN", "EXACT_REVIEW_FIXTURE"].s
     const settings = read({ preserveCodexAuth: true });
     assert.deepEqual(settings.fallbacks, ["TEAM.md"]);
     assert.ok(!JSON.stringify(settings).includes("fixture-only"));
+    // A wrapper-selected home is checked immediately after initialize. The fixture
+    // exits if project settings are queried first.
+    process.env.FIXTURE_PROFILE = source;
+    process.env.FIXTURE_POLICY_SOURCE = "unexpected";
+    assert.throws(() => read({ preserveCodexAuth: true }), /external operator profile/);
   } finally {
     owner.cleanup();
   }
@@ -330,13 +351,16 @@ if (["GH_TOKEN", "CLAWSWEEPER_PROOF_INSPECTION_TOKEN", "EXACT_REVIEW_FIXTURE"].s
 test("Codex settings failures identify the recovery action without exposing configuration", (t) => {
   const owner = createTransientReviewOutput("policy-diagnostic-");
   try {
+    const source = join(owner.path, "source");
+    mkdirSync(source);
     const fixture = writeNodeCodex(owner.path, "");
     t.mock.property(process, "env", {
       ...process.env,
       CLAWSWEEPER_RUNNER: "codex",
       CODEX_BIN: join(owner.path, "missing-codex"),
+      CODEX_HOME: owner.path,
     });
-    const read = () => readLocalReviewSettings(owner.path, owner.path, "internal");
+    const read = () => readLocalReviewSettings(source, owner.path, "internal");
     assert.throws(read, /Could not start the Codex launcher/);
     process.env.CODEX_BIN = fixture;
     const script = join(owner.path, "fake-codex.mjs");
@@ -366,7 +390,7 @@ test("Codex settings failures identify the recovery action without exposing conf
         `import {createInterface} from "node:readline";
         for await (const line of createInterface({input:process.stdin})) {
           const {id} = JSON.parse(line);
-          if (id) console.log(JSON.stringify(id === 1 ? {id,result:{}} : {id,error:${JSON.stringify(error)}}));
+          if (id) console.log(JSON.stringify(id === 1 ? {id,result:{codexHome:process.env.CODEX_HOME}} : {id,error:${JSON.stringify(error)}}));
         }`,
       );
       assert.throws(read, (e: Error) => {
@@ -440,10 +464,9 @@ test(
       mkdirSync(scratch);
       const relativeHome = relative(source, home);
       process.env.CODEX_HOME = relativeHome;
-      assert.deepEqual(readLocalReviewSettings(source, scratch, "internal"), {
+      assert.deepEqual(readIsolatedSettings(source, scratch, "internal"), {
         fallbacks,
         model: "project-fixture",
-        localCodexEnv: { CODEX_HOME: realpathSync.native(home) },
       });
       assert.equal(process.env.CODEX_HOME, relativeHome);
       process.env.CODEX_HOME = relative(source, join(home, "absent"));
@@ -457,12 +480,12 @@ test(
         /existing profile directory/,
       );
       process.env.CODEX_HOME = home;
-      assert.deepEqual(readLocalReviewSettings(source, workspace, "explicit-fixture"), {
+      assert.deepEqual(readIsolatedSettings(source, workspace, "explicit-fixture"), {
         fallbacks,
         model: "explicit-fixture",
       });
       const profile = { fallbacks: ["HOME.md"], model: "profile-fixture" };
-      assert.deepEqual(readLocalReviewSettings(workspace, workspace, "internal"), profile);
+      assert.deepEqual(readIsolatedSettings(workspace, root, "internal"), profile);
       // Codex accepts the trusted project's model and strips its provider settings,
       // even when the same provider ID exists in the operator profile.
       const config = join(home, "config.toml");
@@ -480,7 +503,7 @@ test(
           readFileSync(projectConfig, "utf8") +
           '\n[model_providers.secondary]\nbase_url="http://localhost/project-only"\n',
       );
-      assert.deepEqual(readLocalReviewSettings(source, workspace, "internal"), {
+      assert.deepEqual(readIsolatedSettings(source, workspace, "internal"), {
         fallbacks,
         model: "project-fixture",
       });
@@ -535,7 +558,7 @@ test(
         config,
         readFileSync(config, "utf8").replace('trust_level="trusted"', 'trust_level="untrusted"'),
       );
-      assert.deepEqual(readLocalReviewSettings(source, workspace, "internal"), profile);
+      assert.deepEqual(readIsolatedSettings(source, workspace, "internal"), profile);
       writeFileSync(
         config,
         'model="profile-fixture"\n[projects.' +
@@ -567,3 +590,52 @@ test(
     }
   },
 );
+
+test("private Codex profiles preserve file-store ownership and reject unsupported policy before inference", () => {
+  const owner = createTransientReviewOutput("local-profile-policy-");
+  try {
+    const source = join(owner.path, "source");
+    const operator = join(owner.path, "operator");
+    mkdirSync(source);
+    mkdirSync(operator);
+    for (const store of ["auto", "keyring"]) {
+      assert.throws(
+        () => executionPolicy({ cli_auth_credentials_store: store }, source),
+        /^Error: store$/,
+      );
+    }
+    const configured = {
+      model_provider: "test",
+      model_providers: { test: { experimental_bearer_token: "private-value" } },
+    };
+    assert.throws(() => executionPolicy(configured, source), /^Error: route$/);
+    const file = join(source, "catalog.json");
+    writeFileSync(file, "{}");
+    assert.throws(() => executionPolicy({ model_catalog_json: file }, source), /^Error: location$/);
+    if (process.platform !== "win32") {
+      const outside = join(operator, "catalog.json");
+      writeFileSync(outside, "{}");
+      const candidateLink = join(source, "redirect");
+      symlinkSync(outside, candidateLink);
+      const linked = join(operator, "through-source");
+      symlinkSync(candidateLink, linked);
+      assert.throws(
+        () => executionPolicy({ model_catalog_json: linked }, source),
+        /^Error: location$/,
+      );
+    }
+    const rules = join(operator, "rules");
+    mkdirSync(rules);
+    const policy = executionPolicy({}, source);
+    const privateHome = stageLocalProfile(owner.path, source, operator, policy);
+    assert.ok(
+      readFileSync(join(privateHome, "config.toml"), "utf8").includes(
+        'cli_auth_credentials_store = "file"',
+      ),
+    );
+    writeFileSync(join(rules, "local.rules"), "# fixture");
+    assert.throws(() => stageLocalProfile(owner.path, source, operator, policy), /^Error: rules$/);
+  } finally {
+    owner.cleanup();
+  }
+});

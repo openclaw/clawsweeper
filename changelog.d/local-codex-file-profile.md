@@ -1,0 +1,1 @@
+- Keep personal Codex guides out of local reviews while preserving file-backed login refresh, provider routing, and managed permissions.

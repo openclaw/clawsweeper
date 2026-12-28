@@ -159,8 +159,8 @@ export function readLocalReviewSettings(
     env,
     stdio: ["ignore", "pipe", "ignore"],
     encoding: "utf8",
-    maxBuffer: 8192,
-    timeout: 15_000,
+    maxBuffer: 64 * 1024,
+    timeout: 25_000,
     windowsHide: true,
   });
   if (result.error || result.status !== 0) {
@@ -175,12 +175,30 @@ export function readLocalReviewSettings(
       timeout:
         "Codex settings discovery timed out. Check that the configured launcher responds to app-server requests.",
       unsupported:
-        "The Codex launcher lacks app-server config/read. Set CODEX_BIN to an installed CLI with config/read support, or update the wrapper to forward app-server.",
+        "The Codex launcher lacks a required app-server settings method. Set CODEX_BIN to an installed CLI with config/read support and configRequirements/read, or update the wrapper to forward app-server.",
       config:
         "Codex rejected the configuration. Check the profile and trusted project config.toml files.",
       initialize: "Codex rejected app-server initialization. Check the configured CLI version.",
       limit:
         "Codex project settings exceeded the review limit. Reduce the model or policy filename list.",
+      store:
+        "This Codex keyring or auto credential store is bound to the operator home. Isolated local review requires a separately configured file or ephemeral profile.",
+      route:
+        "Isolated local review cannot preserve this provider route without copying sensitive values. Use a provider with environment-backed credentials.",
+      profile:
+        "Isolated local review cannot preserve this selected Codex configuration profile. Use a dedicated review profile directory.",
+      policy:
+        "Isolated local review cannot reproduce this Codex permission or shell policy. Use a dedicated review profile with portable permission settings.",
+      rules:
+        "This Codex profile has local execution rules that isolated review cannot yet preserve. Use a separately configured review profile.",
+      links:
+        "Isolated file login requires permission to create file symlinks. Enable file symlinks for this account or use a dedicated ephemeral review profile.",
+      location:
+        "Isolated Codex review requires an external operator profile and private workspace outside the reviewed checkout.",
+      login:
+        "Isolated file login requires regular operator-owned auth.json and auth.lock files. Check the configured credential store.",
+      parity:
+        "The private Codex home did not preserve provider or managed permissions. Check the review profile and managed policy connectivity.",
       interrupted: "Codex settings discovery was interrupted. Retry the review.",
       exit: "Codex app-server exited before returning settings. Set CODEX_BIN to the installed CLI, or update the wrapper to forward app-server --listen stdio:// with its standard streams.",
     };
@@ -195,7 +213,7 @@ export function readLocalReviewSettings(
   const settings: LocalReviewSettings = JSON.parse(result.stdout);
   const explicit = requestedModel.trim();
   if (explicit && explicit !== PUBLIC_CODEX_MODEL) settings.model = explicit;
-  if (Object.keys(localCodexEnv).length) settings.localCodexEnv = localCodexEnv;
+  settings.localCodexEnv = { ...localCodexEnv, ...settings.localCodexEnv };
   return settings;
 }
 
