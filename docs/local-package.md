@@ -149,8 +149,9 @@ materialized input files on Windows; permission-bit assertions apply only on
 POSIX. The Windows test fixture is a native executable built with Windows
 PowerShell 5 for CI. The committed-range tests use deterministic Codex and scanner
 processes. A separate file-login test invokes pinned Codex and its read-only shell
-against a loopback model service. The installed Windows command verifies a cold
-scanner download and repeats the review using the offline scanner cache.
+against a loopback model service. Each installed command verifies a cold scanner
+download and repeats the review using the offline scanner cache. On Linux and
+macOS the warm review also restores the owner execute permission on a cached scanner.
 Keep the original target, reports, and operator authentication separate from the
 disposable install.
 

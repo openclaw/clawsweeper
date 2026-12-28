@@ -3,6 +3,7 @@ import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:c
 import { createHash, createHmac } from "node:crypto";
 import { once } from "node:events";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -10,6 +11,7 @@ import {
   readlinkSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -46,11 +48,8 @@ test(
   "file login retains native refresh locking and committed guidance across Codex turns",
   {
     skip: process.env.CLAWSWEEPER_TEST_REAL_POLICY !== "1",
-    // The installed Windows consumer runs the complete CLI twice, cold then offline.
-    timeout:
-      process.platform === "win32" && process.env.CLAWSWEEPER_TEST_LOCAL_ENTRY_PATH
-        ? 150_000
-        : 90_000,
+    // Each installed consumer runs the complete CLI twice, cold then offline.
+    timeout: process.env.CLAWSWEEPER_TEST_LOCAL_ENTRY_PATH ? 150_000 : 90_000,
   },
   async () => {
     // The scanner deliberately excludes the ClawSweeper installation itself.
@@ -453,17 +452,21 @@ fn main() -> io::Result<()> {
         assert.equal(JSON.parse(output).status, "completed");
         assert.ok(reviewedCheckout && !existsSync(reviewedCheckout));
       };
-      const qualifyWindowsCache =
-        process.platform === "win32" && Boolean(process.env.CLAWSWEEPER_TEST_LOCAL_ENTRY_PATH);
-      if (qualifyWindowsCache) {
+      const qualifyScanner = Boolean(process.env.CLAWSWEEPER_TEST_LOCAL_ENTRY_PATH);
+      if (qualifyScanner) {
         // Qualify the packaged cold bootstrap even on a runner with its own scanner.
         cliEnv.PATH = cliEnv.PATH?.split(delimiter)
-          .filter((dir) => !existsSync(join(dir, "trufflehog.exe")))
+          .filter(
+            (dir) =>
+              !existsSync(
+                join(dir, process.platform === "win32" ? "trufflehog.exe" : "trufflehog"),
+              ),
+          )
           .join(delimiter);
       }
       await runInstalled(cliEnv);
       assert.equal(turns, 4);
-      if (qualifyWindowsCache) {
+      if (qualifyScanner) {
         const { reviewToolArtifact, TRUFFLEHOG_VERSION } =
           await import("../dist/review-tool-bootstrap.js");
         const artifact = reviewToolArtifact(process.platform, process.arch);
@@ -477,7 +480,9 @@ fn main() -> io::Result<()> {
         );
         const archived = readFileSync(join(cache, "archive.tar.gz"));
         assert.equal(createHash("sha256").update(archived).digest("hex"), artifact.sha256);
-        assert.ok(existsSync(join(cache, artifact.executable)));
+        const binary = join(cache, artifact.executable);
+        assert.ok(existsSync(binary));
+        if (process.platform !== "win32") chmodSync(binary, 0o600);
         // The scanner installer receives the Node proxy settings. A repeated archive
         // fetch would fail while the model and credential fixtures still use loopback.
         await runInstalled({
@@ -488,6 +493,7 @@ fn main() -> io::Result<()> {
           NO_PROXY: "127.0.0.1,localhost",
         });
         assert.equal(turns, 6);
+        if (process.platform !== "win32") assert.ok((statSync(binary).mode & 0o100) !== 0);
       }
       assert.equal(refreshes, 1);
       assert.equal(existsSync(pythonAttempt), false);

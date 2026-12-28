@@ -539,12 +539,22 @@ function stillOwnStaging(path: string, created: Stats) {
   return entry != null;
 }
 
-function matchesCacheFile(path: string, entry: Stats | undefined, bytes: Buffer) {
-  return entry?.size === bytes.length && readFileSync(path).equals(bytes);
+function matchesCacheFile(
+  path: string,
+  entry: Stats | undefined,
+  bytes: Buffer,
+  executable: boolean,
+) {
+  return (
+    entry?.size === bytes.length &&
+    (platform === "win32" || !executable || (entry.mode & 0o100) !== 0) &&
+    readFileSync(path).equals(bytes)
+  );
 }
 
 function publishCacheFile(path: string, bytes: Buffer, mode: number, previous: Stats | undefined) {
   const temporary = path + "." + randomUUID() + ".tmp";
+  const executable = (mode & 0o100) !== 0;
   // Exclusive creation binds cleanup to this writer. A collision never transfers ownership.
   const fd = openSync(temporary, "wx", mode);
   const created = fstatSync(fd);
@@ -555,12 +565,12 @@ function publishCacheFile(path: string, bytes: Buffer, mode: number, previous: S
       !sameFile(fstatSync(fd), staging) ||
       !staging.isFile() ||
       staging.nlink !== 1 ||
-      !matchesCacheFile(temporary, staging, bytes)
+      !matchesCacheFile(temporary, staging, bytes, executable)
     )
       throw new Error("Trusted scanner staging identity changed.");
     const current = cacheFile(path);
     if (!sameFile(previous, current)) {
-      if (matchesCacheFile(path, current, bytes)) return;
+      if (matchesCacheFile(path, current, bytes, executable)) return;
       throw new Error("Trusted scanner cache entry changed during installation.");
     }
     if (platform === "win32") {
@@ -569,7 +579,7 @@ function publishCacheFile(path: string, bytes: Buffer, mode: number, previous: S
     if (platform !== "win32" || current) {
       const winner = cacheFile(path);
       if (!sameFile(current, winner)) {
-        if (matchesCacheFile(path, winner, bytes)) return;
+        if (matchesCacheFile(path, winner, bytes, executable)) return;
         throw new Error("Trusted scanner cache entry changed during installation.");
       }
       try {
@@ -577,10 +587,10 @@ function publishCacheFile(path: string, bytes: Buffer, mode: number, previous: S
       } catch (error) {
         // Windows can refuse replacement while another installer runs the
         // published scanner. Only an authority-checked, byte-identical winner counts.
-        if (!matchesCacheFile(path, cacheFile(path), bytes)) throw error;
+        if (!matchesCacheFile(path, cacheFile(path), bytes, executable)) throw error;
       }
     }
-    if (!matchesCacheFile(path, cacheFile(path), bytes))
+    if (!matchesCacheFile(path, cacheFile(path), bytes, executable))
       throw new Error("Trusted scanner cache verification failed.");
   } finally {
     closeSync(fd);
@@ -679,7 +689,7 @@ export async function ensureManagedTruffleHog(options: {
       throw new Error("Trusted scanner executable is invalid.");
     phase = "install";
     const binaryEntry = cacheFile(binary);
-    if (!matchesCacheFile(binary, binaryEntry, executable))
+    if (!matchesCacheFile(binary, binaryEntry, executable, true))
       publishCacheFile(binary, executable, 0o700, binaryEntry);
     phase = "verify";
     if (readTruffleHogVersion(binary) !== TRUFFLEHOG_VERSION)
