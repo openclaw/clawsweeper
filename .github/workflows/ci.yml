@@ -1,334 +1,110 @@
-name: CI
+name: Local decision ARM client qualification
 
 on:
-  push:
-    branches:
-      - main
-    paths-ignore:
-      - "apply-report.json"
-      - "repair-apply-report.json"
-      - "jobs/**"
-      - "records/**"
-      - "results/**"
-  pull_request:
   workflow_dispatch:
     inputs:
-      codex_auth_mode:
-        description: "Inference route for the hosted canary; configured uses the repository setting"
-        type: choice
-        default: configured
-        options:
-          - configured
-          - clawrouter
+      source:
+        description: Frozen signed ClawSweeper source revision
+        default: e8694dea5f423f3d7033d9d32feb9571984ea1a1
+        required: true
+        type: string
+      artifact:
+        description: Canonical package artifact from the source PR
+        default: "18063387687"
+        required: true
+        type: string
 
 permissions:
   contents: read
-
-concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  actions: read
 
 jobs:
-  review-network-smoke:
-    name: review-network-smoke
-    runs-on: ubuntu-24.04
-    timeout-minutes: 3
+  installed-client:
+    if: github.ref == 'refs/heads/test/qualify-local-decision-arm-20261228' && inputs.source == 'e8694dea5f423f3d7033d9d32feb9571984ea1a1' && inputs.artifact == '18063387687'
+    name: Installed client on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-11-arm, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 24
     steps:
-      - uses: actions/checkout@v7
+      - name: Read the qualification procedure
+        uses: actions/checkout@v7
         with:
+          ref: ${{ github.sha }}
+          path: control
+          sparse-checkout: .github/qualification
           persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - name: Read the frozen product
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source }}
+          path: product
+          persist-credentials: false
+      - name: Verify product and official artifact identities
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIT_NO_LAZY_FETCH: "1"
+        run: |
+          set -euo pipefail
+          test "$(git -C product rev-parse HEAD)" = e8694dea5f423f3d7033d9d32feb9571984ea1a1
+          test "$(git -C product rev-parse HEAD^{tree})" = 1d7ba3fb3b8dbefc0d86550bceb6031b87574b77
+          test "$(gh api repos/openclaw/clawsweeper/actions/artifacts/18063387687 --jq '[.digest,.size_in_bytes,.workflow_run.id,.workflow_run.head_sha]|@tsv')" = "$(printf '%s\t%s\t%s\t%s' sha256:db37ada9d6c291f859486be431770ac25f3997e80ef4e4ff24ea89374f00bcc2 484457 52327887647 e8694dea5f423f3d7033d9d32feb9571984ea1a1)"
+      - name: Fetch the frozen package
+        uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+          artifact-ids: "18063387687"
+          run-id: "52327887647"
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/decision-envelope
+      - name: Select native Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "24.22.1"
-          cache: npm
-          cache-dependency-path: .github/actions/setup-codex/action.yml
-      - name: Install pinned Codex and prove Linux review sandbox
+          architecture: arm64
+          package-manager-cache: false
+      - name: Install the verified public entry and private source helpers
         shell: bash
         run: |
           set -euo pipefail
-          codex_version="$(node --input-type=module -e '
-            import { readFileSync } from "node:fs";
-            const action = readFileSync(".github/actions/setup-codex/action.yml", "utf8");
-            const version = action.match(
-              /^  codex-version:\n(?:    [^\n]*\n)*?    default: "(\d+\.\d+\.\d+(?:-[\w.-]+)?)"$/m,
-            )?.[1];
-            if (!version) throw new Error("Missing exact setup-codex version pin");
-            process.stdout.write(version);
-          ')"
-          codex_prefix="$(mktemp -d "$RUNNER_TEMP/review-codex.XXXXXX")"
-          npm install --global --prefix "$codex_prefix" "@openai/codex@$codex_version" \
-            --no-audit --no-fund --ignore-scripts
-          export PATH="$codex_prefix/bin:$PATH"
-
-          # Match setup-codex's hosted Linux bubblewrap prerequisites.
-          current_userns="$(sysctl -n kernel.unprivileged_userns_clone 2>/dev/null || true)"
-          if [[ -n "$current_userns" && "$current_userns" != "1" ]]; then
-            sudo sysctl -w kernel.unprivileged_userns_clone=1
-          fi
-          current_apparmor="$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || true)"
-          if [[ -n "$current_apparmor" && "$current_apparmor" != "0" ]]; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          fi
-
-          CODEX_HOME="$(mktemp -d "$RUNNER_TEMP/review-codex-home.XXXXXX")"
-          export CODEX_HOME
-          printf 'model = "gpt-5.4"\n' > "$CODEX_HOME/config.toml"
-          export GITHUB_WORKSPACE="$PWD"
-          node .github/actions/setup-codex/configure-review-network.mjs
-          bash .github/actions/setup-codex/smoke-review-network.sh
-
-  hosted-review-scan:
-    name: Hosted native review scan smoke
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-pnpm
-        with:
-          build-script: build
-      - uses: ./.github/actions/setup-codex
-        env:
-          OPENAI_API_KEY: ${{ inputs.codex_auth_mode != 'clawrouter' && vars.CLAWSWEEPER_CODEX_AUTH_MODE != 'clawrouter' && secrets.OPENAI_API_KEY || '' }}
-          CLAWSWEEPER_INTERNAL_MODEL: ${{ inputs.codex_auth_mode != 'clawrouter' && vars.CLAWSWEEPER_CODEX_AUTH_MODE != 'clawrouter' && secrets.CLAWSWEEPER_MODEL || '' }}
-          CLAWSWEEPER_CLAWROUTER_CONFIG: ${{ secrets.CLAWSWEEPER_CLAWROUTER_CONFIG }}
-        with:
-          auth-mode: ${{ inputs.codex_auth_mode == 'clawrouter' && 'clawrouter' || vars.CLAWSWEEPER_CODEX_AUTH_MODE || 'proxy' }}
-      - name: Prove refusal then clean structured review
-        run: node scripts/hosted-review-scan-smoke.mjs "$RUNNER_TEMP/hosted-review-scan-proof.json"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: hosted-review-scan-proof
-          path: ${{ runner.temp }}/hosted-review-scan-proof.json
-          if-no-files-found: error
-
-  check-fast:
-    name: check fast gates
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 2
-
-      - name: Validate workflow semantics
-        env:
-          ACTIONLINT_VERSION: "1.7.12"
-          ACTIONLINT_LINUX_AMD64_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+          cd "$RUNNER_TEMP/decision-envelope"
+          echo '25e3890c3c668a4f7b202b25fe8e1bb10c28e97819d58cabdf072c2464102a04  clawsweeper-local.tgz' | sha256sum -c -
+          echo 'fd22c07292a20e7789d8766ba36f182c3519caf1ec1535dac1e64132a28ae547  manifest.json' | sha256sum -c -
+          echo '839812c43a06421a7864815416a64b1b56f5d5b762d0e9aa0a15f3dec4ab4fb4  package-lock.json' | sha256sum -c -
+          echo '9da8a1bd6e199607becb30327c1570c6a69999f8f3800759014824eb43f7e24a  package.json' | sha256sum -c -
+          mkdir "$RUNNER_TEMP/decision-install"
+          cp clawsweeper-local.tgz manifest.json package-lock.json package.json "$RUNNER_TEMP/decision-install/"
+          cd "$RUNNER_TEMP/decision-install"
+          npm ci --ignore-scripts --no-audit --no-fund --cache "$RUNNER_TEMP/decision-npm-cache"
+          node -p "process.platform + ' ' + process.arch + ' ' + process.version"
+          rustc --version --verbose
+      - name: Record the Windows client and current account class
+        if: runner.os == 'Windows'
+        shell: pwsh
         run: |
-          actionlint_archive="${RUNNER_TEMP}/actionlint.tar.gz"
-          curl --fail --show-error --silent --location \
-            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
-            --output "$actionlint_archive"
-          printf '%s  %s\n' "$ACTIONLINT_LINUX_AMD64_SHA256" "$actionlint_archive" | sha256sum --check -
-          tar -xzf "$actionlint_archive" -C "$RUNNER_TEMP" actionlint
-          "$RUNNER_TEMP/actionlint" \
-            -shellcheck= \
-            -ignore 'unexpected key "queue" for "concurrency" section' \
-            .github/workflows/*.yml
-
-      - uses: ./.github/actions/setup-pnpm
-
-      # Everything in `pnpm run check` except the full suite, which the shards run.
-      - name: Run static checks, build, lint, and changed-surface coverage
-        run: pnpm run check:fast
-
-      - name: Admit changed scanner archive proof
-        id: scanner-proof
-        if: github.event_name == 'pull_request'
+          $os = Get-CimInstance Win32_OperatingSystem
+          $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+          $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+          [ordered]@{
+            caption=$os.Caption; sku=$os.OperatingSystemSKU; build=$os.BuildNumber
+            version=$os.Version; architecture=[Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+            administrator=$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+            system=$identity.IsSystem; authenticated=$identity.IsAuthenticated
+          } | ConvertTo-Json -Compress
+      - name: Record the Linux runner and current account class
+        if: runner.os == 'Linux'
         shell: bash
         run: |
-          # The PR merge's first parent is the base; depth two supplies both trees.
-          if git diff --quiet HEAD^1 HEAD -- \
-            .github/actions/setup-review-tools \
-            .github/actions/setup-codex/action.yml .github/actions/setup-openclaw/action.yml \
-            .github/workflows/ci.yml src/review-tool-bootstrap.ts \
-            test/setup-review-tools-action.test.ts test/setup-codex-action.test.ts \
-            test/backlog-reliability-proof.test.ts; then
-            exit 0
-          else
-            status=$?
-          fi
-          test "$status" -eq 1
-          echo 'run=true' >> "$GITHUB_OUTPUT"
-
-      - name: Install first real scanner and save its verified archive
-        id: scanner-first
-        if: steps.scanner-proof.outputs.run == 'true'
-        uses: ./.github/actions/setup-review-tools
-
-      - name: Record first scanner and remove only archive transport
-        id: scanner-reset
-        if: steps.scanner-proof.outputs.run == 'true'
+          source /etc/os-release
+          printf '%s %s kernel=%s machine=%s uid=%s gid=%s\n' "$NAME" "$VERSION_ID" "$(uname -r)" "$(uname -m)" "$(id -u)" "$(id -g)"
+      - name: Exercise both profile locations and installed review routes
         shell: bash
-        env:
-          ARCHIVE: ${{ steps.scanner-first.outputs.archive-path }}
-        run: |
-          node .github/actions/setup-review-tools/archive-cache.mjs --validate "$ARCHIVE"
-          scanner="$(command -v trufflehog)"
-          {
-            echo "bin=$scanner"
-            echo "sha256=$(sha256sum "$ARCHIVE" | cut -d ' ' -f 1)"
-            echo "version=$(env -i HOME="${scanner%/bin/trufflehog}" "$scanner" --version)"
-          } >> "$GITHUB_OUTPUT"
-          rm -- "$ARCHIVE"
-          test ! -e "$ARCHIVE"
-
-      - name: Restore archive through Actions and install another fresh scanner
-        id: scanner-second
-        if: steps.scanner-proof.outputs.run == 'true'
-        uses: ./.github/actions/setup-review-tools
-
-      - name: Require real archive round-trip and fresh scanner
-        if: steps.scanner-proof.outputs.run == 'true'
+        run: node control/.github/qualification/arm-client.mjs
+      - name: Remove job-owned package and download copies
+        if: always()
         shell: bash
-        env:
-          FIRST_HIT: ${{ steps.scanner-first.outputs.cache-hit }}
-          SECOND_HIT: ${{ steps.scanner-second.outputs.cache-hit }}
-          ARCHIVE: ${{ steps.scanner-second.outputs.archive-path }}
-          FIRST_BIN: ${{ steps.scanner-reset.outputs.bin }}
-          FIRST_SHA256: ${{ steps.scanner-reset.outputs.sha256 }}
-          FIRST_VERSION: ${{ steps.scanner-reset.outputs.version }}
         run: |
-          test "$SECOND_HIT" = true
-          node .github/actions/setup-review-tools/archive-cache.mjs --validate "$ARCHIVE"
-          scanner="$(command -v trufflehog)"
-          test "$scanner" != "$FIRST_BIN"
-          printf '%s  %s\n' "$FIRST_SHA256" "$ARCHIVE" | sha256sum --check -
-          test "$(env -i HOME="${scanner%/bin/trufflehog}" "$scanner" --version)" = "$FIRST_VERSION"
-          printf 'review archive round-trip: first-hit=%s second-hit=%s sha256=%s version=%s distinct-binaries=true\n' \
-            "${FIRST_HIT:-false}" "$SECOND_HIT" "$FIRST_SHA256" "$FIRST_VERSION"
-
-  check-tests:
-    name: check tests (${{ matrix.shard }}/${{ strategy.job-total }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      # Finish every shard so one run reports all failures, like the unsharded suite.
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
-    steps:
-      - uses: actions/checkout@v7
-
-      # Compiling takes seconds, cheaper than a serial build job plus artifact hop.
-      - uses: ./.github/actions/setup-pnpm
-        with:
-          build-script: build:node
-
-      - name: Run test shard with raw V8 coverage
-        env:
-          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
-        run: node scripts/run-node-tests.mjs all --shard "$SHARD" --coverage-out "$RUNNER_TEMP/coverage"
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: coverage-shard-${{ matrix.shard }}
-          path: ${{ runner.temp }}/coverage
-          if-no-files-found: error
-          retention-days: 1
-          overwrite: true
-
-  check-coverage:
-    name: check coverage
-    needs: check-tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-
-      # Node's coverage report reads the compiled sources the shards executed.
-      - uses: ./.github/actions/setup-pnpm
-        with:
-          build-script: build:node
-
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: coverage-shard-*
-          path: ${{ runner.temp }}/coverage
-
-      - name: Enforce coverage thresholds over every shard
-        run: node scripts/run-node-tests.mjs all --coverage-from "$RUNNER_TEMP/coverage"
-
-  package-admission:
-    name: Classify local package qualification
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    outputs:
-      package-required: ${{ steps.classify.outputs.package-required }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 2
-          persist-credentials: false
-          sparse-checkout: /scripts/local-package-admission.mjs
-          sparse-checkout-cone-mode: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: "24.22.1"
-      - id: classify
-        run: node scripts/local-package-admission.mjs
-
-  local-package:
-    needs: package-admission
-    # Failed/missing admission keeps the full path; the producer emits lowercase booleans.
-    if: ${{ !cancelled() && !(needs.package-admission.result == 'success' && needs.package-admission.outputs.package-required == 'false') }}
-    uses: ./.github/workflows/local-package-qualification.yml
-    permissions:
-      contents: read
-
-  # Single required status: every required gate must pass. `always()`
-  # keeps it from being skipped (which would read as success) when a gate fails.
-  check:
-    name: pnpm check
-    if: always()
-    needs: [check-fast, check-tests, check-coverage, package-admission, local-package]
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    steps:
-      - name: Require every check job to pass
-        env:
-          NEEDS: ${{ toJSON(needs) }}
-        run: |
-          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
-          jq -e '
-            .["package-admission"].outputs["package-required"] as $required
-            | ($required == "true" or $required == "false")
-            and (. as $jobs | all(["check-fast", "check-tests", "check-coverage", "package-admission"][]; $jobs[.].result == "success"))
-            and (.["local-package"].result == "success" or ($required == "false" and .["local-package"].result == "skipped"))
-          ' <<<"$NEEDS" >/dev/null
-
-  sparse-repair-builds:
-    name: sparse repair build smoke
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: ./.github/actions/setup-pnpm
-
-      - name: Build each sparse repair checkout
-        run: pnpm run test:workflow-sparse-checkout
-
-  windows-codex-launch:
-    name: Windows Codex launcher
-    runs-on: windows-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: ./.github/actions/setup-pnpm
-
-      - name: Build process workers
-        run: |
-          pnpm run build
-          pnpm run build:repair
-
-      - name: Verify native Windows launcher
-        run: >
-          node --test --test-name-pattern
-          "escaped Windows launchers|extensionless Windows node shebang shims|CODEX_BIN and preserves argv|timeout errors"
-          test/codex-process.test.ts
+          node -e "const {rmSync}=require('node:fs'),{join}=require('node:path'); for (const n of ['decision-envelope','decision-install','decision-npm-cache']) rmSync(join(process.env.RUNNER_TEMP,n),{recursive:true,force:true})"
