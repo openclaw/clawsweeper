@@ -334,10 +334,27 @@ test("release and CI share one qualification whose output requires every consume
     "artifact-ids": "${{ needs.package-envelope.outputs.artifact-id }}",
     path: "${{ runner.temp }}/local-package-envelope",
   });
+  assert.equal(download.id, "envelope");
+  const reviewer = consumers.steps.find(
+    (step) =>
+      step.name === "Qualify policy discovery and the installed local reviewer with pinned Codex",
+  );
+  assert.ok(reviewer);
+  assert.match(reviewer.run, /test\/local-policy\.test\.ts test\/local-package-install\.test\.ts/);
   assert.equal(
-    consumers.steps.at(-1).env.CLAWSWEEPER_TEST_PACKAGE_INPUT,
+    reviewer.env.CLAWSWEEPER_TEST_PACKAGE_INPUT,
     "${{ runner.temp }}/local-package-envelope",
   );
+  assert.equal(reviewer.if, undefined);
+  assert.equal(reviewer["continue-on-error"], undefined);
+  const cleanup = consumers.steps.find(
+    (step) => step.run === "node --test test/transient-review-cleanup.test.ts",
+  );
+  assert.ok(cleanup);
+  assert.ok(consumers.steps.indexOf(download) < consumers.steps.indexOf(reviewer));
+  assert.ok(consumers.steps.indexOf(reviewer) < consumers.steps.indexOf(cleanup));
+  assert.equal(cleanup.if, "${{ !cancelled() && steps.envelope.outcome == 'success' }}");
+  assert.equal(cleanup["continue-on-error"], undefined);
 });
 
 test("release caller defaults to rehearsal with explicit signed-tag publication", () => {
