@@ -899,24 +899,37 @@ export class ExactReviewLifecycleProjectionStore {
     return this.commandAdmittedAfter(
       fenceKey,
       revision,
-      (admission) => !sameCommandStatusAddress(admission, command),
+      ({ admission }) => !sameCommandStatusAddress(admission, command),
     );
   }
 
   /** Whether this command was admitted again at this fence after `revision`. */
   sameCommandAdmittedAfter(fenceKey: string, revision: number, command: CommandStatusAddress) {
-    return this.commandAdmittedAfter(fenceKey, revision, (admission) =>
+    return this.commandAdmittedAfter(fenceKey, revision, ({ admission }) =>
       sameCommandStatusAddress(admission, command),
     );
   }
 
-  /** Unreadable input counts as a match, so callers keep their prior outcome. */
+  sameCommandAnsweredAfter(fenceKey: string, revision: number, command: CommandStatusAddress) {
+    return this.commandAdmittedAfter(
+      fenceKey,
+      revision,
+      (projection) =>
+        sameCommandStatusAddress(projection.admission, command) &&
+        ["completed", "acknowledgement_pending", "acknowledgement_skipped"].includes(
+          lifecycleState(projection),
+        ),
+      false,
+    );
+  }
+
   private commandAdmittedAfter(
     fenceKey: string,
     revision: number,
-    matches: (admission: CommandStatusAddress) => boolean,
+    matches: (projection: ExactReviewLifecycleProjection) => boolean,
+    unreadable = true,
   ) {
-    if (!validFenceKey(fenceKey) || !positiveInteger(revision)) return true;
+    if (!validFenceKey(fenceKey) || !positiveInteger(revision)) return unreadable;
     const fence = fenceKey.toLowerCase();
     return Array.from(
       this.storage.sql.exec(
@@ -928,13 +941,13 @@ export class ExactReviewLifecycleProjectionStore {
         revision,
       ),
     ).some((row) => {
-      let admission: ExactReviewLifecycleProjection["admission"];
+      let projection: ExactReviewLifecycleProjection;
       try {
-        ({ admission } = projectionFromRow(String(row.projection_json || "")));
+        projection = projectionFromRow(String(row.projection_json || ""));
       } catch {
-        return true;
+        return unreadable;
       }
-      return admission.commandOriginated && matches(admission);
+      return projection.admission.commandOriginated && matches(projection);
     });
   }
 

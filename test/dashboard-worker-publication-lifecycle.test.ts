@@ -2635,7 +2635,7 @@ test("all exact-review recovery paths preserve the complete producer context", a
       supersedesInProgress: true,
     });
     assert.equal(directItem.leaseDecision, undefined);
-    for (const path of ["artifact-refresh", "dead-letter"]) {
+    for (const path of ["artifact-refresh", "dead-letter", "already-answered"]) {
       const storage = new MemoryDurableStorage();
       t.after(() => storage.sql.close());
       const item = leasedExactReviewPublicationItem(705, "7050") as ExactReviewQueueItem;
@@ -2674,6 +2674,37 @@ test("all exact-review recovery paths preserve the complete producer context", a
         runAttempt: item.claimedRunAttempt!,
         observedAt: Date.now(),
       });
+      if (path === "already-answered") {
+        const target = identity.canonicalTargetKey;
+        const successor = { canonicalTargetKey: target, fenceKey: target, revision: 3 };
+        const observedAt = Date.now();
+        lifecycle.recordAdmission({
+          ...successor,
+          deliveryId: "direct-retry",
+          sourceAction: "re_review",
+          commandOriginated: true,
+          statusMarker: producerDecision.commandStatusMarker!,
+          statusCommentId: null,
+          observedAt,
+        });
+        lifecycle.recordCanonicalReceipt({
+          ...successor,
+          receiptId: "answer",
+          outcome: "accepted",
+          observedAt,
+        });
+        lifecycle.recordRouterReceipt({
+          ...successor,
+          receiptId: "route",
+          outcome: "durable",
+          observedAt,
+        });
+        lifecycle.recordTerminalDisposition({
+          ...successor,
+          kind: "review_completed_routed",
+          observedAt,
+        });
+      }
       const queue = publicPublicationQueue(storage);
       const post = (route: string, body: unknown) =>
         queue.fetch(
@@ -2696,6 +2727,12 @@ test("all exact-review recovery paths preserve the complete producer context", a
           ? { ok: true, requeued: false, terminal_finalization: true }
           : { ok: true, requeued: false },
       );
+      if (path === "already-answered") {
+        const listed = await (await post("dead-letters/list", { limit: 10 })).json();
+        assert.deepEqual(listed.dead_letters, []);
+        assert.deepEqual(storage.sql.readNormalizedQueue().items, {});
+        continue;
+      }
       if (path === "dead-letter") {
         const listed = await (await post("dead-letters/list", { limit: 10 })).json();
         assert.equal(listed.dead_letters.length, 1);
