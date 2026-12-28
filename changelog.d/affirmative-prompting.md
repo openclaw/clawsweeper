@@ -1,1 +1,1 @@
-- Review prompt and skill changes for clear next actions and valid requests that a broad restriction could block.
+- Prefer clear actions in prompt and skill reviews, keep necessary prohibitions, and flag changes that break supported requests.
