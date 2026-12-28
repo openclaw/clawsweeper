@@ -422,6 +422,8 @@ if (process.argv[1] && realpathSync.native(process.argv[1]).startsWith(${JSON.st
       process.execPath,
       [
         "--test",
+        // Native Codex and range fixtures share this Windows runner and keep their own deadlines.
+        ...(qualifyFileProfile && process.platform === "win32" ? ["--test-concurrency=1"] : []),
         "--test-reporter=tap",
         fileURLToPath(new URL("./local-range-review.test.ts", import.meta.url)),
         ...(qualifyFileProfile
