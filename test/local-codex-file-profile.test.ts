@@ -211,7 +211,7 @@ test(
   "file login retains native refresh locking and committed guidance across Codex turns",
   {
     skip: process.env.CLAWSWEEPER_TEST_REAL_POLICY !== "1",
-    // macOS additionally qualifies the stock launcher repair and deadline through the installed CLI.
+    // The installed matrix additionally exercises same-thread repair and the command deadline.
     timeout: process.env.CLAWSWEEPER_TEST_LOCAL_ENTRY_PATH
       ? 150_000 + installedDecisionRepairTestMs
       : 90_000,
@@ -756,7 +756,7 @@ fn main() -> io::Result<()> {
           HTTPS_PROXY: "http://127.0.0.1:1",
           NO_PROXY: "127.0.0.1,localhost",
         };
-        if (process.platform === "darwin") {
+        if (installedDecisionRepairTestMs) {
           const settings = readFileSync(join(operator, "config.toml"));
           // This configured launcher has a command-specific policy contract. It
           // forwards real vendor exec and gets its existing resumability diagnostic.

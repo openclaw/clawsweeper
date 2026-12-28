@@ -1,10 +1,11 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-// macOS exercises four extra installed CLI invocations, each with its own
+// The decision repair matrix runs extra installed CLI invocations, each with its own
 // existing deadline. Allow their combined time only in the enclosing fixture.
 export const installedDecisionRepairTestMs =
-  process.platform === "darwin" && process.env.CLAWSWEEPER_TEST_REAL_POLICY === "1"
+  (process.platform === "darwin" || (process.platform === "linux" && process.arch === "x64")) &&
+  process.env.CLAWSWEEPER_TEST_REAL_POLICY === "1"
     ? 4 * 60_000
     : 0;
 

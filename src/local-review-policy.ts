@@ -16,7 +16,11 @@ import { fileURLToPath } from "node:url";
 import { agentRunner } from "./agent-runner.js";
 import { untrustedCodexEnv, PUBLIC_CODEX_MODEL, type CodexEnvOptions } from "./codex-env.js";
 import { resolveWindowsCommand, UserFacingCommandError } from "./command.js";
-import { boundCodexLauncher, codexProcessCommand } from "./codex-spawn.js";
+import {
+  boundCodexLauncher,
+  codexProcessCommand,
+  supportsLocalDecisionThreads,
+} from "./codex-spawn.js";
 
 export type LocalCodexEnvironment = {
   CODEX_BIN?: string | undefined;
@@ -165,7 +169,7 @@ export function readLocalReviewSettings(
   const selected = codexProcessCommand(env, process.platform, root);
   const launcher = operatorLauncher(root, env, selected);
   let localDecisionThread: LocalDecisionThread | undefined;
-  if (process.platform === "darwin") {
+  if (supportsLocalDecisionThreads) {
     let executable: string | undefined;
     try {
       executable = realpathSync.native(launcher ?? selected);

@@ -17,7 +17,12 @@ import {
 } from "./codex-output-capture.js";
 import { runLocalDecisionThread } from "./local-decision-thread.js";
 import { OutputLastMessageParser } from "./codex-output-last-message.js";
-import { boundCodexLauncher, spawnCodex, terminateCodexProcessTree } from "./codex-spawn.js";
+import {
+  boundCodexLauncher,
+  spawnCodex,
+  supportsLocalDecisionThreads,
+  terminateCodexProcessTree,
+} from "./codex-spawn.js";
 import {
   decisionOutputError,
   decisionRepairPrompt,
@@ -176,7 +181,7 @@ async function runExecDecision(): Promise<TurnResult> {
     input = Readable.from([decisionRepairPrompt(repairError)]);
     turn = await runTurn([...options.args.slice(0, -1), "resume", repairThreadId, "-"]);
     if (
-      process.platform === "darwin" &&
+      supportsLocalDecisionThreads &&
       options.args.includes("--ephemeral") &&
       turn.status !== 0 &&
       codexOutputTail(stderr).includes(`no rollout found for thread id ${repairThreadId}`)

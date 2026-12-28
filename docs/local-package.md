@@ -62,7 +62,7 @@ with an unsafe owner or permissions stops the review. Set
 profile directory to create a new cache.
 
 Local Codex reviews use a private Codex home for the lifetime of the review.
-On macOS a read-only decision review can use a single ephemeral Codex app-server thread.
+On macOS and Linux x64 a read-only decision review can use a single ephemeral Codex app-server thread.
 If the decision fails validation, the reviewer corrects it once on that thread. The private
 thread closes with the review and does not create a saved conversation. An explicitly
 configured wrapper keeps its existing exec behavior unless it selects a stock Codex
