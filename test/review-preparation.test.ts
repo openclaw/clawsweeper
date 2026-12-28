@@ -3,7 +3,7 @@ import childProcess from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
+import fs, {
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -342,11 +342,41 @@ test("default local-range preparation owns private transient output and retains 
   }
 });
 
-for (const uncertain of [false, true])
-  test(`summary preparation preserves only unsettled checkout scratch: uncertain=${uncertain}`, () => {
+for (const outcome of ["settled", "recovery", "profile busy"])
+  test(`summary preparation preserves only unsettled checkout scratch: ${outcome}`, (t) => {
+    const uncertain = outcome !== "settled";
     const root = mkdtempSync(join(tmpdir(), "clawsweeper-summary-preparation-"));
     const output = join(root, "summary");
     let checkoutScratch = "";
+    const recovery = Object.assign(
+      new ValidationRecoveryRequiredError("unsettled Git", undefined, [root]),
+      {
+        code: "EPROCESSSETTLEMENT",
+      },
+    );
+    const failure = new Error(
+      "synthetic checkout failure",
+      uncertain ? { cause: recovery } : undefined,
+    );
+    let retainedAtRemoval: boolean | undefined;
+    const nativeRemove = fs.rmSync;
+    const warnings = t.mock.method(console, "error", () => {});
+    t.mock.method(
+      fs,
+      "rmSync",
+      (path: Parameters<typeof rmSync>[0], options?: Parameters<typeof rmSync>[1]) => {
+        if (checkoutScratch && path === join(checkoutScratch, "codex-profiles")) {
+          retainedAtRemoval = recovery.recoveryPaths.has(checkoutScratch);
+          if (outcome === "profile busy") throw new Error("private fixture filename");
+        }
+        nativeRemove(path, options);
+      },
+    );
+    syncBuiltinESMExports();
+    t.after(() => {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    });
     try {
       assert.throws(
         () =>
@@ -363,26 +393,23 @@ for (const uncertain of [false, true])
               assert.match(artifactDir, /clawsweeper-review-workspace-/);
               mkdirSync(join(artifactDir, "review-trees"));
               symlinkSync(root, join(artifactDir, "review-trees", "codex"));
-              throw new Error(
-                "synthetic checkout failure",
-                uncertain
-                  ? {
-                      cause: Object.assign(
-                        new ValidationRecoveryRequiredError("unsettled Git", undefined, [
-                          artifactDir,
-                        ]),
-                        { code: "EPROCESSSETTLEMENT" },
-                      ),
-                    }
-                  : undefined,
-              );
+              mkdirSync(join(artifactDir, "codex-profiles"));
+              throw failure;
             },
             ensureDir: () => {},
             suppliedReviewStartLeaseFromArgs: () => null,
             reviewCodexForcedLoginMethod: () => "chatgpt",
             reviewPolicyHash: () => "fixture-policy",
           } as unknown as Parameters<typeof prepareReviewCommand>[1]),
-        /synthetic checkout failure/,
+        (error) => error === failure,
+      );
+      assert.equal(retainedAtRemoval, uncertain ? true : undefined);
+      assert.equal(existsSync(join(checkoutScratch, "codex-profiles")), outcome === "profile busy");
+      assert.deepEqual(
+        warnings.mock.calls.map((call) => call.arguments),
+        outcome === "profile busy"
+          ? [["[review] Private Codex profile cleanup was incomplete in the retained workspace."]]
+          : [],
       );
       assert.equal(existsSync(output), false);
       assert.equal(existsSync(checkoutScratch), uncertain);

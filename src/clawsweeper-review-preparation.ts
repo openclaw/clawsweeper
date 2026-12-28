@@ -136,9 +136,19 @@ export function prepareReviewCommand(args: Args, dependencies: PrepareReviewDepe
       // A supervisor without a completion receipt may still own this checkout.
       // The validation supervisor owns checkout evidence. The completed Codex
       // children no longer own the transient login links and session data.
-      if (localOnly)
-        rmSync(join(reviewWorkspace.path, localProfileDirectory), { recursive: true, force: true });
       recovery.retain([reviewWorkspace.path, ...(transientOutput ? [transientOutput.path] : [])]);
+      if (localOnly) {
+        try {
+          rmSync(join(reviewWorkspace.path, localProfileDirectory), {
+            recursive: true,
+            force: true,
+          });
+        } catch {
+          console.error(
+            "[review] Private Codex profile cleanup was incomplete in the retained workspace.",
+          );
+        }
+      }
       return;
     }
     try {
