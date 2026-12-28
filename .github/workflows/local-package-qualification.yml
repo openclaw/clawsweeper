@@ -66,10 +66,8 @@ jobs:
           node --test --test-name-pattern="^(scoped review|sparse policy links traverse|hosted review preserves its full detached tree|local review validates only the governing tracked fallback name|local review resolves a policy chain|local reviews preserve only unchanged)" test/review-blob-hydration.test.ts
           node --test --test-name-pattern="^scanner bootstrap leaves an existing unqualified archive" test/review-tool-bootstrap.test.ts
 
-      - name: Qualify transient review output cleanup
-        run: node --test test/transient-review-cleanup.test.ts
-
       - name: Fetch the producer's exact envelope
+        id: envelope
         uses: actions/download-artifact@v8
         with:
           artifact-ids: ${{ needs.package-envelope.outputs.artifact-id }}
@@ -88,6 +86,10 @@ jobs:
             test_args+=(--test-concurrency=1)
           fi
           npm exec --yes --package="@openai/codex@$version" -- node "${test_args[@]}" test/local-policy.test.ts test/local-package-install.test.ts
+
+      - name: Qualify transient review output cleanup
+        if: ${{ !cancelled() && steps.envelope.outcome == 'success' }}
+        run: node --test test/transient-review-cleanup.test.ts
 
   # Expose the producer ID only after the entire consumer matrix succeeds.
   qualified:

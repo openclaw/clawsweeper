@@ -93,7 +93,11 @@ for (const release of ["short-lived", "persistent"] as const) {
       try {
         [Console]::Write('R')
         $null = [Console]::ReadLine()
-        if ($env:FIXTURE_RELEASE -eq 'short-lived') { Start-Sleep -Milliseconds 150 }
+        if ($env:FIXTURE_RELEASE -eq 'short-lived') {
+          $timer = [Threading.Tasks.Task]::Delay(150)
+          [Console]::Write('A')
+          $null = $timer.GetAwaiter().GetResult()
+        }
       } finally { $file.Dispose() }
     `;
       const holder = spawn(
@@ -109,16 +113,22 @@ for (const release of ["short-lived", "persistent"] as const) {
       const closed = once(holder, "close");
       const refused = (error: NodeJS.ErrnoException) =>
         error.code === "EPERM" || error.code === "EBUSY";
-      try {
-        await Promise.race([
-          once(holder.stdout, "data").then(([chunk]) => assert.equal(String(chunk), "R")),
+      const expectMarker = (marker: string) =>
+        Promise.race([
+          once(holder.stdout, "data").then(([chunk]) => assert.equal(String(chunk), marker)),
           closed.then(([code]) =>
-            assert.fail(`File holder exited before opening the fixture (${code}).`),
+            assert.fail(`File holder exited before marker ${marker} (${code}).`),
           ),
         ]);
+      try {
+        await expectMarker("R");
         assert.throws(() => unlinkSync(file), refused);
         if (release === "short-lived") {
+          // Flush EOF and confirm the child has armed its own release timer
+          // before synchronous removal blocks the parent's stream callbacks.
+          const armed = expectMarker("A");
           holder.stdin.end();
+          await armed;
           owner.cleanup();
           assert.equal(existsSync(owner.path), false);
         } else {
