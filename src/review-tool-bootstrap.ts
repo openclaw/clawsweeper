@@ -108,6 +108,7 @@ $ErrorActionPreference = 'Stop'
 $target = $env:CLAWSWEEPER_CACHE_AUTHORITY_PATH
 $check = $env:CLAWSWEEPER_CACHE_AUTHORITY_CHECK
 $staging = $check -in @('stage-directory','stage-file','stage-new-file')
+$privateEntry = $check -in @('private-directory','private-file')
 if ([string]::IsNullOrWhiteSpace($target)) { exit 20 }
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $currentSid = $identity.User.Value
@@ -116,16 +117,18 @@ $allowed = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalI
 [void]$allowed.Add('S-1-5-18')
 [void]$allowed.Add('S-1-5-32-544')
 [void]$allowed.Add('S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
-$acl = Get-Acl -LiteralPath $target
+$type = if ($check -in @('private-file','stage-file','stage-new-file')) { [IO.File] } else { [IO.Directory] }
+$acl = $type::GetAccessControl($target)
 $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
 if ($staging) {
-  $item = Get-Item -LiteralPath $target -Force
-  if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { exit 20 }
-  if ($item.PSIsContainer -ne ($check -eq 'stage-directory')) { exit 20 }
+  $attributes = [IO.File]::GetAttributes($target)
+  if (($attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { exit 20 }
+  $directory = ($attributes -band [IO.FileAttributes]::Directory) -ne 0
+  if ($directory -ne ($check -eq 'stage-directory')) { exit 20 }
   if ($owner -ne $currentSid -and ($owner -ne $identity.Owner.Value -or $owner -ne 'S-1-5-32-544')) { exit 21 }
 }
-if ($check -eq 'private' -and $owner -ne $currentSid) { exit 21 }
-if ($check -ne 'private' -and -not $allowed.Contains($owner)) { exit 21 }
+if ($privateEntry -and $owner -ne $currentSid) { exit 21 }
+if (-not $privateEntry -and -not $allowed.Contains($owner)) { exit 21 }
 $dangerous = [int64]([Security.AccessControl.FileSystemRights]::CreateFiles -bor
   [Security.AccessControl.FileSystemRights]::CreateDirectories -bor
   [Security.AccessControl.FileSystemRights]::WriteExtendedAttributes -bor
@@ -152,7 +155,6 @@ if ($staging) {
   $before = $acl.GetSecurityDescriptorSddlForm($sections::Access)
   $descriptor = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
   if ($null -eq $descriptor.DiscretionaryAcl -or $descriptor.DiscretionaryAcl.Count -eq 0) { exit 22 }
-  $type = if ($item.PSIsContainer) { [IO.Directory] } else { [IO.File] }
   if ($owner -ne $currentSid) {
     # Change only the owner on a freshly created staging entry; ordinary creation
     # retained the actual inherited DACL, including the OS's CREATOR OWNER rules.
@@ -160,7 +162,7 @@ if ($staging) {
     $ownerOnly.SetOwner($identity.User)
     $type::SetAccessControl($target, $ownerOnly)
   }
-  $sealed = Get-Acl -LiteralPath $target
+  $sealed = $type::GetAccessControl($target)
   if ($sealed.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $currentSid -or
       $sealed.GetSecurityDescriptorSddlForm($sections::Access) -ne $before) { exit 22 }
   if ($check -ne 'stage-file') {
@@ -332,7 +334,14 @@ function canonicalCacheRoot(root: string): string {
 
 function assertWindowsCacheAuthority(
   path: string,
-  check: "private" | "parent" | "ancestor" | "stage-directory" | "stage-file" | "stage-new-file",
+  check:
+    | "private-directory"
+    | "private-file"
+    | "parent"
+    | "ancestor"
+    | "stage-directory"
+    | "stage-file"
+    | "stage-new-file",
   destination?: string,
 ): void {
   const systemRoot = process.env.SystemRoot;
@@ -435,7 +444,7 @@ function assertPrivateCacheEntry(path: string, kind: "directory" | "file"): void
   )
     throw new Error(`Trusted scanner cache has an unsafe ${kind} entry.`);
   if (platform === "win32") {
-    assertWindowsCacheAuthority(path, "private");
+    assertWindowsCacheAuthority(path, `private-${kind}`);
     return;
   }
   if (stat.uid !== currentPosixUid() || (stat.mode & PRIVATE_CACHE_MODE) !== 0)
