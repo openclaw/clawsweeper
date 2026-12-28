@@ -899,37 +899,55 @@ export class ExactReviewLifecycleProjectionStore {
     return this.commandAdmittedAfter(
       fenceKey,
       revision,
-      ({ admission }) => !sameCommandStatusAddress(admission, command),
+      (admission) => !sameCommandStatusAddress(admission, command),
     );
   }
 
   /** Whether this command was admitted again at this fence after `revision`. */
   sameCommandAdmittedAfter(fenceKey: string, revision: number, command: CommandStatusAddress) {
-    return this.commandAdmittedAfter(fenceKey, revision, ({ admission }) =>
+    return this.commandAdmittedAfter(fenceKey, revision, (admission) =>
       sameCommandStatusAddress(admission, command),
     );
   }
 
-  sameCommandAnsweredAfter(fenceKey: string, revision: number, command: CommandStatusAddress) {
-    return this.commandAdmittedAfter(
-      fenceKey,
+  sameCommandAnsweredAfter(targetKey: string, revision: number, command: CommandStatusAddress) {
+    const rows = this.storage.sql.exec(
+      `SELECT projection_json FROM ${EXACT_REVIEW_LIFECYCLE_PROJECTION_TABLE}
+        WHERE LOWER(SUBSTR(canonical_target_key, 1, INSTR(canonical_target_key, '#') - 1)) = ?
+          AND LOWER(canonical_target_key) = ? AND (revision > ? OR fence_key <> canonical_target_key)`,
+      targetKey.slice(0, targetKey.indexOf("#")),
+      targetKey,
       revision,
-      (projection) =>
+    );
+    for (const row of rows) {
+      let projection: ExactReviewLifecycleProjection;
+      try {
+        projection = projectionFromRow(String(row.projection_json || ""));
+      } catch {
+        continue;
+      }
+      const producer = projection.producerLineage ?? projection;
+      if (
+        producer.fenceKey.toLowerCase() === targetKey &&
+        producer.revision > revision &&
+        projection.admission.commandOriginated &&
         sameCommandStatusAddress(projection.admission, command) &&
         ["completed", "acknowledgement_pending", "acknowledgement_skipped"].includes(
           lifecycleState(projection),
-        ),
-      false,
-    );
+        )
+      )
+        return true;
+    }
+    return false;
   }
 
+  /** Unreadable input counts as a match, so callers keep their prior outcome. */
   private commandAdmittedAfter(
     fenceKey: string,
     revision: number,
-    matches: (projection: ExactReviewLifecycleProjection) => boolean,
-    unreadable = true,
+    matches: (admission: CommandStatusAddress) => boolean,
   ) {
-    if (!validFenceKey(fenceKey) || !positiveInteger(revision)) return unreadable;
+    if (!validFenceKey(fenceKey) || !positiveInteger(revision)) return true;
     const fence = fenceKey.toLowerCase();
     return Array.from(
       this.storage.sql.exec(
@@ -941,13 +959,13 @@ export class ExactReviewLifecycleProjectionStore {
         revision,
       ),
     ).some((row) => {
-      let projection: ExactReviewLifecycleProjection;
+      let admission: ExactReviewLifecycleProjection["admission"];
       try {
-        projection = projectionFromRow(String(row.projection_json || ""));
+        ({ admission } = projectionFromRow(String(row.projection_json || "")));
       } catch {
-        return unreadable;
+        return true;
       }
-      return projection.admission.commandOriginated && matches(projection);
+      return admission.commandOriginated && matches(admission);
     });
   }
 

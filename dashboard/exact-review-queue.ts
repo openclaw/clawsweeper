@@ -17219,6 +17219,26 @@ function finishExactReviewPublicationQueueItem({
     };
   }
 
+  const producer = exactReviewPublicationRevision(item.decision);
+  if (
+    producer &&
+    exactReviewQueueHasCommandContext(item) &&
+    lifecycle.sameCommandAnsweredAfter(
+      producer.targetKey,
+      producer.sourceRevision,
+      exactReviewQueueCommandStatusAddress(item.decision),
+    )
+  ) {
+    delete state.items[item.key];
+    return {
+      requeued: false,
+      retried: false,
+      refreshed: false,
+      parked: false,
+      commandAnswered: true,
+    };
+  }
+
   if (
     completion.kind === "retryable_failure" &&
     (completion.reasonCode === "github_rate_limit" ||
@@ -17240,26 +17260,6 @@ function finishExactReviewPublicationQueueItem({
       retried: false,
       refreshed: false,
       parked: false,
-    };
-  }
-
-  const producer = exactReviewPublicationRevision(item.decision);
-  if (
-    producer &&
-    exactReviewQueueHasCommandContext(item) &&
-    lifecycle.sameCommandAnsweredAfter(
-      producer.targetKey,
-      producer.sourceRevision,
-      exactReviewQueueCommandStatusAddress(item.decision),
-    )
-  ) {
-    delete state.items[item.key];
-    return {
-      requeued: false,
-      retried: false,
-      refreshed: false,
-      parked: false,
-      commandAnswered: true,
     };
   }
 

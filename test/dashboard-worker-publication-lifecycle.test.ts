@@ -2635,7 +2635,13 @@ test("all exact-review recovery paths preserve the complete producer context", a
       supersedesInProgress: true,
     });
     assert.equal(directItem.leaseDecision, undefined);
-    for (const path of ["artifact-refresh", "dead-letter", "already-answered"]) {
+    for (const path of [
+      "artifact-refresh",
+      "dead-letter",
+      "already-answered",
+      "deferred-answer",
+      "unattempted",
+    ]) {
       const storage = new MemoryDurableStorage();
       t.after(() => storage.sql.close());
       const item = leasedExactReviewPublicationItem(705, "7050") as ExactReviewQueueItem;
@@ -2674,13 +2680,22 @@ test("all exact-review recovery paths preserve the complete producer context", a
         runAttempt: item.claimedRunAttempt!,
         observedAt: Date.now(),
       });
-      if (path === "already-answered") {
+      const answered = path !== "artifact-refresh" && path !== "dead-letter";
+      if (answered) {
         const target = identity.canonicalTargetKey;
-        const successor = { canonicalTargetKey: target, fenceKey: target, revision: 3 };
+        const successor =
+          path === "deferred-answer"
+            ? {
+                canonicalTargetKey: target,
+                fenceKey: target + "@publish:7051:1",
+                revision: 1,
+                producerLineage: { fenceKey: target, revision: 3, claimGeneration: 1 },
+              }
+            : { canonicalTargetKey: target, fenceKey: target, revision: 3 };
         const observedAt = Date.now();
         lifecycle.recordAdmission({
           ...successor,
-          deliveryId: "direct-retry",
+          deliveryId: "answered-retry",
           sourceAction: "re_review",
           commandOriginated: true,
           statusMarker: producerDecision.commandStatusMarker!,
@@ -2718,8 +2733,18 @@ test("all exact-review recovery paths preserve the complete producer context", a
         run_id: item.claimedRunId,
         run_attempt: item.claimedRunAttempt,
         outcome: path === "artifact-refresh" ? "success" : "failure",
-        completion_kind: path === "artifact-refresh" ? "refresh_required" : "permanent_failure",
-        reason_code: "invalid_artifact",
+        ...(path === "unattempted"
+          ? {
+              completion_kind: "retryable_failure",
+              reason_code: "github_rate_limit",
+              attempted: false,
+              retry_at: new Date(Date.now() + 60000).toISOString(),
+            }
+          : {
+              completion_kind:
+                path === "artifact-refresh" ? "refresh_required" : "permanent_failure",
+              reason_code: "invalid_artifact",
+            }),
       });
       assert.deepEqual(
         await completion.json(),
@@ -2727,7 +2752,7 @@ test("all exact-review recovery paths preserve the complete producer context", a
           ? { ok: true, requeued: false, terminal_finalization: true }
           : { ok: true, requeued: false },
       );
-      if (path === "already-answered") {
+      if (answered) {
         const listed = await (await post("dead-letters/list", { limit: 10 })).json();
         assert.deepEqual(listed.dead_letters, []);
         assert.deepEqual(storage.sql.readNormalizedQueue().items, {});
