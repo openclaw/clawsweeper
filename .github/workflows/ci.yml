@@ -81,6 +81,16 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund --cache "$RUNNER_TEMP/decision-npm-cache"
           node -p "process.platform + ' ' + process.arch + ' ' + process.version"
           rustc --version --verbose
+      - name: Build the frozen source test helpers
+        shell: bash
+        working-directory: product
+        run: |
+          set -euo pipefail
+          corepack enable
+          corepack prepare pnpm@12.15.0 --activate
+          pnpm install --frozen-lockfile --store-dir "$RUNNER_TEMP/decision-pnpm-store"
+          pnpm run build:node
+          node --input-type=module -e 'const {changelogReviewDecision}=await import("./test/helpers.ts"); if(changelogReviewDecision().decision!=="keep_open")process.exit(1)'
       - name: Record the Windows client and current account class
         if: runner.os == 'Windows'
         shell: pwsh
@@ -101,4 +111,4 @@ jobs:
         if: always()
         shell: bash
         run: |
-          node -e "const {rmSync}=require('node:fs'),{join}=require('node:path'); for (const n of ['decision-envelope','decision-install','decision-npm-cache']) rmSync(join(process.env.RUNNER_TEMP,n),{recursive:true,force:true})"
+          node -e "const {rmSync}=require('node:fs'),{join}=require('node:path'); for (const n of ['decision-envelope','decision-install','decision-npm-cache','decision-pnpm-store']) rmSync(join(process.env.RUNNER_TEMP,n),{recursive:true,force:true})"

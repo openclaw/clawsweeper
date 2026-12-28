@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   cpSync, mkdirSync,
-  mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync,
+  mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -198,12 +198,14 @@ try {
     await step(route, () => {
       const harness = join(root, route + "-harness");
       mkdirSync(harness);
-      cpSync(distribution, join(harness, "dist"), { recursive: true });
+      // test/helpers.ts imports hosted modules that are deliberately absent from the local tarball.
+      // The SDK fixture reads its own frozen build; only the separate installed prefix serves review.
+      cpSync(join(product,"dist"), join(harness, "dist"), { recursive: true });
       for (const name of ["config","prompts","schema","scripts/setup-review-tools.mjs","package.json",fixtureFile,helperFile,"test/helpers.ts","test/mock-command-bin-env.ts","test/agent-input-scan-helpers.ts"]) {
         mkdirSync(dirname(join(harness, name)), {recursive:true});
         cpSync(join(product,name), join(harness,name), {recursive:true,verbatimSymlinks:true});
       }
-      cpSync(join(prefix,"node_modules"), join(harness,"node_modules"), {recursive:true,verbatimSymlinks:true});
+      symlinkSync(join(product,"node_modules"),join(harness,"node_modules"),"junction");
       const path = join(harness, fixtureFile);
       let fixture = readFileSync(path,"utf8");
       // Keep the package, scanner checks, per-command deadline, real refresh, and model evidence intact.
@@ -261,10 +263,13 @@ try {
       }
       const selectedTest = logs.includes("file login retains native refresh locking and committed guidance across Codex turns");
       const expectedMarker = route === "unchanged" ? "unchanged package completed ordinary review" : "development correction: 3 accepted requests";
+      const moduleName=/Cannot find module [^\r\n]*?([A-Za-z0-9_.-]+\.(?:js|ts))['"]/.exec(logs)?.[1];
+      const where=[...logs.matchAll(/local-codex-file-profile\.test\.ts:(\d+):(\d+)/g)].map(m=>m[1]+":"+m[2]);
+      const codes=[...new Set([...logs.matchAll(/(?:code['"]?\s*:\s*['"])([A-Z][A-Z_0-9]{1,55}|[a-z][a-z_0-9]{1,45})['"]/g)].map(m=>m[1]))].slice(0,7);
       const counts=/ARM fixture counters (\{[^}]+\})/.exec(logs);
       send(route, { ...status(r), fixtureEntered:logs.includes("ARM file-login fixture entered"),
         installedReviewEntered:logs.includes("ARM public installed command started"),
-        counters:counts?JSON.parse(counts[1]):null, passed:r.status===0 && selectedTest && logs.includes(expectedMarker) && /(?:ℹ pass 1|# pass 1)/.test(logs), cause,
+        counters:counts?JSON.parse(counts[1]):null, testLines:[...new Set(where)].slice(0,8), codes, moduleName, passed:r.status===0 && selectedTest && logs.includes(expectedMarker) && /(?:ℹ pass 1|# pass 1)/.test(logs), cause,
         explicitRefusalWitness:logs.includes("unchanged package completed ordinary review"),
         sameThreadCorrectionWitness:logs.includes("development correction: 3 accepted requests") });
       if (r.status!==0) {
