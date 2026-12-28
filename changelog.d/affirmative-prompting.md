@@ -1,0 +1,1 @@
+- Prefer clear actions in prompt and skill reviews, keep necessary prohibitions, and flag changes that break supported requests.
