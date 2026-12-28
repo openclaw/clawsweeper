@@ -384,6 +384,12 @@ export const MERGE_RISK_LABELS = [
       "🚨 Merging this PR could break CI, automerge, proof capture, label sync, or automation.",
   },
   {
+    name: "merge-risk: 🚨 agent-instructions",
+    color: "D93F0B",
+    description:
+      "🚨 Merging this PR could make agents skip, refuse, or mishandle requests they should support.",
+  },
+  {
     name: "merge-risk: 🚨 other",
     color: "C5DEF5",
     description: "🚨 Merging this PR has meaningful risk outside the owned taxonomy.",

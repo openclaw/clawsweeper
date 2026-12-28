@@ -1,0 +1,1 @@
+- Rate agent instruction changes that break supported requests P1 or higher and label them `merge-risk: 🚨 agent-instructions`.
