@@ -36,7 +36,8 @@ if ($Child) {
         $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
         $groups = @($identity.Groups | ForEach-Object { $_.Value })
         if ($identity.User.Value -cne $ExpectedSid -or $identity.IsSystem -or
-            'S-1-5-32-544' -cin $groups -or 'S-1-5-32-545' -cnotin $groups) {
+            'S-1-5-32-545' -cnotin $groups -or
+            @($groups | Where-Object { $_ -match '^S-1-5-32-' -and $_ -cne 'S-1-5-32-545' }).Count -ne 0) {
             throw 'Expected an actual Users token, not an administrator or filtered administrator.'
         }
         $profile = [Environment]::GetFolderPath('UserProfile')
@@ -106,7 +107,10 @@ if ($Child) {
         $env:CLAWSWEEPER_TEST_EXPECT_STANDARD_ACCOUNT = '1'
         $env:NODE_OPTIONS = '--import=' + ([Uri]::new($inputData.guard)).AbsoluteUri
         Set-Location -LiteralPath $root
-        $output = & $inputData.node --test --test-reporter=tap '--test-name-pattern=^plain saved file login' $inputData.test 2>&1 | Out-String
+        $PSNativeCommandUseErrorActionPreference = $false
+        try {
+            $output = & $inputData.node --test --test-reporter=tap '--test-name-pattern=^plain saved file login' $inputData.test 2>&1 | Out-String
+        } finally { $PSNativeCommandUseErrorActionPreference = $true }
         if ($LASTEXITCODE -ne 0) { throw "The named saved-login test failed.`n$output" }
         foreach ($summary in @('tests 1', 'pass 1', 'fail 0', 'cancelled 0', 'skipped 0', 'todo 0')) {
             if ($output -cnotmatch ('(?m)^# ' + [regex]::Escape($summary) + '\r?$')) {
@@ -182,8 +186,8 @@ try {
     $groups = @(Get-LocalGroup | Where-Object {
         @(Get-LocalGroupMember -Group $_ | Where-Object { $_.SID.Value -ceq $sid }).Count -gt 0
     })
-    if ($groups.Count -ne 1 -or $groups[0].SID.Value -cne 'S-1-5-32-545') {
-        throw 'The new account does not have default Users-only membership; no group change is permitted.'
+    if (@($groups | Where-Object { $_.SID.Value -cne 'S-1-5-32-545' }).Count -ne 0) {
+        throw 'The new account has unexpected local memberships; no group change is permitted.'
     }
     $stage = 'existing-logon'
     $start = [Diagnostics.ProcessStartInfo]::new()
