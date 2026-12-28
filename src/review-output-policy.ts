@@ -211,21 +211,44 @@ export function createTransientReviewOutput(
 ): TransientReviewOutput {
   const path = mkdtempSync(join(tmpdir(), prefix));
   chmodSync(path, 0o700);
-  let cleaned = false;
+  const directory = lstatSync(path, { bigint: true });
+  let state: "open" | "closing" | "pending" | "closed" = "open";
   const ownedCleanups: Array<() => void> = [];
   const cleanup = () => {
-    if (cleaned) return;
-    cleaned = true;
-    for (const ownedCleanup of ownedCleanups.splice(0).reverse()) ownedCleanup();
-    rmSync(path, { recursive: true, force: true });
+    if (state === "closing" || state === "closed") return;
+    state = "closing";
+    try {
+      // A child may re-enter cleanup. Retire each callback only after it succeeds
+      // so a later attempt resumes with the failed child, in the same LIFO order.
+      while (ownedCleanups.length) {
+        const ownedCleanup = ownedCleanups[ownedCleanups.length - 1]!;
+        ownedCleanup();
+        ownedCleanups.pop();
+      }
+      const current = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+      if (current) {
+        if (current.dev !== directory.dev || current.ino !== directory.ino)
+          throw new Error("The transient output directory was replaced before cleanup finished.");
+        // Windows can briefly refuse deletion while the last file handle is closing.
+        rmSync(path, {
+          recursive: true,
+          force: true,
+          maxRetries: process.platform === "win32" ? 3 : 0,
+        });
+      }
+      state = "closed";
+    } catch (error) {
+      state = "pending";
+      throw error;
+    }
   };
   if (owner) owner.addCleanup(cleanup);
   return {
     path,
     cleanup,
     addCleanup: (ownedCleanup) => {
-      if (cleaned) ownedCleanup();
-      else ownedCleanups.push(ownedCleanup);
+      if (state === "open") ownedCleanups.push(ownedCleanup);
+      else ownedCleanup();
     },
   };
 }
