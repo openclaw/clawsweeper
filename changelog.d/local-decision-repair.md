@@ -1,0 +1,1 @@
+- macOS local Codex reviews can correct an invalid decision on the same private thread while keeping the operator’s session history untouched.

@@ -62,6 +62,12 @@ with an unsafe owner or permissions stops the review. Set
 profile directory to create a new cache.
 
 Local Codex reviews use a private Codex home for the lifetime of the review.
+On macOS a read-only decision review can use a single ephemeral Codex app-server thread.
+If the decision fails validation, the reviewer corrects it once on that thread. The private
+thread closes with the review and does not create a saved conversation. An explicitly
+configured wrapper keeps its existing exec behavior unless it selects a stock Codex
+entrypoint directly. If the wrapper cannot resume an ephemeral thread, the command
+reports the failed repair. A clean decision needs one turn.
 The reviewer reads the committed root and scoped guides from its checkout. Codex excludes
 the operator profile’s global `AGENTS.md` and `AGENTS.override.md` on every turn. The shell
 keeps its normal home directory. Codex resolves the trusted project’s model,

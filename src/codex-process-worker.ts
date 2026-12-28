@@ -15,6 +15,7 @@ import {
   codexOutputTail,
   openCodexOutputCapture,
 } from "./codex-output-capture.js";
+import { runLocalDecisionThread } from "./local-decision-thread.js";
 import { OutputLastMessageParser } from "./codex-output-last-message.js";
 import { boundCodexLauncher, spawnCodex, terminateCodexProcessTree } from "./codex-spawn.js";
 import {
@@ -84,26 +85,109 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
   });
 }
 
-let turn = await runTurn(options.args);
 let decisionRepairError: string | undefined;
-const repairError =
-  options.decisionRepair &&
-  !turn.processError &&
-  !turn.outputLastMessageError &&
-  turn.text !== undefined
-    ? decisionOutputError(turn.text, options.decisionRepair.item)
-    : undefined;
-const repairThreadId = repairError ? codexExecSessionId(sessionHeader) : undefined;
-sessionHeader = undefined;
-if (repairError && repairThreadId && options.args.at(-1) === "-" && !terminating && !timeoutError) {
-  // One repair turn on the same thread, with the same sandbox, schema, and timeout budget.
-  decisionRepairError = repairError;
-  appendCodexOutputCapture(stderr, Buffer.from("\n[clawsweeper] decision repair turn\n"));
-  // The log files keep both turns; the returned tails classify only the repair turn's outcome.
-  stdout.tail = Buffer.alloc(0);
-  stderr.tail = Buffer.alloc(0);
-  input = Readable.from([decisionRepairPrompt(repairError)]);
-  turn = await runTurn([...options.args.slice(0, -1), "resume", repairThreadId, "-"]);
+let turn: TurnResult;
+const privateThread = options.decisionRepair?.privateThread;
+if (privateThread && options.decisionRepair && options.outputLastMessageBytes) {
+  const configArgs = options.args.flatMap((arg, index) =>
+    arg === "-c" ? [arg, options.args[index + 1]!] : [],
+  );
+  const current = spawnCodex(["app-server", "--listen", "stdio://", ...configArgs], {
+    cwd: process.cwd(),
+    env: process.env,
+  });
+  child = current;
+  const exited = new Promise<{ status: number | null; signal: NodeJS.Signals | null }>((resolve) =>
+    current.once("close", (status, signal) => resolve({ status, signal })),
+  );
+  let spawnError: Error | undefined;
+  current.on("error", (error) => {
+    spawnError = error;
+  });
+  current.stdin.on("error", () => {});
+  current.stderr.on("data", (chunk: Buffer) => appendCodexOutputCapture(stderr, chunk));
+  let result: Awaited<ReturnType<typeof runLocalDecisionThread>> | undefined;
+  let error: Error | undefined;
+  try {
+    const model = options.args.indexOf("--model");
+    result = await runLocalDecisionThread({
+      child: current,
+      decision: options.decisionRepair,
+      settings: privateThread,
+      model: model < 0 ? undefined : options.args[model + 1],
+      resultBytes: options.outputLastMessageBytes,
+      readPrompt: async () => {
+        const chunks: Buffer[] = [];
+        for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
+        return Buffer.concat(chunks).toString("utf8");
+      },
+      onRepair: (detail) => {
+        decisionRepairError = detail;
+        appendCodexOutputCapture(stderr, Buffer.from("\n[clawsweeper] decision repair turn\n"));
+      },
+    });
+  } catch (cause) {
+    error = cause instanceof Error ? cause : new Error(String(cause));
+    if (!terminating && !timeoutError) forceKillTimer = terminateCodexProcessTree(current);
+  } finally {
+    current.stdin.end();
+  }
+  const terminal = await exited;
+  if (forceKillTimer) {
+    clearTimeout(forceKillTimer);
+    terminateCodexProcessTree(current, "SIGKILL");
+    forceKillTimer = undefined;
+  }
+  error = timeoutError ?? spawnError ?? error;
+  if (error || terminating || terminal.signal || terminal.status !== 0) {
+    turn = { ...terminal, processError: error ?? new Error("Codex app-server was interrupted.") };
+  } else if (result && "text" in result) {
+    appendCodexOutputCapture(stdout, Buffer.from(result.text + "\n"));
+    turn = { ...terminal, text: result.text };
+  } else {
+    turn = await runExecDecision();
+  }
+} else turn = await runExecDecision();
+
+async function runExecDecision(): Promise<TurnResult> {
+  let turn = await runTurn(options.args);
+  const repairError =
+    options.decisionRepair &&
+    !turn.processError &&
+    !turn.outputLastMessageError &&
+    turn.text !== undefined
+      ? decisionOutputError(turn.text, options.decisionRepair.item)
+      : undefined;
+  const repairThreadId = repairError ? codexExecSessionId(sessionHeader) : undefined;
+  sessionHeader = undefined;
+  if (
+    repairError &&
+    repairThreadId &&
+    options.args.at(-1) === "-" &&
+    !terminating &&
+    !timeoutError
+  ) {
+    // One repair turn on the same thread, with the same sandbox, schema, and timeout budget.
+    decisionRepairError = repairError;
+    appendCodexOutputCapture(stderr, Buffer.from("\n[clawsweeper] decision repair turn\n"));
+    // The log files keep both turns; the returned tails classify only the repair turn's outcome.
+    stdout.tail = Buffer.alloc(0);
+    stderr.tail = Buffer.alloc(0);
+    input = Readable.from([decisionRepairPrompt(repairError)]);
+    turn = await runTurn([...options.args.slice(0, -1), "resume", repairThreadId, "-"]);
+    if (
+      process.platform === "darwin" &&
+      options.args.includes("--ephemeral") &&
+      turn.status !== 0 &&
+      codexOutputTail(stderr).includes(`no rollout found for thread id ${repairThreadId}`)
+    ) {
+      turn.outputLastMessageError = new Error(
+        "The configured Codex launcher could not resume its ephemeral decision. Use the stock Codex launcher for same-thread local decision repair.",
+      );
+    }
+  }
+
+  return turn;
 }
 clearTimeout(timeout);
 closeCodexOutputCapture(stdout);

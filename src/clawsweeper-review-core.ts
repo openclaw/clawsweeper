@@ -889,6 +889,7 @@ ${extra}
   }
 
   function runCodex(options: {
+    localDecisionThread?: boolean | undefined;
     localCodexEnv?: LocalCodexEnvironment | undefined;
     item: Item;
     context: ItemContext;
@@ -1063,6 +1064,12 @@ ${extra}
       outputLastMessageBytes: options.resultFileBytes,
       timeoutMs: remainingMs,
       decisionRepair: {
+        ...(options.localReview &&
+        options.localDecisionThread &&
+        options.localCodexEnv?.CODEX_HOME &&
+        options.sandboxMode === "read-only"
+          ? { privateThread: { schemaPath, proofScratchDir } }
+          : {}),
         item: { repo: options.item.repo, number: options.item.number, kind: options.item.kind },
       },
     });

@@ -1,5 +1,5 @@
 import { sha256 } from "./content-hash.js";
-import { accessSync, constants, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import {
   basename,
   delimiter,
@@ -28,6 +28,7 @@ export type LocalCodexEnvironment = {
 export interface LocalReviewSettings {
   fallbacks: string[];
   model: string | null;
+  localDecisionThread?: boolean | undefined;
   localCodexEnv?: LocalCodexEnvironment | undefined;
 }
 
@@ -122,6 +123,30 @@ function operatorLauncher(
   return location;
 }
 
+function stockCodexEntrypoint(launcher: string): boolean {
+  // A PATH or configured wrapper can apply policy specifically to exec. Only
+  // the published standalone and npm entrypoints opt into the thread API.
+  try {
+    const executable = realpathSync.native(launcher);
+    const parent = dirname(executable);
+    if (basename(parent) !== "bin") return false;
+    const root = dirname(parent);
+    const npm = basename(executable) === "codex.js";
+    if (!npm && basename(executable) !== "codex") return false;
+    const path = join(root, npm ? "package.json" : "codex-package.json");
+    const metadata = lstatSync(path);
+    if (!metadata.isFile() || metadata.size > 64 * 1024) return false;
+    const manifest = JSON.parse(readFileSync(path, "utf8"));
+    return npm
+      ? manifest.name === "@openai/codex" && manifest.bin?.codex === "bin/codex.js"
+      : manifest.layoutVersion === 1 &&
+          manifest.variant === "codex" &&
+          manifest.entrypoint === "bin/codex";
+  } catch {
+    return false;
+  }
+}
+
 export function readLocalReviewSettings(
   source: string,
   workspace: string,
@@ -136,6 +161,10 @@ export function readLocalReviewSettings(
   const root = realpathSync.native(source);
   const selected = codexProcessCommand(env, process.platform, root);
   const launcher = operatorLauncher(root, env, selected);
+  const localDecisionThread =
+    process.platform === "darwin" &&
+    !env.CODEX_BIN_ARGS?.trim() &&
+    stockCodexEntrypoint(launcher ?? selected);
   if (launcher) Object.assign(localCodexEnv, boundCodexLauncher(env, selected, launcher));
   const searchPath = operatorSearchPath(root, env);
   if (searchPath !== undefined) localCodexEnv.PATH = searchPath;
@@ -218,6 +247,7 @@ export function readLocalReviewSettings(
   const explicit = requestedModel.trim();
   if (explicit && explicit !== PUBLIC_CODEX_MODEL) settings.model = explicit;
   settings.localCodexEnv = { ...localCodexEnv, ...settings.localCodexEnv };
+  if (localDecisionThread) settings.localDecisionThread = true;
   return settings;
 }
 

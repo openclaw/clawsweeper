@@ -324,6 +324,7 @@ export interface CreateReviewCommandWorkflowDependencies {
     timeoutMs: number;
   }) => CodexProcessResult;
   runCodex: (options: {
+    localDecisionThread?: boolean | undefined;
     localCodexEnv?: LocalCodexEnvironment | undefined;
     localReview?: boolean;
     item: Item;

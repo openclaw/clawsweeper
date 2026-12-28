@@ -62,6 +62,7 @@ export function runPreparedReviewItem(
     model: string;
     localModel?: string | null;
     localCodexEnv?: LocalCodexEnvironment | undefined;
+    localDecisionThread?: boolean | undefined;
     sandboxMode: string;
     localOnly: boolean;
     localRange: boolean;
@@ -210,6 +211,7 @@ export function runPreparedReviewItem(
       () =>
         runCodex({
           localCodexEnv: options.localCodexEnv,
+          localDecisionThread: options.localDecisionThread,
           item,
           context,
           git,

@@ -4,6 +4,7 @@ import type { RootCauseNormalizationItem } from "./clawsweeper-types.js";
 /** Asks a Codex worker for one repair turn when a final review decision fails validation. */
 export interface DecisionRepairOptions {
   item: RootCauseNormalizationItem;
+  privateThread?: { schemaPath: string; proofScratchDir: string };
 }
 
 const MAX_DECISION_ERROR_CHARS = 4096;

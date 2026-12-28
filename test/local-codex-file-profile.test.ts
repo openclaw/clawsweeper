@@ -8,6 +8,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   readlinkSync,
   realpathSync,
   rmSync,
@@ -17,7 +18,7 @@ import {
 } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { homedir, tmpdir } from "node:os";
-import { delimiter, isAbsolute, join, relative, sep } from "node:path";
+import { delimiter, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { zstdDecompressSync } from "node:zlib";
@@ -25,7 +26,12 @@ import test from "node:test";
 import { resolveSpawnCommand } from "../dist/command.js";
 import { spawnCodex, terminateCodexProcessTree } from "../dist/codex-spawn.js";
 
-async function finish(child: ChildProcessWithoutNullStreams, input = "") {
+async function finish(
+  child: ChildProcessWithoutNullStreams,
+  input = "",
+  expectedStatus = 0,
+  diagnostic?: RegExp,
+) {
   const exit = once(child, "close");
   let out = "",
     err = "",
@@ -39,7 +45,8 @@ async function finish(child: ChildProcessWithoutNullStreams, input = "") {
   });
   child.stdin.end(input);
   const [code] = await exit;
-  assert.equal(code, 0, [err, out.slice(-8192)].filter(Boolean).join("\n"));
+  assert.equal(code, expectedStatus, [err, out.slice(-8192)].filter(Boolean).join("\n"));
+  if (diagnostic) assert.match(out + err, diagnostic);
   assert.ok(bytes <= 2 * 1024 * 1024, "fixture result exceeded its output budget");
   return out;
 }
@@ -200,8 +207,12 @@ test(
   "file login retains native refresh locking and committed guidance across Codex turns",
   {
     skip: process.env.CLAWSWEEPER_TEST_REAL_POLICY !== "1",
-    // Each installed consumer runs the complete CLI twice, cold then offline.
-    timeout: process.env.CLAWSWEEPER_TEST_LOCAL_ENTRY_PATH ? 150_000 : 90_000,
+    // macOS additionally qualifies the stock launcher repair and deadline through the installed CLI.
+    timeout: process.env.CLAWSWEEPER_TEST_LOCAL_ENTRY_PATH
+      ? process.platform === "darwin"
+        ? 240_000
+        : 150_000
+      : 90_000,
   },
   async () => {
     // The scanner deliberately excludes the ClawSweeper installation itself.
@@ -247,6 +258,7 @@ test(
       segment({
         "https://api.openai.com/auth": {
           chatgpt_plan_type: "enterprise",
+          chatgpt_user_id: "fixture-user",
           chatgpt_account_id: "fixture-account",
         },
       });
@@ -272,6 +284,11 @@ test(
       refreshes = 0,
       serverError: unknown;
     let finalMessage = "review complete";
+    let repairScenario: "correct" | "invalid" | "wrapper" | "timeout" | undefined;
+    let scenarioRequests = 0;
+    let repairSession: string | undefined, repairThread: string | undefined;
+    let challenges = 0;
+    let activeResponseClosed: Promise<void> | undefined;
     let reviewedCheckout: string | undefined;
     let refreshed!: () => void;
     const sawRefresh = new Promise<void>((resolve) => {
@@ -284,8 +301,8 @@ test(
           res.writeHead(200, { "content-type": "application/json" }).end(
             JSON.stringify({
               id_token: idToken,
-              access_token: "fixture-next",
-              refresh_token: "fixture-rotated",
+              access_token: refreshes === 1 ? "fixture-next" : "fixture-repaired",
+              refresh_token: refreshes === 1 ? "fixture-rotated" : "fixture-rotated-again",
             }),
           );
           refreshed();
@@ -314,13 +331,51 @@ test(
           return;
         }
         const body = await readModelRequest(req);
-        assert.equal(req.headers.authorization, "Bearer fixture-next");
+        assert.equal(
+          req.headers.authorization,
+          refreshes === 1 ? "Bearer fixture-next" : "Bearer fixture-repaired",
+        );
         assert.equal(req.headers["chatgpt-account-id"], "fixture-account");
         assert.equal(body.model, "gpt-5.5");
         if (process.platform === "linux") assert.ok(respectsSystemProxy(req));
         assert.equal(body.service_tier, "priority");
         assert.doesNotMatch(JSON.stringify(body), /personal-guide-marker/);
-        const firstTurn = ++turns % 2 === 1;
+        let requested = 0;
+        if (repairScenario) {
+          const session = req.headers["session-id"],
+            thread = req.headers["thread-id"];
+          assert.equal(typeof session, "string");
+          assert.equal(typeof thread, "string");
+          assert.match(session as string, /^[0-9a-f-]{36}$/i);
+          assert.match(thread as string, /^[0-9a-f-]{36}$/i);
+          if (!scenarioRequests) {
+            repairSession = session as string;
+            repairThread = thread as string;
+          }
+          assert.equal(session, repairSession);
+          assert.equal(thread, repairThread);
+          if (repairScenario === "timeout") {
+            scenarioRequests++;
+            activeResponseClosed = new Promise((resolve) => res.once("close", resolve));
+            res.writeHead(200, { "content-type": "text/event-stream" });
+            res.flushHeaders();
+            return;
+          }
+          if (scenarioRequests === 2 && repairScenario === "correct" && refreshes === 1) {
+            assert.ok(++challenges <= 2);
+            res
+              .writeHead(401, { "content-type": "application/json" })
+              .end(
+                JSON.stringify({
+                  error: { message: "Synthetic access token expired", code: "token_expired" },
+                }),
+              );
+            return;
+          }
+          requested = ++scenarioRequests;
+        }
+        turns++;
+        const firstTurn = repairScenario ? requested === 1 : turns % 2 === 1;
         const cmd =
           process.platform === "win32"
             ? "(Get-Location).Path; Get-Content AGENTS.md,src/AGENTS.md"
@@ -346,7 +401,15 @@ test(
               type: "message",
               role: "assistant",
               id: "msg_review",
-              content: [{ type: "output_text", text: finalMessage }],
+              content: [
+                {
+                  type: "output_text",
+                  text:
+                    repairScenario && (requested === 2 || repairScenario === "invalid")
+                      ? "{"
+                      : finalMessage,
+                },
+              ],
             };
         if (firstTurn)
           writeFileSync(join(operator, "AGENTS.override.md"), "personal-guide-marker-updated");
@@ -357,9 +420,38 @@ test(
           )?.output;
           assert.match(output, /committed-root-guide/);
           assert.match(output, /committed-scoped-guide/);
+          if (repairScenario && requested === 2) {
+            writeFileSync(
+              join(operator, "AGENTS.override.md"),
+              "personal-guide-marker-between-turns",
+            );
+            writeFileSync(
+              join(source, "AGENTS.override.md"),
+              "personal-guide-marker-caller-between-turns",
+            );
+          }
+          if (repairScenario && requested === 3) {
+            assert.ok(
+              body.input.some(
+                (input: { role?: string; content?: unknown }) =>
+                  input.role === "user" &&
+                  JSON.stringify(input.content).includes("Return the corrected full JSON object"),
+              ),
+            );
+          }
           reviewedCheckout = output.split(/\r?\n/).find((line: string) => isAbsolute(line));
           assert.ok(reviewedCheckout && existsSync(reviewedCheckout));
           assert.notEqual(realpathSync(reviewedCheckout), source);
+          if (repairScenario) {
+            // Check the live review's private home before its owner retires the workspace.
+            const profiles = join(dirname(dirname(reviewedCheckout)), "codex-profiles");
+            const homes = readdirSync(profiles);
+            assert.ok(homes.length > 0);
+            for (const home of homes) {
+              assert.equal(existsSync(join(profiles, home, "sessions")), false);
+              assert.equal(existsSync(join(profiles, home, "archived_sessions")), false);
+            }
+          }
         }
         sendModelResponse(res, item);
       } catch (error) {
@@ -573,15 +665,27 @@ fn main() -> io::Result<()> {
         batch ? args : [cli, ...args],
         { cwd: source, env: cliEnv },
       );
-      const runInstalled = async (environment: NodeJS.ProcessEnv) => {
+      const runInstalled = async (
+        environment: NodeJS.ProcessEnv,
+        expectedStatus = 0,
+        timeoutMs = 60000,
+        diagnostic?: RegExp,
+      ) => {
         const output = await finish(
-          spawn(invocation.command, invocation.args, {
-            cwd: source,
-            env: environment,
-            windowsVerbatimArguments: invocation.windowsVerbatimArguments,
-          }),
+          spawn(
+            invocation.command,
+            invocation.args.map((arg) => (arg === "60000" ? String(timeoutMs) : arg)),
+            {
+              cwd: source,
+              env: environment,
+              windowsVerbatimArguments: invocation.windowsVerbatimArguments,
+            },
+          ),
+          "",
+          expectedStatus,
+          diagnostic,
         );
-        assert.equal(JSON.parse(output).status, "completed");
+        assert.equal(JSON.parse(output).status, expectedStatus === 0 ? "completed" : "failed");
         assert.ok(reviewedCheckout && !existsSync(reviewedCheckout));
       };
       const qualifyScanner = Boolean(process.env.CLAWSWEEPER_TEST_LOCAL_ENTRY_PATH);
@@ -637,17 +741,64 @@ fn main() -> io::Result<()> {
         }
         // The scanner installer receives the Node proxy settings. A repeated archive
         // fetch would fail while the model and credential fixtures still use loopback.
-        await runInstalled({
+        const offline = {
           ...cliEnv,
           NODE_USE_ENV_PROXY: "1",
           HTTP_PROXY: "http://127.0.0.1:1",
           HTTPS_PROXY: "http://127.0.0.1:1",
           NO_PROXY: "127.0.0.1,localhost",
-        });
-        assert.equal(turns, 6);
+        };
+        if (process.platform === "darwin") {
+          const settings = readFileSync(join(operator, "config.toml"));
+          // This configured launcher has a command-specific policy contract. It
+          // forwards real vendor exec and gets its existing resumability diagnostic.
+          const wrapper = join(root, "configured-codex");
+          const forwarded = env.CODEX_BIN ?? "codex";
+          writeFileSync(
+            wrapper,
+            "#!/bin/sh\nexec '" + forwarded.replaceAll("'", "'\\''") + '\' "$@"\n',
+            { mode: 0o700 },
+          );
+          for (const scenario of ["correct", "invalid", "wrapper", "timeout"] as const) {
+            repairScenario = scenario;
+            scenarioRequests = 0;
+            const configured = scenario === "wrapper";
+            await runInstalled(
+              configured ? { ...offline, CODEX_BIN: wrapper } : offline,
+              scenario === "correct" ? 0 : 1,
+              scenario === "timeout" ? 15000 : 60000,
+              configured
+                ? /configured Codex launcher could not resume its ephemeral decision/
+                : scenario === "invalid"
+                  ? /decision.repair.turn.*failed/i
+                  : scenario === "timeout"
+                    ? /timed out|timeout/i
+                    : /decision.repair.turn/i,
+            );
+            if (serverError) throw serverError;
+            assert.equal(scenarioRequests, scenario === "timeout" ? 1 : configured ? 2 : 3);
+          }
+          assert.ok(activeResponseClosed);
+          await activeResponseClosed;
+          assert.equal(refreshes, 2);
+          assert.equal(challenges, 2);
+          assert.equal(
+            JSON.parse(readFileSync(auth, "utf8")).tokens.refresh_token,
+            "fixture-rotated-again",
+          );
+          assert.deepEqual(readFileSync(join(operator, "config.toml")), settings);
+          assert.equal(statSync(auth).nlink, 1);
+          assert.equal(existsSync(join(operator, "sessions")), false);
+          assert.equal(existsSync(join(operator, "archived_sessions")), false);
+          assert.equal(callerState()[3], "personal-guide-marker-caller-between-turns");
+          writeFileSync(join(source, "AGENTS.override.md"), before[3]!);
+        } else {
+          await runInstalled(offline);
+          assert.equal(turns, 6);
+        }
         if (process.platform !== "win32") assert.ok((statSync(binary).mode & 0o100) !== 0);
       }
-      assert.equal(refreshes, 1);
+      assert.equal(refreshes, repairScenario ? 2 : 1);
       assert.equal(existsSync(pythonAttempt), false);
       assert.deepEqual(callerState(), before);
       assert.ok(reviewedCheckout && !existsSync(reviewedCheckout));

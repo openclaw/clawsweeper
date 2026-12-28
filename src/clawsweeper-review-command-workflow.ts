@@ -452,10 +452,17 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
         fallbacks,
         model: localModel,
         localCodexEnv,
+        localDecisionThread,
         hash: reviewPolicy,
       } = candidates.length
         ? selectedPolicy()
-        : (policy ?? { fallbacks: [], model: null, localCodexEnv: undefined, hash: basePolicy });
+        : (policy ?? {
+            fallbacks: [],
+            model: null,
+            localCodexEnv: undefined,
+            localDecisionThread: undefined,
+            hash: basePolicy,
+          });
       writeOutputMetadata(
         join(artifactDir, "selection.json"),
         JSON.stringify({ shardIndex, shardCount, scannedPages, candidates, reviewPolicy }, null, 2),
@@ -1471,7 +1478,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
         const usageLedger = reviewLedger;
         reviewOpenclawDir = issueOrPreparedTree(context);
         const { decision, runtime, codexFailure, codexFailureRetryable, snapshotHash } = runPreparedReviewItem({
-          item, context, git, model, localModel, localCodexEnv, sandboxMode, localOnly, localRange: false,
+          item, context, git, model, localModel, localCodexEnv, localDecisionThread, sandboxMode, localOnly, localRange: false,
           sourceCheckout: openclawDir,
           reviewOpenclawDir, reviewTreesDir: issueWorkspace ? join(realpathSync(issueWorkspace.path), "review-trees") : reviewTreesDir, additionalPrompt: policySelection.prompt(additionalPrompt), proofScratchDir,
           preparedMediaProof, resolveProvenancePull, shardIndex, shardCount, timeoutMs,
