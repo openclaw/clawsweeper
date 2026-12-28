@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { classifyScheduledReviewNoop } from "../dist/scheduled-review-noop.js";
+import { reviewVersionMarkerFromReport } from "../dist/clawsweeper-review-comment-automation.js";
 import { itemSourceRevisionSha256 } from "../dist/clawsweeper-source-revision.js";
 
 const issue = {
@@ -136,11 +137,55 @@ test("backfill still owes policy refreshes and failed publications", (t) => {
     false,
   );
   const bot = current.comments[1]!;
-  bot.body = bot.body.replace(
-    "Review unchanged",
-    "<!-- clawsweeper-verdict:needs-human item=41 -->",
-  );
+  current.comments.push({
+    ...bot,
+    id: 3,
+    body: bot.body
+      .replace("Review unchanged", "<!-- clawsweeper-verdict:needs-human item=41 -->")
+      .replace("lease_comment_id=2", "lease_comment_id=3")
+      .replace("21:12:33Z", "21:15:00Z"),
+  });
   assert.equal(classifyScheduledReviewNoop({ ...current, decision }).noop, false);
+});
+
+test("scheduled issue reviews honor the requested branch and one-off instructions", (t) => {
+  t.mock.method(Date, "now", () => Date.parse("2026-08-09T21:19:00Z"));
+  const current = fixture();
+  const decision = { ...current.decision, targetBranch: "master" };
+  assert.equal(classifyScheduledReviewNoop({ ...current, decision }).noop, false);
+  const bot = current.comments[1]!;
+  const marker = reviewVersionMarkerFromReport(`---
+number: 41
+type: issue
+reviewed_at: ${bot.updated_at}
+item_source_revision: ${itemSourceRevisionSha256(issue, current.comments)}
+target_branch: master
+---`);
+  bot.body = `${marker}\n\n<!-- clawsweeper-review item=41 -->`;
+  assert.equal(classifyScheduledReviewNoop({ ...current, decision }).noop, true);
+  assert.equal(
+    classifyScheduledReviewNoop({
+      ...current,
+      decision: { ...decision, additionalPrompt: "Check the latest release" },
+    }).noop,
+    false,
+  );
+});
+
+test("backfill uses the current publication when an older success still exists", (t) => {
+  t.mock.method(Date, "now", () => Date.parse("2026-08-09T21:19:00Z"));
+  const current = fixture();
+  const decision = { sourceAction: "scheduled_normal_backfill" };
+  const bot = current.comments[1]!;
+  const failure = {
+    ...bot,
+    id: 3,
+    body: "Codex review: publication failed closed.\n\n<!-- clawsweeper-review item=41 -->",
+  };
+  current.comments.push(failure);
+  assert.equal(classifyScheduledReviewNoop({ ...current, decision }).noop, false);
+  bot.body = bot.body.replace("lease_comment_id=2", "lease_comment_id=4");
+  assert.equal(classifyScheduledReviewNoop({ ...current, decision }).noop, true);
 });
 
 test("claim-time classifier requires an exact durable pull request head", () => {
