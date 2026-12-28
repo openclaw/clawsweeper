@@ -1,0 +1,1 @@
+- Keep a completed review request from switching to Failed and running again when an older attempt runs out of publication retries.

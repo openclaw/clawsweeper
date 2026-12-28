@@ -3814,6 +3814,7 @@ export class ExactReviewQueue {
       const completionResult = directLifecycleRequeue
         ? item.revision > leaseRevision
           ? finishExactReviewPublicationQueueItem({
+              lifecycle: this.lifecycleProjectionStore,
               state,
               item,
               now,
@@ -3829,6 +3830,7 @@ export class ExactReviewQueue {
           : this.requeueDirectLifecyclePublicationSync(state, item, now)
         : publicationCompletionOwnedByLease && publicationCompletion
           ? finishExactReviewPublicationQueueItem({
+              lifecycle: this.lifecycleProjectionStore,
               state,
               item,
               now,
@@ -3902,12 +3904,16 @@ export class ExactReviewQueue {
         !completionResult.requeued &&
         !completionResult.parked &&
         this.deferredRequeueLeavesCommandSync(leasedPublicationDecision);
-      const completionLifecycleTerminal = sourceDriftCommandVetoed
-        ? ("policy_noop" as const)
-        : ("commandSuperseded" in completionResult && completionResult.commandSuperseded) ||
-            deferredRequeueLeavesCommand
-          ? ("superseded" as const)
-          : lifecycleTerminal;
+      const commandAnswered =
+        "commandAnswered" in completionResult && completionResult.commandAnswered;
+      const completionLifecycleTerminal = commandAnswered
+        ? ("requeue" as const)
+        : sourceDriftCommandVetoed
+          ? ("policy_noop" as const)
+          : ("commandSuperseded" in completionResult && completionResult.commandSuperseded) ||
+              deferredRequeueLeavesCommand
+            ? ("superseded" as const)
+            : lifecycleTerminal;
       const sourceDriftExhausted =
         sourceDriftCommandVetoed ||
         (deferredRequeueLeavesCommand &&
@@ -3992,7 +3998,7 @@ export class ExactReviewQueue {
           ...(structuredTerminal && publicationCompletion.kind === "published"
             ? { publicationPublished: 1 }
             : {}),
-          ...(structuredTerminal && publicationCompletion.kind === "superseded"
+          ...(structuredTerminal && (commandAnswered || publicationCompletion.kind === "superseded")
             ? { publicationSuperseded: 1 }
             : {}),
           ...(publicationItem && completionResult.retried ? { publicationRetried: 1 } : {}),
@@ -9822,6 +9828,7 @@ export class ExactReviewQueue {
             continue;
           }
           const result = finishExactReviewPublicationQueueItem({
+            lifecycle: this.lifecycleProjectionStore,
             state: current,
             item,
             now,
@@ -10080,6 +10087,7 @@ export class ExactReviewQueue {
               completion.revision,
             );
             const result = finishExactReviewPublicationQueueItem({
+              lifecycle: this.lifecycleProjectionStore,
               state,
               item,
               now,
@@ -10100,6 +10108,7 @@ export class ExactReviewQueue {
               parked: result.parked,
               deadLetter: Boolean(result.deadLetter),
               ...(result.commandSuperseded ? { lifecycleTerminal: "superseded" as const } : {}),
+              ...(result.commandAnswered ? { lifecycleTerminal: "requeue" as const } : {}),
             });
             const terminalFinalization =
               !result.requeued &&
@@ -10158,7 +10167,7 @@ export class ExactReviewQueue {
               ? "dead_letter"
               : result.commandSuperseded
                 ? "superseded"
-                : result.requeued || result.parked || result.refreshed
+                : result.commandAnswered || result.requeued || result.parked || result.refreshed
                   ? "requeue"
                   : null;
             if (lifecycleTerminal) {
@@ -10172,6 +10181,7 @@ export class ExactReviewQueue {
             if (!result.requeued && !result.parked) completed += 1;
             if (result.retried) retried += 1;
             if (result.refreshed) refreshed += 1;
+            if (result.commandAnswered) superseded += 1;
             continue;
           }
           const publicationCompletion =
@@ -10184,6 +10194,7 @@ export class ExactReviewQueue {
             completion.revision,
           );
           const result = finishExactReviewPublicationQueueItem({
+            lifecycle: this.lifecycleProjectionStore,
             state,
             item,
             now,
@@ -17123,6 +17134,7 @@ function completionTerminalDisposition(
 type ExactReviewRevisionAllocator = (itemKey: string, minimumRevision: number) => number;
 
 function finishExactReviewPublicationQueueItem({
+  lifecycle,
   state,
   item,
   now,
@@ -17134,6 +17146,7 @@ function finishExactReviewPublicationQueueItem({
   env,
   allocateRevision,
 }: {
+  lifecycle: ExactReviewLifecycleProjectionStore;
   state: ExactReviewQueueState;
   item: ExactReviewQueueItem;
   now: number;
@@ -17152,6 +17165,7 @@ function finishExactReviewPublicationQueueItem({
   deadLetter?: ExactReviewDeadLetterInsert;
   /** A refreshed producer's command that a newer queued command replaced. */
   commandSuperseded?: true;
+  commandAnswered?: true;
 } {
   const completionRevision = ownedRevision ?? Number(item.leaseRevision || 0);
   const hasNewerRevision = item.revision > completionRevision;
@@ -17202,6 +17216,26 @@ function finishExactReviewPublicationQueueItem({
       retried: false,
       refreshed: false,
       parked: false,
+    };
+  }
+
+  const producer = exactReviewPublicationRevision(item.decision);
+  if (
+    producer &&
+    exactReviewQueueHasCommandContext(item) &&
+    lifecycle.sameCommandAnsweredAfter(
+      producer.targetKey,
+      producer.sourceRevision,
+      exactReviewQueueCommandStatusAddress(item.decision),
+    )
+  ) {
+    delete state.items[item.key];
+    return {
+      requeued: false,
+      retried: false,
+      refreshed: false,
+      parked: false,
+      commandAnswered: true,
     };
   }
 
@@ -17368,6 +17402,7 @@ function exactReviewPublicationTransitionFact({
     refreshed: boolean;
     parked: boolean;
     deadLetter?: ExactReviewDeadLetterInsert;
+    commandAnswered?: true;
   };
   itemRevision: number;
   ownedRevision: number;
@@ -17390,7 +17425,7 @@ function exactReviewPublicationTransitionFact({
         ? "refreshed"
         : result.requeued || result.parked
           ? "backoff"
-          : completion.kind === "superseded"
+          : result.commandAnswered || completion.kind === "superseded"
             ? "superseded"
             : completion.kind === "deferred"
               ? "deferred"

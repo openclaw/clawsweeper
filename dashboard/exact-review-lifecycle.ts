@@ -910,6 +910,37 @@ export class ExactReviewLifecycleProjectionStore {
     );
   }
 
+  sameCommandAnsweredAfter(targetKey: string, revision: number, command: CommandStatusAddress) {
+    const rows = this.storage.sql.exec(
+      `SELECT projection_json FROM ${EXACT_REVIEW_LIFECYCLE_PROJECTION_TABLE}
+        WHERE LOWER(SUBSTR(canonical_target_key, 1, INSTR(canonical_target_key, '#') - 1)) = ?
+          AND LOWER(canonical_target_key) = ? AND (revision > ? OR fence_key <> canonical_target_key)`,
+      targetKey.slice(0, targetKey.indexOf("#")),
+      targetKey,
+      revision,
+    );
+    for (const row of rows) {
+      let projection: ExactReviewLifecycleProjection;
+      try {
+        projection = projectionFromRow(String(row.projection_json || ""));
+      } catch {
+        continue;
+      }
+      const producer = projection.producerLineage ?? projection;
+      if (
+        producer.fenceKey.toLowerCase() === targetKey &&
+        producer.revision > revision &&
+        projection.admission.commandOriginated &&
+        sameCommandStatusAddress(projection.admission, command) &&
+        ["completed", "acknowledgement_pending", "acknowledgement_skipped"].includes(
+          lifecycleState(projection),
+        )
+      )
+        return true;
+    }
+    return false;
+  }
+
   /** Unreadable input counts as a match, so callers keep their prior outcome. */
   private commandAdmittedAfter(
     fenceKey: string,
