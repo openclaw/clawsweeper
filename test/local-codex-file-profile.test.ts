@@ -422,9 +422,8 @@ test(
           'forced_chatgpt_workspace_id="fixture-account"',
           'approval_policy="never"',
           'sandbox_mode="read-only"',
-          // The installed reviewer also supports operators who selected this backend
-          // before Codex added the windows.sandbox setting.
-          ...(process.platform === "win32" ? ["features.experimental_windows_sandbox=true"] : []),
+          // Codex serializes the Windows table on every OS when projecting this legacy flag.
+          "features.experimental_windows_sandbox=true",
           'features.network_proxy={enabled=true, mode="limited"}',
           'chatgpt_base_url="' + endpoint + '/backend-api"',
           "[model_providers.fixture]",
@@ -448,7 +447,7 @@ test(
       const projected = readFileSync(join(privateHome, "config.toml"), "utf8");
       assert.match(projected, /"network_proxy" = \{ [^\n}]*"enabled" = true/);
       assert.match(projected, /"mode" = "limited"/);
-      if (process.platform === "win32") assert.match(projected, /"sandbox" = "unelevated"/);
+      assert.match(projected, /"sandbox" = "unelevated"/);
       // Hold the actual source lock at the native ABI boundary. A per-review lock
       // lets Codex persist the new token before the holder releases its descriptor.
       const lockCode = `use std::{env, fs::OpenOptions, io};

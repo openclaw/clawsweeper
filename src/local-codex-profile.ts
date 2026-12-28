@@ -113,8 +113,13 @@ export function executionPolicy(value: unknown, source: string) {
     preserved[key] = setting;
   }
   if (Object.keys(preserved).length) policy.features = preserved;
-  // The vendor still resolves these aliases when no explicit Windows backend was selected.
-  const windows = table(policy.windows ?? {});
+  // A legacy backend can first create the Windows table here. Codex then reads
+  // its unset allow_mxc back as null, although TOML has no null value.
+  const windows = { ...table(policy.windows ?? {}) };
+  if (windows.allow_mxc === null) {
+    delete windows.allow_mxc;
+    policy.windows = windows;
+  }
   if (windows.sandbox == null) {
     if (features.elevated_windows_sandbox === true)
       policy.windows = { ...windows, sandbox: "elevated" };

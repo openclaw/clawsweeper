@@ -662,9 +662,13 @@ test("private Codex profiles preserve file-store ownership and reject unsupporte
       /^Error: policy$/,
     );
     const legacy = { experimental_windows_sandbox: true, elevated_windows_sandbox: true };
+    for (const allow_mxc of [false, true]) {
+      const policy = executionPolicy({ features: legacy, windows: { allow_mxc } }, source);
+      assert.deepEqual(policy.windows, { allow_mxc, sandbox: "elevated" });
+    }
     assert.deepEqual(
-      executionPolicy({ features: legacy, windows: { allow_mxc: false } }, source).windows,
-      { allow_mxc: false, sandbox: "elevated" },
+      executionPolicy({ windows: { sandbox: "elevated", allow_mxc: null } }, source).windows,
+      executionPolicy({ features: legacy }, source).windows,
     );
     assert.deepEqual(
       executionPolicy({ features: legacy, windows: { sandbox: "unelevated" } }, source).windows,
