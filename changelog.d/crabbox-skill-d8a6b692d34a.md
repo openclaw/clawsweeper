@@ -1,0 +1,1 @@
+- Refresh the pinned canonical Crabbox skill; retain local ClawSweeper proof requirements.
