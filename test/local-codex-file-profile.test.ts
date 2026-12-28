@@ -27,6 +27,7 @@ import {
   installedDecisionRepairTestMs,
   writeLocalReviewCodex,
 } from "./helpers/local-review-codex.ts";
+import { isInfrastructureFailedReview } from "../dist/clawsweeper-record-metadata.js";
 import { resolveSpawnCommand } from "../dist/command.js";
 import { spawnCodex, terminateCodexProcessTree } from "../dist/codex-spawn.js";
 
@@ -359,7 +360,10 @@ test(
           res.writeHead(400, { "content-type": "application/json" }).end(
             JSON.stringify({
               error: {
-                message: "Fixture request was declined. CODEX_API_KEY=" + diagnosticExample,
+                message:
+                  "Fixture request was declined. CODEX_API_KEY=" +
+                  diagnosticExample +
+                  " The model fixture-review does not exist or you do not have access to it.",
                 type: "invalid_request_error",
               },
             }),
@@ -840,8 +844,12 @@ fn main() -> io::Result<()> {
           const failed = await runInstalled(offline, 1, /Fixture request was declined/);
           assert.equal(providerFailures, 1);
           assert.ok(
-            failed.reports.some(({ report }: { report: string }) =>
-              report.includes("Fixture request was declined. CODEX_API_KEY=[REDACTED]"),
+            failed.reports.some(
+              ({ report }: { report: string }) =>
+                report.includes("Fixture request was declined. CODEX_API_KEY=[REDACTED]") &&
+                report.includes("review_terminal_failure: true") &&
+                report.includes("model unavailable or access denied") &&
+                !isInfrastructureFailedReview(report),
             ),
           );
           providerFailures = undefined;

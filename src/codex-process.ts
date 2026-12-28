@@ -28,7 +28,12 @@ export interface CodexProcessResult {
   stderr: string;
 }
 
+export class CodexFailedTurnError extends Error {
+  override readonly name = "CodexFailedTurnError";
+}
+
 interface SerializedCodexProcessResult {
+  failedTurnDiagnostic?: string;
   status: number | null;
   signal: NodeJS.Signals | null;
   error?: {
@@ -185,7 +190,11 @@ function deserializeProcessResult(value: SerializedCodexProcessResult): CodexPro
   return {
     status: value.status,
     signal: value.signal,
-    ...(value.error ? { error: deserializeError(value.error) } : {}),
+    ...(value.error
+      ? { error: deserializeError(value.error) }
+      : value.failedTurnDiagnostic !== undefined
+        ? { error: new CodexFailedTurnError(`Codex review failed: ${value.failedTurnDiagnostic}`) }
+        : {}),
     ...(value.processError === undefined ? {} : { processError: value.processError }),
     ...(value.decisionRepairError === undefined
       ? {}

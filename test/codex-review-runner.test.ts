@@ -14,6 +14,7 @@ import {
 import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
+import { redactCodexCredentials } from "../dist/codex-env.js";
 import { TRUFFLEHOG_VERSION } from "../dist/review-tool-bootstrap.js";
 
 import {
@@ -1965,6 +1966,13 @@ process.exit(1);
     }
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("Codex credential formatting masks a quoted field and preserves its ordinary context", () => {
+  assert.equal(
+    redactCodexCredentials('declined {"CODEX_API_KEY":"example-placeholder"}. Try again'),
+    'declined {"CODEX_API_KEY":"[REDACTED]"}. Try again',
+  );
 });
 
 test("Codex failure redaction hides the configured internal model", () => {

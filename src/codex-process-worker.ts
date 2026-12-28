@@ -22,6 +22,7 @@ import {
   spawnCodex,
   supportsLocalDecisionThreads,
   terminateCodexProcessTree,
+  waitForCodexProcessExit,
 } from "./codex-spawn.js";
 import {
   decisionOutputError,
@@ -49,6 +50,7 @@ interface TurnResult {
   processError?: Error;
   text?: string;
   outputLastMessageError?: Error;
+  failedTurnDiagnostic?: string;
 }
 
 // `codex exec` prints its config header, including the session id, before the prompt echo.
@@ -102,8 +104,12 @@ if (privateThread && options.decisionRepair && options.outputLastMessageBytes) {
     env: process.env,
   });
   child = current;
+  let childClosed = false;
   const exited = new Promise<{ status: number | null; signal: NodeJS.Signals | null }>((resolve) =>
-    current.once("close", (status, signal) => resolve({ status, signal })),
+    current.once("close", (status, signal) => {
+      childClosed = true;
+      resolve({ status, signal });
+    }),
   );
   let spawnError: Error | undefined;
   current.on("error", (error) => {
@@ -137,7 +143,25 @@ if (privateThread && options.decisionRepair && options.outputLastMessageBytes) {
   } finally {
     current.stdin.end();
   }
+  let cleanedFailedTurn = false;
+  if (result && "failedTurnDiagnostic" in result) {
+    // A launcher may hold the pipes after EOF. Retire its process group even on
+    // untimed reviews, keeping the worker's cleanup distinct from interruption.
+    await waitForCodexProcessExit(current);
+    if (!childClosed && !terminating && !timeoutError) {
+      cleanedFailedTurn = current.exitCode === null && current.signalCode === null;
+      forceKillTimer = terminateCodexProcessTree(current);
+    }
+  }
   const terminal = await exited;
+  if (
+    cleanedFailedTurn &&
+    !terminating &&
+    !timeoutError &&
+    (terminal.signal === "SIGTERM" || terminal.signal === "SIGKILL")
+  ) {
+    terminal.signal = null;
+  }
   if (forceKillTimer) {
     clearTimeout(forceKillTimer);
     terminateCodexProcessTree(current, "SIGKILL");
@@ -152,6 +176,8 @@ if (privateThread && options.decisionRepair && options.outputLastMessageBytes) {
     ("unsupported" in result && terminal.status !== 0)
   ) {
     turn = { ...terminal, processError: error ?? new Error("Codex app-server was interrupted.") };
+  } else if ("failedTurnDiagnostic" in result) {
+    turn = { ...terminal, failedTurnDiagnostic: result.failedTurnDiagnostic };
   } else if ("text" in result) {
     // The matching completed turn owns the result. Preserve an ordinary shutdown
     // status alongside it, as exec does after its authoritative final output.
@@ -227,6 +253,9 @@ writeFileSync(
     // A native failure can also omit the final stdout frame. Preserve whether
     // the process itself failed so callers cannot trust interrupted stderr.
     ...(error ? { error: serializedError(error), processError: Boolean(turn.processError) } : {}),
+    ...(turn.failedTurnDiagnostic !== undefined
+      ? { failedTurnDiagnostic: turn.failedTurnDiagnostic }
+      : {}),
     ...(decisionRepairError ? { decisionRepairError } : {}),
     stdout: codexOutputTail(stdout),
     stderr: codexOutputTail(stderr),

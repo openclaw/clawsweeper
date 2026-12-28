@@ -10,7 +10,10 @@ import {
   type DecisionRepairOptions,
 } from "./review-decision-repair.js";
 
-export type LocalDecisionThreadResult = { unsupported: true } | { text: string };
+export type LocalDecisionThreadResult =
+  | { unsupported: true }
+  | { text: string }
+  | { failedTurnDiagnostic: string };
 
 async function* messages(
   child: ChildProcessWithoutNullStreams,
@@ -211,11 +214,11 @@ async function readDecision(
     while (!terminal) observe(await next());
     if (terminal.status !== "completed" || text === undefined) {
       const reason = asRecord(terminal.error).message;
-      throw new Error(
-        typeof reason === "string"
-          ? `Codex review failed: ${redactCodexCredentials(reason).slice(0, 4096)}`
-          : "Codex review did not return a completed decision.",
-      );
+      if (typeof reason !== "string")
+        throw new Error("Codex review did not return a completed decision.");
+      const diagnostic = redactCodexCredentials(reason).slice(0, 4096);
+      if (terminal.status === "failed") return { failedTurnDiagnostic: diagnostic };
+      throw new Error(`Codex review failed: ${diagnostic}`);
     }
     const error = decisionOutputError(text, decision.item);
     if (!error || decisionRepairError !== undefined) return { text };

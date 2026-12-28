@@ -57,7 +57,11 @@ import type {
   RootCauseNormalizationItem,
 } from "./clawsweeper-types.js";
 import { codexLoginConfig, redactCodexCredentials, redactInternalCodexModel } from "./codex-env.js";
-import { codexProcessErrorCode, type CodexProcessResult } from "./codex-process.js";
+import {
+  CodexFailedTurnError,
+  codexProcessErrorCode,
+  type CodexProcessResult,
+} from "./codex-process.js";
 import {
   codexHumanFailureDetail,
   codexHumanRetryHint,
@@ -1167,25 +1171,26 @@ ${extra}
       result.status !== null &&
       result.status !== 0 &&
       result.signal === null;
+    const failedTurn = result.error instanceof CodexFailedTurnError ? result.error : undefined;
+    const nativeDiagnostic =
+      failedTurn?.message ?? (nativeFailureEligible ? codexHumanFailureDetail(result.stderr) : "");
     const trustedProcessError = redactInternalCodexModel(
-      plainNative
-        ? nativeFailureEligible
-          ? codexHumanFailureDetail(result.stderr)
-          : ""
-        : codexJsonlFailureDetail(result.stdout) || stderr,
+      plainNative ? nativeDiagnostic : codexJsonlFailureDetail(result.stdout) || stderr,
     );
     const retryHint =
       nativeFailureEligible && !trustedProcessError
         ? redactedOutputTail(codexHumanRetryHint(result.stderr), 4096)
         : "";
-    const processFailureDetail = [failureDetail, trustedProcessError].filter(Boolean).join("\n");
+    const processFailureDetail = failedTurn
+      ? failureDetail
+      : [failureDetail, trustedProcessError].filter(Boolean).join("\n");
     const terminalFailure = isTerminalCodexErrorMessage(
       plainNative ? trustedProcessError : processFailureDetail,
     );
     const retryable =
       !terminalFailure &&
       (result.signal !== null ||
-        (result.status === 0 && !hasOutput) ||
+        (result.status === 0 && !hasOutput && !failedTurn) ||
         isRetryableCodexErrorMessage(processFailureDetail) ||
         isRetryableCodexTransportError(retryHint) ||
         /\b(?:ETIMEDOUT|ECONNRESET|EAI_AGAIN|ENOTFOUND|socket hang up|fetch failed|transport failure)\b/i.test(
