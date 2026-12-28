@@ -285,6 +285,7 @@ test(
       policies = 0,
       refreshes = 0,
       serverError: unknown;
+    let apiKeyRequests: number | undefined;
     let finalMessage = "review complete";
     let repairScenario: "correct" | "invalid" | "wrapper" | "opted" | "timeout" | undefined;
     let scenarioRequests = 0;
@@ -333,11 +334,17 @@ test(
           return;
         }
         const body = await readModelRequest(req);
-        assert.equal(
-          req.headers.authorization,
-          refreshes === 1 ? "Bearer fixture-next" : "Bearer fixture-repaired",
-        );
-        assert.equal(req.headers["chatgpt-account-id"], "fixture-account");
+        if (apiKeyRequests !== undefined) {
+          assert.ok(req.headers.authorization === "Bearer fixture-selected-api");
+          assert.equal(req.headers["chatgpt-account-id"], undefined);
+          apiKeyRequests++;
+        } else {
+          assert.equal(
+            req.headers.authorization,
+            refreshes === 1 ? "Bearer fixture-next" : "Bearer fixture-repaired",
+          );
+          assert.equal(req.headers["chatgpt-account-id"], "fixture-account");
+        }
         assert.equal(body.model, "gpt-5.5");
         if (process.platform === "linux") assert.ok(respectsSystemProxy(req));
         assert.equal(body.service_tier, "priority");
@@ -375,7 +382,12 @@ test(
           requested = ++scenarioRequests;
         }
         turns++;
-        const firstTurn = repairScenario ? requested === 1 : turns % 2 === 1;
+        const firstTurn =
+          apiKeyRequests !== undefined
+            ? apiKeyRequests === 1
+            : repairScenario
+              ? requested === 1
+              : turns % 2 === 1;
         const cmd =
           process.platform === "win32"
             ? "(Get-Location).Path; Get-Content AGENTS.md,src/AGENTS.md"
@@ -762,9 +774,20 @@ fn main() -> io::Result<()> {
           // forwards real vendor exec and gets its existing resumability diagnostic.
           const wrapper = join(root, "configured-codex");
           const forwarded = env.CODEX_BIN ?? "codex";
+          const quoted = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
+          const shutdown = join(root, "ordinary-shutdown");
           writeFileSync(
             wrapper,
-            "#!/bin/sh\nexec '" + forwarded.replaceAll("'", "'\\''") + '\' "$@"\n',
+            [
+              "#!/bin/sh",
+              'if [ "$1" = app-server ] && [ "$4" = -c ]; then',
+              "  " + quoted(forwarded) + ' "$@" || exit $?',
+              "  echo completed >> " + quoted(shutdown),
+              "  exit 9",
+              "fi",
+              "exec " + quoted(forwarded) + ' "$@"',
+              "",
+            ].join("\n"),
             { mode: 0o700 },
           );
           for (const scenario of ["correct", "invalid", "wrapper", "opted", "timeout"] as const) {
@@ -788,6 +811,7 @@ fn main() -> io::Result<()> {
               scenarioRequests,
               scenario === "timeout" ? 1 : scenario === "wrapper" ? 2 : 3,
             );
+            if (scenario === "opted") assert.equal(readFileSync(shutdown, "utf8"), "completed\n");
             t.diagnostic(`${scenario}: ${scenarioRequests} accepted model requests`);
           }
           assert.ok(activeResponseClosed);
@@ -819,6 +843,58 @@ fn main() -> io::Result<()> {
           assert.equal(existsSync(join(operator, "archived_sessions")), false);
           assert.equal(callerState()[3], "personal-guide-marker-caller-between-turns");
           writeFileSync(join(source, "AGENTS.override.md"), before[3]!);
+          const previousScenario = repairScenario;
+          repairScenario = undefined;
+          const older = process.env.CLAWSWEEPER_TEST_OLDER_CODEX_BIN;
+          for (const mode of older ? ["key-only", "mixed", "older-file"] : ["key-only", "mixed"]) {
+            const home = join(root, mode);
+            mkdirSync(home);
+            const config = [
+              'model="gpt-5.5"',
+              'service_tier="fast"',
+              'cli_auth_credentials_store="file"',
+              'approval_policy="never"',
+              'sandbox_mode="read-only"',
+              'openai_base_url="' + endpoint + '/v1"',
+              'chatgpt_base_url="' + endpoint + '/backend-api"',
+              ...(process.platform === "linux" ? ["features.respect_system_proxy=true"] : []),
+            ].join("\n");
+            writeFileSync(join(home, "config.toml"), config);
+            if (mode === "mixed") writeFileSync(join(home, "auth.json"), readFileSync(auth));
+            if (mode === "older-file")
+              writeFileSync(
+                join(home, "auth.json"),
+                JSON.stringify({ OPENAI_API_KEY: "fixture-selected-api" }),
+              );
+            const beforeAuth = existsSync(join(home, "auth.json"))
+              ? readFileSync(join(home, "auth.json"))
+              : undefined;
+            const selected: NodeJS.ProcessEnv = { ...offline, CODEX_HOME: home };
+            if (mode === "older-file") selected.CODEX_BIN = older;
+            else selected.CODEX_API_KEY = "fixture-selected-api";
+            apiKeyRequests = 0;
+            if (mode !== "older-file") {
+              await runInstalled(
+                selected,
+                1,
+                /CODEX_API_KEY requires the Codex exec transport/,
+                true,
+              );
+              assert.equal(apiKeyRequests, 0);
+            }
+            await runInstalled(selected);
+            if (serverError) throw serverError;
+            assert.equal(apiKeyRequests, 2);
+            assert.deepEqual(
+              existsSync(join(home, "auth.json"))
+                ? readFileSync(join(home, "auth.json"))
+                : undefined,
+              beforeAuth,
+            );
+            t.diagnostic(mode + ": 2 accepted requests using the selected API key");
+          }
+          apiKeyRequests = undefined;
+          repairScenario = previousScenario;
         } else {
           await runInstalled(offline);
           assert.equal(turns, 6);

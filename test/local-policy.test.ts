@@ -383,6 +383,15 @@ if (["GH_TOKEN", "CLAWSWEEPER_PROOF_INSPECTION_TOKEN", "EXACT_REVIEW_FIXTURE"].s
     const settings = read({ preserveCodexAuth: true });
     assert.deepEqual(settings.fallbacks, ["TEAM.md"]);
     assert.ok(!JSON.stringify(settings).includes("fixture-only"));
+    assert.equal(settings.localDecisionThread, undefined);
+    assert.throws(
+      () =>
+        readLocalReviewSettings(source, owner.path, "internal", {
+          preserveCodexAuth: true,
+          decisionTransport: "app-server",
+        }),
+      /CODEX_API_KEY requires the Codex exec transport/,
+    );
     // A wrapper-selected home is checked immediately after initialize. The fixture
     // exits if project settings are queried first.
     process.env.FIXTURE_PROFILE = source;

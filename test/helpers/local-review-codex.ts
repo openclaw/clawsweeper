@@ -6,7 +6,7 @@ import { join } from "node:path";
 export const installedDecisionRepairTestMs =
   (process.platform === "darwin" || (process.platform === "linux" && process.arch === "x64")) &&
   process.env.CLAWSWEEPER_TEST_REAL_POLICY === "1"
-    ? 4 * 60_000
+    ? (process.env.CLAWSWEEPER_TEST_OLDER_CODEX_BIN ? 7 : 6) * 60_000
     : 0;
 
 // Shared with the CommonJS commit-review fixtures. The app-server keeps stdin

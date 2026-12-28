@@ -1,1 +1,1 @@
-- On macOS and Linux x64, local Codex reviews can correct an invalid decision on the same private thread while keeping the operator’s session history untouched.
+- On macOS and Linux x64, local Codex reviews can correct an invalid decision on the same private thread while keeping the operator’s session history untouched. Local review keeps exec for environment API keys and older servers without workspace roots. A completed decision survives an ordinary shutdown error.

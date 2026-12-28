@@ -144,9 +144,17 @@ if (privateThread && options.decisionRepair && options.outputLastMessageBytes) {
     forceKillTimer = undefined;
   }
   error = timeoutError ?? spawnError ?? error;
-  if (error || terminating || terminal.signal || terminal.status !== 0) {
+  if (
+    error ||
+    terminating ||
+    terminal.signal ||
+    !result ||
+    ("unsupported" in result && terminal.status !== 0)
+  ) {
     turn = { ...terminal, processError: error ?? new Error("Codex app-server was interrupted.") };
-  } else if (result && "text" in result) {
+  } else if ("text" in result) {
+    // The matching completed turn owns the result. Preserve an ordinary shutdown
+    // status alongside it, as exec does after its authoritative final output.
     appendCodexOutputCapture(stdout, Buffer.from(result.text + "\n"));
     turn = { ...terminal, text: result.text };
   } else {

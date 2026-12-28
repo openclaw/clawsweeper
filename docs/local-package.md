@@ -66,7 +66,7 @@ On macOS and Linux x64 a read-only decision review can use a single ephemeral Co
 If the decision fails validation, the reviewer corrects it once on that thread. The private
 thread closes with the review and does not create a saved conversation. An explicitly
 configured wrapper keeps its existing exec behavior unless it selects a stock Codex
-entrypoint directly. If the wrapper cannot resume an ephemeral thread, the command
+entrypoint directly. An explicit `CODEX_API_KEY` keeps the exec credential selection. Omit the transport option when using it. Older stock servers that cannot report the effective workspace roots also use exec before any model request. If the wrapper cannot resume an ephemeral thread, the command
 reports the failed repair. A clean decision needs one turn.
 
 To use a trusted wrapper that implements Codex inference over stdio, pass

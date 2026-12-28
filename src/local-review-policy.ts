@@ -169,7 +169,14 @@ export function readLocalReviewSettings(
   const selected = codexProcessCommand(env, process.platform, root);
   const launcher = operatorLauncher(root, env, selected);
   let localDecisionThread: LocalDecisionThread | undefined;
-  if (supportsLocalDecisionThreads) {
+  // Native exec alone enables the operator's CODEX_API_KEY. An app-server
+  // turn cannot attest the same credential, even for an explicitly trusted wrapper.
+  const execAuth = Boolean(env.CODEX_API_KEY?.trim());
+  if (options.decisionTransport && execAuth)
+    throw new UserFacingCommandError(
+      "CODEX_API_KEY requires the Codex exec transport. Omit --codex-decision-transport to keep the selected credential.",
+    );
+  if (supportsLocalDecisionThreads && !execAuth) {
     let executable: string | undefined;
     try {
       executable = realpathSync.native(launcher ?? selected);
