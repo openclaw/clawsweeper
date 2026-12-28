@@ -754,3 +754,61 @@ setInterval(() => {}, 1000);
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("private decision worker drains post-turn notifications before waiting for child close", (t) => {
+  const root = mkdtempSync(tmpPrefix);
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const server = join(root, "server.cjs");
+  const output = join(root, "decision");
+  const schemaPath = join(root, "schema.json");
+  writeFileSync(schemaPath, "{}");
+  writeFileSync(
+    server,
+    `const lines = require("node:readline").createInterface({ input: process.stdin });
+const send = message => process.stdout.write(JSON.stringify(message) + "\\n");
+let turns = 0;
+lines.on("line", line => {
+  const {id, method, params} = JSON.parse(line);
+  if (method === "initialize") send({id, result: {codexHome: process.env.CODEX_HOME}});
+  if (method === "thread/start") send({id, result: {
+    ...params, thread: { id: "test-thread", ephemeral: true }, sandbox: { type: "readOnly" },
+  }});
+  if (method === "turn/start") {
+    const turnId = String(++turns);
+    send({id, result: {turn: {id: turnId}}});
+    send({method: "item/completed", params: {threadId: "test-thread", turnId,
+      item: {type: "agentMessage", text: "{"}}});
+    send({method: "turn/completed", params: {threadId: "test-thread",
+      turn: {id: turnId, status: "completed"}}});
+  }
+});
+lines.on("close", () => {
+  if (turns !== 2) process.exitCode = 9;
+  const line = JSON.stringify({method: "test/trailing", params: {text: "x".repeat(4096)}}) + "\\n";
+  process.stdout.write(line.repeat(512));
+});
+`,
+  );
+  const result = runCodexProcess({
+    args: ["exec", "--ephemeral", "-"],
+    cwd: root,
+    env: {
+      ...process.env,
+      CODEX_HOME: root,
+      CODEX_BIN: process.execPath,
+      CODEX_BIN_ARGS: JSON.stringify([server]),
+    },
+    input: "review",
+    outputLastMessagePath: output,
+    outputLastMessageBytes: 1024,
+    decisionRepair: {
+      item: { repo: "example/project", number: 1, kind: "issue" },
+      privateThread: { schemaPath, proofScratchDir: root },
+    },
+    timeoutMs: 5000,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(output, "utf8").trimEnd(), "{");
+  assert.doesNotMatch(result.stdout, /test\/trailing/);
+});

@@ -11,10 +11,13 @@ import {
 
 export type LocalDecisionThreadResult = { unsupported: true } | { text: string };
 
-async function* messages(child: ChildProcessWithoutNullStreams, maxBytes: number) {
+async function* messages(
+  child: ChildProcessWithoutNullStreams,
+  maxBytes: number,
+): AsyncGenerator<Record<string, unknown>, void> {
   let chunks: Buffer[] = [];
   let size = 0;
-  for await (const chunk of child.stdout as AsyncIterable<Buffer>) {
+  for await (const chunk of child.stdout.iterator({ destroyOnReturn: false })) {
     let start = 0;
     while (start < chunk.length) {
       const newline = chunk.indexOf(10, start);
@@ -33,7 +36,7 @@ async function* messages(child: ChildProcessWithoutNullStreams, maxBytes: number
   throw new Error("Codex app-server closed before completing the review.");
 }
 
-export async function runLocalDecisionThread(options: {
+type DecisionThreadOptions = {
   child: ChildProcessWithoutNullStreams;
   decision: DecisionRepairOptions;
   settings: NonNullable<DecisionRepairOptions["privateThread"]>;
@@ -41,11 +44,30 @@ export async function runLocalDecisionThread(options: {
   resultBytes: number;
   readPrompt: () => Promise<string>;
   onRepair: (error: string) => void;
-}): Promise<LocalDecisionThreadResult> {
-  const { child, decision, settings, resultBytes } = options;
+};
+
+export async function runLocalDecisionThread(
+  options: DecisionThreadOptions,
+): Promise<LocalDecisionThreadResult> {
+  const { child, resultBytes } = options;
   // JSON string escaping can expand a bounded final answer sixfold. Bound each
   // frame independently so a long sequence of small tool events remains streamable.
   const stream = messages(child, Math.max(8 * 1024 * 1024, 6 * resultBytes + 65536));
+  try {
+    return await readDecision(options, stream);
+  } finally {
+    // Codex can emit notifications after the terminal turn. Release the parser
+    // and discard them so stdout closes under the worker's existing deadline.
+    await stream.return(undefined);
+    child.stdout.resume();
+  }
+}
+
+async function readDecision(
+  options: DecisionThreadOptions,
+  stream: ReturnType<typeof messages>,
+): Promise<LocalDecisionThreadResult> {
+  const { child, decision, settings, resultBytes } = options;
   let id = 0;
   const send = (message: unknown) => child.stdin.write(JSON.stringify(message) + "\n");
   type Message = Record<string, unknown>;
