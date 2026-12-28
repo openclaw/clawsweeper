@@ -44,7 +44,12 @@ function tree(root: string): Array<{ path: string; sha256: string }> {
 
 test(
   "packed local reviewer installs and runs outside the source checkout",
-  { timeout: 240_000 + installedDecisionRepairTestMs },
+  {
+    timeout:
+      240_000 +
+      (process.env.CLAWSWEEPER_TEST_REAL_POLICY === "1" ? 60_000 : 0) +
+      installedDecisionRepairTestMs,
+  },
   async (t) => {
     // Match the import guard's native path spelling, including Windows short names in TEMP.
     const root = realpathSync.native(mkdtempSync(join(tmpdir(), "local-package-install-")));
@@ -418,6 +423,26 @@ if (process.argv[1] && realpathSync.native(process.argv[1]).startsWith(${JSON.st
     assert.deepEqual(tree(cwd), targetBefore);
 
     const qualifyFileProfile = process.env.CLAWSWEEPER_TEST_REAL_POLICY === "1";
+    if (qualifyFileProfile) {
+      const plain = run(
+        process.execPath,
+        [
+          "--test",
+          "--test-reporter=tap",
+          "--test-name-pattern=^plain saved file login",
+          fileURLToPath(new URL("./local-codex-file-profile.test.ts", import.meta.url)),
+        ],
+        {
+          cwd,
+          env: { ...installedEnv, CLAWSWEEPER_TEST_LOCAL_ENTRY_PATH: bin },
+        },
+      );
+      const receipt = plain.match(
+        /^# (plain-file account=[a-z-]+ file-links=(?:allowed review=completed model-requests=2|denied review=refused model-requests=0))$/m,
+      );
+      assert.ok(receipt, "installed plain-file qualification must report its observed outcome");
+      t.diagnostic(receipt[1]!);
+    }
     const parity = run(
       process.execPath,
       [
@@ -425,6 +450,7 @@ if (process.argv[1] && realpathSync.native(process.argv[1]).startsWith(${JSON.st
         // Native Codex and range fixtures share this Windows runner and keep their own deadlines.
         ...(qualifyFileProfile && process.platform === "win32" ? ["--test-concurrency=1"] : []),
         "--test-reporter=tap",
+        "--test-skip-pattern=^plain saved file login",
         fileURLToPath(new URL("./local-range-review.test.ts", import.meta.url)),
         ...(qualifyFileProfile
           ? [fileURLToPath(new URL("./local-codex-file-profile.test.ts", import.meta.url))]
