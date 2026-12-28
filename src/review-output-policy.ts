@@ -12,6 +12,7 @@ import {
   rmSync,
   statSync,
   writeFileSync,
+  type BigIntStats,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -205,6 +206,26 @@ export function reviewOutputSelection(
   };
 }
 
+function removeTransientDirectory(path: string, directory: BigIntStats): void {
+  for (let retries = 0; ; retries++) {
+    const current = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+    if (!current) return;
+    if (current.dev !== directory.dev || current.ino !== directory.ino)
+      throw new Error("The transient output directory was replaced before cleanup finished.");
+    try {
+      rmSync(path, { recursive: true, force: true, retryDelay: 0 });
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (process.platform !== "win32" || retries === 3 || (code !== "EPERM" && code !== "EBUSY"))
+        throw error;
+      // Early Node 24 does not retry Windows sharing errors. Keep one bounded
+      // wait schedule across supported versions and recheck ownership at each attempt.
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100 * (retries + 1));
+    }
+  }
+}
+
 export function createTransientReviewOutput(
   prefix: string,
   owner?: TransientReviewOutput,
@@ -225,17 +246,7 @@ export function createTransientReviewOutput(
         ownedCleanup();
         ownedCleanups.pop();
       }
-      const current = lstatSync(path, { bigint: true, throwIfNoEntry: false });
-      if (current) {
-        if (current.dev !== directory.dev || current.ino !== directory.ino)
-          throw new Error("The transient output directory was replaced before cleanup finished.");
-        // Windows can briefly refuse deletion while the last file handle is closing.
-        rmSync(path, {
-          recursive: true,
-          force: true,
-          maxRetries: process.platform === "win32" ? 3 : 0,
-        });
-      }
+      removeTransientDirectory(path, directory);
       state = "closed";
     } catch (error) {
       state = "pending";
