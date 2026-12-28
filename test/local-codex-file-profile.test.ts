@@ -35,6 +35,7 @@ async function finish(
   input = "",
   expectedStatus = 0,
   diagnostic?: RegExp,
+  omitted?: string,
 ) {
   const exit = once(child, "close");
   let out = "",
@@ -49,6 +50,8 @@ async function finish(
   });
   child.stdin.end(input);
   const [code] = await exit;
+  if (omitted)
+    assert.ok(!out.includes(omitted) && !err.includes(omitted), "fixture detail must be masked");
   assert.equal(code, expectedStatus, [err, out.slice(-8192)].filter(Boolean).join("\n"));
   if (diagnostic) assert.match(out + err, diagnostic);
   assert.ok(bytes <= 2 * 1024 * 1024, "fixture result exceeded its output budget");
@@ -286,6 +289,8 @@ test(
       refreshes = 0,
       serverError: unknown;
     let apiKeyRequests: number | undefined;
+    let providerFailures: number | undefined;
+    const diagnosticExample = "fixture-diagnostic-example";
     let finalMessage = "review complete";
     let repairScenario: "correct" | "invalid" | "wrapper" | "opted" | "timeout" | undefined;
     let scenarioRequests = 0;
@@ -349,6 +354,18 @@ test(
         if (process.platform === "linux") assert.ok(respectsSystemProxy(req));
         assert.equal(body.service_tier, "priority");
         assert.doesNotMatch(JSON.stringify(body), /personal-guide-marker/);
+        if (providerFailures !== undefined) {
+          providerFailures++;
+          res.writeHead(400, { "content-type": "application/json" }).end(
+            JSON.stringify({
+              error: {
+                message: "Fixture request was declined. CODEX_API_KEY=" + diagnosticExample,
+                type: "invalid_request_error",
+              },
+            }),
+          );
+          return;
+        }
         let requested = 0;
         if (repairScenario) {
           const session = req.headers["session-id"],
@@ -695,9 +712,12 @@ fn main() -> io::Result<()> {
           "",
           expectedStatus,
           diagnostic,
+          providerFailures === undefined ? undefined : diagnosticExample,
         );
-        assert.equal(JSON.parse(output).status, expectedStatus === 0 ? "completed" : "failed");
+        const result = JSON.parse(output);
+        assert.equal(result.status, expectedStatus === 0 ? "completed" : "failed");
         assert.ok(reviewedCheckout && !existsSync(reviewedCheckout));
+        return result;
       };
       const qualifyScanner = Boolean(process.env.CLAWSWEEPER_TEST_LOCAL_ENTRY_PATH);
       if (qualifyScanner) {
@@ -798,7 +818,7 @@ fn main() -> io::Result<()> {
               configured ? { ...offline, CODEX_BIN: wrapper } : offline,
               scenario === "correct" || scenario === "opted" ? 0 : 1,
               scenario === "wrapper"
-                ? /configured Codex launcher could not resume its ephemeral decision/
+                ? /Codex exec could not resume its ephemeral decision. Retry the review/
                 : scenario === "invalid"
                   ? /decision.repair.turn.*failed/i
                   : scenario === "timeout"
@@ -816,6 +836,15 @@ fn main() -> io::Result<()> {
           }
           assert.ok(activeResponseClosed);
           await activeResponseClosed;
+          providerFailures = 0;
+          const failed = await runInstalled(offline, 1, /Fixture request was declined/);
+          assert.equal(providerFailures, 1);
+          assert.ok(
+            failed.reports.some(({ report }: { report: string }) =>
+              report.includes("Fixture request was declined. CODEX_API_KEY=[REDACTED]"),
+            ),
+          );
+          providerFailures = undefined;
           const settingsOnly = join(root, "settings-only");
           mkdirSync(settingsOnly);
           const capture = join(settingsOnly, "unexpected-exec.json");

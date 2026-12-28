@@ -195,7 +195,7 @@ async function runExecDecision(): Promise<TurnResult> {
       codexOutputTail(stderr).includes(`no rollout found for thread id ${repairThreadId}`)
     ) {
       turn.outputLastMessageError = new Error(
-        "The configured Codex launcher could not resume its ephemeral decision. Use the stock Codex launcher for same-thread local decision repair.",
+        "Codex exec could not resume its ephemeral decision. Retry the review to obtain a fresh decision with the selected launcher and credentials.",
       );
     }
   }

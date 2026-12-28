@@ -1112,7 +1112,9 @@ ${extra}
     const errorCode = codexProcessErrorCode(result.error);
     let failureDetail = "";
     if (result.error) {
-      failureDetail = `Codex review failed for #${options.item.number}: ${redactInternalCodexModel(result.error.message)}`;
+      // Process errors can contain the same provider diagnostics as stderr. Mask
+      // them before the message reaches either the caller or the failure report.
+      failureDetail = `Codex review failed for #${options.item.number}: ${redactedOutputTail(result.error.message)}`;
     }
     const hasOutput = existsSync(outputPath);
     if (!result.error && hasOutput) {
