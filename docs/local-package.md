@@ -167,7 +167,11 @@ sandbox provisioning. The child owns its profile, temporary files, and synthetic
 login. Its same-token file-link probe determines whether the expected result is a
 completed review with two model requests or the documented symlink-permission
 refusal with zero requests. Both paths require zero refreshes and unchanged login
-and configuration bytes. The receipt records the actual image and cleanup.
+and configuration bytes. The receipt records the actual image and cleanup: the
+held child exited, the final census found no verified matches for the fixture SID,
+and its unloaded profile and account were removed. Opaque process owners are
+counted separately; the unqualified process total stays unknown. A teardown
+failure retains any already-verified product result and still fails qualification.
 This adds no elevated sandbox identity or positive-review support without links;
 the normal administrator package coverage remains required.
 

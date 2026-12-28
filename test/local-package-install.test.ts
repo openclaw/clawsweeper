@@ -625,6 +625,22 @@ if (process.argv[1] && realpathSync.native(process.argv[1]).startsWith(${JSON.st
       );
       const receipt = standard.match(/^standard-file-login (\{[^\r\n]+\})$/m);
       assert.ok(receipt, "standard-account qualification must report its observed outcome");
+      const observed = JSON.parse(receipt[1]);
+      assert.equal(observed.schema, "clawsweeper-standard-file-login-v1");
+      assert.equal(observed.token.account, "non-administrator");
+      assert.equal(observed.token.usersOnly, true);
+      assert.match(
+        observed.token.outcome,
+        /^(allowed review=completed model-requests=2|denied review=refused model-requests=0)$/,
+      );
+      assert.equal(observed.cleanup.childExited, true);
+      assert.equal(observed.cleanup.censusCompleted, true);
+      assert.equal(observed.cleanup.verifiedAccountProcesses, 0);
+      assert.ok(Number.isInteger(observed.cleanup.opaqueOwnerCount));
+      assert.ok(observed.cleanup.opaqueOwnerCount >= 0);
+      assert.equal(observed.cleanup.remainingProcesses, null);
+      assert.equal(observed.cleanup.profileRemoved, true);
+      assert.equal(observed.cleanup.accountRemoved, true);
       assert.deepEqual(
         tree(installed),
         staged,

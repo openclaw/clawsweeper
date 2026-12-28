@@ -20,6 +20,8 @@ function Assert-Owned([string]$Path, [string]$Sid) {
 }
 
 function Get-AccountProcesses([string]$Sid) {
+    $matching = [Collections.Generic.List[object]]::new()
+    $opaqueOwnerCount = 0
     foreach ($item in Get-CimInstance Win32_Process) {
         try { $owner = Invoke-CimMethod -InputObject $item -MethodName GetOwnerSid }
         catch {
@@ -27,8 +29,11 @@ function Get-AccountProcesses([string]$Sid) {
             if (!$current -or $current.CreationDate -ne $item.CreationDate) { continue }
             throw
         }
-        if ($owner.ReturnValue -eq 0 -and $owner.Sid -ceq $Sid) { $item }
+        # Opaque owners are not fixture identities. Count them without retrying or signaling them.
+        if ($owner.ReturnValue -ne 0) { $opaqueOwnerCount++; continue }
+        if ($owner.Sid -ceq $Sid) { $matching.Add($item) }
     }
+    return @{ processes = $matching.ToArray(); opaqueOwnerCount = $opaqueOwnerCount }
 }
 
 if ($Child) {
@@ -144,6 +149,10 @@ $cleanupFailures = @()
 $inputPath = $null
 $accountCreated = $false
 $accountRemoved = $false
+$profileRemoved = $false
+$childExited = $null
+$finalCensus = $null
+$receipt = $null
 $os = $null
 $stage = 'hosted-job'
 try {
@@ -241,10 +250,11 @@ try {
     if (!$process.WaitForExit(120000)) { throw 'Standard-account qualification exceeded two minutes.' }
     if (!$stdout.Wait(5000) -or !$stderr.Wait(5000)) { throw 'The named test did not close its output streams.' }
     if ($process.ExitCode -ne 0) { throw $stderr.GetAwaiter().GetResult() }
-    $receipt = $stdout.GetAwaiter().GetResult() | ConvertFrom-Json
-    if ($receipt.sid -cne $sid -or !$receipt.usersOnly -or $receipt.account -cne 'non-administrator') {
+    $childReceipt = $stdout.GetAwaiter().GetResult() | ConvertFrom-Json
+    if ($childReceipt.sid -cne $sid -or !$childReceipt.usersOnly -or $childReceipt.account -cne 'non-administrator') {
         throw 'The child receipt did not prove the created identity.'
     }
+    $receipt = $childReceipt
     foreach ($file in $files) {
         if ((Get-FileHash -Algorithm SHA256 -LiteralPath $file.path).Hash -cne $file.sha256) {
             throw 'A verified public input changed during the child test.'
@@ -255,12 +265,12 @@ try {
         if ($account) {
             $sid = $account.SID.Value
             if ((Get-LocalUser -Name $account.Name).SID.Value -cne $sid) { throw 'Fixture account identity changed.' }
-            # Tree termination can fail after stopping only some descendants. Record that failure
-            # and still run the existing SID-scoped cleanup before deciding whether the profile is idle.
+            # Stop only the held child here; descendants require the SID checks below.
+            # A failed stop must not skip those checks or hide a cleanup failure.
             try {
-                if ($process -and !$process.HasExited) { $process.Kill($true); $process.WaitForExit(10000) | Out-Null }
+                if ($process -and !$process.HasExited) { $process.Kill(); $process.WaitForExit(10000) | Out-Null }
             } catch { $cleanupFailures += $_ }
-            $remaining = @(Get-AccountProcesses $sid)
+            $remaining = @((Get-AccountProcesses $sid).processes)
             if ($remaining.Count -ne 0 -and !$failure) { $failure = 'The named test left fixture processes alive.' }
             foreach ($item in $remaining) {
                 $held = $null
@@ -281,23 +291,35 @@ try {
             }
             $deadline = (Get-Date).AddSeconds(20)
             do {
-                $remaining = @(Get-AccountProcesses $sid)
+                $finalCensus = $null
+                $finalCensus = Get-AccountProcesses $sid
+                $remaining = @($finalCensus.processes)
+                $childExited = if ($process) { $process.HasExited } else { $null }
                 $profiles = @(Get-CimInstance Win32_UserProfile -Filter "SID='$sid'")
-                if ($remaining.Count -eq 0 -and @($profiles | Where-Object { $_.Loaded }).Count -eq 0) { break }
+                if ((!$process -or $childExited) -and $remaining.Count -eq 0 -and
+                    @($profiles | Where-Object { $_.Loaded }).Count -eq 0) { break }
                 Start-Sleep -Milliseconds 500
             } while ((Get-Date) -lt $deadline)
-            if ($remaining.Count -ne 0 -or @($profiles | Where-Object { $_.Loaded }).Count -ne 0) {
+            if (($process -and !$childExited) -or $remaining.Count -ne 0 -or
+                @($profiles | Where-Object { $_.Loaded }).Count -ne 0) {
                 throw 'Fixture processes or profile remain live; profile cleanup refused.'
             }
             foreach ($profile in $profiles) { $profile | Remove-CimInstance }
             if (@(Get-CimInstance Win32_UserProfile -Filter "SID='$sid'").Count -ne 0) { throw 'Fixture profile removal failed.' }
+            $profileRemoved = $true
         }
     } catch { $cleanupFailures += $_ }
     if ($account) {
         try {
             if ((Get-LocalUser -Name $account.Name).SID.Value -cne $account.SID.Value) { throw 'Fixture account identity changed.' }
             Remove-LocalUser -SID $account.SID
-            if (Get-LocalUser -SID $account.SID -ErrorAction SilentlyContinue) { throw 'Fixture account removal failed.' }
+            try {
+                $null = Get-LocalUser -SID $account.SID -ErrorAction Stop
+                throw 'Fixture account removal failed.'
+            } catch {
+                if ($_.FullyQualifiedErrorId -cne 'UserNotFound,Microsoft.PowerShell.Commands.GetLocalUserCommand' -or
+                    [string]$_.TargetObject -cne $account.SID.Value) { throw }
+            }
             $accountRemoved = $true
         } catch { $cleanupFailures += $_ }
     }
@@ -307,12 +329,19 @@ try {
     if ($process) { $process.Dispose() }
     if ($password) { $password.Dispose() }
 }
+$cleanup = @{
+    childExited = $childExited; censusCompleted = $null -ne $finalCensus
+    verifiedAccountProcesses = if ($finalCensus) { @($finalCensus.processes).Count } else { $null }
+    opaqueOwnerCount = if ($finalCensus) { $finalCensus.opaqueOwnerCount } else { $null }
+    remainingProcesses = $null; profileRemoved = $profileRemoved; accountRemoved = $accountRemoved
+}
 if ($failure -or $cleanupFailures) {
     Write-Output ('standard-file-login-prerequisite ' + (@{
         stage = $stage; accountCreated = $accountCreated; accountRemoved = $accountRemoved
+        token = $receipt; cleanup = $cleanup
         image = $env:ImageOS; imageVersion = $env:ImageVersion
         os = if ($os) { $os.Caption } else { $null }; build = if ($os) { $os.BuildNumber } else { $null }
-    } | ConvertTo-Json -Compress))
+    } | ConvertTo-Json -Depth 4 -Compress))
     if ($failure) { Write-Error $failure -ErrorAction Continue }
     foreach ($cleanupFailure in $cleanupFailures) { Write-Error $cleanupFailure -ErrorAction Continue }
     [Console]::Error.WriteLine('[windows-standard-file-login] FAILED (exit 1)')
@@ -323,5 +352,5 @@ Write-Output ('standard-file-login ' + (@{
     node = $nodeVersion; git = $gitVersion; publicInputsOutsideAdministratorProfile = $true
     pathSelectionControl = 'two locations, reversed precedence, spaces preserved'
     os = $os.Caption; build = $os.BuildNumber; image = $env:ImageOS; imageVersion = $env:ImageVersion
-    accountRemoved = $true; profileRemoved = $true; remainingProcesses = 0
+    cleanup = $cleanup
 } | ConvertTo-Json -Depth 4 -Compress))
