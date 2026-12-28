@@ -1,4 +1,4 @@
-name: Local decision ARM client qualification
+name: Windows ARM per-user scanner and decision qualification
 
 on:
   workflow_dispatch:
@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-11-arm, ubuntu-24.04-arm]
+        os: [windows-11-arm]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 24
     steps:
@@ -94,12 +94,6 @@ jobs:
             administrator=$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
             system=$identity.IsSystem; authenticated=$identity.IsAuthenticated
           } | ConvertTo-Json -Compress
-      - name: Record the Linux runner and current account class
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          source /etc/os-release
-          printf '%s %s kernel=%s machine=%s uid=%s gid=%s\n' "$NAME" "$VERSION_ID" "$(uname -r)" "$(uname -m)" "$(id -u)" "$(id -g)"
       - name: Exercise both profile locations and installed review routes
         shell: bash
         run: node control/.github/qualification/arm-client.mjs

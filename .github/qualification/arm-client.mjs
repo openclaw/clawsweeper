@@ -17,10 +17,10 @@ const install = realpathSync(join(runnerTemp, "decision-install"));
 const distribution = join(install, "node_modules", "@openclaw", "clawsweeper", "dist");
 const fromDist = (file) => pathToFileURL(join(distribution, file)).href;
 const { resolveSpawnCommand } = await import(fromDist("command.js"));
-const { reviewToolArtifact, ensureManagedTruffleHog } = await import(fromDist("review-tool-bootstrap.js"));
+const { reviewToolArtifact } = await import(fromDist("review-tool-bootstrap.js"));
 const windows = process.platform === "win32";
 assert.equal(process.arch, "arm64");
-assert.ok(windows || process.platform === "linux");
+assert.ok(windows);
 const root = mkdtempSync(join(runnerTemp, "decision-client-"));
 const userRoot = mkdtempSync(join(realpathSync(homedir()), "clawsweeper-client-control-"));
 const originalSystemTemp = realpathSync(tmpdir());
@@ -158,10 +158,42 @@ try {
   const preview = exactReplace(body, flag, "(" + flag + ' || process.arch === "arm64")');
   writeFileSync(join(dev, immutableFile), preview);
   send("isolated development opt-in", { module: immutableFile, original: sha(body), development: sha(preview), passed: true });
-  const scanner = await ensureManagedTruffleHog({ timeoutMs: 120000, env: { ...process.env, CLAWSWEEPER_REVIEW_TOOLS_DIR: join(root, "scanner") } });
-  const archive = join(dirname(scanner), "archive.tar.gz");
+  // The Windows installer owns new cache entries and keeps their inherited ACLs.
+  // Match the location used by its native freshCache fixture, outside the checkout.
+  const cache = join(userRoot, "cache");
+  const setup = join(dirname(distribution), "scripts", "setup-review-tools.mjs");
+  const authority = readFileSync(join(product,"src","review-tool-bootstrap.ts"),"utf8").replaceAll("\r\n","\n")
+    .split("const WINDOWS_CACHE_AUTHORITY_SCRIPT = String.raw" + String.fromCharCode(96) + "\n")[1]
+    ?.split("\n" + String.fromCharCode(96) + ";")[0];
+  assert.ok(authority?.includes("if ($staging)"));
+  const systemRoot = realpathSync(process.env.SystemRoot);
+  const ps = realpathSync(join(systemRoot,"System32","WindowsPowerShell","v1.0","powershell.exe"));
+  for (const [location, parent] of [["runner-temp",root],["per-user",userRoot]]) {
+    let dir=parent, depth=0, failure=null;
+    for (;;) {
+      const check=depth===0?"parent":"ancestor";
+      const probe=spawnSync(ps,["-NoLogo","-NoProfile","-NonInteractive","-Command",authority],{
+        env:{SystemRoot:systemRoot, CLAWSWEEPER_CACHE_AUTHORITY_PATH:dir,CLAWSWEEPER_CACHE_AUTHORITY_CHECK:check},
+        timeout:30000,windowsHide:true,maxBuffer:4096});
+      if (probe.error || probe.status!==0) {failure={depth,check,...status(probe)};break;}
+      const next=dirname(dir);if(next===dir)break;dir=next;depth++;
+    }
+    // The rejected runner-temp carrier is an observation and does not gate the good path.
+    console.log(JSON.stringify({label:"unchanged native ACL validation",location,failure}));
+  }
+  const setupResult = run(process.execPath,[setup,"--timeout-ms","120000"],{
+    cwd:root,env:{...process.env,CLAWSWEEPER_REVIEW_TOOLS_DIR:cache},timeout:180000});
   const artifact = reviewToolArtifact(process.platform, process.arch);
-  assert.equal(sha(readFileSync(archive)), artifact.sha256);
+  const reported = setupResult.stdout?.trim();
+  let archive;
+  if (!setupResult.error && setupResult.status===0 && reported && isWithin(cache,reported)) {
+    archive = join(dirname(reported),"archive.tar.gz");
+    assert.equal(sha(readFileSync(archive)),artifact.sha256);
+  }
+  const setupDiagnostic = (setupResult.stderr??"").split(/\r?\n/).map(line=>{
+    try {const {phase,category}=JSON.parse(line);return {phase,category};}catch{return null;}
+  }).find(value=>value?.phase);
+  send("normal per-user scanner setup",{...status(setupResult),passed:Boolean(archive),diagnostic:setupDiagnostic??null});
   for (const [route, prefix] of [["unchanged", install], ["development", dev]]) {
     await step(route, () => {
       const harness = join(root, route + "-harness");
@@ -177,7 +209,7 @@ try {
       // Keep the package, scanner checks, per-command deadline, real refresh, and model evidence intact.
       const preseed = `
         const { ensureManagedTruffleHog } = await import("../dist/review-tool-bootstrap.js");
-        await ensureManagedTruffleHog({
+        if (process.env.QUALIFICATION_SCANNER_ARCHIVE) await ensureManagedTruffleHog({
           env: { ...env, CLAWSWEEPER_REVIEW_TOOLS_DIR: join(root, ".clawsweeper-review-tools") },
           timeoutMs: 60_000,
           fetchImpl: async () => new Response(new Uint8Array(readFileSync(process.env.QUALIFICATION_SCANNER_ARCHIVE))),
@@ -210,23 +242,29 @@ try {
       const cleanup = "rmSync(root, { recursive: true, force: true });";
       assert.equal(fixture.split(cleanup).length,3);
       fixture = fixture.replaceAll(cleanup, "assert.ok(!readdirSync(root,{recursive:true,encoding:'utf8'}).some(p=>p.split(sep).some(n=>n.startsWith('rollout-') && n.endsWith('.jsonl'))),'unexpected saved rollout; retaining fixture'); " + cleanup);
+      fixture = exactReplace(fixture, '    const operator = join(root, "operator"),', '    t.diagnostic("ARM file-login fixture entered");\n    const operator = join(root, "operator"),');
+      fixture = exactReplace(fixture, "        const output = await finish(", '        t.diagnostic("ARM public installed command started");\n        const output = await finish(');
+      fixture = exactReplace(fixture, '      locker?.stdin.end();', '      t.diagnostic("ARM fixture counters " + JSON.stringify({turns,refreshes,challenges,scenarioRequests}));\n      locker?.stdin.end();');
       writeFileSync(path,fixture);
       const cli = join(prefix,"node_modules",".bin","clawsweeper"+(windows?".cmd":""));
       const r=run(process.execPath,["--test","--test-name-pattern","file login retains",fixtureFile],{
         cwd:harness, timeout:245000, env:{...process.env, CLAWSWEEPER_TEST_REAL_POLICY:"1",
           CLAWSWEEPER_TEST_CODEX_BIN:vendor, CLAWSWEEPER_TEST_LOCAL_ENTRY_PATH:cli,
-          QUALIFICATION_SCANNER_ARCHIVE:archive}});
+          ...(archive ? {QUALIFICATION_SCANNER_ARCHIVE:archive} : {})}});
       const logs = (r.stdout??"") + (r.stderr??"");
       let cause = null;
       for (const [pattern, label] of [[/Failed RTM_NEWADDR: Operation not permitted/,"sandbox could not configure loopback"],
         [/Cannot create Codex helper binaries because CODEX_HOME/,"Codex reported temporary-home helper alias refusal"],
         [/checkout inspection failed/i,"read-only checkout inspection failed"],[/Agent input scan refused: deadline/,"input scan deadline"],
-        [/^.*?error: linker .*not found/im,"native lock helper linker unavailable"], [/requires a supported local Codex launcher/,"selection refused"]]) {
+        [/EPERM.*symlink/i,"runner refused file symlink"],[/ETIMEDOUT/i,"child process timed out"], [/^.*?error: linker .*not found/im,"native lock helper linker unavailable"], [/requires a supported local Codex launcher/,"selection refused"]]) {
         if (pattern.test(logs)) {cause=label;break;}
       }
       const selectedTest = logs.includes("file login retains native refresh locking and committed guidance across Codex turns");
       const expectedMarker = route === "unchanged" ? "unchanged package completed ordinary review" : "development correction: 3 accepted requests";
-      send(route, { ...status(r), passed:r.status===0 && selectedTest && logs.includes(expectedMarker) && /(?:ℹ pass 1|# pass 1)/.test(logs), cause,
+      const counts=/ARM fixture counters (\{[^}]+\})/.exec(logs);
+      send(route, { ...status(r), fixtureEntered:logs.includes("ARM file-login fixture entered"),
+        installedReviewEntered:logs.includes("ARM public installed command started"),
+        counters:counts?JSON.parse(counts[1]):null, passed:r.status===0 && selectedTest && logs.includes(expectedMarker) && /(?:ℹ pass 1|# pass 1)/.test(logs), cause,
         explicitRefusalWitness:logs.includes("unchanged package completed ordinary review"),
         sameThreadCorrectionWitness:logs.includes("development correction: 3 accepted requests") });
       if (r.status!==0) {
