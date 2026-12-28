@@ -154,8 +154,36 @@ try {
     }
     $os = Get-CimInstance Win32_OperatingSystem
     $stage = 'public-inputs'
-    $git = (Get-Command git.exe -CommandType Application).Source
-    $codex = (Get-Command codex.cmd -CommandType Application).Source
+    $probeRoot = Join-Path (Split-Path $Guard) ('path selection ' + [Guid]::NewGuid().ToString('N'))
+    $probeCreated = $false
+    $originalPath = $env:PATH
+    try {
+        New-Item -ItemType Directory -Path $probeRoot | Out-Null
+        $probeCreated = $true
+        $locations = @((Join-Path $probeRoot 'first tools'), (Join-Path $probeRoot 'second tools'))
+        $probeName = 'clawsweeper-path-selection-probe.exe'
+        foreach ($location in $locations) {
+            New-Item -ItemType Directory -Path $location | Out-Null
+            New-Item -ItemType File -Path (Join-Path $location $probeName) | Out-Null
+        }
+        foreach ($first in $locations) {
+            $second = $locations | Where-Object { $_ -cne $first }
+            $env:PATH = @($first, $second, $originalPath) -join ';'
+            if (@(Get-Command $probeName -CommandType Application -All).Count -ne 2) {
+                throw 'PATH selection control must expose two disposable locations.'
+            }
+            $selected = (Get-Command $probeName -CommandType Application -TotalCount 1).Source
+            if ($selected -isnot [string] -or $selected -cne (Join-Path $first $probeName)) {
+                throw 'Native PATH selection must return one first-match path, including spaces.'
+            }
+        }
+        Write-Output 'standard-file-login-path-selection candidates=2 orders=2 spaces=preserved'
+    } finally {
+        $env:PATH = $originalPath
+        if ($probeCreated) { Remove-Item -LiteralPath $probeRoot -Recurse }
+    }
+    $git = (Get-Command git.exe -CommandType Application -TotalCount 1).Source
+    $codex = (Get-Command codex.cmd -CommandType Application -TotalCount 1).Source
     if ((& $codex --version) -cne 'codex-cli 0.179.0') { throw 'Pinned genuine Codex 0.179.0 is required.' }
     $nodeVersion = & $Node --version
     $gitVersion = & $git --version
@@ -288,6 +316,7 @@ if ($failure -or $cleanupFailure) {
 Write-Output ('standard-file-login ' + (@{
     schema = 'clawsweeper-standard-file-login-v1'; token = $receipt; codex = '0.179.0'
     node = $nodeVersion; git = $gitVersion; publicInputsOutsideAdministratorProfile = $true
+    pathSelectionControl = 'two locations, reversed precedence, spaces preserved'
     os = $os.Caption; build = $os.BuildNumber; image = $env:ImageOS; imageVersion = $env:ImageVersion
     accountRemoved = $true; profileRemoved = $true; remainingProcesses = 0
 } | ConvertTo-Json -Depth 4 -Compress))
