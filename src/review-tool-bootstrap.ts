@@ -2,13 +2,18 @@ import { sha256 } from "./content-hash.js";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
+  closeSync,
+  fstatSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
   realpathSync,
   renameSync,
+  rmdirSync,
   rmSync,
   writeFileSync,
+  type Stats,
 } from "node:fs";
 import { homedir } from "node:os";
 import { arch, platform } from "node:process";
@@ -102,6 +107,7 @@ const WINDOWS_CACHE_AUTHORITY_SCRIPT = String.raw`
 $ErrorActionPreference = 'Stop'
 $target = $env:CLAWSWEEPER_CACHE_AUTHORITY_PATH
 $check = $env:CLAWSWEEPER_CACHE_AUTHORITY_CHECK
+$staging = $check -in @('stage-directory','stage-file','stage-new-file')
 if ([string]::IsNullOrWhiteSpace($target)) { exit 20 }
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $currentSid = $identity.User.Value
@@ -112,6 +118,12 @@ $allowed = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalI
 [void]$allowed.Add('S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
 $acl = Get-Acl -LiteralPath $target
 $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+if ($staging) {
+  $item = Get-Item -LiteralPath $target -Force
+  if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { exit 20 }
+  if ($item.PSIsContainer -ne ($check -eq 'stage-directory')) { exit 20 }
+  if ($owner -ne $currentSid -and ($owner -ne $identity.Owner.Value -or $owner -ne 'S-1-5-32-544')) { exit 21 }
+}
 if ($check -eq 'private' -and $owner -ne $currentSid) { exit 21 }
 if ($check -ne 'private' -and -not $allowed.Contains($owner)) { exit 21 }
 $dangerous = [int64]([Security.AccessControl.FileSystemRights]::CreateFiles -bor
@@ -134,6 +146,28 @@ foreach ($rule in $rules) {
   $sid = $rule.IdentityReference.Value
   if ($allowed.Contains($sid)) { continue }
   if (([int64]$rule.FileSystemRights -band $mask) -ne 0) { exit 22 }
+}
+if ($staging) {
+  $sections = [Security.AccessControl.AccessControlSections]
+  $before = $acl.GetSecurityDescriptorSddlForm($sections::Access)
+  $descriptor = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
+  if ($null -eq $descriptor.DiscretionaryAcl -or $descriptor.DiscretionaryAcl.Count -eq 0) { exit 22 }
+  $type = if ($item.PSIsContainer) { [IO.Directory] } else { [IO.File] }
+  if ($owner -ne $currentSid) {
+    # Change only the owner on a freshly created staging entry; ordinary creation
+    # retained the actual inherited DACL, including the OS's CREATOR OWNER rules.
+    $ownerOnly = $type::GetAccessControl($target, $sections::Owner)
+    $ownerOnly.SetOwner($identity.User)
+    $type::SetAccessControl($target, $ownerOnly)
+  }
+  $sealed = Get-Acl -LiteralPath $target
+  if ($sealed.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $currentSid -or
+      $sealed.GetSecurityDescriptorSddlForm($sections::Access) -ne $before) { exit 22 }
+  if ($check -ne 'stage-file') {
+    $dest = $env:CLAWSWEEPER_CACHE_DESTINATION
+    try { $type::Move($target, $dest) }
+    catch [IO.IOException] { if (-not (Test-Path -LiteralPath $dest)) { throw } }
+  }
 }
 exit 0
 `;
@@ -296,7 +330,11 @@ function canonicalCacheRoot(root: string): string {
   }
 }
 
-function assertWindowsCacheAuthority(path: string, check: "private" | "parent" | "ancestor"): void {
+function assertWindowsCacheAuthority(
+  path: string,
+  check: "private" | "parent" | "ancestor" | "stage-directory" | "stage-file" | "stage-new-file",
+  destination?: string,
+): void {
   const systemRoot = process.env.SystemRoot;
   if (!systemRoot || !isAbsolute(systemRoot))
     throw new Error("Trusted scanner cache authority could not be verified.");
@@ -322,6 +360,7 @@ function assertWindowsCacheAuthority(path: string, check: "private" | "parent" |
         SystemRoot: canonicalSystemRoot,
         CLAWSWEEPER_CACHE_AUTHORITY_PATH: path,
         CLAWSWEEPER_CACHE_AUTHORITY_CHECK: check,
+        ...(destination ? { CLAWSWEEPER_CACHE_DESTINATION: destination } : {}),
       },
       timeout: 30_000,
       maxBuffer: 4096,
@@ -404,6 +443,30 @@ function assertPrivateCacheEntry(path: string, kind: "directory" | "file"): void
   if (platform === "darwin") assertDarwinCacheAuthority(path);
 }
 
+function ensurePrivateDirectory(path: string) {
+  if (platform === "win32") {
+    if (!lstatSync(path, { throwIfNoEntry: false })) {
+      // Publish only after the creator's native owner and inherited ACL are verified.
+      // Directory.Move leaves a concurrent creator's destination intact.
+      const staged = path + "." + randomUUID() + ".tmp";
+      mkdirSync(staged);
+      const created = lstatSync(staged);
+      try {
+        assertWindowsCacheAuthority(staged, "stage-directory", path);
+      } finally {
+        if (stillOwnStaging(staged, created)) rmdirSync(staged);
+      }
+    }
+  } else {
+    try {
+      mkdirSync(path, { mode: 0o700 });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+  }
+  assertPrivateCacheEntry(path, "directory");
+}
+
 function assertCacheAncestor(path: string, check: "parent" | "ancestor"): void {
   const stat = lstatSync(path);
   if (!stat.isDirectory() || stat.isSymbolicLink())
@@ -453,35 +516,75 @@ export function ensurePrivateCacheRoot(root: string): string {
   assertCacheAncestor(chain[existing]!, "parent");
   for (let index = existing - 1; index >= 0; index -= 1)
     assertCacheAncestor(chain[index]!, "ancestor");
-  for (let index = existing + 1; index < chain.length; index += 1) {
-    const path = chain[index]!;
-    try {
-      mkdirSync(path, { mode: 0o700 });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    }
-    assertPrivateCacheEntry(path, "directory");
-  }
+  for (let index = existing + 1; index < chain.length; index += 1)
+    ensurePrivateDirectory(chain[index]!);
   return root;
 }
 
-function validCachedArchive(path: string, expectedHash: string): boolean {
-  try {
-    assertPrivateCacheEntry(path, "file");
-    const stat = lstatSync(path);
-    if (stat.size <= 0 || stat.size > MAX_ARCHIVE_BYTES) return false;
-    return sha256(readFileSync(path)) === expectedHash;
-  } catch {
-    return false;
-  }
+function cacheFile(path: string) {
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (stat) assertPrivateCacheEntry(path, "file");
+  return stat;
 }
 
-function cachedBinaryMatches(path: string, expected: Buffer): boolean {
+function sameFile(a: Stats | undefined, b: Stats | undefined) {
+  if (!a || !b) return a === b;
+  return a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.ctimeMs === b.ctimeMs;
+}
+
+function stillOwnStaging(path: string, created: Stats) {
+  const entry = lstatSync(path, { throwIfNoEntry: false });
+  if (entry && (entry.dev !== created.dev || entry.ino !== created.ino))
+    throw new Error("Trusted scanner staging identity changed.");
+  return entry != null;
+}
+
+function matchesCacheFile(path: string, entry: Stats | undefined, bytes: Buffer) {
+  return entry?.size === bytes.length && readFileSync(path).equals(bytes);
+}
+
+function publishCacheFile(path: string, bytes: Buffer, mode: number, previous: Stats | undefined) {
+  const temporary = path + "." + randomUUID() + ".tmp";
+  // Exclusive creation binds cleanup to this writer. A collision never transfers ownership.
+  const fd = openSync(temporary, "wx", mode);
+  const created = fstatSync(fd);
   try {
-    assertPrivateCacheEntry(path, "file");
-    return readFileSync(path).equals(expected);
-  } catch {
-    return false;
+    writeFileSync(fd, bytes);
+    const staging = lstatSync(temporary);
+    if (
+      !sameFile(fstatSync(fd), staging) ||
+      !staging.isFile() ||
+      staging.nlink !== 1 ||
+      !matchesCacheFile(temporary, staging, bytes)
+    )
+      throw new Error("Trusted scanner staging identity changed.");
+    const current = cacheFile(path);
+    if (!sameFile(previous, current)) {
+      if (matchesCacheFile(path, current, bytes)) return;
+      throw new Error("Trusted scanner cache entry changed during installation.");
+    }
+    if (platform === "win32") {
+      assertWindowsCacheAuthority(temporary, current ? "stage-file" : "stage-new-file", path);
+    }
+    if (platform !== "win32" || current) {
+      const winner = cacheFile(path);
+      if (!sameFile(current, winner)) {
+        if (matchesCacheFile(path, winner, bytes)) return;
+        throw new Error("Trusted scanner cache entry changed during installation.");
+      }
+      try {
+        renameSync(temporary, path);
+      } catch (error) {
+        // Windows can refuse replacement while another installer runs the
+        // published scanner. Only an authority-checked, byte-identical winner counts.
+        if (!matchesCacheFile(path, cacheFile(path), bytes)) throw error;
+      }
+    }
+    if (!matchesCacheFile(path, cacheFile(path), bytes))
+      throw new Error("Trusted scanner cache verification failed.");
+  } finally {
+    closeSync(fd);
+    if (stillOwnStaging(temporary, created)) rmSync(temporary);
   }
 }
 
@@ -489,12 +592,7 @@ function ensureManagedCacheDirectory(root: string, segments: readonly string[]):
   let current = ensurePrivateCacheRoot(root);
   for (const segment of segments) {
     current = join(current, segment);
-    try {
-      mkdirSync(current, { mode: 0o700 });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    }
-    assertPrivateCacheEntry(current, "directory");
+    ensurePrivateDirectory(current);
   }
   return current;
 }
@@ -546,9 +644,13 @@ export async function ensureManagedTruffleHog(options: {
     const archivePath = join(cacheDir, "archive.tar.gz");
     const binary = join(cacheDir, artifact.executable);
     let archive: Buffer;
-    if (validCachedArchive(archivePath, artifact.sha256)) {
-      archive = readFileSync(archivePath);
-    } else {
+    const archiveEntry = cacheFile(archivePath);
+    const cached =
+      archiveEntry && archiveEntry.size > 0 && archiveEntry.size <= MAX_ARCHIVE_BYTES
+        ? readFileSync(archivePath)
+        : undefined;
+    if (cached && sha256(cached) === artifact.sha256) archive = cached;
+    else {
       phase = "download";
       const fetchImpl = options.fetchImpl ?? fetch;
       const response = await fetchImpl(artifact.url, {
@@ -569,45 +671,20 @@ export async function ensureManagedTruffleHog(options: {
       if (sha256(archive) !== artifact.sha256)
         throw new ReviewToolBootstrapError({ phase, category: "checksum" });
       phase = "cache";
-      const temporaryArchive = `${archivePath}.${randomUUID()}.tmp`;
-      try {
-        writeFileSync(temporaryArchive, archive, { mode: 0o600, flag: "wx" });
-        rmSync(archivePath, { force: true });
-        renameSync(temporaryArchive, archivePath);
-      } finally {
-        rmSync(temporaryArchive, { force: true });
-      }
+      publishCacheFile(archivePath, archive, 0o600, archiveEntry);
     }
     phase = "archive";
     const executable = extractTarExecutable(archive, artifact.executable);
     if (executable.length === 0 || executable.length > MAX_ARCHIVE_BYTES)
       throw new Error("Trusted scanner executable is invalid.");
     phase = "install";
-    if (!cachedBinaryMatches(binary, executable)) {
-      const temporary = `${binary}.${randomUUID()}.tmp`;
-      try {
-        writeFileSync(temporary, executable, { mode: 0o700, flag: "wx" });
-        rmSync(binary, { force: true });
-        renameSync(temporary, binary);
-      } finally {
-        rmSync(temporary, { force: true });
-      }
-    }
+    const binaryEntry = cacheFile(binary);
+    if (!matchesCacheFile(binary, binaryEntry, executable))
+      publishCacheFile(binary, executable, 0o700, binaryEntry);
     phase = "verify";
-    try {
-      if (!cachedBinaryMatches(binary, executable))
-        throw new Error("Trusted scanner cache verification failed.");
-      if (readTruffleHogVersion(binary) !== TRUFFLEHOG_VERSION)
-        throw new Error("Trusted scanner version check failed.");
-      return binary;
-    } catch (error) {
-      try {
-        rmSync(binary, { force: true });
-      } catch {
-        // The failure remains fail-closed even if a corrupted cache file cannot be removed.
-      }
-      throw error;
-    }
+    if (readTruffleHogVersion(binary) !== TRUFFLEHOG_VERSION)
+      throw new Error("Trusted scanner version check failed.");
+    return binary;
   } catch (error) {
     if (error instanceof ReviewToolBootstrapError) throw error;
     throw new ReviewToolBootstrapError({ phase, category: "failed" });

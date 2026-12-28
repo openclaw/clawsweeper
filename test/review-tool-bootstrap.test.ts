@@ -7,13 +7,14 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { gzipSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 
@@ -21,6 +22,7 @@ import {
   extractTarExecutable,
   darwinAclAllowsUnsafeWriter,
   ensureManagedTruffleHog,
+  ensurePrivateCacheRoot,
   formatReviewToolBootstrapDiagnostic,
   parseReviewToolBootstrapDiagnostic,
   ReviewToolBootstrapError,
@@ -30,6 +32,12 @@ import {
   TRUFFLEHOG_VERSION,
 } from "../dist/review-tool-bootstrap.js";
 
+function freshCache(t: TestContext) {
+  const base = mkdtempSync(join(homedir(), ".clawsweeper-review-tools-"));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  return join(base, "cache");
+}
+
 function bootstrapFailure(phase: string, category: string) {
   return (error: unknown) =>
     error instanceof ReviewToolBootstrapError &&
@@ -38,8 +46,7 @@ function bootstrapFailure(phase: string, category: string) {
 }
 
 test("bootstrap HTTP failures retain only the observed status", async (t) => {
-  const root = mkdtempSync(join(homedir(), ".clawsweeper-review-tools-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = freshCache(t);
   for (const status of [403, 404, 429, 500]) {
     await assert.rejects(
       ensureManagedTruffleHog({
@@ -76,8 +83,7 @@ test("bootstrap HTTP failures retain only the observed status", async (t) => {
 });
 
 test("bootstrap transport failures neither expose text nor infer a cause", async (t) => {
-  const root = mkdtempSync(join(homedir(), ".clawsweeper-review-tools-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = freshCache(t);
   const error = Object.assign(new Error("private proxy credentials /private/operator/cache TLS"), {
     name: "TimeoutError",
     code: "ETIMEDOUT",
@@ -107,8 +113,7 @@ test("bootstrap transport failures neither expose text nor infer a cause", async
 });
 
 test("bootstrap rejects changed download bytes with a checksum diagnostic", async (t) => {
-  const root = mkdtempSync(join(homedir(), ".clawsweeper-review-tools-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = freshCache(t);
   await assert.rejects(
     ensureManagedTruffleHog({
       timeoutMs: 30_000,
@@ -279,8 +284,7 @@ test("review-tool bootstrap extracts only the exact regular executable", () => {
 });
 
 test("review-tool bootstrap rejects an oversized response before reading its body", async (t) => {
-  const root = mkdtempSync(join(homedir(), ".clawsweeper-review-tools-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = freshCache(t);
   const response = new Response("unread", {
     headers: { "content-length": String(256 * 1024 * 1024 + 1) },
   });
@@ -297,10 +301,9 @@ test("review-tool bootstrap rejects an oversized response before reading its bod
 });
 
 test("review-tool bootstrap refuses symlinked managed-cache directories before download", async (t) => {
-  const root = mkdtempSync(join(homedir(), ".clawsweeper-review-tools-"));
+  const root = ensurePrivateCacheRoot(freshCache(t));
   const target = mkdtempSync(join(homedir(), ".clawsweeper-review-tools-target-"));
   t.after(() => {
-    rmSync(root, { recursive: true, force: true });
     rmSync(target, { recursive: true, force: true });
   });
   mkdirSync(root, { recursive: true });
@@ -408,4 +411,34 @@ test("review-tool bootstrap refuses a cache root writable by another principal",
   );
   assert.equal(fetched, false);
   assert.equal(existsSync(marker), false);
+});
+
+test("scanner bootstrap leaves an existing unqualified archive unchanged", async (t) => {
+  const root = freshCache(t);
+  const opts = {
+    timeoutMs: 30_000,
+    env: { CLAWSWEEPER_REVIEW_TOOLS_DIR: root },
+    runtimePlatform: "linux",
+    runtimeArch: "x64",
+  };
+  await assert.rejects(
+    ensureManagedTruffleHog({ ...opts, fetchImpl: async () => new Response("", { status: 503 }) }),
+    bootstrapFailure("download", "http"),
+  );
+  const archive = join(root, "trufflehog", "v" + TRUFFLEHOG_VERSION, "linux-x64", "archive.tar.gz");
+  writeFileSync(archive, "existing operator file", { mode: 0o600, flag: "wx" });
+  allowOtherPrincipalWrites(archive);
+  let fetched = false;
+  await assert.rejects(
+    ensureManagedTruffleHog({
+      ...opts,
+      fetchImpl: async () => {
+        fetched = true;
+        return new Response("");
+      },
+    }),
+    bootstrapFailure("cache", "failed"),
+  );
+  assert.equal(fetched, false);
+  assert.equal(readFileSync(archive, "utf8"), "existing operator file");
 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { once } from "node:events";
 import {
   existsSync,
@@ -46,7 +46,11 @@ test(
   "file login retains native refresh locking and committed guidance across Codex turns",
   {
     skip: process.env.CLAWSWEEPER_TEST_REAL_POLICY !== "1",
-    timeout: 90_000,
+    // The installed Windows consumer runs the complete CLI twice, cold then offline.
+    timeout:
+      process.platform === "win32" && process.env.CLAWSWEEPER_TEST_LOCAL_ENTRY_PATH
+        ? 150_000
+        : 90_000,
   },
   async () => {
     // The scanner deliberately excludes the ClawSweeper installation itself.
@@ -438,16 +442,54 @@ fn main() -> io::Result<()> {
         batch ? args : [cli, ...args],
         { cwd: source, env: cliEnv },
       );
-      const result = await finish(
-        spawn(invocation.command, invocation.args, {
-          cwd: source,
-          env: cliEnv,
-          windowsVerbatimArguments: invocation.windowsVerbatimArguments,
-        }),
-      );
-      assert.equal(JSON.parse(result).status, "completed");
-      assert.equal(refreshes, 1);
+      const runInstalled = async (environment: NodeJS.ProcessEnv) => {
+        const output = await finish(
+          spawn(invocation.command, invocation.args, {
+            cwd: source,
+            env: environment,
+            windowsVerbatimArguments: invocation.windowsVerbatimArguments,
+          }),
+        );
+        assert.equal(JSON.parse(output).status, "completed");
+        assert.ok(reviewedCheckout && !existsSync(reviewedCheckout));
+      };
+      const qualifyWindowsCache =
+        process.platform === "win32" && Boolean(process.env.CLAWSWEEPER_TEST_LOCAL_ENTRY_PATH);
+      if (qualifyWindowsCache) {
+        // Qualify the packaged cold bootstrap even on a runner with its own scanner.
+        cliEnv.PATH = cliEnv.PATH?.split(delimiter)
+          .filter((dir) => !existsSync(join(dir, "trufflehog.exe")))
+          .join(delimiter);
+      }
+      await runInstalled(cliEnv);
       assert.equal(turns, 4);
+      if (qualifyWindowsCache) {
+        const { reviewToolArtifact, TRUFFLEHOG_VERSION } =
+          await import("../dist/review-tool-bootstrap.js");
+        const artifact = reviewToolArtifact(process.platform, process.arch);
+        assert.ok(artifact);
+        const cache = join(
+          root,
+          ".clawsweeper-review-tools",
+          "trufflehog",
+          "v" + TRUFFLEHOG_VERSION,
+          artifact.platform,
+        );
+        const archived = readFileSync(join(cache, "archive.tar.gz"));
+        assert.equal(createHash("sha256").update(archived).digest("hex"), artifact.sha256);
+        assert.ok(existsSync(join(cache, artifact.executable)));
+        // The scanner installer receives the Node proxy settings. A repeated archive
+        // fetch would fail while the model and credential fixtures still use loopback.
+        await runInstalled({
+          ...cliEnv,
+          NODE_USE_ENV_PROXY: "1",
+          HTTP_PROXY: "http://127.0.0.1:1",
+          HTTPS_PROXY: "http://127.0.0.1:1",
+          NO_PROXY: "127.0.0.1,localhost",
+        });
+        assert.equal(turns, 6);
+      }
+      assert.equal(refreshes, 1);
       assert.equal(existsSync(pythonAttempt), false);
       assert.deepEqual(callerState(), before);
       assert.ok(reviewedCheckout && !existsSync(reviewedCheckout));
