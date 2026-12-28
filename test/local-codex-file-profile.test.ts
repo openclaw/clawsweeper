@@ -5,6 +5,7 @@ import { once } from "node:events";
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -22,7 +23,7 @@ import { delimiter, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { zstdDecompressSync } from "node:zlib";
-import test from "node:test";
+import test, { type TestContext, type TestOptions } from "node:test";
 import {
   installedDecisionRepairTestMs,
   writeLocalReviewCodex,
@@ -211,8 +212,27 @@ test(
   },
 );
 
-test(
-  "file login retains native refresh locking and committed guidance across Codex turns",
+function testFileLogins(
+  options: TestOptions,
+  exercise: (t: TestContext, plainFile: boolean) => Promise<void>,
+) {
+  test(
+    "plain saved file login through the installed reviewer",
+    {
+      ...options,
+      skip: options.skip || !process.env.CLAWSWEEPER_TEST_LOCAL_ENTRY_PATH,
+      timeout: 90_000,
+    },
+    (t) => exercise(t, true),
+  );
+  test(
+    "file login retains native refresh locking and committed guidance across Codex turns",
+    options,
+    (t) => exercise(t, false),
+  );
+}
+
+testFileLogins(
   {
     skip: process.env.CLAWSWEEPER_TEST_REAL_POLICY !== "1",
     // The installed matrix additionally exercises same-thread repair and the command deadline.
@@ -220,7 +240,7 @@ test(
       ? 150_000 + installedDecisionRepairTestMs
       : 90_000,
   },
-  async (t) => {
+  async (t, plainFile) => {
     // The scanner deliberately excludes the ClawSweeper installation itself.
     // CI can put TMPDIR inside that installation; the synthetic operator home
     // must be external, just like the profile of an installed-package caller.
@@ -241,7 +261,7 @@ test(
       work = join(root, "work"),
       source = join(root, "source");
     const checkout = join(work, "checkout"),
-      auth = join(root, "fixture-login.json");
+      auth = plainFile ? join(operator, "auth.json") : join(root, "fixture-login.json");
     const env: NodeJS.ProcessEnv = {
       PATH: process.env.PATH,
       SystemRoot: process.env.SystemRoot,
@@ -285,6 +305,7 @@ test(
         }),
         { mode: 0o600 },
       );
+    let modelRequests = 0;
     let turns = 0,
       policies = 0,
       refreshes = 0,
@@ -339,6 +360,7 @@ test(
           res.writeHead(404).end();
           return;
         }
+        modelRequests++;
         const body = await readModelRequest(req);
         if (apiKeyRequests !== undefined) {
           assert.ok(req.headers.authorization === "Bearer fixture-selected-api");
@@ -347,7 +369,11 @@ test(
         } else {
           assert.equal(
             req.headers.authorization,
-            refreshes === 1 ? "Bearer fixture-next" : "Bearer fixture-repaired",
+            plainFile
+              ? "Bearer fixture-initial"
+              : refreshes === 1
+                ? "Bearer fixture-next"
+                : "Bearer fixture-repaired",
           );
           assert.equal(req.headers["chatgpt-account-id"], "fixture-account");
         }
@@ -476,12 +502,21 @@ test(
           reviewedCheckout = output.split(/\r?\n/).find((line: string) => isAbsolute(line));
           assert.ok(reviewedCheckout && existsSync(reviewedCheckout));
           assert.notEqual(realpathSync(reviewedCheckout), source);
-          if (repairScenario) {
+          if (repairScenario || plainFile) {
             // Check the live review's private home before its owner retires the workspace.
             const profiles = join(dirname(dirname(reviewedCheckout)), "codex-profiles");
             const homes = readdirSync(profiles);
             assert.ok(homes.length > 0);
             for (const home of homes) {
+              if (plainFile) {
+                const privateHome = join(profiles, home);
+                assert.notEqual(realpathSync.native(privateHome), realpathSync.native(operator));
+                assert.equal(
+                  realpathSync.native(join(privateHome, "auth.json")),
+                  realpathSync.native(auth),
+                );
+                assert.equal(existsSync(join(privateHome, "AGENTS.override.md")), false);
+              }
               assert.equal(existsSync(join(profiles, home, "sessions")), false);
               assert.equal(existsSync(join(profiles, home, "archived_sessions")), false);
             }
@@ -589,6 +624,136 @@ test(
       );
       save(false);
       const operatorAuth = join(operator, "auth.json");
+      const cli =
+        process.env.CLAWSWEEPER_TEST_LOCAL_ENTRY_PATH ??
+        fileURLToPath(new URL("../dist/clawsweeper-local.js", import.meta.url));
+      const args = [
+        "review",
+        "--base",
+        "review-base",
+        "--target-repo",
+        "openclaw/clawsweeper",
+        "--target-dir",
+        source,
+        "--result-format",
+        "json",
+        "--codex-timeout-ms",
+        "60000",
+      ];
+      const batch = cli.endsWith(".cmd");
+      // The offline installer supplies a guarded Node loader for its package entrypoint.
+      const cliEnv = process.env.CLAWSWEEPER_TEST_LOCAL_ENTRY_PATH
+        ? { ...env, NODE_OPTIONS: process.env.NODE_OPTIONS }
+        : env;
+      const runInstalled = async (
+        environment: NodeJS.ProcessEnv,
+        expectedStatus = 0,
+        diagnostic?: RegExp,
+        selectedTransport = false,
+      ) => {
+        const commandArgs = selectedTransport
+          ? [...args, "--codex-decision-transport", "app-server"]
+          : args;
+        const invocation = resolveSpawnCommand(
+          batch ? cli : process.execPath,
+          batch ? commandArgs : [cli, ...commandArgs],
+          { cwd: source, env: environment },
+        );
+        const output = await finish(
+          spawn(invocation.command, invocation.args, {
+            cwd: source,
+            env: environment,
+            windowsVerbatimArguments: invocation.windowsVerbatimArguments,
+          }),
+          "",
+          expectedStatus,
+          diagnostic,
+          providerFailures === undefined ? undefined : diagnosticExample,
+        );
+        const result = JSON.parse(output);
+        assert.equal(result.status, expectedStatus === 0 ? "completed" : "failed");
+        if (!plainFile || expectedStatus === 0)
+          assert.ok(reviewedCheckout && !existsSync(reviewedCheckout));
+        return result;
+      };
+      if (plainFile) {
+        assert.ok(
+          process.env.CLAWSWEEPER_TEST_LOCAL_ENTRY_PATH,
+          "an installed CLI entry is required",
+        );
+        assert.ok(lstatSync(auth).isFile());
+        assert.equal(lstatSync(auth).nlink, 1);
+        const loginBefore = readFileSync(auth);
+        const configBefore = readFileSync(join(operator, "config.toml"));
+        let canLink = true;
+        let account = "posix";
+        if (process.platform === "win32") {
+          const system = join(process.env.SystemRoot!, "System32");
+          // whoami includes deny-only groups on a filtered administrator token.
+          const adminMember = execFileSync(
+            join(system, "whoami.exe"),
+            ["/groups", "/fo", "csv", "/nh"],
+            { encoding: "utf8", env },
+          ).includes('"S-1-5-32-544"');
+          const elevated = execFileSync(
+            join(system, "WindowsPowerShell", "v1.0", "powershell.exe"),
+            [
+              "-NoProfile",
+              "-NonInteractive",
+              "-Command",
+              "([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)",
+            ],
+            { encoding: "utf8", env },
+          ).trim();
+          assert.match(elevated, /^(True|False)$/);
+          account =
+            elevated === "True"
+              ? "administrator"
+              : adminMember
+                ? "filtered-administrator"
+                : "non-administrator";
+        }
+        const probe = join(root, "file-link-probe");
+        try {
+          symlinkSync(auth, probe, "file");
+        } catch (error) {
+          if (
+            process.platform !== "win32" ||
+            !["EPERM", "EACCES"].includes((error as NodeJS.ErrnoException).code ?? "")
+          )
+            throw error;
+          canLink = false;
+        }
+        if (canLink) {
+          assert.equal(realpathSync.native(probe), realpathSync.native(auth));
+          rmSync(probe);
+        }
+        finalMessage = JSON.stringify((await import("./helpers.ts")).changelogReviewDecision());
+        if (canLink) {
+          const result = await runInstalled(cliEnv);
+          assert.equal(result.reports.length, 1);
+          assert.equal(turns, 2);
+          assert.equal(modelRequests, 2);
+        } else {
+          const result = await runInstalled(cliEnv, 1);
+          assert.match(
+            result.error.message,
+            /Isolated file login requires permission to create file symlinks.*use a dedicated ephemeral review profile/i,
+          );
+          assert.equal(modelRequests, 0);
+        }
+        if (serverError) throw serverError;
+        assert.equal(refreshes, 0);
+        assert.ok(lstatSync(auth).isFile());
+        assert.equal(lstatSync(auth).nlink, 1);
+        assert.deepEqual(readFileSync(auth), loginBefore);
+        assert.deepEqual(readFileSync(join(operator, "config.toml")), configBefore);
+        assert.deepEqual(callerState(), before);
+        t.diagnostic(
+          `plain-file account=${account} file-links=${canLink ? "allowed" : "denied"} review=${canLink ? "completed" : "refused"} model-requests=${modelRequests}`,
+        );
+        return;
+      }
       symlinkSync(relative(operator, auth), operatorAuth, "file");
       const worker = fileURLToPath(new URL("../dist/codex-policy-worker.js", import.meta.url));
       const prepared = JSON.parse(
@@ -673,57 +838,6 @@ fn main() -> io::Result<()> {
       // inspection, settings propagation, report validation and transient cleanup.
       const { changelogReviewDecision } = await import("./helpers.ts");
       finalMessage = JSON.stringify(changelogReviewDecision());
-      const cli =
-        process.env.CLAWSWEEPER_TEST_LOCAL_ENTRY_PATH ??
-        fileURLToPath(new URL("../dist/clawsweeper-local.js", import.meta.url));
-      const args = [
-        "review",
-        "--base",
-        "review-base",
-        "--target-repo",
-        "openclaw/clawsweeper",
-        "--target-dir",
-        source,
-        "--result-format",
-        "json",
-        "--codex-timeout-ms",
-        "60000",
-      ];
-      const batch = cli.endsWith(".cmd");
-      // The offline installer supplies a guarded Node loader for its package entrypoint.
-      const cliEnv = process.env.CLAWSWEEPER_TEST_LOCAL_ENTRY_PATH
-        ? { ...env, NODE_OPTIONS: process.env.NODE_OPTIONS }
-        : env;
-      const runInstalled = async (
-        environment: NodeJS.ProcessEnv,
-        expectedStatus = 0,
-        diagnostic?: RegExp,
-        selectedTransport = false,
-      ) => {
-        const commandArgs = selectedTransport
-          ? [...args, "--codex-decision-transport", "app-server"]
-          : args;
-        const invocation = resolveSpawnCommand(
-          batch ? cli : process.execPath,
-          batch ? commandArgs : [cli, ...commandArgs],
-          { cwd: source, env: environment },
-        );
-        const output = await finish(
-          spawn(invocation.command, invocation.args, {
-            cwd: source,
-            env: environment,
-            windowsVerbatimArguments: invocation.windowsVerbatimArguments,
-          }),
-          "",
-          expectedStatus,
-          diagnostic,
-          providerFailures === undefined ? undefined : diagnosticExample,
-        );
-        const result = JSON.parse(output);
-        assert.equal(result.status, expectedStatus === 0 ? "completed" : "failed");
-        assert.ok(reviewedCheckout && !existsSync(reviewedCheckout));
-        return result;
-      };
       const qualifyScanner = Boolean(process.env.CLAWSWEEPER_TEST_LOCAL_ENTRY_PATH);
       if (qualifyScanner) {
         // Qualify the packaged cold bootstrap even on a runner with its own scanner.
