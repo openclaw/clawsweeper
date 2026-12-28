@@ -163,8 +163,11 @@ The GitHub-hosted Windows CI consumer additionally creates one disposable standa
 account and runs only the installed plain saved-file-login case under its real
 logon token. Default Users-only membership, existing logon access, and read-only
 public inputs are prerequisites; the fixture changes no groups, permissions, or
-sandbox provisioning. The child owns its profile, temporary files, and synthetic
-login. Its same-token file-link probe determines whether the expected result is a
+sandbox provisioning. The read-only assessment covers selected tools plus the
+existing installed package/dependency file inventories and their containing
+directories, with coverage counts in the receipt. The child owns its profile,
+temporary files, and synthetic login. Its same-token file-link probe determines
+whether the expected result is a
 completed review with two model requests or the documented symlink-permission
 refusal with zero requests. Both paths require zero refreshes and unchanged login
 and configuration bytes. The receipt records the actual image and cleanup: the

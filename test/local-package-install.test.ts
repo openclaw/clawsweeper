@@ -604,6 +604,29 @@ if (process.argv[1] && realpathSync.native(process.argv[1]).startsWith(${JSON.st
     if (process.env.CLAWSWEEPER_TEST_STANDARD_ACCOUNT === "1") {
       assert.equal(process.platform, "win32");
       assert.ok(qualifyFileProfile && input, "standard-account proof needs the canonical envelope");
+      const publicFiles = new Map<string, { path: string; sha256: string }>();
+      const publicDirectories = new Set<string>();
+      for (const { path: packageRoot, files } of [
+        { path: installed, files: staged },
+        ...dependencyTrees,
+      ]) {
+        publicDirectories.add(packageRoot);
+        for (const file of files) {
+          const path = join(packageRoot, file.path);
+          publicFiles.set(path, { path, sha256: file.sha256.toUpperCase() });
+          for (
+            let directory = dirname(path);
+            directory !== packageRoot;
+            directory = dirname(directory)
+          )
+            publicDirectories.add(directory);
+        }
+      }
+      const publicInventory = join(root, "standard-public-inputs.json");
+      writeFileSync(
+        publicInventory,
+        JSON.stringify({ files: [...publicFiles.values()], directories: [...publicDirectories] }),
+      );
       const standard = run(
         "pwsh.exe",
         [
@@ -620,6 +643,8 @@ if (process.argv[1] && realpathSync.native(process.argv[1]).startsWith(${JSON.st
           guard,
           "-Node",
           process.execPath,
+          "-PublicInventory",
+          publicInventory,
         ],
         { timeout: 180_000 },
       );
@@ -629,6 +654,13 @@ if (process.argv[1] && realpathSync.native(process.argv[1]).startsWith(${JSON.st
       assert.equal(observed.schema, "clawsweeper-standard-file-login-v1");
       assert.equal(observed.token.account, "non-administrator");
       assert.equal(observed.token.usersOnly, true);
+      assert.equal(observed.token.publicInputsReadOnly, true);
+      assert.equal(
+        observed.token.publicInputScope,
+        "selected-tools-and-installed-package-dependency-inventories",
+      );
+      assert.equal(observed.token.installedInputFiles, publicFiles.size);
+      assert.equal(observed.token.installedInputDirectories, publicDirectories.size);
       assert.match(
         observed.token.outcome,
         /^(allowed review=completed model-requests=2|denied review=refused model-requests=0)$/,

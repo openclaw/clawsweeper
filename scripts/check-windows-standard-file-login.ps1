@@ -4,6 +4,7 @@ param(
     [string]$Entry,
     [string]$Guard,
     [string]$Node,
+    [string]$PublicInventory,
     [switch]$Child,
     [string]$InputFile,
     [string]$ExpectedSid
@@ -71,22 +72,23 @@ if ($Child) {
             [Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor
             [Security.AccessControl.FileSystemRights]::ChangePermissions -bor
             [Security.AccessControl.FileSystemRights]::TakeOwnership
-        foreach ($path in @($InputFile) + @($inputData.files | ForEach-Object { $_.path })) {
+        $filePaths = @(@($InputFile) + @($inputData.files | ForEach-Object { $_.path }) | Sort-Object -Unique)
+        $directoryPaths = @(@($inputData.directories) + @($filePaths | ForEach-Object { Split-Path $_ }) | Sort-Object -Unique)
+        foreach ($path in @($filePaths + $directoryPaths | Sort-Object -Unique)) {
             $item = Get-Item -LiteralPath $path
-            if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-                throw 'Public fixture inputs must be regular files.'
+            if ($item.PSIsContainer -ne ($path -in $directoryPaths) -or
+                ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw 'Public fixture inputs must have their inventoried regular file or directory type.'
             }
-            foreach ($check in @($path, (Split-Path $path))) {
-                $acl = Get-Acl -LiteralPath $check
-                if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ceq $ExpectedSid) {
-                    throw 'Public inputs must remain owned by the parent.'
-                }
-                foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
-                    if ($rule.IdentityReference.Value -cin $sids -and
-                        !($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and
-                        $rule.AccessControlType -eq 'Allow' -and ($rule.FileSystemRights -band $writeRights)) {
-                        throw 'Existing public input access is writable by the standard account; qualification refused.'
-                    }
+            $acl = Get-Acl -LiteralPath $path
+            if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ceq $ExpectedSid) {
+                throw 'Public inputs must remain owned by the parent.'
+            }
+            foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+                if ($rule.IdentityReference.Value -cin $sids -and
+                    !($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and
+                    $rule.AccessControlType -eq 'Allow' -and ($rule.FileSystemRights -band $writeRights)) {
+                    throw 'Existing public input access is writable by the standard account; qualification refused.'
                 }
             }
         }
@@ -132,6 +134,9 @@ if ($Child) {
             outcome = $result[0].Groups[1].Value; refreshes = 0
             sourceAuthUnchanged = $true; sourceConfigUnchanged = $true; singleLink = $true
             profileOwned = $true; tempOwned = $true; publicInputsReadOnly = $true
+            publicInputScope = 'selected-tools-and-installed-package-dependency-inventories'
+            installedInputFiles = $inputData.inventoryFileCount; installedInputDirectories = $inputData.directories.Count
+            publicInputFiles = $filePaths.Count; publicInputDirectories = $directoryPaths.Count
         } | ConvertTo-Json -Compress | Write-Output
         exit 0
     } catch {
@@ -198,18 +203,24 @@ try {
     $gitVersion = & $git --version
     if ((Split-Path -Leaf $Entry) -cne 'clawsweeper.cmd') { throw 'The installed public CMD entry is required.' }
     $testFile = Join-Path $SourceRoot 'test/local-codex-file-profile.test.ts'
-    $files = @($Node, $git, $codex, $Entry, $Guard, $testFile, $PSCommandPath) | ForEach-Object {
+    $inventory = Get-Content -Raw -LiteralPath $PublicInventory | ConvertFrom-Json
+    $selectedFiles = @($Node, $git, $codex, $Entry, $Guard, $testFile, $PSCommandPath, $PublicInventory) | ForEach-Object {
         $path = (Get-Item -LiteralPath $_).FullName
+        @{ path = $path; sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash }
+    }
+    $files = @(@($selectedFiles) + @($inventory.files) | Sort-Object -Property path -Unique)
+    $directories = @($inventory.directories | Sort-Object -Unique)
+    foreach ($path in @($files | ForEach-Object { $_.path }) + $directories) {
         if ($path.StartsWith($env:USERPROFILE + '\', [StringComparison]::OrdinalIgnoreCase)) {
             throw 'Public inputs cannot come from the administrator profile.'
         }
-        @{ path = $path; sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash }
     }
     $runName = 'clawsweeper-standard-' + [Guid]::NewGuid().ToString('N')
     $inputPath = Join-Path (Split-Path $Guard) 'standard-file-login-inputs.json'
     @{
         runName = $runName; node = $Node; git = $git; codex = $codex
         entry = $Entry; guard = $Guard; test = $testFile; files = $files
+        directories = $directories; inventoryFileCount = $inventory.files.Count
     } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $inputPath
     $name = 'cs' + [Guid]::NewGuid().ToString('N').Substring(0, 12)
     $password = [Security.SecureString]::new()
