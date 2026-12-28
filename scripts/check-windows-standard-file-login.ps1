@@ -140,7 +140,7 @@ $account = $null
 $process = $null
 $password = $null
 $failure = $null
-$cleanupFailure = $null
+$cleanupFailures = @()
 $inputPath = $null
 $accountCreated = $false
 $accountRemoved = $false
@@ -255,7 +255,11 @@ try {
         if ($account) {
             $sid = $account.SID.Value
             if ((Get-LocalUser -Name $account.Name).SID.Value -cne $sid) { throw 'Fixture account identity changed.' }
-            if ($process -and !$process.HasExited) { $process.Kill($true); $process.WaitForExit(10000) | Out-Null }
+            # Tree termination can fail after stopping only some descendants. Record that failure
+            # and still run the existing SID-scoped cleanup before deciding whether the profile is idle.
+            try {
+                if ($process -and !$process.HasExited) { $process.Kill($true); $process.WaitForExit(10000) | Out-Null }
+            } catch { $cleanupFailures += $_ }
             $remaining = @(Get-AccountProcesses $sid)
             if ($remaining.Count -ne 0 -and !$failure) { $failure = 'The named test left fixture processes alive.' }
             foreach ($item in $remaining) {
@@ -272,7 +276,8 @@ try {
                     $owner = Invoke-CimMethod -InputObject $current -MethodName GetOwnerSid
                     if ($owner.ReturnValue -ne 0 -or $owner.Sid -cne $sid) { throw 'Fixture process identity changed.' }
                     $held.Kill()
-                } finally { if ($held) { $held.Dispose() } }
+                } catch { $cleanupFailures += $_ }
+                finally { if ($held) { $held.Dispose() } }
             }
             $deadline = (Get-Date).AddSeconds(20)
             do {
@@ -287,29 +292,29 @@ try {
             foreach ($profile in $profiles) { $profile | Remove-CimInstance }
             if (@(Get-CimInstance Win32_UserProfile -Filter "SID='$sid'").Count -ne 0) { throw 'Fixture profile removal failed.' }
         }
-    } catch { $cleanupFailure = $_ }
+    } catch { $cleanupFailures += $_ }
     if ($account) {
         try {
             if ((Get-LocalUser -Name $account.Name).SID.Value -cne $account.SID.Value) { throw 'Fixture account identity changed.' }
             Remove-LocalUser -SID $account.SID
             if (Get-LocalUser -SID $account.SID -ErrorAction SilentlyContinue) { throw 'Fixture account removal failed.' }
             $accountRemoved = $true
-        } catch { $cleanupFailure = $_ }
+        } catch { $cleanupFailures += $_ }
     }
     if ($inputPath -and (Test-Path -LiteralPath $inputPath)) {
-        try { Remove-Item -LiteralPath $inputPath } catch { $cleanupFailure = $_ }
+        try { Remove-Item -LiteralPath $inputPath } catch { $cleanupFailures += $_ }
     }
     if ($process) { $process.Dispose() }
     if ($password) { $password.Dispose() }
 }
-if ($failure -or $cleanupFailure) {
+if ($failure -or $cleanupFailures) {
     Write-Output ('standard-file-login-prerequisite ' + (@{
         stage = $stage; accountCreated = $accountCreated; accountRemoved = $accountRemoved
         image = $env:ImageOS; imageVersion = $env:ImageVersion
         os = if ($os) { $os.Caption } else { $null }; build = if ($os) { $os.BuildNumber } else { $null }
     } | ConvertTo-Json -Compress))
     if ($failure) { Write-Error $failure -ErrorAction Continue }
-    if ($cleanupFailure) { Write-Error $cleanupFailure -ErrorAction Continue }
+    foreach ($cleanupFailure in $cleanupFailures) { Write-Error $cleanupFailure -ErrorAction Continue }
     [Console]::Error.WriteLine('[windows-standard-file-login] FAILED (exit 1)')
     exit 1
 }
