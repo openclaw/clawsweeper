@@ -23,6 +23,10 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { zstdDecompressSync } from "node:zlib";
 import test from "node:test";
+import {
+  installedDecisionRepairTestMs,
+  writeLocalReviewCodex,
+} from "./helpers/local-review-codex.ts";
 import { resolveSpawnCommand } from "../dist/command.js";
 import { spawnCodex, terminateCodexProcessTree } from "../dist/codex-spawn.js";
 
@@ -209,12 +213,10 @@ test(
     skip: process.env.CLAWSWEEPER_TEST_REAL_POLICY !== "1",
     // macOS additionally qualifies the stock launcher repair and deadline through the installed CLI.
     timeout: process.env.CLAWSWEEPER_TEST_LOCAL_ENTRY_PATH
-      ? process.platform === "darwin"
-        ? 240_000
-        : 150_000
+      ? 150_000 + installedDecisionRepairTestMs
       : 90_000,
   },
-  async () => {
+  async (t) => {
     // The scanner deliberately excludes the ClawSweeper installation itself.
     // CI can put TMPDIR inside that installation; the synthetic operator home
     // must be external, just like the profile of an installed-package caller.
@@ -284,7 +286,7 @@ test(
       refreshes = 0,
       serverError: unknown;
     let finalMessage = "review complete";
-    let repairScenario: "correct" | "invalid" | "wrapper" | "timeout" | undefined;
+    let repairScenario: "correct" | "invalid" | "wrapper" | "opted" | "timeout" | undefined;
     let scenarioRequests = 0;
     let repairSession: string | undefined, repairThread: string | undefined;
     let challenges = 0;
@@ -363,13 +365,11 @@ test(
           }
           if (scenarioRequests === 2 && repairScenario === "correct" && refreshes === 1) {
             assert.ok(++challenges <= 2);
-            res
-              .writeHead(401, { "content-type": "application/json" })
-              .end(
-                JSON.stringify({
-                  error: { message: "Synthetic access token expired", code: "token_expired" },
-                }),
-              );
+            res.writeHead(401, { "content-type": "application/json" }).end(
+              JSON.stringify({
+                error: { message: "Synthetic access token expired", code: "token_expired" },
+              }),
+            );
             return;
           }
           requested = ++scenarioRequests;
@@ -660,27 +660,26 @@ fn main() -> io::Result<()> {
       const cliEnv = process.env.CLAWSWEEPER_TEST_LOCAL_ENTRY_PATH
         ? { ...env, NODE_OPTIONS: process.env.NODE_OPTIONS }
         : env;
-      const invocation = resolveSpawnCommand(
-        batch ? cli : process.execPath,
-        batch ? args : [cli, ...args],
-        { cwd: source, env: cliEnv },
-      );
       const runInstalled = async (
         environment: NodeJS.ProcessEnv,
         expectedStatus = 0,
-        timeoutMs = 60000,
         diagnostic?: RegExp,
+        selectedTransport = false,
       ) => {
+        const commandArgs = selectedTransport
+          ? [...args, "--codex-decision-transport", "app-server"]
+          : args;
+        const invocation = resolveSpawnCommand(
+          batch ? cli : process.execPath,
+          batch ? commandArgs : [cli, ...commandArgs],
+          { cwd: source, env: environment },
+        );
         const output = await finish(
-          spawn(
-            invocation.command,
-            invocation.args.map((arg) => (arg === "60000" ? String(timeoutMs) : arg)),
-            {
-              cwd: source,
-              env: environment,
-              windowsVerbatimArguments: invocation.windowsVerbatimArguments,
-            },
-          ),
+          spawn(invocation.command, invocation.args, {
+            cwd: source,
+            env: environment,
+            windowsVerbatimArguments: invocation.windowsVerbatimArguments,
+          }),
           "",
           expectedStatus,
           diagnostic,
@@ -692,12 +691,21 @@ fn main() -> io::Result<()> {
       if (qualifyScanner) {
         // Qualify the packaged cold bootstrap even on a runner with its own scanner.
         cliEnv.PATH = cliEnv.PATH?.split(delimiter)
-          .filter(
-            (dir) =>
-              !existsSync(
-                join(dir, process.platform === "win32" ? "trufflehog.exe" : "trufflehog"),
-              ),
-          )
+          .flatMap((dir, index) => {
+            if (
+              !existsSync(join(dir, process.platform === "win32" ? "trufflehog.exe" : "trufflehog"))
+            )
+              return [dir];
+            // A shared macOS tools directory can contain both the scanner and Git.
+            // Keep its Git at the same priority: Apple's fallback may run Xcode's
+            // cache initializer inside the read-only review during source inspection.
+            const git = join(dir, "git");
+            if (process.platform !== "darwin" || !existsSync(git)) return [];
+            const tools = join(root, `scanner-free-git-${index}`);
+            mkdirSync(tools);
+            symlinkSync(git, join(tools, "git"));
+            return [tools];
+          })
           .join(delimiter);
       }
       await runInstalled(cliEnv);
@@ -759,27 +767,46 @@ fn main() -> io::Result<()> {
             "#!/bin/sh\nexec '" + forwarded.replaceAll("'", "'\\''") + '\' "$@"\n',
             { mode: 0o700 },
           );
-          for (const scenario of ["correct", "invalid", "wrapper", "timeout"] as const) {
+          for (const scenario of ["correct", "invalid", "wrapper", "opted", "timeout"] as const) {
             repairScenario = scenario;
             scenarioRequests = 0;
-            const configured = scenario === "wrapper";
+            const configured = scenario === "wrapper" || scenario === "opted";
             await runInstalled(
               configured ? { ...offline, CODEX_BIN: wrapper } : offline,
-              scenario === "correct" ? 0 : 1,
-              scenario === "timeout" ? 15000 : 60000,
-              configured
+              scenario === "correct" || scenario === "opted" ? 0 : 1,
+              scenario === "wrapper"
                 ? /configured Codex launcher could not resume its ephemeral decision/
                 : scenario === "invalid"
                   ? /decision.repair.turn.*failed/i
                   : scenario === "timeout"
                     ? /timed out|timeout/i
                     : /decision.repair.turn/i,
+              scenario === "opted",
             );
             if (serverError) throw serverError;
-            assert.equal(scenarioRequests, scenario === "timeout" ? 1 : configured ? 2 : 3);
+            assert.equal(
+              scenarioRequests,
+              scenario === "timeout" ? 1 : scenario === "wrapper" ? 2 : 3,
+            );
+            t.diagnostic(`${scenario}: ${scenarioRequests} accepted model requests`);
           }
           assert.ok(activeResponseClosed);
           await activeResponseClosed;
+          const settingsOnly = join(root, "settings-only");
+          mkdirSync(settingsOnly);
+          const capture = join(settingsOnly, "unexpected-exec.json");
+          await runInstalled(
+            {
+              ...offline,
+              CODEX_BIN: writeLocalReviewCodex(settingsOnly),
+              LOCAL_REVIEW_CAPTURE: capture,
+            },
+            1,
+            /did not establish the required ephemeral read-only review thread/,
+            true,
+          );
+          assert.equal(existsSync(capture), false);
+
           assert.equal(refreshes, 2);
           assert.equal(challenges, 2);
           assert.equal(

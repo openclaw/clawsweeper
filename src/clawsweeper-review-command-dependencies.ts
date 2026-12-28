@@ -1,4 +1,4 @@
-import type { LocalCodexEnvironment } from "./local-review-policy.js";
+import type { LocalCodexEnvironment, LocalDecisionThread } from "./local-review-policy.js";
 import type { RequiredDocsSources } from "./issue-docs-close-evidence.js";
 import type { ActionEvent } from "./action-ledger.js";
 import type { ActionEventReasonCode, ActionEventStatus } from "./action-ledger.js";
@@ -324,7 +324,7 @@ export interface CreateReviewCommandWorkflowDependencies {
     timeoutMs: number;
   }) => CodexProcessResult;
   runCodex: (options: {
-    localDecisionThread?: boolean | undefined;
+    localDecisionThread?: LocalDecisionThread | undefined;
     localCodexEnv?: LocalCodexEnvironment | undefined;
     localReview?: boolean;
     item: Item;

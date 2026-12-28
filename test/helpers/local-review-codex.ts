@@ -1,6 +1,13 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+// macOS exercises four extra installed CLI invocations, each with its own
+// existing deadline. Allow their combined time only in the enclosing fixture.
+export const installedDecisionRepairTestMs =
+  process.platform === "darwin" && process.env.CLAWSWEEPER_TEST_REAL_POLICY === "1"
+    ? 4 * 60_000
+    : 0;
+
 // Shared with the CommonJS commit-review fixtures. The app-server keeps stdin
 // open until it has answered config/read, just like the genuine executable.
 export const policyServerFixture = `let pending = "";

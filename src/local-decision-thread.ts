@@ -86,7 +86,13 @@ export async function runLocalDecisionThread(options: {
       if (reply.id !== requestId) throw new Error("Unexpected Codex app-server response id.");
       if (reply.error) {
         // This is the only fallback, before turn/start can submit any model work.
-        if (method === "thread/start" && asRecord(reply.error).code === -32601) return undefined;
+        if (method === "thread/start" && asRecord(reply.error).code === -32601) {
+          if (settings.required)
+            throw new Error(
+              "The selected launcher does not support app-server decision threads. Omit --codex-decision-transport to use its exec interface.",
+            );
+          return undefined;
+        }
         throw new Error(`Codex app-server rejected ${method}.`);
       }
       return requireRecord(reply.result, "Codex app-server result");

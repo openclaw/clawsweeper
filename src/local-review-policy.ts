@@ -25,10 +25,12 @@ export type LocalCodexEnvironment = {
   PATH?: string | undefined;
 };
 
+export type LocalDecisionThread = "stock" | "requested";
+
 export interface LocalReviewSettings {
   fallbacks: string[];
   model: string | null;
-  localDecisionThread?: boolean | undefined;
+  localDecisionThread?: LocalDecisionThread | undefined;
   localCodexEnv?: LocalCodexEnvironment | undefined;
 }
 
@@ -123,11 +125,10 @@ function operatorLauncher(
   return location;
 }
 
-function stockCodexEntrypoint(launcher: string): boolean {
+function stockCodexEntrypoint(executable: string): boolean {
   // A PATH or configured wrapper can apply policy specifically to exec. Only
   // the published standalone and npm entrypoints opt into the thread API.
   try {
-    const executable = realpathSync.native(launcher);
     const parent = dirname(executable);
     if (basename(parent) !== "bin") return false;
     const root = dirname(parent);
@@ -151,20 +152,37 @@ export function readLocalReviewSettings(
   source: string,
   workspace: string,
   requestedModel: string,
-  auth: Pick<CodexEnvOptions, "preserveCodexAuth"> = {},
+  options: Pick<CodexEnvOptions, "preserveCodexAuth"> & {
+    decisionTransport?: "app-server" | undefined;
+  } = {},
 ): LocalReviewSettings {
   if (agentRunner() !== "codex") return { fallbacks: [], model: null };
   // Resolve in the caller's lookup context before settings, inspection and inference
   // enter separate private directories.
-  const env = untrustedCodexEnv({ preserveCodexAuth: auth.preserveCodexAuth });
+  const env = untrustedCodexEnv({ preserveCodexAuth: options.preserveCodexAuth });
   const localCodexEnv: LocalCodexEnvironment = {};
   const root = realpathSync.native(source);
   const selected = codexProcessCommand(env, process.platform, root);
   const launcher = operatorLauncher(root, env, selected);
-  const localDecisionThread =
-    process.platform === "darwin" &&
-    !env.CODEX_BIN_ARGS?.trim() &&
-    stockCodexEntrypoint(launcher ?? selected);
+  let localDecisionThread: LocalDecisionThread | undefined;
+  if (process.platform === "darwin") {
+    let executable: string | undefined;
+    try {
+      executable = realpathSync.native(launcher ?? selected);
+    } catch {
+      // Settings normally diagnoses a missing launcher. The explicit transport
+      // requires a positively resolved external entrypoint before that probe.
+    }
+    if (executable && outsideSource(root, executable)) {
+      if (options.decisionTransport) localDecisionThread = "requested";
+      else if (!env.CODEX_BIN_ARGS?.trim() && stockCodexEntrypoint(executable))
+        localDecisionThread = "stock";
+    }
+  }
+  if (options.decisionTransport && !localDecisionThread)
+    throw new UserFacingCommandError(
+      "The app-server decision transport requires a supported local Codex launcher outside the reviewed checkout.",
+    );
   if (launcher) Object.assign(localCodexEnv, boundCodexLauncher(env, selected, launcher));
   const searchPath = operatorSearchPath(root, env);
   if (searchPath !== undefined) localCodexEnv.PATH = searchPath;
@@ -247,7 +265,7 @@ export function readLocalReviewSettings(
   const explicit = requestedModel.trim();
   if (explicit && explicit !== PUBLIC_CODEX_MODEL) settings.model = explicit;
   settings.localCodexEnv = { ...localCodexEnv, ...settings.localCodexEnv };
-  if (localDecisionThread) settings.localDecisionThread = true;
+  if (localDecisionThread) settings.localDecisionThread = localDecisionThread;
   return settings;
 }
 

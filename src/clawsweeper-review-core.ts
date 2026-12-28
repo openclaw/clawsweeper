@@ -1,4 +1,4 @@
-import type { LocalCodexEnvironment } from "./local-review-policy.js";
+import type { LocalCodexEnvironment, LocalDecisionThread } from "./local-review-policy.js";
 import { offlineLfsConfig } from "./clawsweeper-review-lfs.js";
 import {
   chmodSync,
@@ -889,7 +889,7 @@ ${extra}
   }
 
   function runCodex(options: {
-    localDecisionThread?: boolean | undefined;
+    localDecisionThread?: LocalDecisionThread | undefined;
     localCodexEnv?: LocalCodexEnvironment | undefined;
     item: Item;
     context: ItemContext;
@@ -1068,7 +1068,13 @@ ${extra}
         options.localDecisionThread &&
         options.localCodexEnv?.CODEX_HOME &&
         options.sandboxMode === "read-only"
-          ? { privateThread: { schemaPath, proofScratchDir } }
+          ? {
+              privateThread: {
+                schemaPath,
+                proofScratchDir,
+                required: options.localDecisionThread === "requested",
+              },
+            }
           : {}),
         item: { repo: options.item.repo, number: options.item.number, kind: options.item.kind },
       },

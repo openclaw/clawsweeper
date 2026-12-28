@@ -68,6 +68,13 @@ thread closes with the review and does not create a saved conversation. An expli
 configured wrapper keeps its existing exec behavior unless it selects a stock Codex
 entrypoint directly. If the wrapper cannot resume an ephemeral thread, the command
 reports the failed repair. A clean decision needs one turn.
+
+To use a trusted wrapper that implements Codex inference over stdio, pass
+`--codex-decision-transport app-server` to the local review command. Its configured
+launcher and prefix must apply the same provider, credentials, permissions and tool
+policy to `app-server` as they do to `exec`. The wrapper must forward initialization,
+configuration reads, ephemeral thread creation and review turns. A failed transport
+request ends the review. Omit the option to use the wrapper's usual exec behavior.
 The reviewer reads the committed root and scoped guides from its checkout. Codex excludes
 the operator profile’s global `AGENTS.md` and `AGENTS.override.md` on every turn. The shell
 keeps its normal home directory. Codex resolves the trusted project’s model,
