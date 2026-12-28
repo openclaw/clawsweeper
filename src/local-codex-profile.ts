@@ -106,7 +106,7 @@ export function executionPolicy(value: unknown, source: string) {
   const preserved: Table = {};
   if (features.network_proxy != null)
     preserved.network_proxy = networkProxy(features.network_proxy);
-  for (const key of ["credential_masking", "shell_tool"]) {
+  for (const key of ["credential_masking", "prefer_mxc", "shell_tool"]) {
     const setting = features[key];
     if (setting == null) continue;
     if (typeof setting !== "boolean") throw new ProfileError("policy");

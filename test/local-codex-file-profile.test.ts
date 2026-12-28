@@ -424,6 +424,7 @@ test(
           'sandbox_mode="read-only"',
           // Codex serializes the Windows table on every OS when projecting this legacy flag.
           "features.experimental_windows_sandbox=true",
+          "features.prefer_mxc=false",
           'features.network_proxy={enabled=true, mode="limited"}',
           'chatgpt_base_url="' + endpoint + '/backend-api"',
           "[model_providers.fixture]",
@@ -448,6 +449,7 @@ test(
       assert.match(projected, /"network_proxy" = \{ [^\n}]*"enabled" = true/);
       assert.match(projected, /"mode" = "limited"/);
       assert.match(projected, /"sandbox" = "unelevated"/);
+      assert.match(projected, /"prefer_mxc" = false/);
       // Hold the actual source lock at the native ABI boundary. A per-review lock
       // lets Codex persist the new token before the holder releases its descriptor.
       const lockCode = `use std::{env, fs::OpenOptions, io};

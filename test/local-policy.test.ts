@@ -557,32 +557,37 @@ test(
       assert.equal(selected.model_provider, "primary");
       assert.equal(selected.model_providers.secondary.base_url, "http://localhost/secondary");
       const previous = readFileSync(config, "utf8");
-      writeFileSync(
-        config,
-        [
-          'default_permissions="review"',
-          'features.network_proxy={enabled=true, mode="limited"}',
-          previous,
-          "[permissions.review.filesystem]",
-          '":root"="read"',
-          "[permissions.review.network]",
-          "enabled=true",
-          "[permissions.review.network.domains]",
-          '"fixture.invalid"="allow"',
-        ].join("\n"),
-      );
-      const prepared = readLocalReviewSettings(source, workspace, "internal");
-      const original = await readVendorConfig(workspace, process.env);
-      const isolated = await readVendorConfig(workspace, {
-        ...process.env,
-        ...prepared.localCodexEnv,
-      });
-      assert.equal(original.default_permissions, "review");
-      assert.deepEqual(original.features.network_proxy, { enabled: true, mode: "limited" });
-      assert.equal(original.permissions.review.network.domains["fixture.invalid"], "allow");
-      assert.equal(isolated.default_permissions, original.default_permissions);
-      assert.deepEqual(isolated.features.network_proxy, original.features.network_proxy);
-      assert.deepEqual(isolated.permissions.review.network, original.permissions.review.network);
+      for (const preferMxc of [undefined, false, true]) {
+        writeFileSync(
+          config,
+          [
+            'default_permissions="review"',
+            'features.network_proxy={enabled=true, mode="limited"}',
+            ...(preferMxc === undefined ? [] : [`features.prefer_mxc=${preferMxc}`]),
+            previous,
+            "[permissions.review.filesystem]",
+            '":root"="read"',
+            "[permissions.review.network]",
+            "enabled=true",
+            "[permissions.review.network.domains]",
+            '"fixture.invalid"="allow"',
+          ].join("\n"),
+        );
+        const prepared = readLocalReviewSettings(source, workspace, "internal");
+        const original = await readVendorConfig(workspace, process.env);
+        const isolated = await readVendorConfig(workspace, {
+          ...process.env,
+          ...prepared.localCodexEnv,
+        });
+        assert.equal(original.features.prefer_mxc, preferMxc);
+        assert.equal(isolated.features.prefer_mxc, preferMxc);
+        assert.equal(original.default_permissions, "review");
+        assert.deepEqual(original.features.network_proxy, { enabled: true, mode: "limited" });
+        assert.equal(original.permissions.review.network.domains["fixture.invalid"], "allow");
+        assert.equal(isolated.default_permissions, original.default_permissions);
+        assert.deepEqual(isolated.features.network_proxy, original.features.network_proxy);
+        assert.deepEqual(isolated.permissions.review.network, original.permissions.review.network);
+      }
       writeFileSync(config, previous);
       writeFileSync(
         config,

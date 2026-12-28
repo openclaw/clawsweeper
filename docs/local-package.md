@@ -70,6 +70,9 @@ A file-backed login shares the original login file and its refresh lock. On Wind
 needs an enabled sandbox backend to run read-only shell tools with approvals disabled.
 The package test uses the native restricted-token backend. Codex accepts
 `windows.sandbox = "unelevated"` and its older `features.experimental_windows_sandbox` setting.
+The private profile preserves `features.prefer_mxc`. When enabled, Codex can select MXC if the
+host and policy support it. Elevated sandbox provisioning belongs to a single Codex home.
+Reusing that identity in the isolated review home requires upstream Codex support.
 A saved login also requires file symlink permission. Ephemeral profiles can use environment-backed
 credentials. Keyring and auto stores, profiles with active execution rules, and providers
 with inline secrets require a separately configured supported review profile.
