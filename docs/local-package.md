@@ -61,8 +61,10 @@ The reviewer reads the committed root and scoped guides from its checkout. Codex
 the operator profile’s global `AGENTS.md` and `AGENTS.override.md` on every turn. The shell
 keeps its normal home directory. Codex resolves the trusted project’s model,
 then checks the operator’s inference route and managed requirements in the private home.
-A file-backed login shares the original login file and its refresh lock. Windows requires
-file symlink permission for a saved login. Ephemeral profiles can use environment-backed
+A file-backed login shares the original login file and its refresh lock. On Windows, Codex
+needs an enabled sandbox backend to run read-only shell tools with approvals disabled.
+The package test uses the native restricted-token backend (`windows.sandbox = "unelevated"`).
+A saved login also requires file symlink permission. Ephemeral profiles can use environment-backed
 credentials. Keyring and auto stores, profiles with active execution rules, and providers
 with inline secrets require a separately configured supported review profile.
 

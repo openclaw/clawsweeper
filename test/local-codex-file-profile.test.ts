@@ -312,6 +312,8 @@ test(
           'forced_chatgpt_workspace_id="fixture-account"',
           'approval_policy="never"',
           'sandbox_mode="read-only"',
+          // Without a Windows backend, Codex must refuse restricted commands under "never".
+          ...(process.platform === "win32" ? ['windows.sandbox="unelevated"'] : []),
           'chatgpt_base_url="' + endpoint + '/backend-api"',
           "[model_providers.fixture]",
           'name="Fixture"',
