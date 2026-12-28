@@ -15,22 +15,24 @@ export async function runPolicyFixture(
     });
   } catch (error) {
     bodyFailure = { error };
-    test.diagnostic(`Source-policy check failed during ${stage}`);
-    throw error;
-  } finally {
-    try {
-      owner.cleanup();
-    } catch (error) {
-      test.diagnostic(`Source-policy cleanup failed after ${stage}`);
-      if (!bodyFailure) throw error;
-      // TAP prints the aggregate message without its errors array.
-      throw new AggregateError(
-        [bodyFailure.error, error],
-        `Source-policy check: ${String(bodyFailure.error)}\nFixture cleanup: ${String(error)}`,
-        { cause: error },
-      );
-    }
   }
+  let cleanupFailure: { error: unknown } | undefined;
+  try {
+    owner.cleanup();
+  } catch (error) {
+    cleanupFailure = { error };
+  }
+  if (bodyFailure) test.diagnostic(`Source-policy check failed during ${stage}`);
+  if (cleanupFailure) {
+    test.diagnostic(`Source-policy cleanup failed after ${stage}`);
+    if (!bodyFailure) throw cleanupFailure.error;
+    // TAP prints the aggregate message without its errors array.
+    throw new AggregateError(
+      [bodyFailure.error, cleanupFailure.error],
+      `Source-policy check: ${String(bodyFailure.error)}\nFixture cleanup: ${String(cleanupFailure.error)}`,
+    );
+  }
+  if (bodyFailure) throw bodyFailure.error;
 }
 
 // The decision repair matrix runs extra installed CLI invocations, each with its own
