@@ -29,7 +29,7 @@ function fixture(overrides: Record<string, unknown> = {}, reporter = "reporter")
   const botComment = {
     id: 2,
     user: { login: "clawsweeper[bot]" },
-    body: `Review unchanged\n\n<!-- clawsweeper-review-version item=41 reviewed_at=2026-08-09T21:12:33Z sha=na source_revision=${revision} lease_owner=old lease_comment_id=2 v=1 -->`,
+    body: `Review unchanged\n\n<!-- clawsweeper-review-version item=41 reviewed_at=2026-08-09T21:12:33Z sha=na source_revision=${revision} lease_owner=old lease_comment_id=2 v=1 -->\n\n<!-- clawsweeper-review item=41 -->`,
     created_at: "2026-08-09T20:00:00Z",
     updated_at: "2026-08-09T21:12:33Z",
   };
@@ -122,6 +122,25 @@ test("claim-time classifier checks a fresh issue answer across queued timestamp 
     classifyScheduledReviewNoop({ ...current, comments: current.comments.slice(0, 1) }).noop,
     false,
   );
+});
+
+test("backfill still owes policy refreshes and failed publications", (t) => {
+  const current = fixture();
+  t.mock.method(Date, "now", () => Date.parse("2026-08-09T21:19:00Z"));
+  const decision = { ...current.decision, sourceAction: "scheduled_normal_backfill" };
+  assert.equal(
+    classifyScheduledReviewNoop({
+      ...current,
+      decision: { ...decision, policyRefreshFrom: "2026-08-09T21:12:33Z" },
+    }).noop,
+    false,
+  );
+  const bot = current.comments[1]!;
+  bot.body = bot.body.replace(
+    "Review unchanged",
+    "<!-- clawsweeper-verdict:needs-human item=41 -->",
+  );
+  assert.equal(classifyScheduledReviewNoop({ ...current, decision }).noop, false);
 });
 
 test("claim-time classifier requires an exact durable pull request head", () => {
@@ -273,10 +292,9 @@ test("hot intake does not re-offer a cadence-due issue whose only activity is Cl
     normalizeAuthorAssociation: () => "CONTRIBUTOR",
   } as never);
   const index = { byKey: new Map([[`${repo}#41`, stalePolicy]]) };
-  assert.equal(
-    backfill.dueCandidate(item, "/nonexistent", now, "new-policy", index)?.item.number,
-    41,
-  );
+  const candidate = backfill.dueCandidate(item, "/nonexistent", now, "new-policy", index);
+  assert.equal(candidate?.item.number, 41);
+  assert.equal(candidate?.item.policyRefreshFrom, review.reviewedAt);
 
   // Never reviewed: a hot offer stays eligible without any ownership read.
   assert.equal(owned.shouldSkipScheduledHotIntakeExactReview(item, null, now, undefined), false);

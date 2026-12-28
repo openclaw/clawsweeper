@@ -1210,7 +1210,7 @@ test("scheduled claim-time no-op completes before target checkout with zero GitH
       {
         id: 2,
         user: { login: "clawsweeper[bot]" },
-        body: `Unchanged review\n\n<!-- clawsweeper-review-version item=41 reviewed_at=${reviewedAt} sha=na source_revision=${revision} lease_owner=old lease_comment_id=2 v=1 -->`,
+        body: `Unchanged review\n\n<!-- clawsweeper-review-version item=41 reviewed_at=${reviewedAt} sha=na source_revision=${revision} lease_owner=old lease_comment_id=2 v=1 -->\n\n<!-- clawsweeper-review item=41 -->`,
         created_at: "2026-08-09T20:00:00Z",
         updated_at: reviewedAt,
       },

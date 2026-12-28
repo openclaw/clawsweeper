@@ -136,8 +136,9 @@ test("scheduled and manual admission use the authenticated queue contract when p
       return super.fetch(request);
     }
   }
+  const storage = new MemoryDurableStorage();
   const queue = new IncompleteTelemetryQueue(
-    { storage: new MemoryDurableStorage() },
+    { storage },
     { EXACT_REVIEW_TARGET_RATE_PER_HOUR: "60", EXACT_REVIEW_MANUAL_PUBLICATION_ENABLED: "1" },
   );
   const env = {
@@ -157,8 +158,9 @@ test("scheduled and manual admission use the authenticated queue contract when p
     env,
   );
   assert.equal(unauthorized.status, 401);
+  const policyRefreshFrom = "2026-09-03T23:57:00Z";
   const summary = await enqueueScheduledReviewPlan({
-    plan: { candidates: [scheduledCandidate(42)] },
+    plan: { candidates: [{ ...scheduledCandidate(42), policyRefreshFrom }] },
     lane: "normal_backfill",
     targetRepo: "openclaw/gogcli",
     targetBranch: "main",
@@ -168,6 +170,10 @@ test("scheduled and manual admission use the authenticated queue contract when p
     fetchImpl: (input, init) => worker.fetch(new Request(input, init), env),
   });
   assert.equal(summary.queued, 1);
+  assert.equal(
+    storage.sql.readNormalizedQueue().items["openclaw/gogcli#42"]?.decision.policyRefreshFrom,
+    policyRefreshFrom,
+  );
   const manual = await enqueueManualReviews({
     targetRepo: "openclaw/gogcli",
     targetBranch: "main",

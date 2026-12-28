@@ -1026,7 +1026,10 @@ export interface PlanSelectionTelemetry {
   nextDueAt: string;
 }
 
-export type DueCandidate = SchedulerDueCandidate<Item, ExistingReview>;
+export type DueCandidate = SchedulerDueCandidate<
+  Item & { policyRefreshFrom?: string },
+  ExistingReview
+>;
 
 export interface ApplyCloseGuardBlock {
   reason: string;

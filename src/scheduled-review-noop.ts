@@ -1,4 +1,6 @@
 import { HOT_INTAKE_FRESHNESS_MS } from "./scheduler-policy.js";
+import { reviewCommentMarker } from "./clawsweeper-review-comment-identity.js";
+import { trailingHtmlComments } from "./review-comment-markers.js";
 import { reviewVersionFromTail } from "./review-version.js";
 import { CLAWSWEEPER_BOT_LOGINS } from "./clawsweeper-bot-identity.ts";
 import { itemSourceRevisionSha256 } from "./clawsweeper-source-revision.ts";
@@ -73,11 +75,22 @@ export function classifyScheduledReviewNoop(options: {
     return { noop: false, reason: "live_state_requires_guard" };
   }
   if (!issue.pull_request) {
+    const itemNumber = Number(issue.number);
     for (const comment of options.comments.map(object)) {
       if (!trustedClawSweeperComment(comment)) continue;
-      const review = reviewVersionFromTail(scalar(comment.body), Number(issue.number));
+      const body = scalar(comment.body);
+      const review = reviewVersionFromTail(body, itemNumber);
       if (!review?.sourceRevision) continue;
-      const age = Date.now() - Date.parse(review.reviewedAt);
+      const markers = trailingHtmlComments(body);
+      if (!markers.includes(reviewCommentMarker(itemNumber))) continue;
+      const reviewedAt = Date.parse(review.reviewedAt);
+      if (reviewedAt <= Date.parse(scalar(decision.policyRefreshFrom))) {
+        return { noop: false, reason: "policy_refresh" };
+      }
+      if (markers.includes(`<!-- clawsweeper-verdict:needs-human item=${itemNumber} -->`)) {
+        return { noop: false, reason: "publication_failed" };
+      }
+      const age = Date.now() - reviewedAt;
       if (
         age >= 0 &&
         age < HOT_INTAKE_FRESHNESS_MS &&

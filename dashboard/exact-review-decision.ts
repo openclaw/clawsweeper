@@ -50,6 +50,7 @@ export type ExactReviewBaseDecision = {
   sourceSizeExempt?: true;
   sourceAuthoritySeq?: number;
   priorIssueReviewAt?: string;
+  policyRefreshFrom?: string;
   sourceUpdatedAt?: string;
   sourceDeliveryId?: string;
   codexTimeoutMs?: number;
@@ -492,6 +493,12 @@ export function exactReviewBaseDecisionFrom(value: unknown): ExactReviewBaseDeci
     sourceAction,
     ...(typeof expectedSourceRevision === "string" ? { expectedSourceRevision } : {}),
     ...(publicationPolicy ? { publicationPolicy } : {}),
+    ...(sourceAction === "scheduled_normal_backfill" &&
+    itemKind === "issue" &&
+    typeof decision.policyRefreshFrom === "string" &&
+    Number.isFinite(Date.parse(decision.policyRefreshFrom))
+      ? { policyRefreshFrom: decision.policyRefreshFrom }
+      : {}),
     ...(typeof decision.priorIssueReviewAt === "string"
       ? { priorIssueReviewAt: decision.priorIssueReviewAt }
       : {}),
