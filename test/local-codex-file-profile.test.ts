@@ -53,6 +53,12 @@ async function readModelRequest(req: IncomingMessage) {
   );
 }
 
+function respectsSystemProxy(req: IncomingMessage) {
+  return String(req.headers["x-codex-beta-features"] ?? "")
+    .split(",")
+    .includes("respect_system_proxy");
+}
+
 function sendModelResponse(res: ServerResponse, item: Record<string, unknown>) {
   const response = { id: "resp_review", status: "completed" };
   res.writeHead(200, { "content-type": "text/event-stream" });
@@ -73,19 +79,24 @@ function sendModelResponse(res: ServerResponse, item: Record<string, unknown>) {
 }
 
 test(
-  "private Codex profiles preserve shell tool registration in outgoing model requests",
+  "private Codex profiles preserve shell tools and provider routing in outgoing model requests",
   { skip: process.env.CLAWSWEEPER_TEST_REAL_POLICY !== "1", timeout: 60_000 },
   async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "clawsweeper-shell-policy-")));
-    const operator = join(root, "operator");
+    const operator = join(root, ".codex");
     const source = join(root, "checkout");
     type Tool = { type: string; name?: string; description?: string; tools?: Tool[] };
     const requests: { tools?: Tool[]; input: { type: string; tools?: Tool[] }[] }[] = [];
+    // Linux has no native system proxy resolver. Codex uses the process proxy
+    // for this otherwise unreachable origin, as in its Responses transport test.
+    const proxyOrigin = process.platform === "linux" ? "http://responses-proxy.invalid" : undefined;
+    let proxyFeature: boolean | undefined;
     const server = createServer(async (req, res) => {
-      if (req.method !== "POST" || req.url !== "/v1/responses") {
+      if (req.method !== "POST" || req.url !== (proxyOrigin ?? "") + "/v1/responses") {
         res.writeHead(404).end();
         return;
       }
+      proxyFeature = respectsSystemProxy(req);
       requests.push(await readModelRequest(req));
       sendModelResponse(res, {
         type: "message",
@@ -102,6 +113,7 @@ test(
       await once(server, "listening");
       const address = server.address();
       assert.ok(address && typeof address !== "string");
+      const endpoint = "http://127.0.0.1:" + address.port;
       const env = {
         HOME: root,
         USERPROFILE: root,
@@ -109,7 +121,16 @@ test(
         SystemRoot: process.env.SystemRoot,
         PATH: process.env.PATH,
         CODEX_BIN: process.env.CLAWSWEEPER_TEST_CODEX_BIN,
-        CODEX_HOME: operator,
+        // Windows resolves its default via the account's known profile folder.
+        CODEX_HOME: process.platform === "win32" ? operator : "",
+        ...(proxyOrigin
+          ? {
+              HTTP_PROXY: endpoint,
+              http_proxy: endpoint,
+              NO_PROXY: "127.0.0.1,localhost",
+              no_proxy: "127.0.0.1,localhost",
+            }
+          : {}),
       };
       const worker = fileURLToPath(new URL("../dist/codex-policy-worker.js", import.meta.url));
       for (const model of ["gpt-5.5", "gpt-6.1-sol"]) {
@@ -121,9 +142,11 @@ test(
               'model_provider="fixture"',
               'cli_auth_credentials_store="ephemeral"',
               ...(setting === undefined ? [] : ["features.shell_tool=false"]),
+              `features.respect_system_proxy=${setting === undefined}`,
               "[model_providers.fixture]",
               'name="Fixture"',
-              'base_url="http://127.0.0.1:' + address.port + '/v1"',
+              `base_url="${proxyOrigin ?? endpoint}/v1"`,
+              "requires_openai_auth=false",
               "request_max_retries=0",
               "stream_max_retries=0",
             ].join("\n"),
@@ -137,6 +160,7 @@ test(
           );
           assert.match(await finish(native, "Reply with received."), /received/);
           assert.equal(requests.length, 1);
+          assert.equal(proxyFeature, setting === undefined);
           const body = requests.pop()!;
           assert.doesNotMatch(JSON.stringify(body), /personal-guide-marker/);
           const additional = body.input.filter((item) => item.type === "additional_tools");
@@ -293,6 +317,7 @@ test(
         assert.equal(req.headers.authorization, "Bearer fixture-next");
         assert.equal(req.headers["chatgpt-account-id"], "fixture-account");
         assert.equal(body.model, "gpt-5.5");
+        if (process.platform === "linux") assert.ok(respectsSystemProxy(req));
         assert.equal(body.service_tier, "priority");
         assert.doesNotMatch(JSON.stringify(body), /personal-guide-marker/);
         const firstTurn = ++turns % 2 === 1;
@@ -425,6 +450,7 @@ test(
           // Codex serializes the Windows table on every OS when projecting this legacy flag.
           "features.experimental_windows_sandbox=true",
           "features.prefer_mxc=false",
+          ...(process.platform === "linux" ? ["features.respect_system_proxy=true"] : []),
           'features.network_proxy={enabled=true, mode="limited"}',
           'chatgpt_base_url="' + endpoint + '/backend-api"',
           "[model_providers.fixture]",
@@ -573,7 +599,7 @@ fn main() -> io::Result<()> {
       await runInstalled(cliEnv);
       assert.equal(turns, 4);
       if (qualifyScanner) {
-        const { reviewToolArtifact, TRUFFLEHOG_VERSION } =
+        const { ensureManagedTruffleHog, reviewToolArtifact, TRUFFLEHOG_VERSION } =
           await import("../dist/review-tool-bootstrap.js");
         const artifact = reviewToolArtifact(process.platform, process.arch);
         assert.ok(artifact);
@@ -584,11 +610,31 @@ fn main() -> io::Result<()> {
           "v" + TRUFFLEHOG_VERSION,
           artifact.platform,
         );
-        const archived = readFileSync(join(cache, "archive.tar.gz"));
+        const archive = join(cache, "archive.tar.gz");
+        const archived = readFileSync(archive);
         assert.equal(createHash("sha256").update(archived).digest("hex"), artifact.sha256);
         const binary = join(cache, artifact.executable);
         assert.ok(existsSync(binary));
-        if (process.platform !== "win32") chmodSync(binary, 0o600);
+        if (process.platform !== "win32") {
+          chmodSync(archive, 0o200);
+          chmodSync(binary, 0o300);
+          let downloads = 0;
+          assert.equal(
+            await ensureManagedTruffleHog({
+              env: { CLAWSWEEPER_REVIEW_TOOLS_DIR: join(root, ".clawsweeper-review-tools") },
+              timeoutMs: 30_000,
+              fetchImpl: async () => {
+                downloads++;
+                return new Response(new Uint8Array(archived));
+              },
+            }),
+            binary,
+          );
+          assert.equal(downloads, 1);
+          assert.equal(statSync(archive).mode & 0o700, 0o600);
+          assert.equal(statSync(binary).mode & 0o700, 0o700);
+          chmodSync(binary, 0o600);
+        }
         // The scanner installer receives the Node proxy settings. A repeated archive
         // fetch would fail while the model and credential fixtures still use loopback.
         await runInstalled({

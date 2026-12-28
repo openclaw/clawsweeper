@@ -152,7 +152,7 @@ async function authority(request: Request) {
 }
 
 try {
-  const configured = process.env.CODEX_HOME ?? join(homedir(), ".codex");
+  const configured = process.env.CODEX_HOME || join(homedir(), ".codex");
   checkOperatorHome(source, configured);
   const original = await withServer(process.env, async (request, initialized) => {
     const operator = initialized.codexHome;

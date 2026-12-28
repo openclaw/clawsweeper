@@ -557,8 +557,15 @@ function matchesCacheFile(
   return (
     entry?.size === bytes.length &&
     (platform === "win32" || !executable || (entry.mode & 0o100) !== 0) &&
-    readFileSync(path).equals(bytes)
+    readCacheBytes(path, entry)?.equals(bytes) === true
   );
+}
+
+function readCacheBytes(path: string, entry: Stats) {
+  // An owned private file may have lost its read bit. Publish a verified
+  // replacement through the same identity checks used for stale contents.
+  if (platform !== "win32" && (entry.mode & 0o400) === 0) return undefined;
+  return readFileSync(path);
 }
 
 function publishCacheFile(path: string, bytes: Buffer, mode: number, previous: Stats | undefined) {
@@ -666,7 +673,7 @@ export async function ensureManagedTruffleHog(options: {
     const archiveEntry = cacheFile(archivePath);
     const cached =
       archiveEntry && archiveEntry.size > 0 && archiveEntry.size <= MAX_ARCHIVE_BYTES
-        ? readFileSync(archivePath)
+        ? readCacheBytes(archivePath, archiveEntry)
         : undefined;
     if (cached && sha256(cached) === artifact.sha256) archive = cached;
     else {

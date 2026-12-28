@@ -557,13 +557,19 @@ test(
       assert.equal(selected.model_provider, "primary");
       assert.equal(selected.model_providers.secondary.base_url, "http://localhost/secondary");
       const previous = readFileSync(config, "utf8");
-      for (const preferMxc of [undefined, false, true]) {
+      for (const enabled of [undefined, false, true]) {
         writeFileSync(
           config,
           [
             'default_permissions="review"',
             'features.network_proxy={enabled=true, mode="limited"}',
-            ...(preferMxc === undefined ? [] : [`features.prefer_mxc=${preferMxc}`]),
+            ...(enabled === undefined
+              ? []
+              : [
+                  `features.prefer_mxc=${enabled}`,
+                  `features.respect_system_proxy=${enabled}`,
+                  `features.system_proxy_fallback=${!enabled}`,
+                ]),
             previous,
             "[permissions.review.filesystem]",
             '":root"="read"',
@@ -579,8 +585,11 @@ test(
           ...process.env,
           ...prepared.localCodexEnv,
         });
-        assert.equal(original.features.prefer_mxc, preferMxc);
-        assert.equal(isolated.features.prefer_mxc, preferMxc);
+        for (const features of [original.features, isolated.features]) {
+          assert.equal(features.prefer_mxc, enabled);
+          assert.equal(features.respect_system_proxy, enabled);
+          assert.equal(features.system_proxy_fallback, enabled === undefined ? undefined : !enabled);
+        }
         assert.equal(original.default_permissions, "review");
         assert.deepEqual(original.features.network_proxy, { enabled: true, mode: "limited" });
         assert.equal(original.permissions.review.network.domains["fixture.invalid"], "allow");

@@ -76,7 +76,8 @@ Reusing that identity in the isolated review home requires upstream Codex suppor
 A saved login also requires file symlink permission. Ephemeral profiles can use environment-backed
 credentials. Keyring and auto stores, profiles with active execution rules, and providers
 with inline secrets require a separately configured supported review profile.
-The private home preserves the configured network proxy and named permission profiles.
+The private home preserves Codex’s `respect_system_proxy` and `system_proxy_fallback`
+feature settings for provider traffic, the sandbox network proxy, and named permission profiles.
 Proxy credential maps and feature-level Unix socket rules require a separate review profile.
 An existing file-login symlink may point to a regular single-link file outside the reviewed checkout.
 
