@@ -68,12 +68,60 @@ function hasEntries(value: unknown) {
   return value != null && Object.values(table(value)).some((v) => v != null);
 }
 
+// Codex gates profile network controls separately from the permission table.
+// Credential maps and nonportable socket rules cannot be staged in a private home.
+function networkProxy(value: unknown) {
+  if (typeof value === "boolean") return value;
+  const options = table(value);
+  const accepted = new Set([
+    "enabled",
+    "proxy_url",
+    "enable_socks5",
+    "transparent_tcp",
+    "socks_url",
+    "enable_socks5_udp",
+    "allow_upstream_proxy",
+    "dangerously_allow_non_loopback_proxy",
+    "dangerously_allow_all_unix_sockets",
+    "mode",
+    "domains",
+    "credential_broker",
+    "allow_local_binding",
+  ]);
+  for (const [key, setting] of Object.entries(options)) {
+    if (setting != null && !accepted.has(key)) throw new ProfileError("policy");
+  }
+  endpoint(options.proxy_url);
+  endpoint(options.socks_url);
+  return options;
+}
+
 export function executionPolicy(value: unknown, source: string) {
   const config = table(value);
   if (config.profile) throw new ProfileError("profile");
   const policy: Table = Object.fromEntries(
     fields.filter((k) => config[k] != null).map((k) => [k, config[k]]),
   );
+  const features = table(config.features ?? {});
+  const preserved: Table = {};
+  if (features.network_proxy != null)
+    preserved.network_proxy = networkProxy(features.network_proxy);
+  if (features.credential_masking != null) {
+    if (typeof features.credential_masking !== "boolean") throw new ProfileError("policy");
+    preserved.credential_masking = features.credential_masking;
+  }
+  if (Object.keys(preserved).length) policy.features = preserved;
+  // The vendor still resolves these aliases when no explicit Windows backend was selected.
+  const windows = table(policy.windows ?? {});
+  if (windows.sandbox == null) {
+    if (features.elevated_windows_sandbox === true)
+      policy.windows = { ...windows, sandbox: "elevated" };
+    else if (
+      features.experimental_windows_sandbox === true ||
+      features.enable_experimental_windows_sandbox === true
+    )
+      policy.windows = { ...windows, sandbox: "unelevated" };
+  }
   policy.cli_auth_credentials_store = config.cli_auth_credentials_store ?? "file";
   if (
     policy.cli_auth_credentials_store !== "file" &&
@@ -206,6 +254,15 @@ function externalPath(source: string, value: unknown, regular = false) {
   }
 }
 
+function externalFile(source: string, path: string) {
+  const entry = lstatSync(path, { throwIfNoEntry: false });
+  if (!entry) return undefined;
+  if ((!entry.isFile() && !entry.isSymbolicLink()) || entry.nlink !== 1)
+    throw new ProfileError("location");
+  externalPath(source, path, true);
+  return realpathSync.native(path);
+}
+
 export function checkOperatorHome(source: string, operator: string) {
   if (!outside(realpathSync.native(source), operator)) throw new ProfileError("location");
   externalPath(
@@ -216,14 +273,8 @@ export function checkOperatorHome(source: string, operator: string) {
   if (lstatSync(rules, { throwIfNoEntry: false })) externalPath(source, rules);
   // Original-home config/read can bootstrap managed policy before reporting the
   // selected store. Check source-controlled links without opening any login data.
-  for (const name of ["config.toml", "auth.json", "auth.lock"]) {
-    const path = join(operator, name);
-    const file = lstatSync(path, { throwIfNoEntry: false });
-    if (!file) continue;
-    if ((!file.isFile() && !file.isSymbolicLink()) || file.nlink !== 1)
-      throw new ProfileError("location");
-    externalPath(source, path, true);
-  }
+  for (const name of ["config.toml", "auth.json", "auth.lock"])
+    externalFile(source, join(operator, name));
 }
 
 export const localProfileDirectory = "codex-profiles";
@@ -260,16 +311,10 @@ export function stageLocalProfile(
     { flag: "wx", mode: 0o600 },
   );
   if (policy.cli_auth_credentials_store === "file") {
-    const auth = join(home, "auth.json");
-    const lock = join(home, "auth.lock");
-    const file = lstatSync(auth, { throwIfNoEntry: false });
-    const mutex = lstatSync(lock, { throwIfNoEntry: false });
-    if (
-      (file && (!file.isFile() || file.nlink !== 1)) ||
-      (mutex && (!mutex.isFile() || mutex.nlink !== 1))
-    )
-      throw new ProfileError("login");
-    if (file) {
+    const auth = externalFile(source, join(home, "auth.json"));
+    const operatorLock = join(home, "auth.lock");
+    const lock = externalFile(source, operatorLock) ?? operatorLock;
+    if (auth) {
       // Vendor refresh replaces the resolved auth.json atomically. Its lock lives
       // at CODEX_HOME/auth.lock and must name the same inode for every writer.
       try {

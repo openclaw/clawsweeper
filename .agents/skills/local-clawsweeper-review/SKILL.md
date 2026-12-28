@@ -84,7 +84,7 @@ By default, `--local-range` selects the committed range from the clean checkout
 where the command was invoked. Pass `--target-dir` to select another checkout.
 The reviewer runs in a temporary checkout at the selected head. It can read
 committed root and scoped policies. Ignored workspace overrides stay behind.
-Codex can still load global instructions from its configured login profile.
+Codex uses a private instruction home and shares the configured file login and its refresh lock.
 
 In a built source checkout, `node dist/clawsweeper-local.js review` is the
 local-only entrypoint for the same full committed-range engine. Its `--help`

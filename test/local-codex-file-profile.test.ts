@@ -7,8 +7,10 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
@@ -67,7 +69,7 @@ test(
       work = join(root, "work"),
       source = join(root, "source");
     const checkout = join(work, "checkout"),
-      auth = join(operator, "auth.json");
+      auth = join(root, "fixture-login.json");
     const env: NodeJS.ProcessEnv = {
       PATH: process.env.PATH,
       SystemRoot: process.env.SystemRoot,
@@ -312,8 +314,10 @@ test(
           'forced_chatgpt_workspace_id="fixture-account"',
           'approval_policy="never"',
           'sandbox_mode="read-only"',
-          // Without a Windows backend, Codex must refuse restricted commands under "never".
-          ...(process.platform === "win32" ? ['windows.sandbox="unelevated"'] : []),
+          // The installed reviewer also supports operators who selected this backend
+          // before Codex added the windows.sandbox setting.
+          ...(process.platform === "win32" ? ["features.experimental_windows_sandbox=true"] : []),
+          'features.network_proxy={enabled=true, mode="limited"}',
           'chatgpt_base_url="' + endpoint + '/backend-api"',
           "[model_providers.fixture]",
           'name="Fixture"',
@@ -324,6 +328,8 @@ test(
         ].join("\n"),
       );
       save(false);
+      const operatorAuth = join(operator, "auth.json");
+      symlinkSync(relative(operator, auth), operatorAuth, "file");
       const worker = fileURLToPath(new URL("../dist/codex-policy-worker.js", import.meta.url));
       const prepared = JSON.parse(
         await finish(spawn(process.execPath, [worker, source], { cwd: work, env })),
@@ -331,6 +337,10 @@ test(
       assert.equal(prepared.model, "gpt-5.5");
       const privateHome = prepared.localCodexEnv.CODEX_HOME;
       assert.equal(realpathSync(join(privateHome, "auth.json")), auth);
+      const projected = readFileSync(join(privateHome, "config.toml"), "utf8");
+      assert.match(projected, /"network_proxy" = \{ [^\n}]*"enabled" = true/);
+      assert.match(projected, /"mode" = "limited"/);
+      if (process.platform === "win32") assert.match(projected, /"sandbox" = "unelevated"/);
       // Hold the actual source lock at the native ABI boundary. A per-review lock
       // lets Codex persist the new token before the holder releases its descriptor.
       const lockCode = `use std::{env, fs::OpenOptions, io};
@@ -391,6 +401,9 @@ fn main() -> io::Result<()> {
       }
       assert.equal(serverError, undefined);
       assert.equal(JSON.parse(readFileSync(auth, "utf8")).tokens.refresh_token, "fixture-rotated");
+      assert.equal(realpathSync(operatorAuth), auth);
+      assert.ok(readlinkSync(operatorAuth));
+      assert.equal(existsSync(join(root, "auth.lock")), false);
       assert.ok(policies > 0);
       assert.equal(refreshes, 1);
       assert.equal(turns, 2);

@@ -774,8 +774,8 @@ Without `--target-dir`, `--local-range` selects the Git worktree containing the
 current directory. Pass `--target-dir <path>` to select a different checkout.
 The reviewer reads the selected commit in a temporary checkout. Ignored files
 and working-copy policy overrides stay in the caller's checkout. Artifact
-staging uses the caller's worktree root even from a subdirectory. Codex can
-still load global instructions from its configured login profile.
+staging uses the caller's worktree root even from a subdirectory. Codex reads
+the committed guides in a private home and shares the operator's file login and refresh lock.
 Local range review accepts unlisted and private repositories
 without central registration. `--target-repo owner/repo` overrides the existing
 `CLAWSWEEPER_TARGET_REPO` / `TARGET_REPO` selectors; otherwise the checkout's

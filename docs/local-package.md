@@ -63,10 +63,14 @@ keeps its normal home directory. Codex resolves the trusted project’s model,
 then checks the operator’s inference route and managed requirements in the private home.
 A file-backed login shares the original login file and its refresh lock. On Windows, Codex
 needs an enabled sandbox backend to run read-only shell tools with approvals disabled.
-The package test uses the native restricted-token backend (`windows.sandbox = "unelevated"`).
+The package test uses the native restricted-token backend. Codex accepts
+`windows.sandbox = "unelevated"` and its older `features.experimental_windows_sandbox` setting.
 A saved login also requires file symlink permission. Ephemeral profiles can use environment-backed
 credentials. Keyring and auto stores, profiles with active execution rules, and providers
 with inline secrets require a separately configured supported review profile.
+The private home preserves the configured network proxy and named permission profiles.
+Proxy credential maps and feature-level Unix socket rules require a separate review profile.
+An existing file-login symlink may point to a regular single-link file outside the reviewed checkout.
 
 Run from a clean target repository or pass its path explicitly:
 

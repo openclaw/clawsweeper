@@ -23,6 +23,49 @@ import { executionPolicy, stageLocalProfile } from "../dist/local-codex-profile.
 import { createTransientReviewOutput } from "../dist/review-output-policy.js";
 import { policyServerFixture, writeNodeCodex } from "./helpers/local-review-codex.ts";
 
+async function readVendorConfig(cwd: string, env: NodeJS.ProcessEnv, project?: string) {
+  const vendor = spawnCodex(["app-server", "--listen", "stdio://"], {
+    cwd,
+    env,
+  });
+  const exited = once(vendor, "close");
+  vendor.stderr.resume();
+  const deadline = setTimeout(() => terminateCodexProcessTree(vendor, "SIGKILL"), 10_000);
+  const reader = createInterface({ input: vendor.stdout });
+  const send = (request: unknown) => vendor.stdin.write(JSON.stringify(request) + "\n");
+  try {
+    send({
+      id: 1,
+      method: "initialize",
+      params: { clientInfo: { name: "clawsweeper-test", version: "1" } },
+    });
+    for await (const line of reader) {
+      const message = JSON.parse(line);
+      if (message.id === 1) {
+        assert.ok(message.result);
+        send({ method: "initialized", params: {} });
+        send({
+          id: 2,
+          method: "config/read",
+          params: { cwd: project, includeLayers: false, excludeOrigins: true },
+        });
+      } else if (message.id === 2) {
+        assert.ok(message.result?.config);
+        return message.result.config;
+      }
+    }
+    assert.fail("Codex must return effective configuration");
+  } finally {
+    vendor.stdin.end();
+    reader.close();
+    try {
+      await exited;
+    } finally {
+      clearTimeout(deadline);
+    }
+  }
+}
+
 function readIsolatedSettings(source: string, workspace: string, model: string) {
   const result = readLocalReviewSettings(source, workspace, model);
   const { CODEX_HOME: home, ...launcher } = result.localCodexEnv!;
@@ -509,51 +552,38 @@ test(
       });
       // Inspect the native result directly. A worker returning only the model cannot
       // establish which provider genuine Codex would use when launched from the source.
-      const vendor = spawnCodex(["app-server", "--listen", "stdio://"], {
-        cwd: source,
-        env: process.env,
+      const selected = await readVendorConfig(source, process.env, source);
+      assert.equal(selected.model, "project-fixture");
+      assert.equal(selected.model_provider, "primary");
+      assert.equal(selected.model_providers.secondary.base_url, "http://localhost/secondary");
+      const previous = readFileSync(config, "utf8");
+      writeFileSync(
+        config,
+        [
+          'default_permissions="review"',
+          'features.network_proxy={enabled=true, mode="limited"}',
+          previous,
+          "[permissions.review.filesystem]",
+          '":root"="read"',
+          "[permissions.review.network]",
+          "enabled=true",
+          "[permissions.review.network.domains]",
+          '"fixture.invalid"="allow"',
+        ].join("\n"),
+      );
+      const prepared = readLocalReviewSettings(source, workspace, "internal");
+      const original = await readVendorConfig(workspace, process.env);
+      const isolated = await readVendorConfig(workspace, {
+        ...process.env,
+        ...prepared.localCodexEnv,
       });
-      const exited = once(vendor, "close");
-      vendor.stderr.resume();
-      const deadline = setTimeout(() => terminateCodexProcessTree(vendor, "SIGKILL"), 10_000);
-      const reader = createInterface({ input: vendor.stdout });
-      const send = (request: unknown) => vendor.stdin.write(JSON.stringify(request) + "\n");
-      try {
-        let checked = false;
-        send({
-          id: 1,
-          method: "initialize",
-          params: { clientInfo: { name: "clawsweeper-test", version: "1" } },
-        });
-        for await (const line of reader) {
-          const message = JSON.parse(line);
-          if (message.id === 1) {
-            assert.ok(message.result);
-            send({ method: "initialized", params: {} });
-            send({
-              id: 2,
-              method: "config/read",
-              params: { cwd: source, includeLayers: false, excludeOrigins: true },
-            });
-          } else if (message.id === 2) {
-            const selected = message.result.config;
-            assert.equal(selected.model, "project-fixture");
-            assert.equal(selected.model_provider, "primary");
-            assert.equal(selected.model_providers.secondary.base_url, "http://localhost/secondary");
-            checked = true;
-            break;
-          }
-        }
-        assert.ok(checked, "Codex must return effective configuration for the trusted source");
-      } finally {
-        vendor.stdin.end();
-        reader.close();
-        try {
-          await exited;
-        } finally {
-          clearTimeout(deadline);
-        }
-      }
+      assert.equal(original.default_permissions, "review");
+      assert.deepEqual(original.features.network_proxy, { enabled: true, mode: "limited" });
+      assert.equal(original.permissions.review.network.domains["fixture.invalid"], "allow");
+      assert.equal(isolated.default_permissions, original.default_permissions);
+      assert.deepEqual(isolated.features.network_proxy, original.features.network_proxy);
+      assert.deepEqual(isolated.permissions.review.network, original.permissions.review.network);
+      writeFileSync(config, previous);
       writeFileSync(
         config,
         readFileSync(config, "utf8").replace('trust_level="trusted"', 'trust_level="untrusted"'),
@@ -609,6 +639,45 @@ test("private Codex profiles preserve file-store ownership and reject unsupporte
       model_providers: { test: { experimental_bearer_token: "private-value" } },
     };
     assert.throws(() => executionPolicy(configured, source), /^Error: route$/);
+    for (const value of [false, true, { enabled: true, domains: { "fixture.invalid": "allow" } }]) {
+      const permissions = {
+        review: { network: { enabled: true, domains: { "fixture.invalid": "allow" } } },
+      };
+      const policy = executionPolicy(
+        {
+          features: { network_proxy: value, credential_masking: true },
+          default_permissions: "review",
+          permissions,
+        },
+        source,
+      );
+      assert.deepEqual(policy.features, { network_proxy: value, credential_masking: true });
+      assert.deepEqual(policy.permissions, permissions);
+      assert.equal(policy.default_permissions, "review");
+    }
+    assert.equal(executionPolicy({}, source).features, undefined);
+    assert.throws(
+      () =>
+        executionPolicy({ features: { network_proxy: { credentials: { fixture: {} } } } }, source),
+      /^Error: policy$/,
+    );
+    const legacy = { experimental_windows_sandbox: true, elevated_windows_sandbox: true };
+    assert.deepEqual(
+      executionPolicy({ features: legacy, windows: { allow_mxc: false } }, source).windows,
+      { allow_mxc: false, sandbox: "elevated" },
+    );
+    assert.deepEqual(
+      executionPolicy({ features: legacy, windows: { sandbox: "unelevated" } }, source).windows,
+      { sandbox: "unelevated" },
+    );
+    assert.deepEqual(
+      executionPolicy({ features: { enable_experimental_windows_sandbox: true } }, source).windows,
+      { sandbox: "unelevated" },
+    );
+    assert.equal(
+      executionPolicy({ features: { experimental_windows_sandbox: false } }, source).windows,
+      undefined,
+    );
     const file = join(source, "catalog.json");
     writeFileSync(file, "{}");
     assert.throws(() => executionPolicy({ model_catalog_json: file }, source), /^Error: location$/);

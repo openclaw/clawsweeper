@@ -25,8 +25,8 @@ Local range and commit reviewers read the selected commit in a temporary
 detached checkout. Local issue reviews use the pinned target branch commit,
 and local PR reviews use the selected PR head. The target’s committed
 root and scoped `AGENTS.md` files are available there. Ignored files and
-working-copy overrides stay in the caller’s checkout. Local Codex authentication
-still uses the configured profile, whose global instructions Codex may load.
+working-copy overrides stay in the caller’s checkout. Codex uses a private home
+for instructions and shares the configured file login and its refresh lock.
 
 ## Request history from review one
 

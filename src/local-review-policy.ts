@@ -195,8 +195,6 @@ export function readLocalReviewSettings(
         "Isolated file login requires permission to create file symlinks. Enable file symlinks for this account or use a dedicated ephemeral review profile.",
       location:
         "Isolated Codex review requires an external operator profile and private workspace outside the reviewed checkout.",
-      login:
-        "Isolated file login requires regular operator-owned auth.json and auth.lock files. Check the configured credential store.",
       parity:
         "The private Codex home did not preserve provider or managed permissions. Check the review profile and managed policy connectivity.",
       interrupted: "Codex settings discovery was interrupted. Retry the review.",
