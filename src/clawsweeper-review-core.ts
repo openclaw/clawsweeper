@@ -56,7 +56,7 @@ import type {
   RootCauseClusterAssessment,
   RootCauseNormalizationItem,
 } from "./clawsweeper-types.js";
-import { codexLoginConfig, redactInternalCodexModel } from "./codex-env.js";
+import { codexLoginConfig, redactCodexCredentials, redactInternalCodexModel } from "./codex-env.js";
 import { codexProcessErrorCode, type CodexProcessResult } from "./codex-process.js";
 import {
   codexHumanFailureDetail,
@@ -716,20 +716,7 @@ ${extra}
   }
 
   function redactedOutputTail(value: string | Buffer | null | undefined, maxLength = 6000): string {
-    return redactInternalCodexModel(
-      safeOutputTail(value, maxLength)
-        .replace(/\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b/g, "[REDACTED_OPENAI_KEY]")
-        .replace(/\bgithub_pat_[A-Za-z0-9_]{20,}\b/g, "[REDACTED_GITHUB_TOKEN]")
-        .replace(/\bgh[pousr]_[A-Za-z0-9_]{20,}\b/g, "[REDACTED_GITHUB_TOKEN]")
-        .replace(
-          /\b(OPENAI_API_KEY|CODEX_API_KEY|CODEX_ACCESS_TOKEN|GH_TOKEN|GITHUB_TOKEN)=([^\s"']+)/g,
-          "$1=[REDACTED]",
-        )
-        .replace(
-          /"((?:OPENAI_API_KEY|CODEX_API_KEY|CODEX_ACCESS_TOKEN|GH_TOKEN|GITHUB_TOKEN))"\s*:\s*"[^"]*"/g,
-          '"$1":"[REDACTED]"',
-        ),
-    );
+    return redactInternalCodexModel(redactCodexCredentials(safeOutputTail(value, maxLength)));
   }
 
   class CodexReviewError extends Error {

@@ -2,6 +2,7 @@ import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { Buffer } from "node:buffer";
 import { isDeepStrictEqual } from "node:util";
+import { redactCodexCredentials } from "./codex-env.js";
 import { asRecord, requireRecord } from "./value-coerce.js";
 import {
   decisionOutputError,
@@ -212,7 +213,7 @@ async function readDecision(
       const reason = asRecord(terminal.error).message;
       throw new Error(
         typeof reason === "string"
-          ? `Codex review failed: ${reason.slice(0, 4096)}`
+          ? `Codex review failed: ${redactCodexCredentials(reason).slice(0, 4096)}`
           : "Codex review did not return a completed decision.",
       );
     }

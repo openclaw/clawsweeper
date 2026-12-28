@@ -36,6 +36,21 @@ export function codexModelArgs(requestedModel: string): string[] {
   return ["--model", model];
 }
 
+export function redactCodexCredentials(value: string): string {
+  return value
+    .replace(/\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b/g, "[REDACTED_OPENAI_KEY]")
+    .replace(/\bgithub_pat_[A-Za-z0-9_]{20,}\b/g, "[REDACTED_GITHUB_TOKEN]")
+    .replace(/\bgh[pousr]_[A-Za-z0-9_]{20,}\b/g, "[REDACTED_GITHUB_TOKEN]")
+    .replace(
+      /\b(OPENAI_API_KEY|CODEX_API_KEY|CODEX_ACCESS_TOKEN|GH_TOKEN|GITHUB_TOKEN)=([^\s"']+)/g,
+      "$1=[REDACTED]",
+    )
+    .replace(
+      /"((?:OPENAI_API_KEY|CODEX_API_KEY|CODEX_ACCESS_TOKEN|GH_TOKEN|GITHUB_TOKEN))"\s*:\s*"[^"]*"/g,
+      '"$1":"[REDACTED]"',
+    );
+}
+
 export function redactInternalCodexModel(
   value: string | null | undefined,
   codexHome = process.env.CODEX_HOME?.trim() || join(homedir(), ".codex"),

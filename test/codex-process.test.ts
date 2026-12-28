@@ -792,6 +792,12 @@ lines.on("line", line => {
     if (mode === "rejected-turn") { send({id,error:{code:-32601}}); return; }
     const turnId = String(++turns);
     send({id, result: {turn: {id: turnId}}});
+    if (mode === "provider-error") {
+      const message = "Fixture declined. CODEX_API_KEY=example-placeholder " + "ordinary detail ".repeat(350);
+      send({method: "turn/completed", params: {threadId: "test-thread",
+        turn: {id: turnId, status: "failed", error: {message}}}});
+      return;
+    }
     send({method: "item/completed", params: {threadId: "test-thread", turnId,
       item: {type: "agentMessage", text: "{"}}});
     send({method: "turn/completed", params: {threadId: "test-thread",
@@ -851,6 +857,14 @@ test("private decision worker distinguishes unsupported roots from policy denial
     assert.equal(existsSync(output), false);
     assert.deepEqual(calls, mode === "rejected-turn" ? ["thread", "turn"] : ["thread"]);
   }
+});
+
+test("private decision worker bounds the masked provider reason and keeps the failed turn terminal", (t) => {
+  const { result, output, calls } = runPrivateDecisionFixture(t, "provider-error");
+  const masked = "Fixture declined. CODEX_API_KEY=[REDACTED] " + "ordinary detail ".repeat(350);
+  assert.equal(result.error?.message, `Codex review failed: ${masked.slice(0, 4096)}`);
+  assert.equal(existsSync(output), false);
+  assert.deepEqual(calls, ["thread", "turn"]);
 });
 
 test("private decision worker preserves completed output and ordinary shutdown status", (t) => {
