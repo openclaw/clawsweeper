@@ -20,11 +20,16 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, delimiter, dirname, isAbsolute, join, relative } from "node:path";
+import { pathToFileURL } from "node:url";
 import test from "node:test";
 import { readLocalReviewSettings, localPolicyHash } from "../dist/local-review-policy.js";
 import { executionPolicy, stageLocalProfile } from "../dist/local-codex-profile.js";
 import { createTransientReviewOutput } from "../dist/review-output-policy.js";
-import { policyServerFixture, writeNodeCodex } from "./helpers/local-review-codex.ts";
+import {
+  policyServerFixture,
+  runPolicyFixture,
+  writeNodeCodex,
+} from "./helpers/local-review-codex.ts";
 
 async function readVendorConfig(cwd: string, env: NodeJS.ProcessEnv, project?: string) {
   const vendor = spawnCodex(["app-server", "--listen", "stdio://"], {
@@ -519,7 +524,42 @@ test("Codex settings failures identify the recovery action without exposing conf
       return true;
     });
     writeFileSync(script, "process.stdin.resume();");
-    assert.throws(read, /settings discovery timed out/);
+    assert.throws(read, /settings discovery timed out \(original initialize\)\. Check/);
+  } finally {
+    owner.cleanup();
+  }
+});
+
+test("settings deadlines distinguish staged shutdown from the outer policy worker", (t) => {
+  const owner = createTransientReviewOutput("policy-deadline-");
+  try {
+    const source = join(owner.path, "source");
+    const profile = join(owner.path, "profile");
+    mkdirSync(source);
+    mkdirSync(profile);
+    const launcher = writeNodeCodex(owner.path, "");
+    t.mock.property(process, "env", {
+      ...process.env,
+      CLAWSWEEPER_RUNNER: "codex",
+      CODEX_BIN: launcher,
+      CODEX_BIN_ARGS: "",
+      CODEX_HOME: profile,
+      FIXTURE_PROFILE: profile,
+    });
+    const read = () => readLocalReviewSettings(source, owner.path, "internal");
+    writeFileSync(
+      join(owner.path, "fake-codex.mjs"),
+      `${policyServerFixture}
+      if (process.env.CODEX_HOME !== process.env.FIXTURE_PROFILE) setInterval(() => {}, 60_000);`,
+    );
+    assert.throws(read, /settings discovery timed out \(staged close\)\. Check/);
+
+    // Stall only this disposable worker before it can spawn a server. Its parent
+    // must report the actual spawnSync deadline even without any worker output.
+    const preload = join(owner.path, "wait.mjs");
+    writeFileSync(preload, "await new Promise(resolve => setTimeout(resolve, 60_000));");
+    process.env.NODE_OPTIONS = "--import=" + pathToFileURL(preload).href;
+    assert.throws(read, /settings discovery timed out \(outer worker\)\. Check/);
   } finally {
     owner.cleanup();
   }
@@ -532,7 +572,7 @@ test(
   },
   async (t) => {
     const owner = createTransientReviewOutput("local-policy-protocol-");
-    try {
+    await runPolicyFixture(t, owner, async (stage) => {
       const root = realpathSync(owner.path);
       const source = join(root, "source");
       const home = join(root, "profile");
@@ -568,6 +608,7 @@ test(
           ? { localDecisionThread: "stock" }
           : {};
       const expectedProject = { fallbacks, model: "project-fixture", ...stockCapability };
+      stage("trusted project settings");
       const { localCodexEnv, ...projectSettings } = readLocalReviewSettings(
         source,
         workspace,
@@ -582,29 +623,35 @@ test(
       const scratch = join(workspace, "settings");
       mkdirSync(scratch);
       const relativeHome = relative(source, home);
+      stage("relative profile directory");
       process.env.CODEX_HOME = relativeHome;
       assert.deepEqual(readIsolatedSettings(source, scratch, "internal"), expectedProject);
       assert.equal(process.env.CODEX_HOME, relativeHome);
+      stage("missing profile directory");
       process.env.CODEX_HOME = relative(source, join(home, "absent"));
       assert.throws(
         () => readLocalReviewSettings(source, scratch, "internal"),
         /existing profile directory/,
       );
+      stage("non-directory profile");
       process.env.CODEX_HOME = relative(source, join(home, "config.toml"));
       assert.throws(
         () => readLocalReviewSettings(source, scratch, "internal"),
         /existing profile directory/,
       );
+      stage("explicit model override");
       process.env.CODEX_HOME = home;
       assert.deepEqual(readIsolatedSettings(source, workspace, "explicit-fixture"), {
         fallbacks,
         model: "explicit-fixture",
         ...stockCapability,
       });
+      stage("profile settings outside the trusted project");
       const profile = { fallbacks: ["HOME.md"], model: "profile-fixture", ...stockCapability };
       assert.deepEqual(readIsolatedSettings(workspace, root, "internal"), profile);
       // Codex accepts the trusted project's model and strips its provider settings,
       // even when the same provider ID exists in the operator profile.
+      stage("trusted provider override");
       const config = join(home, "config.toml");
       writeFileSync(
         config,
@@ -623,12 +670,14 @@ test(
       assert.deepEqual(readIsolatedSettings(source, workspace, "internal"), expectedProject);
       // Inspect the native result directly. A worker returning only the model cannot
       // establish which provider genuine Codex would use when launched from the source.
+      stage("native trusted provider config");
       const selected = await readVendorConfig(source, process.env, source);
       assert.equal(selected.model, "project-fixture");
       assert.equal(selected.model_provider, "primary");
       assert.equal(selected.model_providers.secondary.base_url, "http://localhost/secondary");
       const previous = readFileSync(config, "utf8");
       for (const enabled of [undefined, false, true]) {
+        stage(`permissions profile (${enabled ?? "default"}), prepare`);
         writeFileSync(
           config,
           [
@@ -651,7 +700,9 @@ test(
           ].join("\n"),
         );
         const prepared = readLocalReviewSettings(source, workspace, "internal");
+        stage(`permissions profile (${enabled ?? "default"}), original`);
         const original = await readVendorConfig(workspace, process.env);
+        stage(`permissions profile (${enabled ?? "default"}), isolated`);
         const isolated = await readVendorConfig(workspace, {
           ...process.env,
           ...prepared.localCodexEnv,
@@ -671,6 +722,7 @@ test(
         assert.deepEqual(isolated.features.network_proxy, original.features.network_proxy);
         assert.deepEqual(isolated.permissions.review.network, original.permissions.review.network);
       }
+      stage("untrusted project settings");
       writeFileSync(config, previous);
       writeFileSync(
         config,
@@ -683,6 +735,7 @@ test(
           JSON.stringify(source) +
           ']\ntrust_level="trusted"\n',
       );
+      stage("malformed project config");
       writeFileSync(projectConfig, 'model="test"\nbroken=secret-fixture-value\n');
       assert.throws(
         () => readLocalReviewSettings(source, workspace, "internal"),
@@ -693,6 +746,7 @@ test(
           return true;
         },
       );
+      stage("malformed profile config");
       writeFileSync(config, 'model="test"\nbroken=private-profile-fixture\n');
       assert.throws(
         () => readLocalReviewSettings(workspace, workspace, "internal"),
@@ -703,9 +757,7 @@ test(
           return true;
         },
       );
-    } finally {
-      owner.cleanup();
-    }
+    });
   },
 );
 
