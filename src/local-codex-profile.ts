@@ -7,6 +7,7 @@ import {
   realpathSync,
   statSync,
   symlinkSync,
+  type Stats,
   writeFileSync,
 } from "node:fs";
 import { dirname, extname, isAbsolute, join, relative, sep } from "node:path";
@@ -236,15 +237,18 @@ function outside(root: string, path: string) {
   return isAbsolute(rel) || rel === ".." || rel.startsWith(".." + sep);
 }
 
+function checkFileEntry(entry: Stats, allowSymlink: boolean) {
+  if (!entry.isFile() && !(allowSymlink && entry.isSymbolicLink()))
+    throw new ProfileError("filetype");
+  if (entry.nlink !== 1) throw new ProfileError("hardlinks");
+}
+
 // Check the supplied spelling and each parent before following a protected input.
 function externalPath(source: string, value: unknown, regular = false) {
   if (typeof value !== "string" || !isAbsolute(value)) throw new ProfileError("location");
   try {
     const root = realpathSync.native(source);
-    if (regular) {
-      const target = statSync(value);
-      if (!target.isFile() || target.nlink !== 1) throw new ProfileError("location");
-    }
+    if (regular) checkFileEntry(statSync(value), false);
     const pending = [value];
     const visited = new Set<string>();
     while (pending.length) {
@@ -262,16 +266,16 @@ function externalPath(source: string, value: unknown, regular = false) {
         path = parent;
       }
     }
-  } catch {
-    throw new ProfileError("location");
+  } catch (error) {
+    if (error instanceof ProfileError) throw error;
+    throw new ProfileError("unresolved");
   }
 }
 
 function externalFile(source: string, path: string) {
   const entry = lstatSync(path, { throwIfNoEntry: false });
   if (!entry) return undefined;
-  if ((!entry.isFile() && !entry.isSymbolicLink()) || entry.nlink !== 1)
-    throw new ProfileError("location");
+  checkFileEntry(entry, true);
   externalPath(source, path, true);
   return realpathSync.native(path);
 }

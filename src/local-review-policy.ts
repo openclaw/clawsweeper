@@ -193,6 +193,12 @@ export function readLocalReviewSettings(
         "This Codex profile has local execution rules that isolated review cannot yet preserve. Use a separately configured review profile.",
       links:
         "Isolated file login requires permission to create file symlinks. Enable file symlinks for this account or use a dedicated ephemeral review profile.",
+      hardlinks:
+        "A Codex profile input has multiple hard links. Select a dedicated review profile whose input files, including auth.json and auth.lock, each have one hard link.",
+      filetype:
+        "Codex profile input files must resolve to regular files. Check the selected review profile.",
+      unresolved:
+        "Could not resolve a Codex profile path. Check that configured files and symbolic link targets exist and are accessible.",
       location:
         "Isolated Codex review requires an external operator profile and private workspace outside the reviewed checkout.",
       parity:

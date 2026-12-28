@@ -10,10 +10,13 @@ import {
 import { execFileSync } from "node:child_process";
 import {
   copyFileSync,
+  linkSync,
   mkdirSync,
   readFileSync,
   realpathSync,
+  rmdirSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { basename, delimiter, dirname, isAbsolute, join, relative } from "node:path";
@@ -386,6 +389,62 @@ if (["GH_TOKEN", "CLAWSWEEPER_PROOF_INSPECTION_TOKEN", "EXACT_REVIEW_FIXTURE"].s
     process.env.FIXTURE_PROFILE = source;
     process.env.FIXTURE_POLICY_SOURCE = "unexpected";
     assert.throws(() => read({ preserveCodexAuth: true }), /external operator profile/);
+  } finally {
+    owner.cleanup();
+  }
+});
+
+test("Codex profile preflight distinguishes hard links, unresolved inputs and checkout paths", async (t) => {
+  const owner = createTransientReviewOutput("profile-file-diagnostic-");
+  try {
+    const source = join(owner.path, "source");
+    const operator = join(owner.path, "operator");
+    mkdirSync(source);
+    mkdirSync(operator);
+    t.mock.property(process, "env", {
+      ...process.env,
+      CLAWSWEEPER_RUNNER: "codex",
+      CODEX_BIN: writeNodeCodex(owner.path, ""),
+      CODEX_BIN_ARGS: "",
+      CODEX_HOME: operator,
+      FIXTURE_PROFILE: operator,
+    });
+    const read = () => readLocalReviewSettings(source, owner.path, "internal");
+    const auth = join(operator, "auth.json");
+    const target = join(owner.path, "input");
+    assert.ok(read().localCodexEnv);
+    writeFileSync(auth, "");
+    assert.ok(read().localCodexEnv);
+    linkSync(auth, target);
+    assert.throws(read, /multiple hard links/);
+    unlinkSync(auth);
+    mkdirSync(auth);
+    assert.throws(read, /regular files/);
+    await t.test("symbolic links are checked against their targets", (subtest) => {
+      const lock = join(operator, "auth.lock");
+      try {
+        symlinkSync(target, lock, "file");
+      } catch (error) {
+        if (process.platform === "win32" && (error as NodeJS.ErrnoException).code === "EPERM") {
+          subtest.skip("this Windows account cannot create file symlinks");
+          return;
+        }
+        throw error;
+      }
+      rmdirSync(auth);
+      assert.ok(read().localCodexEnv);
+      const alias = join(owner.path, "alias");
+      linkSync(target, alias);
+      assert.throws(read, /multiple hard links/);
+      unlinkSync(alias);
+      unlinkSync(target);
+      assert.throws(read, /Could not resolve a Codex profile path/);
+      unlinkSync(lock);
+      const inside = join(source, "input");
+      writeFileSync(inside, "");
+      symlinkSync(inside, lock, "file");
+      assert.throws(read, /external operator profile/);
+    });
   } finally {
     owner.cleanup();
   }
