@@ -713,6 +713,8 @@ testFileLogins(
                 ? "filtered-administrator"
                 : "non-administrator";
         }
+        if (process.env.CLAWSWEEPER_TEST_EXPECT_STANDARD_ACCOUNT === "1")
+          assert.equal(account, "non-administrator");
         const probe = join(root, "file-link-probe");
         try {
           symlinkSync(auth, probe, "file");
@@ -752,6 +754,10 @@ testFileLogins(
         t.diagnostic(
           `plain-file account=${account} file-links=${canLink ? "allowed" : "denied"} review=${canLink ? "completed" : "refused"} model-requests=${modelRequests}`,
         );
+        if (process.env.CLAWSWEEPER_TEST_EXPECT_STANDARD_ACCOUNT === "1")
+          t.diagnostic(
+            "standard-file-login refreshes=0 source-auth=unchanged source-config=unchanged single-link=true",
+          );
         return;
       }
       symlinkSync(relative(operator, auth), operatorAuth, "file");

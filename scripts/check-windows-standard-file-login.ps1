@@ -1,0 +1,280 @@
+[CmdletBinding()]
+param(
+    [string]$SourceRoot,
+    [string]$Entry,
+    [string]$Guard,
+    [string]$Node,
+    [switch]$Child,
+    [string]$InputFile,
+    [string]$ExpectedSid
+)
+
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+Set-StrictMode -Version Latest
+
+function Assert-Owned([string]$Path, [string]$Sid) {
+    if ((Get-Acl -LiteralPath $Path).GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $Sid) {
+        throw 'The standard account must own its mutable fixture.'
+    }
+}
+
+function Get-AccountProcesses([string]$Sid) {
+    foreach ($item in Get-CimInstance Win32_Process) {
+        try { $owner = Invoke-CimMethod -InputObject $item -MethodName GetOwnerSid }
+        catch {
+            $current = Get-CimInstance Win32_Process -Filter "ProcessId=$($item.ProcessId)"
+            if (!$current -or $current.CreationDate -ne $item.CreationDate) { continue }
+            throw
+        }
+        if ($owner.ReturnValue -eq 0 -and $owner.Sid -ceq $Sid) { $item }
+    }
+}
+
+if ($Child) {
+    try {
+        $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+        $groups = @($identity.Groups | ForEach-Object { $_.Value })
+        if ($identity.User.Value -cne $ExpectedSid -or $identity.IsSystem -or
+            'S-1-5-32-544' -cin $groups -or 'S-1-5-32-545' -cnotin $groups) {
+            throw 'Expected an actual Users token, not an administrator or filtered administrator.'
+        }
+        $profile = [Environment]::GetFolderPath('UserProfile')
+        $loaded = @(Get-CimInstance Win32_UserProfile -Filter "SID='$ExpectedSid'")
+        if (!$profile -or $env:USERPROFILE -ine $profile -or $loaded.Count -ne 1 -or
+            !$loaded[0].Loaded -or $loaded[0].LocalPath -ine $profile) {
+            throw 'The exact child-owned account profile was not loaded.'
+        }
+        Assert-Owned $profile $ExpectedSid
+        foreach ($name in @('RUNNER_TOOL_CACHE', 'ACTIONS_RUNNER_ACTION_ARCHIVE_CACHE')) {
+            if (!(Test-Path -LiteralPath "Env:$name")) { continue }
+            if ([Environment]::GetEnvironmentVariable($name, 'Process') -cne
+                [Environment]::GetEnvironmentVariable($name, 'Machine')) {
+                throw 'Unexpected runner environment reached the child.'
+            }
+            Remove-Item -LiteralPath "Env:$name"
+        }
+        if (@(Get-ChildItem Env: | Where-Object {
+            $_.Name -match '^(GITHUB_|ACTIONS_|RUNNER_|GH_TOKEN$|GITHUB_TOKEN$|CODEX_|OPENAI_|FLEET_|NODE_OPTIONS$|NODE_PATH$)'
+        }).Count -ne 0) { throw 'Runner credentials or configuration reached the standard account.' }
+
+        $inputData = Get-Content -Raw -LiteralPath $InputFile | ConvertFrom-Json
+        $sids = @($ExpectedSid, 'S-1-1-0', 'S-1-5-11') + $groups
+        $writeRights = [Security.AccessControl.FileSystemRights]::Write -bor
+            [Security.AccessControl.FileSystemRights]::Delete -bor
+            [Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor
+            [Security.AccessControl.FileSystemRights]::ChangePermissions -bor
+            [Security.AccessControl.FileSystemRights]::TakeOwnership
+        foreach ($path in @($InputFile) + @($inputData.files | ForEach-Object { $_.path })) {
+            $item = Get-Item -LiteralPath $path
+            if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw 'Public fixture inputs must be regular files.'
+            }
+            foreach ($check in @($path, (Split-Path $path))) {
+                $acl = Get-Acl -LiteralPath $check
+                if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ceq $ExpectedSid) {
+                    throw 'Public inputs must remain owned by the parent.'
+                }
+                foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+                    if ($rule.IdentityReference.Value -cin $sids -and
+                        $rule.AccessControlType -eq 'Allow' -and ($rule.FileSystemRights -band $writeRights)) {
+                        throw 'Existing public input access is writable by the standard account; qualification refused.'
+                    }
+                }
+            }
+        }
+        foreach ($file in $inputData.files) {
+            if ((Get-FileHash -Algorithm SHA256 -LiteralPath $file.path).Hash -cne $file.sha256) {
+                throw 'A public input changed across the account boundary.'
+            }
+        }
+
+        $root = Join-Path $profile $inputData.runName
+        $temporary = Join-Path $root 'temp'
+        New-Item -ItemType Directory -Path $temporary | Out-Null
+        Assert-Owned $root $ExpectedSid
+        Assert-Owned $temporary $ExpectedSid
+        $env:HOME = $profile
+        $env:TEMP = $temporary
+        $env:TMP = $temporary
+        $env:TMPDIR = $temporary
+        $env:PATH = @((Split-Path $inputData.node), (Split-Path $inputData.git), $PSHOME,
+            "$env:SystemRoot\System32", $env:SystemRoot, "$env:SystemRoot\System32\Wbem") -join ';'
+        $env:CLAWSWEEPER_TEST_CODEX_BIN = $inputData.codex
+        $env:CLAWSWEEPER_TEST_LOCAL_ENTRY_PATH = $inputData.entry
+        $env:CLAWSWEEPER_TEST_REAL_POLICY = '1'
+        $env:CLAWSWEEPER_TEST_EXPECT_STANDARD_ACCOUNT = '1'
+        $env:NODE_OPTIONS = '--import=' + ([Uri]::new($inputData.guard)).AbsoluteUri
+        Set-Location -LiteralPath $root
+        $output = & $inputData.node --test --test-reporter=tap '--test-name-pattern=^plain saved file login' $inputData.test 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0) { throw "The named saved-login test failed.`n$output" }
+        foreach ($summary in @('tests 1', 'pass 1', 'fail 0', 'cancelled 0', 'skipped 0', 'todo 0')) {
+            if ($output -cnotmatch ('(?m)^# ' + [regex]::Escape($summary) + '\r?$')) {
+                throw 'The child must execute exactly the named test with no skips.'
+            }
+        }
+        $result = [regex]::Matches($output, '(?m)^# plain-file account=non-administrator file-links=(allowed review=completed model-requests=2|denied review=refused model-requests=0)\r?$')
+        if ($result.Count -ne 1 -or $output -cnotmatch '(?m)^# standard-file-login refreshes=0 source-auth=unchanged source-config=unchanged single-link=true\r?$') {
+            throw 'Missing exact standard-account saved-login outcome.'
+        }
+        @{
+            sid = $ExpectedSid; account = 'non-administrator'; usersOnly = $true
+            outcome = $result[0].Groups[1].Value; refreshes = 0
+            sourceAuthUnchanged = $true; sourceConfigUnchanged = $true; singleLink = $true
+            profileOwned = $true; tempOwned = $true; publicInputsReadOnly = $true
+        } | ConvertTo-Json -Compress | Write-Output
+        exit 0
+    } catch {
+        Write-Error $_ -ErrorAction Continue
+        [Console]::Error.WriteLine('[windows-standard-file-login] FAILED (exit 1)')
+        exit 1
+    }
+}
+
+$account = $null
+$process = $null
+$password = $null
+$failure = $null
+$cleanupFailure = $null
+$inputPath = $null
+$accountCreated = $false
+$accountRemoved = $false
+$os = $null
+$stage = 'hosted-job'
+try {
+    if ($env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_REPOSITORY -cne 'openclaw/clawsweeper' -or
+        $env:GITHUB_WORKFLOW -cne 'CI' -or $env:GITHUB_JOB -cne 'installed-package' -or
+        $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows') {
+        throw 'This fixture runs only in the GitHub-hosted Windows CI package consumer.'
+    }
+    $os = Get-CimInstance Win32_OperatingSystem
+    $stage = 'public-inputs'
+    $git = (Get-Command git.exe -CommandType Application).Source
+    $codex = (Get-Command codex.cmd -CommandType Application).Source
+    if ((& $codex --version) -cne 'codex-cli 0.179.0') { throw 'Pinned genuine Codex 0.179.0 is required.' }
+    if ((Split-Path -Leaf $Entry) -cne 'clawsweeper.cmd') { throw 'The installed public CMD entry is required.' }
+    $testFile = Join-Path $SourceRoot 'test/local-codex-file-profile.test.ts'
+    $files = @($Node, $git, $codex, $Entry, $Guard, $testFile, $PSCommandPath) | ForEach-Object {
+        $path = (Get-Item -LiteralPath $_).FullName
+        if ($path.StartsWith($env:USERPROFILE + '\', [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Public inputs cannot come from the administrator profile.'
+        }
+        @{ path = $path; sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash }
+    }
+    $runName = 'clawsweeper-standard-' + [Guid]::NewGuid().ToString('N')
+    $inputPath = Join-Path (Split-Path $Guard) 'standard-file-login-inputs.json'
+    @{
+        runName = $runName; node = $Node; git = $git; codex = $codex
+        entry = $Entry; guard = $Guard; test = $testFile; files = $files
+    } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $inputPath
+    $name = 'cs' + [Guid]::NewGuid().ToString('N').Substring(0, 12)
+    $password = [Security.SecureString]::new()
+    foreach ($character in ('Aa1!' + [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(48))).ToCharArray()) {
+        $password.AppendChar($character)
+    }
+    $password.MakeReadOnly()
+    $stage = 'account-creation'
+    $account = New-LocalUser -Name $name -Password $password -AccountExpires (Get-Date).AddHours(1) `
+        -Description 'Disposable ClawSweeper saved-login CI fixture'
+    $accountCreated = $true
+    $sid = $account.SID.Value
+    $stage = 'default-users-membership'
+    $groups = @(Get-LocalGroup | Where-Object {
+        @(Get-LocalGroupMember -Group $_ | Where-Object { $_.SID.Value -ceq $sid }).Count -gt 0
+    })
+    if ($groups.Count -ne 1 -or $groups[0].SID.Value -cne 'S-1-5-32-545') {
+        throw 'The new account does not have default Users-only membership; no group change is permitted.'
+    }
+    $stage = 'existing-logon'
+    $start = [Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = Join-Path $PSHOME 'pwsh.exe'
+    $start.WorkingDirectory = $SourceRoot
+    $start.UserName = $name
+    $start.Domain = $env:COMPUTERNAME
+    $start.Password = $password
+    $start.UseShellExecute = $false
+    $start.LoadUserProfile = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    # Leave Environment untouched so native logon creates the child's profile environment.
+    foreach ($argument in @('-NoLogo', '-NoProfile', '-NonInteractive', '-File', $PSCommandPath,
+        '-Child', '-InputFile', $inputPath, '-ExpectedSid', $sid)) { $start.ArgumentList.Add($argument) }
+    $process = [Diagnostics.Process]::Start($start)
+    $stdout = $process.StandardOutput.ReadToEndAsync()
+    $stderr = $process.StandardError.ReadToEndAsync()
+    $stage = 'named-test'
+    if (!$process.WaitForExit(120000)) { throw 'Standard-account qualification exceeded two minutes.' }
+    if (!$stdout.Wait(5000) -or !$stderr.Wait(5000)) { throw 'The named test did not close its output streams.' }
+    if ($process.ExitCode -ne 0) { throw $stderr.GetAwaiter().GetResult() }
+    $receipt = $stdout.GetAwaiter().GetResult() | ConvertFrom-Json
+    if ($receipt.sid -cne $sid -or !$receipt.usersOnly -or $receipt.account -cne 'non-administrator') {
+        throw 'The child receipt did not prove the created identity.'
+    }
+    foreach ($file in $files) {
+        if ((Get-FileHash -Algorithm SHA256 -LiteralPath $file.path).Hash -cne $file.sha256) {
+            throw 'A verified public input changed during the child test.'
+        }
+    }
+} catch { $failure = $_ } finally {
+    try {
+        if ($account) {
+            $sid = $account.SID.Value
+            if ((Get-LocalUser -Name $account.Name).SID.Value -cne $sid) { throw 'Fixture account identity changed.' }
+            if ($process -and !$process.HasExited) { $process.Kill($true); $process.WaitForExit(10000) | Out-Null }
+            $remaining = @(Get-AccountProcesses $sid)
+            if ($remaining.Count -ne 0 -and !$failure) { $failure = 'The named test left fixture processes alive.' }
+            foreach ($item in $remaining) {
+                $held = $null
+                try {
+                    try { $held = [Diagnostics.Process]::GetProcessById($item.ProcessId); $null = $held.Handle }
+                    catch {
+                        $current = Get-CimInstance Win32_Process -Filter "ProcessId=$($item.ProcessId)"
+                        if (!$current -or $current.CreationDate -ne $item.CreationDate) { continue }
+                        throw
+                    }
+                    $current = Get-CimInstance Win32_Process -Filter "ProcessId=$($item.ProcessId)"
+                    if ($held.HasExited -or !$current -or $current.CreationDate -ne $item.CreationDate) { continue }
+                    $owner = Invoke-CimMethod -InputObject $current -MethodName GetOwnerSid
+                    if ($owner.ReturnValue -ne 0 -or $owner.Sid -cne $sid) { throw 'Fixture process identity changed.' }
+                    $held.Kill()
+                } finally { if ($held) { $held.Dispose() } }
+            }
+            $deadline = (Get-Date).AddSeconds(20)
+            do {
+                $remaining = @(Get-AccountProcesses $sid)
+                $profiles = @(Get-CimInstance Win32_UserProfile -Filter "SID='$sid'")
+                if ($remaining.Count -eq 0 -and @($profiles | Where-Object { $_.Loaded }).Count -eq 0) { break }
+                Start-Sleep -Milliseconds 500
+            } while ((Get-Date) -lt $deadline)
+            if ($remaining.Count -ne 0 -or @($profiles | Where-Object { $_.Loaded }).Count -ne 0) {
+                throw 'Fixture processes or profile remain live; profile cleanup refused.'
+            }
+            foreach ($profile in $profiles) { $profile | Remove-CimInstance }
+            Remove-LocalUser -SID $account.SID
+            if (Get-LocalUser -SID $account.SID -ErrorAction SilentlyContinue) { throw 'Fixture account removal failed.' }
+            if (@(Get-CimInstance Win32_UserProfile -Filter "SID='$sid'").Count -ne 0) { throw 'Fixture profile removal failed.' }
+            $accountRemoved = $true
+        }
+    } catch { $cleanupFailure = $_ }
+    if ($inputPath -and (Test-Path -LiteralPath $inputPath)) {
+        try { Remove-Item -LiteralPath $inputPath } catch { $cleanupFailure = $_ }
+    }
+    if ($process) { $process.Dispose() }
+    if ($password) { $password.Dispose() }
+}
+if ($failure -or $cleanupFailure) {
+    Write-Output ('standard-file-login-prerequisite ' + (@{
+        stage = $stage; accountCreated = $accountCreated; accountRemoved = $accountRemoved
+        image = $env:ImageOS; imageVersion = $env:ImageVersion
+        os = if ($os) { $os.Caption } else { $null }; build = if ($os) { $os.BuildNumber } else { $null }
+    } | ConvertTo-Json -Compress))
+    if ($failure) { Write-Error $failure -ErrorAction Continue }
+    if ($cleanupFailure) { Write-Error $cleanupFailure -ErrorAction Continue }
+    [Console]::Error.WriteLine('[windows-standard-file-login] FAILED (exit 1)')
+    exit 1
+}
+Write-Output ('standard-file-login ' + (@{
+    schema = 'clawsweeper-standard-file-login-v1'; token = $receipt; codex = '0.179.0'
+    os = $os.Caption; build = $os.BuildNumber; image = $env:ImageOS; imageVersion = $env:ImageVersion
+    accountRemoved = $true; profileRemoved = $true; remainingProcesses = 0
+} | ConvertTo-Json -Depth 4 -Compress))

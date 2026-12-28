@@ -48,6 +48,7 @@ test(
     timeout:
       240_000 +
       (process.env.CLAWSWEEPER_TEST_REAL_POLICY === "1" ? 60_000 : 0) +
+      (process.env.CLAWSWEEPER_TEST_STANDARD_ACCOUNT === "1" ? 180_000 : 0) +
       installedDecisionRepairTestMs,
   },
   async (t) => {
@@ -442,6 +443,32 @@ if (process.argv[1] && realpathSync.native(process.argv[1]).startsWith(${JSON.st
       );
       assert.ok(receipt, "installed plain-file qualification must report its observed outcome");
       t.diagnostic(receipt[1]!);
+    }
+    if (process.env.CLAWSWEEPER_TEST_STANDARD_ACCOUNT === "1") {
+      assert.equal(process.platform, "win32");
+      assert.ok(qualifyFileProfile && input, "standard-account proof needs the canonical envelope");
+      const standard = run(
+        "pwsh.exe",
+        [
+          "-NoLogo",
+          "-NoProfile",
+          "-NonInteractive",
+          "-File",
+          join(sourceRoot, "scripts/check-windows-standard-file-login.ps1"),
+          "-SourceRoot",
+          sourceRoot,
+          "-Entry",
+          bin,
+          "-Guard",
+          guard,
+          "-Node",
+          process.execPath,
+        ],
+        { timeout: 180_000 },
+      );
+      const receipt = standard.match(/^standard-file-login (\{[^\r\n]+\})$/m);
+      assert.ok(receipt, "standard-account qualification must report its observed outcome");
+      t.diagnostic(receipt[0]);
     }
     const parity = run(
       process.execPath,
