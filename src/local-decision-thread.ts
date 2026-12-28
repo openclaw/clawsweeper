@@ -10,10 +10,15 @@ import {
   type DecisionRepairOptions,
 } from "./review-decision-repair.js";
 
+export interface FailedTurnDiagnostic {
+  message: string;
+  codexErrorInfo?: "modelNotFound";
+}
+
 export type LocalDecisionThreadResult =
   | { unsupported: true }
   | { text: string }
-  | { failedTurnDiagnostic: string };
+  | { failedTurnDiagnostic: FailedTurnDiagnostic };
 
 async function* messages(
   child: ChildProcessWithoutNullStreams,
@@ -213,11 +218,18 @@ async function readDecision(
     turnId = expected;
     while (!terminal) observe(await next());
     if (terminal.status !== "completed" || text === undefined) {
-      const reason = asRecord(terminal.error).message;
+      const { message: reason, codexErrorInfo } = asRecord(terminal.error);
       if (typeof reason !== "string")
         throw new Error("Codex review did not return a completed decision.");
       const diagnostic = redactCodexCredentials(reason).slice(0, 4096);
-      if (terminal.status === "failed") return { failedTurnDiagnostic: diagnostic };
+      if (terminal.status === "failed") {
+        return {
+          failedTurnDiagnostic: {
+            message: diagnostic,
+            ...(codexErrorInfo === "modelNotFound" ? { codexErrorInfo } : {}),
+          },
+        };
+      }
       throw new Error(`Codex review failed: ${diagnostic}`);
     }
     const error = decisionOutputError(text, decision.item);

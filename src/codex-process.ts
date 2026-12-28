@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { normalizedOutputFileBytes, normalizedTailBytes } from "./codex-output-capture.js";
 import { codexProcessCommand } from "./codex-spawn.js";
+import type { FailedTurnDiagnostic } from "./local-decision-thread.js";
 import type { DecisionRepairOptions } from "./review-decision-repair.js";
 
 export { codexProcessCommand, codexSpawnInvocation } from "./codex-spawn.js";
@@ -30,10 +31,16 @@ export interface CodexProcessResult {
 
 export class CodexFailedTurnError extends Error {
   override readonly name = "CodexFailedTurnError";
+  readonly codexErrorInfo: FailedTurnDiagnostic["codexErrorInfo"];
+
+  constructor(message: string, codexErrorInfo?: FailedTurnDiagnostic["codexErrorInfo"]) {
+    super(message);
+    this.codexErrorInfo = codexErrorInfo;
+  }
 }
 
 interface SerializedCodexProcessResult {
-  failedTurnDiagnostic?: string;
+  failedTurnDiagnostic?: FailedTurnDiagnostic;
   status: number | null;
   signal: NodeJS.Signals | null;
   error?: {
@@ -193,7 +200,12 @@ function deserializeProcessResult(value: SerializedCodexProcessResult): CodexPro
     ...(value.error
       ? { error: deserializeError(value.error) }
       : value.failedTurnDiagnostic !== undefined
-        ? { error: new CodexFailedTurnError(`Codex review failed: ${value.failedTurnDiagnostic}`) }
+        ? {
+            error: new CodexFailedTurnError(
+              `Codex review failed: ${value.failedTurnDiagnostic.message}`,
+              value.failedTurnDiagnostic.codexErrorInfo,
+            ),
+          }
         : {}),
     ...(value.processError === undefined ? {} : { processError: value.processError }),
     ...(value.decisionRepairError === undefined

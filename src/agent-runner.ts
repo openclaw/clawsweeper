@@ -386,7 +386,8 @@ function redactModelFailure(
 }
 
 function copyError(error: Error, message: string): Error {
-  if (error instanceof CodexFailedTurnError) return new CodexFailedTurnError(message);
+  if (error instanceof CodexFailedTurnError)
+    return new CodexFailedTurnError(message, error.codexErrorInfo);
   const copy = new Error(message);
   copy.name = error.name;
   const code = "code" in error ? (error as NodeJS.ErrnoException).code : undefined;

@@ -794,9 +794,13 @@ lines.on("line", line => {
     const turnId = String(++turns);
     send({id, result: {turn: {id: turnId}}});
     if (mode.startsWith("provider-error")) {
+      const codexErrorInfo = mode === "provider-error" ? undefined :
+        mode === "provider-error-unknown" ? "unknownFutureCode" :
+        mode === "provider-error-capacity" ? "rateLimitExceeded" :
+        mode === "provider-error-unauthorized" ? "unauthorized" : "modelNotFound";
       const message = "Fixture declined. CODEX_API_KEY=example-placeholder " + "ordinary detail ".repeat(350);
       send({method: "turn/completed", params: {threadId: "test-thread",
-        turn: {id: mode.endsWith("mismatch") ? "other" : turnId, status: mode.endsWith("interrupted") ? "interrupted" : "failed", error: {message}}}});
+        turn: {id: mode.endsWith("mismatch") ? "other" : turnId, status: mode.endsWith("interrupted") ? "interrupted" : "failed", error: {message, codexErrorInfo}}}});
       return;
     }
     send({method: "item/completed", params: {threadId: "test-thread", turnId,
@@ -875,9 +879,19 @@ test("private decision worker bounds the masked provider reason and keeps the fa
   const masked = "Fixture declined. CODEX_API_KEY=[REDACTED] " + "ordinary detail ".repeat(350);
   assert.ok(result.error instanceof CodexFailedTurnError);
   assert.equal(result.error.message, `Codex review failed: ${masked.slice(0, 4096)}`);
+  assert.equal(result.error.codexErrorInfo, undefined);
   assert.equal(result.signal, null);
   assert.equal(existsSync(output), false);
   assert.deepEqual(calls, ["thread", "turn"]);
+});
+
+test("private decision worker preserves only the structured model-not-found code", (t) => {
+  for (const suffix of ["model", "capacity", "unauthorized", "unknown"]) {
+    const { result, calls } = runPrivateDecisionFixture(t, "provider-error-" + suffix);
+    assert.ok(result.error instanceof CodexFailedTurnError);
+    assert.equal(result.error.codexErrorInfo, suffix === "model" ? "modelNotFound" : undefined);
+    assert.deepEqual(calls, ["thread", "turn"]);
+  }
 });
 
 test("private decision worker withholds failed-turn authority on mismatch, interruption and deadline", (t) => {

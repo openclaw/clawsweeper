@@ -363,7 +363,8 @@ test(
                 message:
                   "Fixture request was declined. CODEX_API_KEY=" +
                   diagnosticExample +
-                  " The model fixture-review does not exist or you do not have access to it.",
+                  " Requested deployment was not found.",
+                code: "model_not_found",
                 type: "invalid_request_error",
               },
             }),

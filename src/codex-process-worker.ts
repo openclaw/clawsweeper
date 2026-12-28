@@ -15,7 +15,7 @@ import {
   codexOutputTail,
   openCodexOutputCapture,
 } from "./codex-output-capture.js";
-import { runLocalDecisionThread } from "./local-decision-thread.js";
+import { runLocalDecisionThread, type FailedTurnDiagnostic } from "./local-decision-thread.js";
 import { OutputLastMessageParser } from "./codex-output-last-message.js";
 import {
   boundCodexLauncher,
@@ -50,7 +50,7 @@ interface TurnResult {
   processError?: Error;
   text?: string;
   outputLastMessageError?: Error;
-  failedTurnDiagnostic?: string;
+  failedTurnDiagnostic?: FailedTurnDiagnostic;
 }
 
 // `codex exec` prints its config header, including the session id, before the prompt echo.
