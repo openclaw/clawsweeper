@@ -157,6 +157,8 @@ try {
     $git = (Get-Command git.exe -CommandType Application).Source
     $codex = (Get-Command codex.cmd -CommandType Application).Source
     if ((& $codex --version) -cne 'codex-cli 0.179.0') { throw 'Pinned genuine Codex 0.179.0 is required.' }
+    $nodeVersion = & $Node --version
+    $gitVersion = & $git --version
     if ((Split-Path -Leaf $Entry) -cne 'clawsweeper.cmd') { throw 'The installed public CMD entry is required.' }
     $testFile = Join-Path $SourceRoot 'test/local-codex-file-profile.test.ts'
     $files = @($Node, $git, $codex, $Entry, $Guard, $testFile, $PSCommandPath) | ForEach-Object {
@@ -285,6 +287,7 @@ if ($failure -or $cleanupFailure) {
 }
 Write-Output ('standard-file-login ' + (@{
     schema = 'clawsweeper-standard-file-login-v1'; token = $receipt; codex = '0.179.0'
+    node = $nodeVersion; git = $gitVersion; publicInputsOutsideAdministratorProfile = $true
     os = $os.Caption; build = $os.BuildNumber; image = $env:ImageOS; imageVersion = $env:ImageVersion
     accountRemoved = $true; profileRemoved = $true; remainingProcesses = 0
 } | ConvertTo-Json -Depth 4 -Compress))

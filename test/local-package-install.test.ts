@@ -53,7 +53,13 @@ test(
   },
   async (t) => {
     // Match the import guard's native path spelling, including Windows short names in TEMP.
-    const root = realpathSync.native(mkdtempSync(join(tmpdir(), "local-package-install-")));
+    const fixtureParent =
+      process.env.CLAWSWEEPER_TEST_STANDARD_ACCOUNT === "1" ? process.env.RUNNER_TEMP : tmpdir();
+    assert.ok(
+      fixtureParent && isAbsolute(fixtureParent),
+      "a fixture temporary directory is required",
+    );
+    const root = realpathSync.native(mkdtempSync(join(fixtureParent, "local-package-install-")));
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const stage = join(root, "stage");
     const seed = join(root, "seed");
@@ -619,6 +625,13 @@ if (process.argv[1] && realpathSync.native(process.argv[1]).startsWith(${JSON.st
       );
       const receipt = standard.match(/^standard-file-login (\{[^\r\n]+\})$/m);
       assert.ok(receipt, "standard-account qualification must report its observed outcome");
+      assert.deepEqual(
+        tree(installed),
+        staged,
+        "standard review must not change the installed package",
+      );
+      for (const { path, files } of dependencyTrees)
+        assert.deepEqual(tree(path), files, "standard review must not change runtime dependencies");
       t.diagnostic(receipt[0]);
     }
   },
