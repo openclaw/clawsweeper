@@ -70,13 +70,12 @@ async function readVendorConfig(cwd: string, env: NodeJS.ProcessEnv, project?: s
 }
 
 function readIsolatedSettings(source: string, workspace: string, model: string) {
-  const result = readLocalReviewSettings(source, workspace, model);
-  const { CODEX_HOME: home, ...launcher } = result.localCodexEnv!;
+  const { localCodexEnv, ...settings } = readLocalReviewSettings(source, workspace, model);
+  const { CODEX_HOME: home, ...launcher } = localCodexEnv!;
   assert.ok(home);
   assert.equal(dirname(home), join(realpathSync.native(workspace), "codex-profiles"));
   return {
-    fallbacks: result.fallbacks,
-    model: result.model,
+    ...settings,
     ...(Object.keys(launcher).length ? { localCodexEnv: launcher } : {}),
   };
 }
@@ -545,18 +544,27 @@ test(
       t.mock.property(process, "env", {
         ...process.env,
         CODEX_HOME: home,
+        CODEX_BIN: process.env.CLAWSWEEPER_TEST_CODEX_BIN ?? "",
+        CODEX_BIN_ARGS: "",
         CLAWSWEEPER_RUNNER: "codex",
       });
       const fallbacks =
         process.platform === "win32"
           ? ["TEAM.md", "Project rules.md"]
           : ["Optional\\rules.md", "TEAM.md", "Project rules.md"];
+      // This case runs the pinned stock launcher. Keep the complete settings
+      // contract visible, including absence where decision threads are unavailable.
+      const stockCapability =
+        process.platform === "darwin" || (process.platform === "linux" && process.arch === "x64")
+          ? { localDecisionThread: "stock" }
+          : {};
+      const expectedProject = { fallbacks, model: "project-fixture", ...stockCapability };
       const { localCodexEnv, ...projectSettings } = readLocalReviewSettings(
         source,
         workspace,
         "internal",
       );
-      assert.deepEqual(projectSettings, { fallbacks, model: "project-fixture" });
+      assert.deepEqual(projectSettings, expectedProject);
       if (localCodexEnv?.CODEX_BIN) {
         assert.ok(isAbsolute(localCodexEnv.CODEX_BIN));
         // The remaining protocol checks reuse the executable that served config/read.
@@ -566,10 +574,7 @@ test(
       mkdirSync(scratch);
       const relativeHome = relative(source, home);
       process.env.CODEX_HOME = relativeHome;
-      assert.deepEqual(readIsolatedSettings(source, scratch, "internal"), {
-        fallbacks,
-        model: "project-fixture",
-      });
+      assert.deepEqual(readIsolatedSettings(source, scratch, "internal"), expectedProject);
       assert.equal(process.env.CODEX_HOME, relativeHome);
       process.env.CODEX_HOME = relative(source, join(home, "absent"));
       assert.throws(
@@ -585,8 +590,9 @@ test(
       assert.deepEqual(readIsolatedSettings(source, workspace, "explicit-fixture"), {
         fallbacks,
         model: "explicit-fixture",
+        ...stockCapability,
       });
-      const profile = { fallbacks: ["HOME.md"], model: "profile-fixture" };
+      const profile = { fallbacks: ["HOME.md"], model: "profile-fixture", ...stockCapability };
       assert.deepEqual(readIsolatedSettings(workspace, root, "internal"), profile);
       // Codex accepts the trusted project's model and strips its provider settings,
       // even when the same provider ID exists in the operator profile.
@@ -605,10 +611,7 @@ test(
           readFileSync(projectConfig, "utf8") +
           '\n[model_providers.secondary]\nbase_url="http://localhost/project-only"\n',
       );
-      assert.deepEqual(readIsolatedSettings(source, workspace, "internal"), {
-        fallbacks,
-        model: "project-fixture",
-      });
+      assert.deepEqual(readIsolatedSettings(source, workspace, "internal"), expectedProject);
       // Inspect the native result directly. A worker returning only the model cannot
       // establish which provider genuine Codex would use when launched from the source.
       const selected = await readVendorConfig(source, process.env, source);
