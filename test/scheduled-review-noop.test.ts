@@ -103,15 +103,21 @@ test("claim-time classifier preserves protected and human-owned label changes", 
     );
   }
 });
-test("claim-time classifier is conservative for source drift and missing receipts", () => {
+test("claim-time classifier checks a fresh issue answer across queued timestamp drift", (t) => {
   const current = fixture();
+  const queued = {
+    ...current,
+    decision: { ...current.decision, sourceUpdatedAt: "2026-08-09T21:09:00Z" },
+  };
+  let now = Date.parse("2026-08-09T21:19:00Z");
+  t.mock.method(Date, "now", () => now);
+  assert.equal(classifyScheduledReviewNoop(queued).noop, true);
   assert.equal(
-    classifyScheduledReviewNoop({
-      ...current,
-      decision: { ...current.decision, sourceUpdatedAt: "2026-08-09T21:12:37Z" },
-    }).noop,
+    classifyScheduledReviewNoop({ ...queued, issue: { ...issue, body: "New evidence" } }).noop,
     false,
   );
+  now = Date.parse("2026-08-10T21:19:00Z");
+  assert.equal(classifyScheduledReviewNoop(queued).noop, false);
   assert.equal(
     classifyScheduledReviewNoop({ ...current, comments: current.comments.slice(0, 1) }).noop,
     false,

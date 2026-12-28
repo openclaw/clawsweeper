@@ -1,0 +1,1 @@
+- Skip a second scheduled review when an issue already has a fresh review of the same content, so the second pass cannot change its labels.

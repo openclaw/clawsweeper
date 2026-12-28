@@ -1,3 +1,5 @@
+import { HOT_INTAKE_FRESHNESS_MS } from "./scheduler-policy.js";
+import { reviewVersionFromTail } from "./review-version.js";
 import { CLAWSWEEPER_BOT_LOGINS } from "./clawsweeper-bot-identity.ts";
 import { itemSourceRevisionSha256 } from "./clawsweeper-source-revision.ts";
 
@@ -31,6 +33,19 @@ function trustedClawSweeperComment(comment: JsonObject): boolean {
   return TRUSTED_AUTHORS.has(login(comment.user) || scalar(comment.author).trim().toLowerCase());
 }
 
+export function needsScheduledReviewCheck(
+  action: unknown,
+  issue: Record<string, unknown>,
+): boolean {
+  return (
+    action === "scheduled_hot_intake" ||
+    (action === "scheduled_normal_backfill" &&
+      !issue.pull_request &&
+      issue.comments !== 0 &&
+      Date.now() - Date.parse(scalar(issue.updated_at)) < HOT_INTAKE_FRESHNESS_MS)
+  );
+}
+
 function durableSourceRevision(body: string): string | null {
   let revision: string | null = null;
   for (const match of body.matchAll(SOURCE_REVISION_PATTERN)) revision = match[1] ?? null;
@@ -51,11 +66,29 @@ export function classifyScheduledReviewNoop(options: {
 }): { noop: boolean; reason: string } {
   const decision = object(options.decision);
   const issue = object(options.issue);
-  if (decision.sourceAction !== "scheduled_hot_intake") {
+  if (!needsScheduledReviewCheck(decision.sourceAction, issue)) {
     return { noop: false, reason: "not_scheduled_hot" };
   }
   if (issue.state !== "open" || issue.locked === true) {
     return { noop: false, reason: "live_state_requires_guard" };
+  }
+  if (!issue.pull_request) {
+    for (const comment of options.comments.map(object)) {
+      if (!trustedClawSweeperComment(comment)) continue;
+      const review = reviewVersionFromTail(scalar(comment.body), Number(issue.number));
+      if (!review?.sourceRevision) continue;
+      const age = Date.now() - Date.parse(review.reviewedAt);
+      if (
+        age >= 0 &&
+        age < HOT_INTAKE_FRESHNESS_MS &&
+        review.sourceRevision === itemSourceRevisionSha256(issue, [...options.comments])
+      ) {
+        return { noop: true, reason: "recent_issue_review" };
+      }
+    }
+    if (decision.sourceAction !== "scheduled_hot_intake") {
+      return { noop: false, reason: "no_recent_issue_review" };
+    }
   }
   const queuedUpdatedAt = Date.parse(scalar(decision.sourceUpdatedAt));
   const liveUpdatedAt = Date.parse(scalar(issue.updated_at));
