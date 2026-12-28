@@ -435,7 +435,7 @@ if (process.argv[1] && realpathSync.native(process.argv[1]).startsWith(${JSON.st
       },
     );
     const skipped = process.platform === "win32" ? 3 : 0;
-    const verified = 26 + Number(qualifyFileProfile);
+    const verified = qualifyFileProfile ? 28 : 26;
     for (const [label, expected] of Object.entries({
       tests: verified,
       pass: verified - skipped,

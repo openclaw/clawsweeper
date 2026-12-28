@@ -15,7 +15,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, relative, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -43,6 +43,134 @@ async function finish(child: ChildProcessWithoutNullStreams, input = "") {
   assert.ok(bytes <= 2 * 1024 * 1024, "fixture result exceeded its output budget");
   return out;
 }
+
+async function readModelRequest(req: IncomingMessage) {
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  const bytes = Buffer.concat(chunks);
+  return JSON.parse(
+    (req.headers["content-encoding"] === "zstd" ? zstdDecompressSync(bytes) : bytes).toString(),
+  );
+}
+
+function sendModelResponse(res: ServerResponse, item: Record<string, unknown>) {
+  const response = { id: "resp_review", status: "completed" };
+  res.writeHead(200, { "content-type": "text/event-stream" });
+  for (const event of [
+    { type: "response.created", response },
+    { type: "response.output_item.done", item },
+    {
+      type: "response.completed",
+      response: {
+        ...response,
+        output: [item],
+        usage: { input_tokens: 10, output_tokens: 10, total_tokens: 20 },
+      },
+    },
+  ])
+    res.write("event: " + event.type + "\ndata: " + JSON.stringify(event) + "\n\n");
+  res.end();
+}
+
+test(
+  "private Codex profiles preserve shell tool registration in outgoing model requests",
+  { skip: process.env.CLAWSWEEPER_TEST_REAL_POLICY !== "1", timeout: 60_000 },
+  async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "clawsweeper-shell-policy-")));
+    const operator = join(root, "operator");
+    const source = join(root, "checkout");
+    type Tool = { type: string; name?: string; description?: string; tools?: Tool[] };
+    const requests: { tools?: Tool[]; input: { type: string; tools?: Tool[] }[] }[] = [];
+    const server = createServer(async (req, res) => {
+      if (req.method !== "POST" || req.url !== "/v1/responses") {
+        res.writeHead(404).end();
+        return;
+      }
+      requests.push(await readModelRequest(req));
+      sendModelResponse(res, {
+        type: "message",
+        role: "assistant",
+        id: "msg_fixture",
+        content: [{ type: "output_text", text: "received" }],
+      });
+    });
+    try {
+      mkdirSync(source);
+      mkdirSync(operator);
+      writeFileSync(join(operator, "AGENTS.md"), "personal-guide-marker");
+      server.listen(0, "127.0.0.1");
+      await once(server, "listening");
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const env = {
+        HOME: root,
+        USERPROFILE: root,
+        LOCALAPPDATA: root,
+        SystemRoot: process.env.SystemRoot,
+        PATH: process.env.PATH,
+        CODEX_BIN: process.env.CLAWSWEEPER_TEST_CODEX_BIN,
+        CODEX_HOME: operator,
+      };
+      const worker = fileURLToPath(new URL("../dist/codex-policy-worker.js", import.meta.url));
+      for (const model of ["gpt-5.5", "gpt-6.1-sol"]) {
+        for (const setting of [undefined, false]) {
+          writeFileSync(
+            join(operator, "config.toml"),
+            [
+              `model="${model}"`,
+              'model_provider="fixture"',
+              'cli_auth_credentials_store="ephemeral"',
+              ...(setting === undefined ? [] : ["features.shell_tool=false"]),
+              "[model_providers.fixture]",
+              'name="Fixture"',
+              'base_url="http://127.0.0.1:' + address.port + '/v1"',
+              "request_max_retries=0",
+              "stream_max_retries=0",
+            ].join("\n"),
+          );
+          const prepared = JSON.parse(
+            await finish(spawn(process.execPath, [worker, source], { cwd: root, env })),
+          );
+          const native = spawnCodex(
+            ["exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "-"],
+            { cwd: source, env: { ...env, ...prepared.localCodexEnv } },
+          );
+          assert.match(await finish(native, "Reply with received."), /received/);
+          assert.equal(requests.length, 1);
+          const body = requests.pop()!;
+          assert.doesNotMatch(JSON.stringify(body), /personal-guide-marker/);
+          const additional = body.input.filter((item) => item.type === "additional_tools");
+          assert.equal(additional.length > 0, model === "gpt-6.1-sol");
+          const tools = additional.length ? additional.flatMap((item) => item.tools!) : body.tools;
+          assert.ok(tools?.length);
+          const members = tools.flatMap((tool) =>
+            tool.type === "namespace" ? tool.tools! : [tool],
+          );
+          const names = members.map((tool) => tool.name ?? tool.type);
+          // Code Mode documents callable tools as declarations. Its introductory
+          // example mentions exec_command even when that tool is disabled.
+          const description = members.find((tool) => tool.name === "exec")?.description ?? "";
+          for (const match of description.matchAll(/^declare const tools: \{ (\w+)\(/gm))
+            names.push(match[1]!);
+          if (setting === undefined) assert.ok(names.includes("exec_command"), model);
+          else
+            assert.deepEqual(
+              names.filter((name) =>
+                ["exec_command", "write_stdin", "shell_command", "shell", "local_shell"].includes(
+                  name,
+                ),
+              ),
+              [],
+            );
+        }
+      }
+    } finally {
+      server.closeAllConnections();
+      server.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
 
 test(
   "file login retains native refresh locking and committed guidance across Codex turns",
@@ -161,15 +289,7 @@ test(
           res.writeHead(404).end();
           return;
         }
-        const chunks = [];
-        for await (const chunk of req) chunks.push(chunk);
-        const bytes = Buffer.concat(chunks);
-        const body = JSON.parse(
-          (req.headers["content-encoding"] === "zstd"
-            ? zstdDecompressSync(bytes)
-            : bytes
-          ).toString(),
-        );
+        const body = await readModelRequest(req);
         assert.equal(req.headers.authorization, "Bearer fixture-next");
         assert.equal(req.headers["chatgpt-account-id"], "fixture-account");
         assert.equal(body.model, "gpt-5.5");
@@ -216,22 +336,7 @@ test(
           assert.ok(reviewedCheckout && existsSync(reviewedCheckout));
           assert.notEqual(realpathSync(reviewedCheckout), source);
         }
-        const response = { id: "resp_review", status: "completed" };
-        res.writeHead(200, { "content-type": "text/event-stream" });
-        for (const event of [
-          { type: "response.created", response },
-          { type: "response.output_item.done", item },
-          {
-            type: "response.completed",
-            response: {
-              ...response,
-              output: [item],
-              usage: { input_tokens: 10, output_tokens: 10, total_tokens: 20 },
-            },
-          },
-        ])
-          res.write("event: " + event.type + "\ndata: " + JSON.stringify(event) + "\n\n");
-        res.end();
+        sendModelResponse(res, item);
       } catch (error) {
         serverError = error;
         res.writeHead(500).end();

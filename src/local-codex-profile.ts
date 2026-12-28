@@ -106,9 +106,11 @@ export function executionPolicy(value: unknown, source: string) {
   const preserved: Table = {};
   if (features.network_proxy != null)
     preserved.network_proxy = networkProxy(features.network_proxy);
-  if (features.credential_masking != null) {
-    if (typeof features.credential_masking !== "boolean") throw new ProfileError("policy");
-    preserved.credential_masking = features.credential_masking;
+  for (const key of ["credential_masking", "shell_tool"]) {
+    const setting = features[key];
+    if (setting == null) continue;
+    if (typeof setting !== "boolean") throw new ProfileError("policy");
+    preserved[key] = setting;
   }
   if (Object.keys(preserved).length) policy.features = preserved;
   // The vendor still resolves these aliases when no explicit Windows backend was selected.

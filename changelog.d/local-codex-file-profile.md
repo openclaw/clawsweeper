@@ -1,1 +1,1 @@
-- Keep personal Codex guides out of local reviews while preserving file-backed login refresh, provider routing, and managed permissions. On Windows, install the pinned review scanner in a validated per-user cache.
+- Keep personal Codex guides out of local reviews while preserving file-backed login refresh, provider routing, shell tool restrictions, and managed permissions. On Windows, install the pinned review scanner in a validated per-user cache.
