@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import test, { type TestContext } from "node:test";
 import { gzipSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
@@ -413,6 +413,40 @@ test("review-tool bootstrap refuses a cache root writable by another principal",
   assert.equal(existsSync(marker), false);
 });
 
+function diagnoseWindowsCacheSetup(t: TestContext, directory: string, timeout: number) {
+  const systemRoot = process.env.SystemRoot;
+  if (!systemRoot) {
+    t.diagnostic("Windows cache probe requires SystemRoot");
+    return;
+  }
+  const shell = join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  for (const [step, script] of [
+    ["launch", "exit 0"],
+    [
+      "inspect",
+      "$ErrorActionPreference = 'Stop'; $null = Get-Acl -LiteralPath $env:CLAWSWEEPER_CACHE_AUTHORITY_PATH; exit 0",
+    ],
+  ] as const) {
+    const args = ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script];
+    const started = performance.now();
+    const result = spawnSync(shell, args, {
+      env: { SystemRoot: systemRoot, CLAWSWEEPER_CACHE_AUTHORITY_PATH: directory },
+      windowsHide: true,
+      timeout,
+      maxBuffer: 4096,
+    });
+    t.diagnostic(
+      JSON.stringify({
+        step,
+        elapsed_ms: Math.round(performance.now() - started),
+        status: result.status,
+        signal: result.signal,
+        code: (result.error as NodeJS.ErrnoException | undefined)?.code,
+      }),
+    );
+  }
+}
+
 test("scanner bootstrap leaves an existing unqualified archive unchanged", async (t) => {
   const root = freshCache(t);
   const opts = {
@@ -421,9 +455,18 @@ test("scanner bootstrap leaves an existing unqualified archive unchanged", async
     runtimePlatform: "linux",
     runtimeArch: "x64",
   };
+  const started = performance.now();
   await assert.rejects(
     ensureManagedTruffleHog({ ...opts, fetchImpl: async () => new Response("", { status: 503 }) }),
-    bootstrapFailure("download", "http"),
+    (error: unknown) => {
+      if (process.platform === "win32" && error instanceof ReviewToolBootstrapError) {
+        const { phase } = error.diagnostic;
+        const elapsed = Math.round(performance.now() - started);
+        t.diagnostic(`cold scanner cache reached ${phase} after ${elapsed}ms`);
+        if (phase === "cache") diagnoseWindowsCacheSetup(t, dirname(root), opts.timeoutMs);
+      }
+      return bootstrapFailure("download", "http")(error);
+    },
   );
   const archive = join(root, "trufflehog", "v" + TRUFFLEHOG_VERSION, "linux-x64", "archive.tar.gz");
   writeFileSync(archive, "existing operator file", { mode: 0o600, flag: "wx" });
