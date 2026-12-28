@@ -588,7 +588,10 @@ test(
         for (const features of [original.features, isolated.features]) {
           assert.equal(features.prefer_mxc, enabled);
           assert.equal(features.respect_system_proxy, enabled);
-          assert.equal(features.system_proxy_fallback, enabled === undefined ? undefined : !enabled);
+          assert.equal(
+            features.system_proxy_fallback,
+            enabled === undefined ? undefined : !enabled,
+          );
         }
         assert.equal(original.default_permissions, "review");
         assert.deepEqual(original.features.network_proxy, { enabled: true, mode: "limited" });
