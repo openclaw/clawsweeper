@@ -78,7 +78,7 @@ jobs:
         env:
           CLAWSWEEPER_TEST_REAL_POLICY: "1"
           CLAWSWEEPER_TEST_PACKAGE_INPUT: ${{ runner.temp }}/local-package-envelope
-          CLAWSWEEPER_TEST_STANDARD_ACCOUNT: ${{ runner.os == 'Windows' && github.workflow == 'CI' && '1' || '' }}
+          CLAWSWEEPER_TEST_STANDARD_ACCOUNT: ${{ github.repository == 'openclaw/clawsweeper' && runner.os == 'Windows' && runner.environment == 'github-hosted' && github.workflow == 'CI' && '1' || '' }}
         run: |
           version=$(node --input-type=module -e 'import { readFileSync } from "node:fs"; import { parse } from "yaml"; console.log(parse(readFileSync(".github/actions/setup-codex/action.yml", "utf8")).inputs["codex-version"].default)')
           # Keep the native policy probe and installed fixture on separate Windows test slots.

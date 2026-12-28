@@ -78,6 +78,7 @@ if ($Child) {
                 }
                 foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
                     if ($rule.IdentityReference.Value -cin $sids -and
+                        !($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and
                         $rule.AccessControlType -eq 'Allow' -and ($rule.FileSystemRights -band $writeRights)) {
                         throw 'Existing public input access is writable by the standard account; qualification refused.'
                     }
@@ -254,12 +255,17 @@ try {
                 throw 'Fixture processes or profile remain live; profile cleanup refused.'
             }
             foreach ($profile in $profiles) { $profile | Remove-CimInstance }
-            Remove-LocalUser -SID $account.SID
-            if (Get-LocalUser -SID $account.SID -ErrorAction SilentlyContinue) { throw 'Fixture account removal failed.' }
             if (@(Get-CimInstance Win32_UserProfile -Filter "SID='$sid'").Count -ne 0) { throw 'Fixture profile removal failed.' }
-            $accountRemoved = $true
         }
     } catch { $cleanupFailure = $_ }
+    if ($account) {
+        try {
+            if ((Get-LocalUser -Name $account.Name).SID.Value -cne $account.SID.Value) { throw 'Fixture account identity changed.' }
+            Remove-LocalUser -SID $account.SID
+            if (Get-LocalUser -SID $account.SID -ErrorAction SilentlyContinue) { throw 'Fixture account removal failed.' }
+            $accountRemoved = $true
+        } catch { $cleanupFailure = $_ }
+    }
     if ($inputPath -and (Test-Path -LiteralPath $inputPath)) {
         try { Remove-Item -LiteralPath $inputPath } catch { $cleanupFailure = $_ }
     }
