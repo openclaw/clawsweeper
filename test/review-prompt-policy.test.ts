@@ -234,6 +234,13 @@ test("runtime prompt renders only the applicable PR review instructions", () => 
   };
   const git = { mainSha: "abc123", latestRelease: null };
   const firstReview = reviewPromptForTest(item({ kind: "pull_request" }), context, git);
+  assert.match(
+    firstReview,
+    /problem, change or impact, suggest one specific clarification in `summary`/,
+  );
+  assert.match(firstReview, /never affect scores or readiness/);
+  assert.match(firstReview, /Never request headings or routine test logs/);
+  assert.doesNotMatch(reviewPrompt("issue"), /suggest one specific clarification in `summary`/);
   assert.doesNotMatch(firstReview, /exempt from the contributor proof requirement/);
   assert.match(firstReview, /For this external PR, real-behavior proof gates merge/);
   assert.doesNotMatch(firstReview, /This PR is maintainer-authored|Re-review: when the context/);

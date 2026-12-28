@@ -340,6 +340,10 @@ merge, and why not yet" in this order:
 3. `## Merge readiness` leads with one dynamic plain-language outcome, the
    number of real items remaining, a short bottom line, priority, the reviewed
    head, and an owner-decision pointer only when a decision packet exists.
+   The summary may suggest one clarification about the problem, change or
+   impact. Formatting has no effect on readiness or scores. Required behavior
+   proof is assessed separately. For ClawSweeper itself, the checklist directs
+   authors to put required evidence in the main PR body.
    **Next action** follows the checklist rather than the label's display priority.
    An author hold pauses work; independent fixes come before proof. Proof of a
    pending choice waits, but a separate upgrade request still needs evidence.

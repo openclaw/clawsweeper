@@ -403,7 +403,9 @@ test("model N/A proof clears the gate for any scope, author, or label, but not a
         },
       },
     );
-    assert.match(renderReviewCommentFromReport(authorityReport, "none"), /Required by policy/);
+    const blocked = renderReviewCommentFromReport(authorityReport, "none");
+    assert.match(blocked, /Required by policy/);
+    assert.doesNotMatch(blocked, /in the main PR body/);
     assert.match(
       reviewAutomationMarkersFromReport(authorityReport),
       /clawsweeper-verdict:needs-human/,
@@ -1139,7 +1141,7 @@ Full review comments:
   assert.match(comment, /Codex review: needs real behavior proof before merge\./);
   assert.match(comment, /## Merge readiness/);
   assert.match(comment, /terminal screenshots, console output, copied live output/);
-  assert.match(comment, /update the PR body, then request a new review/);
+  assert.doesNotMatch(comment, /update the PR body/i);
   assert.doesNotMatch(comment, /re-review automatically/);
   assert.match(comment, /@clawsweeper re-review/);
   assert.match(markers, /clawsweeper-verdict:needs-human/);
@@ -1147,10 +1149,37 @@ Full review comments:
   assert.doesNotMatch(markers, /clawsweeper-action:fix-required/);
 });
 
-test("proof guidance requires an explicit review after updating the body, including stored summaries", () => {
+test("blocked reviews give the proof destination for the reviewed repository", () => {
+  for (const status of ["missing", "mock_only", "not_applicable"]) {
+    for (const repository of ["openclaw/clawsweeper", "openclaw/openclaw"]) {
+      const report = typedProofReport(notApplicableProofReport({ repository }), {
+        realBehaviorProof: {
+          ...recordedNotApplicableProof,
+          status,
+          evidenceKind: status === "not_applicable" ? "not_applicable" : "none",
+          needsContributorAction: status !== "not_applicable",
+          summary:
+            status === "not_applicable"
+              ? "Authority-chain proof required: the nearest forbidden principal was not exercised."
+              : "The PR has no real ingestion-run proof yet.",
+        },
+      });
+      const comment = renderReviewCommentFromReport(report, "none");
+      assert.match(comment, /@clawsweeper re-review/);
+      assert.equal(
+        comment.includes("in the main PR body"),
+        repository === "openclaw/clawsweeper",
+        repository + " " + status,
+      );
+      assert.match(reviewAutomationMarkersFromReport(report), /clawsweeper-verdict:needs-human/);
+    }
+  }
+});
+
+test("proof guidance preserves explicit placement and retires only automatic re-review wording", () => {
   for (const summary of [
     "The PR needs proof.",
-    "After adding proof, update the PR body.",
+    "Show the reconnect. After adding proof, update the PR body.",
     "After adding proof, update the PR body; ClawSweeper should re-review automatically.",
   ]) {
     const line = publicRealBehaviorProofLine({
@@ -1166,7 +1195,14 @@ test("proof guidance requires an explicit review after updating the body, includ
       blocksMerge: true,
     });
     assert.match(line, /@clawsweeper re-review/);
-    assert.doesNotMatch(line, /re-review automatically/);
+    assert.doesNotMatch(line, /re-review automatically/i);
+    if (summary.startsWith("Show")) {
+      assert.ok(line.startsWith(summary));
+    } else if (summary === "The PR needs proof.") {
+      assert.doesNotMatch(line, /update the PR body/i);
+    } else {
+      assert.match(line, /After adding proof, update the PR body/);
+    }
   }
 });
 

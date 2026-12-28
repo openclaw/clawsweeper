@@ -74,7 +74,7 @@ import {
   neutralizeOwnedSectionSpoofing,
 } from "./clawsweeper-report-helpers.js";
 import { markdownLink, repoUrlFor } from "./clawsweeper-links.js";
-import type { RepositoryProfile } from "./repository-profiles.js";
+import { requiresProofInPrBody, type RepositoryProfile } from "./repository-profiles.js";
 import { formatReviewFreshnessTimestamp } from "./clawsweeper-status-presentation.js";
 import { markdownRepository } from "./clawsweeper-repository-paths.js";
 import { pullHeadShaFromReport } from "./clawsweeper-record-metadata.js";
@@ -88,6 +88,7 @@ function publicBeforeMergeItems(options: {
   reviewFailed: boolean;
   maintainerDecisionPending: boolean;
   proofPolicy: RealBehaviorProofPolicy;
+  proofInBody: boolean;
   findings: readonly ReviewFinding[];
   securityReview: SecurityReview;
   risks: string;
@@ -152,7 +153,7 @@ function publicBeforeMergeItems(options: {
       options.proofPolicy.needsContributorAction
         ? "Add real behavior proof"
         : "Resolve real behavior proof assessment",
-      publicRealBehaviorProofLine(options.proofPolicy),
+      publicRealBehaviorProofLine(options.proofPolicy, options.proofInBody),
       undefined,
       "blocked",
     );
@@ -349,6 +350,7 @@ export function pullRequestReviewReadinessFromReport(
       reviewFailed: reviewStatus !== "complete",
       maintainerDecisionPending: decisionPending,
       proofPolicy: reportRealBehaviorProofPolicy(markdown),
+      proofInBody: requiresProofInPrBody(markdownRepository(markdown)),
       findings: decision.reviewFindings,
       securityReview: decision.securityReview,
       risks: decision.risks,
