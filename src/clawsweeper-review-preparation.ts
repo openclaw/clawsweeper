@@ -125,10 +125,7 @@ export function prepareReviewCommand(args: Args, dependencies: PrepareReviewDepe
     outputSelection.retention === "none"
       ? createTransientReviewOutput("clawsweeper-review-")
       : null;
-  const reviewWorkspace = createTransientReviewOutput(
-    "clawsweeper-review-workspace-",
-    transientOutput ?? undefined,
-  );
+  const reviewWorkspace = createTransientReviewOutput("clawsweeper-review-workspace-");
   const cleanupReviewOutput = (error?: unknown) => {
     const recovery = validationRecoveryRequired(error);
     if (recovery) {
@@ -136,11 +133,16 @@ export function prepareReviewCommand(args: Args, dependencies: PrepareReviewDepe
       recovery.retain([reviewWorkspace.path, ...(transientOutput ? [transientOutput.path] : [])]);
       return;
     }
-    try {
-      reviewWorkspace.cleanup();
-    } finally {
-      transientOutput?.cleanup();
+    const failures: unknown[] = [];
+    for (const output of [reviewWorkspace, transientOutput]) {
+      try {
+        output?.cleanup();
+      } catch (error) {
+        failures.push(error);
+      }
     }
+    if (failures.length === 1) throw failures[0];
+    if (failures.length > 1) throw new AggregateError(failures, "Review cleanup failed.");
   };
   let retainedReviewOutput: ReturnType<typeof prepareRetainedReviewOutput> | null = null;
   try {

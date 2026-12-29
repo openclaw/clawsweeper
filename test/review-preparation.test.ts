@@ -331,6 +331,18 @@ test("default local-range preparation owns private transient output and retains 
     assert.notEqual(prepared.reviewWorkspaceDir, prepared.artifactDir);
     assert.equal(statSync(prepared.reviewWorkspaceDir).mode & 0o777, 0o700);
     assert.equal(existsSync(join(root, "generated-artifacts")), false);
+    const cleanupFailure = new Error("checkout cleanup refused");
+    let allowCleanup = false;
+    prepared.reviewWorkspace.addCleanup(() => {
+      if (!allowCleanup) throw cleanupFailure;
+    });
+    try {
+      assert.throws(prepared.cleanupReviewOutput, (error) => error === cleanupFailure);
+      assert.equal(existsSync(prepared.artifactDir), false);
+      assert.equal(existsSync(prepared.reviewWorkspaceDir), true);
+    } finally {
+      allowCleanup = true;
+    }
   } finally {
     prepared?.cleanupReviewOutput();
     if (prepared) {

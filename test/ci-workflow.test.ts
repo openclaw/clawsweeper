@@ -15,6 +15,7 @@ import test from "node:test";
 import { parse } from "yaml";
 
 type Step = {
+  name?: string;
   id?: string;
   if?: string;
   uses?: string;
@@ -335,8 +336,17 @@ test("release and CI share one qualification whose output requires every consume
     path: "${{ runner.temp }}/local-package-envelope",
   });
   assert.equal(
-    consumers.steps.at(-1).env.CLAWSWEEPER_TEST_PACKAGE_INPUT,
+    consumers.steps.find((step) => step.name === "Qualify the same installed local reviewer")?.env
+      ?.CLAWSWEEPER_TEST_PACKAGE_INPUT,
     "${{ runner.temp }}/local-package-envelope",
+  );
+  assert.deepEqual(
+    consumers.steps.find((step) => step.name === "Qualify transient review output cleanup"),
+    {
+      name: "Qualify transient review output cleanup",
+      if: "${{ !cancelled() && steps.setup.outcome == 'success' }}",
+      run: "node --test test/transient-review-cleanup.test.ts",
+    },
   );
 });
 
