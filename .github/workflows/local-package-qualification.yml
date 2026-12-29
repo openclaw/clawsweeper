@@ -57,6 +57,7 @@ jobs:
           persist-credentials: false
 
       - uses: ./.github/actions/setup-pnpm
+        id: setup
         with:
           build-script: build:node
 
@@ -83,6 +84,10 @@ jobs:
         env:
           CLAWSWEEPER_TEST_PACKAGE_INPUT: ${{ runner.temp }}/local-package-envelope
         run: node --test test/local-package-install.test.ts
+
+      - name: Qualify transient review output cleanup
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: node --test test/transient-review-cleanup.test.ts
 
   # Expose the producer ID only after the entire consumer matrix succeeds.
   qualified:

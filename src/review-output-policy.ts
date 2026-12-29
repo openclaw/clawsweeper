@@ -12,6 +12,7 @@ import {
   rmSync,
   statSync,
   writeFileSync,
+  type BigIntStats,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -205,27 +206,62 @@ export function reviewOutputSelection(
   };
 }
 
+function removeTransientDirectory(path: string, directory: BigIntStats): void {
+  for (let retries = 0; ; retries++) {
+    const current = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+    if (!current) return;
+    if (current.dev !== directory.dev || current.ino !== directory.ino)
+      throw new Error(
+        `The transient output directory was replaced during cleanup. Verify ownership of the replacement at ${path} before removing it manually.`,
+      );
+    try {
+      rmSync(path, { recursive: true, force: true, retryDelay: 0 });
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (process.platform !== "win32" || retries === 3 || (code !== "EPERM" && code !== "EBUSY"))
+        throw error;
+      // Early Node 24 does not retry Windows sharing errors. Keep one bounded
+      // wait schedule across supported versions and recheck ownership at each attempt.
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100 * (retries + 1));
+    }
+  }
+}
+
 export function createTransientReviewOutput(
   prefix: string,
   owner?: TransientReviewOutput,
 ): TransientReviewOutput {
   const path = mkdtempSync(join(tmpdir(), prefix));
   chmodSync(path, 0o700);
-  let cleaned = false;
+  const directory = lstatSync(path, { bigint: true });
+  let state: "open" | "closing" | "pending" | "closed" = "open";
   const ownedCleanups: Array<() => void> = [];
   const cleanup = () => {
-    if (cleaned) return;
-    cleaned = true;
-    for (const ownedCleanup of ownedCleanups.splice(0).reverse()) ownedCleanup();
-    rmSync(path, { recursive: true, force: true });
+    if (state === "closing" || state === "closed") return;
+    state = "closing";
+    try {
+      // A child may re-enter cleanup. Retire each callback only after it succeeds
+      // so a later attempt resumes with the failed child, in the same LIFO order.
+      while (ownedCleanups.length) {
+        const ownedCleanup = ownedCleanups[ownedCleanups.length - 1]!;
+        ownedCleanup();
+        ownedCleanups.pop();
+      }
+      removeTransientDirectory(path, directory);
+      state = "closed";
+    } catch (error) {
+      state = "pending";
+      throw error;
+    }
   };
   if (owner) owner.addCleanup(cleanup);
   return {
     path,
     cleanup,
     addCleanup: (ownedCleanup) => {
-      if (cleaned) ownedCleanup();
-      else ownedCleanups.push(ownedCleanup);
+      if (state === "open") ownedCleanups.push(ownedCleanup);
+      else ownedCleanup();
     },
   };
 }

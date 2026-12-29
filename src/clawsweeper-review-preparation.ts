@@ -125,10 +125,7 @@ export function prepareReviewCommand(args: Args, dependencies: PrepareReviewDepe
     outputSelection.retention === "none"
       ? createTransientReviewOutput("clawsweeper-review-")
       : null;
-  const reviewWorkspace = createTransientReviewOutput(
-    "clawsweeper-review-workspace-",
-    transientOutput ?? undefined,
-  );
+  const reviewWorkspace = createTransientReviewOutput("clawsweeper-review-workspace-");
   const cleanupReviewOutput = (error?: unknown) => {
     const recovery = validationRecoveryRequired(error);
     if (recovery) {
@@ -136,10 +133,28 @@ export function prepareReviewCommand(args: Args, dependencies: PrepareReviewDepe
       recovery.retain([reviewWorkspace.path, ...(transientOutput ? [transientOutput.path] : [])]);
       return;
     }
-    try {
-      reviewWorkspace.cleanup();
-    } finally {
-      transientOutput?.cleanup();
+    const failures: { label: string; error: unknown }[] = [];
+    for (const [label, output] of [
+      ["Checkout", reviewWorkspace],
+      ["Review output", transientOutput],
+    ] as const) {
+      try {
+        output?.cleanup();
+      } catch (error) {
+        failures.push({ label, error });
+      }
+    }
+    const [first] = failures;
+    if (first && failures.length === 1) throw first.error;
+    if (failures.length > 1) {
+      const details = failures.map(
+        ({ label, error }) =>
+          `${label} cleanup failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      throw new AggregateError(
+        failures.map(({ error }) => error),
+        details.join("\n"),
+      );
     }
   };
   let retainedReviewOutput: ReturnType<typeof prepareRetainedReviewOutput> | null = null;

@@ -9,6 +9,8 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  renameSync,
+  rmdirSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -331,6 +333,37 @@ test("default local-range preparation owns private transient output and retains 
     assert.notEqual(prepared.reviewWorkspaceDir, prepared.artifactDir);
     assert.equal(statSync(prepared.reviewWorkspaceDir).mode & 0o777, 0o700);
     assert.equal(existsSync(join(root, "generated-artifacts")), false);
+    const cleanupFailure = new Error("checkout cleanup refused");
+    let allowCleanup = false;
+    prepared.reviewWorkspace.addCleanup(() => {
+      if (!allowCleanup) throw cleanupFailure;
+    });
+    try {
+      const outputPath = prepared.artifactDir;
+      const moved = outputPath + "-original";
+      renameSync(outputPath, moved);
+      let replaced = false;
+      try {
+        mkdirSync(outputPath);
+        replaced = true;
+        assert.throws(prepared.cleanupReviewOutput, (error) => {
+          assert.ok(error instanceof AggregateError);
+          assert.equal(error.errors[0], cleanupFailure);
+          assert.match(error.message, /^Checkout cleanup failed: checkout cleanup refused\n/);
+          assert.match(error.message, /Review output cleanup failed: .*Verify ownership/);
+          assert.ok(error.message.includes(outputPath));
+          return true;
+        });
+      } finally {
+        if (replaced) rmdirSync(outputPath);
+        renameSync(moved, outputPath);
+      }
+      assert.throws(prepared.cleanupReviewOutput, (error) => error === cleanupFailure);
+      assert.equal(existsSync(prepared.artifactDir), false);
+      assert.equal(existsSync(prepared.reviewWorkspaceDir), true);
+    } finally {
+      allowCleanup = true;
+    }
   } finally {
     prepared?.cleanupReviewOutput();
     if (prepared) {
