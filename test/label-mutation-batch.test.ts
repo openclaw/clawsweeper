@@ -324,6 +324,7 @@ test("discarded batches cannot mutate after publication is skipped", () => {
 test("optional batch failures retain successful final operations and report skipped additions", () => {
   const capacityFailure = new Error("labels can have a maximum of 100 labels");
   const events: string[] = [];
+  const receipts: { confirmed: boolean; labels: readonly string[] }[] = [];
   const { mutations, operations } = createOperations({
     mutate: ({ args }) => {
       events.push(args.join(" "));
@@ -347,11 +348,19 @@ test("optional batch failures retain successful final operations and report skip
   const result = operations.flushIssueLabelMutationBatch(
     321,
     () => events.push("freshness"),
-    (confirmed) => events.push(confirmed ? "receipt" : "possible mutation"),
+    (confirmed, labels) => {
+      receipts.push({ confirmed, labels: [...labels] });
+      events.push(confirmed ? "receipt" : "possible mutation");
+    },
   );
 
   assert.equal(result.itemMutationPublished, true);
   assert.deepEqual(result.skippedAdditions, ["P2"]);
+  assert.deepEqual(receipts, [
+    { confirmed: false, labels: [] },
+    { confirmed: true, labels: ["P1"] },
+    { confirmed: true, labels: ["impact:message-loss"] },
+  ]);
   assert.deepEqual(
     mutations.map(({ args }) => args),
     [

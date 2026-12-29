@@ -84,6 +84,7 @@ import {
   isGitHubVerifiedFixedPullRequestSource,
 } from "./clawsweeper-policy.js";
 import { rawCommentBody } from "./clawsweeper-review-comments.js";
+import { isStalePullRequestReviewLabel } from "./clawsweeper-review-comment-identity.js";
 import {
   canPatchReviewComment,
   previousReviewForRender,
@@ -628,6 +629,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       let currentApplyMutationBoundaryBlockReason = (): string | null => null;
       let deferredSelfMutationReceipt = false;
       let publishedIssueLabelMutation = false;
+      let publishedReviewLabelMutation = false;
       let rememberSelfMutationUpdatedAt = (
         _options: {
           ownedWriteUpdatedAt?: string | undefined;
@@ -657,8 +659,9 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         mutationGuardBoundaryReason = null;
         resetGuardReadCache();
       };
-      const rememberLabelMutationResult = (confirmed: boolean): void => {
+      const rememberLabelMutationResult = (confirmed: boolean, labels: readonly string[]): void => {
         if (confirmed) rememberPublishedLabelSync();
+        publishedReviewLabelMutation ||= confirmed && labels.some(isStalePullRequestReviewLabel);
         rememberSelfMutationUpdatedAt();
         deferredSelfMutationReceipt = false;
         resetMutationGuardBoundary();
@@ -3245,7 +3248,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
               dryRun,
             });
           }
-          if (emitEventApplyProof && exactEventPublication && publishedIssueLabelMutation) {
+          if (emitEventApplyProof && exactEventPublication && publishedReviewLabelMutation) {
             for (const result of results.slice(applyItemResultStart)) {
               if ((result.repo ?? targetRepo()) === repo && result.number === number && result.sourceDriftVerified) {
                 result.reviewLabelsPublished = true;

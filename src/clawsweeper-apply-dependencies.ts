@@ -204,7 +204,7 @@ export interface CreateApplyDecisionWorkflowDependencies {
   flushIssueLabelMutationBatch: (
     number: number,
     beforeItemMutation?: () => void,
-    afterItemMutation?: (confirmed: boolean) => void,
+    afterItemMutation?: (confirmed: boolean, labels: readonly string[]) => void,
   ) => {
     itemMutationPublished: boolean;
     repositoryDefinitionMutated: boolean;

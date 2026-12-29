@@ -241,7 +241,7 @@ export function createLabelMutationOperations({
   function flushIssueLabelMutationBatch(
     number: number,
     beforeItemMutation?: () => void,
-    afterItemMutation?: (confirmed: boolean) => void,
+    afterItemMutation?: (confirmed: boolean, labels: readonly string[]) => void,
   ): {
     itemMutationPublished: boolean;
     repositoryDefinitionMutated: boolean;
@@ -317,7 +317,7 @@ export function createLabelMutationOperations({
         args: ["issue", "edit", String(number), "--remove-label", first.join(",")],
         onMutation: batch.onMutation,
       });
-      afterItemMutation?.(true);
+      afterItemMutation?.(true, first);
       removals.length = 0;
     }
     const args = ["issue", "edit", String(number)];
@@ -336,7 +336,7 @@ export function createLabelMutationOperations({
         args,
         onMutation: batch.onMutation,
       });
-      afterItemMutation?.(true);
+      afterItemMutation?.(true, [...additions, ...removals]);
       return {
         itemMutationPublished: true,
         repositoryDefinitionMutated: definitionMutated,
@@ -348,7 +348,7 @@ export function createLabelMutationOperations({
       // makes the command exit nonzero. Refresh the live self-mutation receipt
       // before any guarded fallback command, but do not claim a confirmed label
       // sync unless a fallback succeeds.
-      afterItemMutation?.(false);
+      afterItemMutation?.(false, []);
       console.warn(
         `Combined optional label sync for item ${number} failed; retrying its final operations individually: ${
           error instanceof Error ? error.message : String(error)
@@ -362,7 +362,7 @@ export function createLabelMutationOperations({
           args: ["issue", "edit", String(number), "--remove-label", removals.join(",")],
           onMutation: batch.onMutation,
         });
-        afterItemMutation?.(true);
+        afterItemMutation?.(true, removals);
         itemMutationPublished = true;
       }
       const fallbackAdditions = [
@@ -381,7 +381,7 @@ export function createLabelMutationOperations({
               optional &&
               (missingLabelError(fallbackError, label) || labelCapacityError(fallbackError)),
           });
-          afterItemMutation?.(true);
+          afterItemMutation?.(true, [label]);
           itemMutationPublished = true;
         } catch (fallbackError) {
           if (

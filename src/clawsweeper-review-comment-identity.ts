@@ -106,7 +106,7 @@ export function freshPullRequestReviewHead(markdown: string, context: ItemContex
   return Boolean(reportHeadSha && liveHeadSha && reportHeadSha === liveHeadSha);
 }
 
-function isStalePullRequestReviewLabel(label: string): boolean {
+export function isStalePullRequestReviewLabel(label: string): boolean {
   return (
     isClawSweeperOwnedLabel(label) &&
     !PRIORITY_LABEL_NAMES.has(label) &&
@@ -149,20 +149,26 @@ export function stalePullRequestReviewComment(options: {
   const prior =
     previous?.headSha === reportHeadSha && previous.assignedToMaintainer && kind
       ? { sha: reportHeadSha, reviewedAt: previous.reviewedAt, kind }
-      : previous?.state === null && previous.headSha === liveHeadSha
+      : (previous?.state === null || previous?.state === "needs-changes") &&
+          previous.headSha === liveHeadSha
         ? previous.priorHead
         : undefined;
+  const handoff =
+    prior &&
+    prior.sha !== liveHeadSha &&
+    (prior.sha === reportHeadSha || reportHeadSha === liveHeadSha) &&
+    /^[a-f0-9]{40}$/.test(liveHeadSha)
+      ? prior
+      : undefined;
   const attrs = [
     `item=${markerAttributeValue(String(options.number))}`,
-    `reviewed_sha=${markerAttributeValue(options.stale.reportHeadSha)}`,
+    `reviewed_sha=${markerAttributeValue(handoff?.sha ?? reportHeadSha)}`,
     `current_sha=${markerAttributeValue(options.stale.liveHeadSha)}`,
     "reason=stale_head",
-    ...(prior?.sha === reportHeadSha &&
-    reportHeadSha !== liveHeadSha &&
-    /^[a-f0-9]{40}$/.test(liveHeadSha)
+    ...(handoff
       ? [
-          `prior_head_reviewed_at=${markerAttributeValue(prior.reviewedAt)}`,
-          `prior_handoff=${prior.kind}`,
+          `prior_head_reviewed_at=${markerAttributeValue(handoff.reviewedAt)}`,
+          `prior_handoff=${handoff.kind}`,
         ]
       : []),
   ].join(" ");
@@ -181,7 +187,7 @@ export function stalePullRequestReviewComment(options: {
     "",
     "**Next step**",
     options.retryExpected
-      ? "ClawSweeper will retry the review on the current head. No new review request is needed."
+      ? "ClawSweeper may retry the review on the current head. If automatic retries stop, comment `@clawsweeper re-review` when the current head is ready."
       : "Comment `@clawsweeper re-review` when the current head is ready; pushes after the first review are not reviewed automatically.",
     ...(history ? ["", history] : []),
     "",
