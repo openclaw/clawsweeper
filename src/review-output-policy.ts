@@ -211,7 +211,9 @@ function removeTransientDirectory(path: string, directory: BigIntStats): void {
     const current = lstatSync(path, { bigint: true, throwIfNoEntry: false });
     if (!current) return;
     if (current.dev !== directory.dev || current.ino !== directory.ino)
-      throw new Error("The transient output directory was replaced before cleanup finished.");
+      throw new Error(
+        `The transient output directory was replaced during cleanup. Verify ownership of the replacement at ${path} before removing it manually.`,
+      );
     try {
       rmSync(path, { recursive: true, force: true, retryDelay: 0 });
       return;

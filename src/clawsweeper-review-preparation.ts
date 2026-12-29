@@ -133,16 +133,29 @@ export function prepareReviewCommand(args: Args, dependencies: PrepareReviewDepe
       recovery.retain([reviewWorkspace.path, ...(transientOutput ? [transientOutput.path] : [])]);
       return;
     }
-    const failures: unknown[] = [];
-    for (const output of [reviewWorkspace, transientOutput]) {
+    const failures: { label: string; error: unknown }[] = [];
+    for (const [label, output] of [
+      ["Checkout", reviewWorkspace],
+      ["Review output", transientOutput],
+    ] as const) {
       try {
         output?.cleanup();
       } catch (error) {
-        failures.push(error);
+        failures.push({ label, error });
       }
     }
-    if (failures.length === 1) throw failures[0];
-    if (failures.length > 1) throw new AggregateError(failures, "Review cleanup failed.");
+    const [first] = failures;
+    if (first && failures.length === 1) throw first.error;
+    if (failures.length > 1) {
+      const details = failures.map(
+        ({ label, error }) =>
+          `${label} cleanup failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      throw new AggregateError(
+        failures.map(({ error }) => error),
+        details.join("\n"),
+      );
+    }
   };
   let retainedReviewOutput: ReturnType<typeof prepareRetainedReviewOutput> | null = null;
   try {
