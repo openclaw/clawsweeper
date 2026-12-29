@@ -12,6 +12,7 @@ import {
   copyFileSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   symlinkSync,
   writeFileSync,
@@ -398,6 +399,11 @@ test(
   },
   async (t) => {
     const owner = createTransientReviewOutput("local-policy-protocol-");
+    let phase = "prepare fixture";
+    let bodyFailure: { error: unknown } | undefined;
+    let directChild:
+      | { code: number | null; signal: NodeJS.Signals | null; timedOut: boolean }
+      | undefined;
     try {
       const root = realpathSync(owner.path);
       const source = join(root, "source");
@@ -425,6 +431,7 @@ test(
         process.platform === "win32"
           ? ["TEAM.md", "Project rules.md"]
           : ["Optional\\rules.md", "TEAM.md", "Project rules.md"];
+      phase = "read trusted project settings";
       const { localCodexEnv, ...projectSettings } = readLocalReviewSettings(
         source,
         workspace,
@@ -436,6 +443,7 @@ test(
         // The remaining protocol checks reuse the executable that served config/read.
         process.env.CODEX_BIN = localCodexEnv.CODEX_BIN;
       }
+      phase = "resolve relative profile and explicit model";
       const scratch = join(workspace, "settings");
       mkdirSync(scratch);
       const relativeHome = relative(source, home);
@@ -465,6 +473,7 @@ test(
       assert.deepEqual(readLocalReviewSettings(workspace, workspace, "internal"), profile);
       // Codex accepts the trusted project's model and strips its provider settings,
       // even when the same provider ID exists in the operator profile.
+      phase = "resolve configured provider";
       const config = join(home, "config.toml");
       writeFileSync(
         config,
@@ -486,13 +495,18 @@ test(
       });
       // Inspect the native result directly. A worker returning only the model cannot
       // establish which provider genuine Codex would use when launched from the source.
+      phase = "read settings through the direct app-server";
       const vendor = spawnCodex(["app-server", "--listen", "stdio://"], {
         cwd: source,
         env: process.env,
       });
       const exited = once(vendor, "close");
       vendor.stderr.resume();
-      const deadline = setTimeout(() => terminateCodexProcessTree(vendor, "SIGKILL"), 10_000);
+      let timedOut = false;
+      const deadline = setTimeout(() => {
+        timedOut = true;
+        terminateCodexProcessTree(vendor, "SIGKILL");
+      }, 10_000);
       const reader = createInterface({ input: vendor.stdout });
       const send = (request: unknown) => vendor.stdin.write(JSON.stringify(request) + "\n");
       try {
@@ -527,15 +541,18 @@ test(
         reader.close();
         try {
           await exited;
+          directChild = { code: vendor.exitCode, signal: vendor.signalCode, timedOut };
         } finally {
           clearTimeout(deadline);
         }
       }
+      phase = "read untrusted project settings";
       writeFileSync(
         config,
         readFileSync(config, "utf8").replace('trust_level="trusted"', 'trust_level="untrusted"'),
       );
       assert.deepEqual(readLocalReviewSettings(source, workspace, "internal"), profile);
+      phase = "reject malformed trusted settings and profile";
       writeFileSync(
         config,
         'model="profile-fixture"\n[projects.' +
@@ -562,8 +579,39 @@ test(
           return true;
         },
       );
-    } finally {
-      owner.cleanup();
+      phase = "completed all settings assertions";
+    } catch (error) {
+      bodyFailure = { error };
     }
+    if (bodyFailure) t.diagnostic(`Settings fixture failed during: ${phase}`);
+    try {
+      owner.cleanup();
+    } catch (error) {
+      t.diagnostic(
+        `Settings fixture cleanup failed after: ${phase}. Direct app-server: ${JSON.stringify(directChild ?? null)}`,
+      );
+      try {
+        const paths = readdirSync(owner.path, { withFileTypes: true })
+          .slice(0, 8)
+          .map((entry) =>
+            entry.isDirectory()
+              ? [entry.name, readdirSync(join(owner.path, entry.name)).slice(0, 8)]
+              : [entry.name],
+          );
+        t.diagnostic(`Remaining fixture entries: ${JSON.stringify(paths)}`);
+      } catch (listingError) {
+        t.diagnostic(
+          `Fixture listing failed: ${(listingError as NodeJS.ErrnoException).code ?? "unknown"}`,
+        );
+      }
+      if (bodyFailure) {
+        throw new AggregateError(
+          [bodyFailure.error, error],
+          `Settings fixture: ${String(bodyFailure.error)}\nFixture cleanup: ${String(error)}`,
+        );
+      }
+      throw error;
+    }
+    if (bodyFailure) throw bodyFailure.error;
   },
 );
