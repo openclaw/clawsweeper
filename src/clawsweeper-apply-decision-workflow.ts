@@ -1925,7 +1925,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           stalePrReviewHead &&
           frontMatterValue(markdown, "review_status") === "complete" &&
           isReviewedPrActivityCursor(expectedReviewActivityCursor) &&
-          canPatchReviewComment(existingReviewComment)
+          (interruptedPublication || canPatchReviewComment(existingReviewComment))
         ) {
           // Retraction describes the live head. Pin its activity through every write,
           // even when a review on that head superseded the original activity cursor.

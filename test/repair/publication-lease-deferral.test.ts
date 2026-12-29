@@ -9,6 +9,7 @@ import { renderReviewCommentFromReport } from "../../dist/clawsweeper-report-com
 import { parseReviewHistory } from "../../dist/review-history.js";
 import { reviewStartLeaseOwner } from "../../dist/clawsweeper-review-comment-leases.js";
 import { itemSourceRevisionSha256 } from "../../dist/clawsweeper-source-revision.js";
+import { createReviewedPrActivityCursor } from "../../dist/review-activity-cursor.js";
 import {
   markedReviewCommentForTest,
   reportFrontMatter,
@@ -286,6 +287,13 @@ for (const scenario of [
       "pull_request",
     );
     const reviewedAt = new Date(Date.now() - 120_000).toISOString();
+    const nativeReview = {
+      id: 17,
+      state: "COMMENTED",
+      commit_id: nextHead,
+      user: { login: "native-reviewer" },
+      submitted_at: new Date(Date.parse(reviewedAt) + 60_000).toISOString(),
+    };
     const owner = "fixture-review";
     const leaseId = 100;
     const statePath = join(root, "github.json");
@@ -341,6 +349,15 @@ for (const scenario of [
     writeFileSync(join(artifacts, number + ".md"), report);
     const replacementReport = report
       .replace(head, nextHead)
+      .replace(
+        /^review_activity_cursor: .+$/m,
+        "review_activity_cursor: " +
+          createReviewedPrActivityCursor({
+            reviews: scenario === "ready" ? [nativeReview] : [],
+            inlineComments: [],
+            reviewThreads: [],
+          }),
+      )
       .replace(
         "item_source_revision: " + sourceRevision,
         "item_source_revision: " + nextSourceRevision,
@@ -431,6 +448,7 @@ if (args[0] === "issue" && args[1] === "edit") {
   state.mutations.push({ kind: "labels", add, remove, labels: state.labels });
   if (add.length) {
     state.head = ${JSON.stringify(nextHead)};
+    if (${scenario === "ready"}) state.reviews = [${JSON.stringify(nativeReview)}];
     if (${descriptionDrift}) state.body = ${JSON.stringify(nextDescription)};
     if (${newerVerdict}) {
       comments.push({ id: 300, body: ${JSON.stringify(newerBody)}, user: { login: "clawsweeper[bot]", type: "Bot" },
@@ -461,6 +479,7 @@ else if (/issues\\/comments\\/\\d+$/.test(endpoint)) {
     comments.push(comment); state.mutations.push({kind:"comment",body}); save(); response(comment);
   } else response(args.includes("--slurp") || args.includes("--paginate") ? [comments] : comments);
 } else if (/\\/(issues|pulls)\\/42$/.test(endpoint)) response(item);
+else if (/\\/pulls\\/42\\/reviews(?:\\?|$)/.test(endpoint)) response(args.includes("--slurp") || args.includes("--paginate") ? [state.reviews ?? []] : state.reviews ?? []);
 else if (/timeline/.test(endpoint) && args.includes("-i")) console.log("HTTP/2 200\\n\\n[]");
 else if (/\\/(timeline|reviews|files|commits|comments)(?:\\?|$)/.test(endpoint)) response(args.includes("--slurp") || args.includes("--paginate") ? [[]] : []);
 else if (/check-runs/.test(endpoint)) response({total_count:0,check_runs:[]});
@@ -507,6 +526,10 @@ else throw new Error("unexpected transport request: " + JSON.stringify(args));
       });
     publish();
     const state = JSON.parse(readFileSync(statePath, "utf8"));
+    if (scenario === "ready") {
+      assert.deepEqual(state.reviews, [nativeReview]);
+      assert.equal(state.head, nextHead);
+    }
     const expectedLabel =
       scenario === "needs proof" ? "status: 📣 needs proof" : "proof: sufficient";
     assert.ok(state.mutations.some((m) => m.kind === "labels" && m.add.includes(expectedLabel)));
