@@ -658,7 +658,7 @@ Codex’s configured `project_doc_fallback_filenames` wins. Absent or shadowed o
 are skipped. A selected policy needs a portable checkout filename. ClawSweeper resolves these settings for
 the source repository and reads policy contents from the selected commit. Local Codex inference uses
 the model resolved for the trusted project unless you specify `--codex-model`. Codex takes its
-provider, endpoint and login settings from the operator profile.
+provider, endpoint and login settings from the operator profile. The review creates a private Codex home so personal global guides stay out of model turns. File-backed login preserves the original store and its refresh lock. Ephemeral login uses the supplied environment credentials. Keyring and auto stores require an independent operator-owned review profile.
 Apply policies from the root down to the reviewed path. Issue references can name root dotfiles and can be bare paths with line anchors such as `src/review-checkout-scope.ts#L9-L14`, or quoted paths
 containing spaces. If a referenced file uses a checkout encoding or unsupported filter, read its canonical blob
 with `git -c protocol.allow=never show HEAD:<path>`. Each local item keeps verified unchanged LFS bytes in
@@ -774,8 +774,8 @@ Without `--target-dir`, `--local-range` selects the Git worktree containing the
 current directory. Pass `--target-dir <path>` to select a different checkout.
 The reviewer reads the selected commit in a temporary checkout. Ignored files
 and working-copy policy overrides stay in the caller's checkout. Artifact
-staging uses the caller's worktree root even from a subdirectory. Codex can
-still load global instructions from its configured login profile.
+staging uses the caller's worktree root even from a subdirectory. Codex reads
+the committed guides in a private home and shares the operator's file login and refresh lock.
 Local range review accepts unlisted and private repositories
 without central registration. `--target-repo owner/repo` overrides the existing
 `CLAWSWEEPER_TARGET_REPO` / `TARGET_REPO` selectors; otherwise the checkout's
@@ -894,7 +894,7 @@ and GitHub write credentials before invoking the model. Set `CODEX_BIN` to an
 absolute executable path if the desired Codex CLI is not the first spawnable
 binary on `PATH`. For local reviews, bare commands on `PATH` and relative `CODEX_BIN` paths resolve from the source repository and must select an operator-installed launcher outside it. Settings discovery, checkout inspection and inference share the bound launcher and the operator’s external PATH directories. A forwarding wrapper can resolve its next command by name. Entries inside the reviewed checkout are excluded. Both the PATH-selected Codex and an explicit `CODEX_BIN` use `CODEX_BIN_ARGS` for settings, inspection and inference. Local range and local-only item reviews give the launcher the same Codex authentication environment for settings as for inspection and inference. Offline commit settings strip Codex environment credentials. On Windows, automatic Desktop selection ignores that prefix. Windows accepts mixed-case environment names for the launcher, profile and prefix arguments.
 
-Local Codex reviews require an executable that supports `app-server --listen stdio://` and the `config/read` method. ClawSweeper asks Codex for the trusted project’s policy filenames and model before constructing the checkout. CI exercises Codex 0.179.0. If your wrapper forwards only `sandbox` and `exec`, set `CODEX_BIN` to the installed Codex executable or extend the wrapper to forward `app-server` as well. Forward the full argument list, standard streams and exit status for each command.
+Local Codex reviews require an executable that supports `app-server --listen stdio://` and the `config/read` and `configRequirements/read` methods. ClawSweeper asks Codex for the trusted project’s policy filenames and model before constructing the checkout. CI exercises Codex 0.179.0. If your wrapper forwards only `sandbox` and `exec`, set `CODEX_BIN` to the installed Codex executable or extend the wrapper to forward `app-server` as well. Forward the full argument list, standard streams and exit status for each command.
 
 Apply unchanged proposals later:
 

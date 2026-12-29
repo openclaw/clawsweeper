@@ -1,8 +1,9 @@
 import { localHistoryDisabled, openLocalHistory } from "./local-review-history.js";
+import { localProfileDirectory } from "./local-codex-profile.js";
 import { agentRunner } from "./agent-runner.js";
 import { reviewBodyWithoutPreflight } from "./review-preflight-body.js";
 import { readPrAdmissionInput } from "./clawsweeper-pr-admission-input.js";
-import { existsSync, readFileSync, unlinkSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, unlinkSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { boolArg, itemNumbersArg, numberArg, stringArg } from "./clawsweeper-args.js";
 import { DEFAULT_CODEX_MODEL, DEFAULT_REVIEW_CODEX_TIMEOUT_MS } from "./clawsweeper-policy.js";
@@ -133,7 +134,21 @@ export function prepareReviewCommand(args: Args, dependencies: PrepareReviewDepe
     const recovery = validationRecoveryRequired(error);
     if (recovery) {
       // A supervisor without a completion receipt may still own this checkout.
+      // The validation supervisor owns checkout evidence. The completed Codex
+      // children no longer own the transient login links and session data.
       recovery.retain([reviewWorkspace.path, ...(transientOutput ? [transientOutput.path] : [])]);
+      if (localOnly) {
+        try {
+          rmSync(join(reviewWorkspace.path, localProfileDirectory), {
+            recursive: true,
+            force: true,
+          });
+        } catch {
+          console.error(
+            "[review] Private Codex profile cleanup was incomplete in the retained workspace.",
+          );
+        }
+      }
       return;
     }
     try {

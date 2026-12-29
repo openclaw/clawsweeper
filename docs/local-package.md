@@ -55,6 +55,31 @@ Codex or optional OpenClaw executable and its operator-owned authentication.
 The scanner uses the existing pinned TruffleHog bootstrap; no scanner binary,
 auth file, or tool cache is packaged. Install does not log in, download a
 scanner, install target dependencies, or call a review model.
+On Windows, the scanner installer preserves inherited access rules and gives
+new cache entries to the current user before publishing them. An existing cache
+with an unsafe owner or permissions stops the review. Set
+`CLAWSWEEPER_REVIEW_TOOLS_DIR` to a fresh absolute path under your private
+profile directory to create a new cache.
+
+Local Codex reviews use a private Codex home for the lifetime of the review.
+The reviewer reads the committed root and scoped guides from its checkout. Codex excludes
+the operator profile’s global `AGENTS.md` and `AGENTS.override.md` on every turn. The shell
+keeps its normal home directory. Codex resolves the trusted project’s model,
+then checks the operator’s inference route and managed requirements in the private home.
+A file-backed login shares the original login file and its refresh lock. On Windows, Codex
+needs an enabled sandbox backend to run read-only shell tools with approvals disabled.
+The package test uses the native restricted-token backend. Codex accepts
+`windows.sandbox = "unelevated"` and its older `features.experimental_windows_sandbox` setting.
+The private profile preserves `features.prefer_mxc`. When enabled, Codex can select MXC if the
+host and policy support it. Elevated sandbox provisioning belongs to a single Codex home.
+Reusing that identity in the isolated review home requires upstream Codex support.
+A saved login also requires file symlink permission. Ephemeral profiles can use environment-backed
+credentials. Keyring and auto stores, profiles with active execution rules, and providers
+with inline secrets require a separately configured supported review profile.
+The private home preserves Codex’s `respect_system_proxy` and `system_proxy_fallback`
+feature settings for provider traffic, the sandbox network proxy, and named permission profiles.
+Proxy credential maps and feature-level Unix socket rules require a separate review profile.
+An existing file-login symlink may point to a regular single-link file outside the reviewed checkout.
 
 Run from a clean target repository or pass its path explicitly:
 
@@ -126,10 +151,11 @@ POSIX Git fault wrappers and one case whose filenames Windows cannot represent.
 Scanner fixtures validate file types and excluded secret variables, and read
 materialized input files on Windows; permission-bit assertions apply only on
 POSIX. The Windows test fixture is a native executable built with Windows
-PowerShell 5; this compiler
-is a CI prerequisite, not a package requirement. Codex and scanner
-processes are deterministic fixtures, so these checks do not establish live
-provider access, native scanner coverage, a published release, or global install.
+PowerShell 5 for CI. The committed-range tests use deterministic Codex and scanner
+processes. A separate file-login test invokes pinned Codex and its read-only shell
+against a loopback model service. Each installed command verifies a cold scanner
+download and repeats the review using the offline scanner cache. On Linux and
+macOS the warm review also restores the owner execute permission on a cached scanner.
 Keep the original target, reports, and operator authentication separate from the
 disposable install.
 

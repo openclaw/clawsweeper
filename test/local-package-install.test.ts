@@ -415,12 +415,16 @@ if (process.argv[1] && realpathSync.native(process.argv[1]).startsWith(${JSON.st
     }
     assert.deepEqual(tree(cwd), targetBefore);
 
+    const qualifyFileProfile = process.env.CLAWSWEEPER_TEST_REAL_POLICY === "1";
     const parity = run(
       process.execPath,
       [
         "--test",
         "--test-reporter=tap",
         fileURLToPath(new URL("./local-range-review.test.ts", import.meta.url)),
+        ...(qualifyFileProfile
+          ? [fileURLToPath(new URL("./local-codex-file-profile.test.ts", import.meta.url))]
+          : []),
       ],
       {
         cwd,
@@ -431,9 +435,10 @@ if (process.argv[1] && realpathSync.native(process.argv[1]).startsWith(${JSON.st
       },
     );
     const skipped = process.platform === "win32" ? 3 : 0;
+    const verified = qualifyFileProfile ? 28 : 26;
     for (const [label, expected] of Object.entries({
-      tests: 26,
-      pass: 26 - skipped,
+      tests: verified,
+      pass: verified - skipped,
       fail: 0,
       cancelled: 0,
       skipped,
