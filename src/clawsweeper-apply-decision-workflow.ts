@@ -2141,6 +2141,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           ? stalePullRequestReviewComment({
               number,
               stale: stalePrReviewHead,
+              retryExpected: emitEventApplyProof && process.env.EXACT_EVENT_PUBLICATION === "true",
               previousReviewIdentity: suppressAutomationMarkers ? null : renderOptions.previousReviewIdentity,
               ...(!suppressAutomationMarkers && renderOptions.previousReviewCommentBody
                 ? { previousReviewCommentBody: renderOptions.previousReviewCommentBody }

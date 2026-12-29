@@ -5,7 +5,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { renderReviewStartStatusComment } from "../../dist/clawsweeper.js";
+import { renderReviewCommentFromReport } from "../../dist/clawsweeper-report-comment-presentation.js";
+import { parseReviewHistory } from "../../dist/review-history.js";
+import { reviewStartLeaseOwner } from "../../dist/clawsweeper-review-comment-leases.js";
 import {
+  markedReviewCommentForTest,
   reportFrontMatter,
   reportWithSyncedReviewComment,
   withReviewRecord,
@@ -24,6 +28,7 @@ for (const batch of [false, true]) {
         const retryAt = new Date(Date.now() + 30 * 60_000).toISOString();
         mkdirSync(artifacts, { recursive: true });
         mkdirSync(join(code, "dist"), { recursive: true });
+        writeFileSync(join(code, "package.json"), '{"type":"commonjs"}');
         writeFileSync(
           join(artifacts, "74.md"),
           "---\nnumber: 74\nrepository: openclaw/openclaw\ntype: issue\nreviewed_at: 2026-09-07T00:00:00Z\ndecision: keep_open\n---\nReport\n",
@@ -117,6 +122,7 @@ test("guarded, closed and drifted publications release the producer's review ban
   const code = join(root, "code");
   mkdirSync(artifacts, { recursive: true });
   mkdirSync(join(code, "dist"), { recursive: true });
+  writeFileSync(join(code, "package.json"), '{"type":"commonjs"}');
   const number = "129388";
   const repo = "openclaw/openclaw";
   const owner = "github-run-46053739737-1";
@@ -251,7 +257,13 @@ if (command === "apply-artifacts") {
   );
 });
 
-for (const scenario of ["ready", "needs proof", "newer verdict"] as const) {
+for (const scenario of [
+  "ready",
+  "needs proof",
+  "newer verdict",
+  "cleanup failure",
+  "history",
+] as const) {
   test(`publisher retracts labels left by a PR head change during apply: ${scenario}`, (t) => {
     const root = mkdtempSync(join(tmpdir(), "publication-stale-labels-"));
     t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -335,9 +347,46 @@ for (const scenario of ["ready", "needs proof", "newer verdict"] as const) {
         leaseOwner: owner,
       }),
     };
+    const previousReport = report
+      .replace(reviewedAt, new Date(Date.parse(reviewedAt) - 120_000).toISOString())
+      .replace("review_lease_owner: " + owner, "review_lease_owner: prior-review")
+      .replace("review_lease_comment_id: 100", "review_lease_comment_id: 75");
+    const previousBody = markedReviewCommentForTest(
+      number,
+      renderReviewCommentFromReport(previousReport, "none", {
+        previousReviewCommentBody: reportWithSyncedReviewComment(
+          previousReport
+            .replace(head, "c".repeat(40))
+            .replace(
+              new Date(Date.parse(reviewedAt) - 120_000).toISOString(),
+              new Date(Date.parse(reviewedAt) - 240_000).toISOString(),
+            ),
+          number,
+        ).comment,
+        prStatusKind: "ready_for_maintainer_look",
+      }),
+    );
     writeFileSync(
       statePath,
-      JSON.stringify({ head, labels: ["human-label", "P2"], comments: [lease], mutations: [] }),
+      JSON.stringify({
+        head,
+        labels: ["human-label", "P2"],
+        mutations: [],
+        comments: [
+          lease,
+          ...(scenario === "history"
+            ? [
+                {
+                  ...lease,
+                  id: 300,
+                  body: previousBody,
+                  created_at: new Date(Date.parse(reviewedAt) - 120_000).toISOString(),
+                  updated_at: new Date(Date.parse(reviewedAt) - 120_000).toISOString(),
+                },
+              ]
+            : []),
+        ],
+      }),
     );
     const transport = `
 const fs = require("node:fs");
@@ -384,6 +433,10 @@ else if (/issues\\/comments\\/\\d+$/.test(endpoint)) {
 } else if (/issues\\/42\\/comments(?:\\?|$)/.test(endpoint)) {
   if (method === "POST") {
     const body = JSON.parse(fs.readFileSync(args[args.indexOf("--input")+1],"utf8")).body;
+    if (${scenario === "cleanup failure"} && body.includes("stale review; fresh review needed")) {
+      state.mutations.push({kind:"cleanup-failure"}); save();
+      console.error("HTTP 500: Internal Server Error"); process.exit(1);
+    }
     const comment = { id: 200 + state.mutations.length, body, user: {login:"clawsweeper[bot]",type:"Bot"}, html_url:"https://example.test/comment",
       created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
     comments.push(comment); state.mutations.push({kind:"comment",body}); save(); response(comment);
@@ -409,22 +462,29 @@ else throw new Error("unexpected transport request: " + JSON.stringify(args));
               GH_HOST: "github.localhost",
               GH_CONFIG_DIR: join(root, "gh-config"),
               GH_TOKEN: "fixture-token",
+              CLAWSWEEPER_GH_RETRY_ATTEMPTS: "2",
               CURL_BIN: process.execPath,
               CURL_BIN_ARGS: JSON.stringify([join(root, "bin/gh.cjs")]),
               EXACT_REVIEW_WORK_ROOT: root,
               CLAWSWEEPER_CODE_ROOT: process.cwd(),
               EXACT_EVENT_PUBLICATION: "true",
-              REVIEW_ONLY: "true",
+              REVIEW_ONLY: scenario === "history" ? "false" : "true",
               EXACT_REVIEW_BATCH_MUTATION_OUTPUT: join(root, "result.json"),
               EXACT_REVIEW_BATCH_ITEM_KEY: "openclaw/openclaw#42",
               EXACT_REVIEW_BATCH_REVISION: "1",
               EXACT_REVIEW_BATCH_CLAIM_GENERATION: "1",
             },
             encoding: "utf8",
-            timeout: 60_000,
+            timeout: 120_000,
           },
         );
         assert.equal(result.status, 0, result.stdout + result.stderr);
+        if (scenario === "cleanup failure") {
+          assert.match(
+            result.stderr,
+            /Stale review cleanup failed.*preserving source-drift handoff/,
+          );
+        }
       });
     publish();
     const state = JSON.parse(readFileSync(statePath, "utf8"));
@@ -435,6 +495,22 @@ else throw new Error("unexpected transport request: " + JSON.stringify(args));
       JSON.parse(readFileSync(join(root, "result.json"), "utf8")).disposition.requeueLatestExpected,
       true,
     );
+    assert.ok(
+      !state.comments.some((c) => c.id === leaseId),
+      "finished producer lease must be released",
+    );
+    assert.ok(
+      !state.comments.some((c) => reviewStartLeaseOwner(c) === owner),
+      "no moved producer lease may remain",
+    );
+    if (scenario === "cleanup failure") {
+      assert.ok(state.mutations.some((m) => m.kind === "cleanup-failure"));
+      assert.ok(
+        state.labels.includes(expectedLabel),
+        "failed comment write must not remove labels first",
+      );
+      return;
+    }
     if (scenario === "newer verdict") {
       assert.ok(state.labels.includes(expectedLabel));
       assert.equal(state.comments.find((c) => c.id === 300)?.body, newerBody);
@@ -444,7 +520,19 @@ else throw new Error("unexpected transport request: " + JSON.stringify(args));
     assert.deepEqual(state.labels.sort(), ["P2", "human-label"]);
     assert.ok(state.comments.some((c) => /stale review; fresh review needed/.test(c.body)));
     assert.ok(!state.comments.some((c) => /clawsweeper-verdict:/.test(c.body)));
-    if (scenario === "ready") {
+    const staleBody =
+      state.comments.find((c) => /stale review; fresh review needed/.test(c.body))?.body ?? "";
+    assert.match(staleBody, /was interrupted/);
+    assert.match(staleBody, /will retry.*current head/);
+    assert.doesNotMatch(staleBody, /latest durable|@clawsweeper re-review/);
+    if (scenario === "history") {
+      const history = parseReviewHistory(staleBody);
+      assert.equal(history.totalCompletedCycles, 2);
+      assert.ok(history.cycles.some((cycle) => cycle.sha === head));
+      assert.ok(history.cycles.some((cycle) => cycle.sha === "c".repeat(40)));
+      assert.match(staleBody, /prior_handoff=ready_for_maintainer_look/);
+    }
+    if (scenario === "ready" || scenario === "history") {
       state.comments.push({
         ...lease,
         id: 500,
@@ -465,6 +553,13 @@ else throw new Error("unexpected transport request: " + JSON.stringify(args));
       assert.ok(replacement.labels.includes("proof: sufficient"));
       assert.ok(replacement.labels.includes("status: 👀 ready for maintainer look"));
       assert.ok(replacement.labels.includes("human-label"));
+      if (scenario === "history") {
+        assert.equal(
+          parseReviewHistory(replacement.comments.find((c) => c.id === 300)?.body ?? "")
+            .totalCompletedCycles,
+          2,
+        );
+      }
       assert.ok(
         replacement.comments.some(
           (c) => c.body.includes(nextHead) && !c.body.includes("stale review; fresh review needed"),

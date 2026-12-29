@@ -326,8 +326,14 @@ async function publishEventResult(options: EventOptions): Promise<void> {
     itemKind === "pull_request" &&
     reviewedDecision?.decision === "keep_open"
   ) {
-    runApplyDecisions(options, recordPaths, true);
-    captureEventSnapshot(recordStore);
+    try {
+      runApplyDecisions(options, recordPaths, true);
+      captureEventSnapshot(recordStore);
+    } catch (error) {
+      console.error(
+        `Stale review cleanup failed for ${options.targetRepo}#${options.itemNumber}; preserving source-drift handoff (${errorFingerprint(error)})`,
+      );
+    }
   }
   const rateLimitYield = exactActions.find(
     (action) =>
@@ -625,7 +631,8 @@ function runApplyDecisions(
     "all",
     "--apply-close-reasons",
     options.closeReasons,
-    ...(reviewOnly ? ["--sync-comments-only", "--suppress-automation-markers"] : []),
+    ...(reviewOnly ? ["--sync-comments-only"] : []),
+    ...(options.reviewOnly && !retractStaleReview ? ["--suppress-automation-markers"] : []),
     "--stale-min-age-days",
     "60",
     "--limit",

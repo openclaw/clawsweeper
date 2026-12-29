@@ -136,6 +136,7 @@ export function stalePullRequestReviewComment(options: {
   stale: StalePullRequestReviewHead;
   previousReviewIdentity?: ReviewCommentRenderOptions["previousReviewIdentity"];
   previousReviewCommentBody?: string;
+  retryExpected?: boolean;
 }): string {
   const previous = options.previousReviewIdentity;
   const { reportHeadSha, liveHeadSha } = options.stale;
@@ -167,10 +168,14 @@ export function stalePullRequestReviewComment(options: {
     "Codex review: stale review; fresh review needed.",
     "",
     "**Summary**",
-    `The latest durable ClawSweeper review was for head \`${options.stale.reportHeadSha}\`, but the PR head is now \`${options.stale.liveHeadSha}\`. Its old verdict and PR readiness labels are no longer current.`,
+    options.retryExpected
+      ? `The review of head \`${reportHeadSha}\` was interrupted when the PR changed to head \`${liveHeadSha}\`. The old PR readiness labels are no longer current.`
+      : `The latest durable ClawSweeper review was for head \`${options.stale.reportHeadSha}\`, but the PR head is now \`${options.stale.liveHeadSha}\`. Its old verdict and PR readiness labels are no longer current.`,
     "",
     "**Next step**",
-    "Comment `@clawsweeper re-review` when the current head is ready; pushes after the first review are not reviewed automatically.",
+    options.retryExpected
+      ? "ClawSweeper will retry the review on the current head. No new review request is needed."
+      : "Comment `@clawsweeper re-review` when the current head is ready; pushes after the first review are not reviewed automatically.",
     ...(history ? ["", history] : []),
     "",
     `<!-- clawsweeper-review-status:stale ${attrs} -->`,
