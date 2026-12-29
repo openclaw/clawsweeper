@@ -4,6 +4,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
+import { renderReviewStartStatusComment } from "../../dist/clawsweeper.js";
+import {
+  reportFrontMatter,
+  reportWithSyncedReviewComment,
+  withReviewRecord,
+  withMockGh,
+} from "../helpers.ts";
 
 for (const batch of [false, true]) {
   for (const verified of [false, true]) {
@@ -243,3 +250,226 @@ if (command === "apply-artifacts") {
     "github_transient",
   );
 });
+
+for (const scenario of ["ready", "needs proof", "newer verdict"] as const) {
+  test(`publisher retracts labels left by a PR head change during apply: ${scenario}`, (t) => {
+    const root = mkdtempSync(join(tmpdir(), "publication-stale-labels-"));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const artifacts = join(root, "artifacts/event");
+    mkdirSync(artifacts, { recursive: true });
+    const number = 42;
+    const head = "a".repeat(40);
+    const nextHead = "b".repeat(40);
+    const reviewedAt = new Date(Date.now() - 120_000).toISOString();
+    const owner = "fixture-review";
+    const leaseId = 100;
+    const statePath = join(root, "github.json");
+    const report = withReviewRecord(
+      reportFrontMatter({
+        type: "pull_request",
+        number,
+        title: "Review publication",
+        url: "https://example.test/openclaw/openclaw/pull/42",
+        review_status: "complete",
+        local_checkout_access: "verified",
+        author: "contributor",
+        author_association: "CONTRIBUTOR",
+        labels: '["human-label","P2"]',
+        reviewed_at: reviewedAt,
+        item_updated_at: reviewedAt,
+        item_snapshot_hash: "snapshot-a",
+        pull_head_sha: head,
+        review_lease_owner: owner,
+        review_lease_comment_id: String(leaseId),
+      }),
+      {
+        decision: "keep_open",
+        closeReason: "none",
+        triagePriority: "none",
+        nextStep: { kind: "none", text: "" },
+        realBehaviorProof:
+          scenario === "needs proof"
+            ? {
+                status: "missing",
+                evidenceKind: "none",
+                needsContributorAction: true,
+                summary: "The runtime proof is missing.",
+              }
+            : {
+                status: "sufficient",
+                evidenceKind: "terminal",
+                needsContributorAction: false,
+                summary: "The real runtime transcript demonstrates the change.",
+              },
+        prRating: {
+          overallTier: "A",
+          proofTier: "A",
+          patchTier: "A",
+          summary: "Verified behavior.",
+          nextSteps: [],
+        },
+        overallCorrectness: "patch is correct",
+        overallConfidenceScore: 0.9,
+      },
+    );
+    writeFileSync(join(artifacts, number + ".md"), report);
+    const replacementReport = report
+      .replace(head, nextHead)
+      .replace("review_lease_owner: " + owner, "review_lease_owner: replacement-review")
+      .replace("review_lease_comment_id: 100", "review_lease_comment_id: 500")
+      .replace("reviewed_at: " + reviewedAt, "reviewed_at: " + new Date().toISOString());
+    const newerBody = reportWithSyncedReviewComment(replacementReport, number).comment;
+    const lease = {
+      id: leaseId,
+      user: { login: "clawsweeper[bot]", type: "Bot" },
+      html_url: "https://example.test/lease",
+      created_at: reviewedAt,
+      updated_at: reviewedAt,
+      body: renderReviewStartStatusComment({
+        number,
+        kind: "pull_request",
+        title: "Review publication",
+        headSha: head,
+        startedAt: reviewedAt,
+        leaseExpiresAt: new Date(Date.now() + 1_800_000).toISOString(),
+        leaseOwner: owner,
+      }),
+    };
+    writeFileSync(
+      statePath,
+      JSON.stringify({ head, labels: ["human-label", "P2"], comments: [lease], mutations: [] }),
+    );
+    const transport = `
+const fs = require("node:fs");
+const statePath = ${JSON.stringify(statePath)};
+const state = JSON.parse(fs.readFileSync(statePath, "utf8"));
+const save = () => fs.writeFileSync(statePath, JSON.stringify(state));
+const raw = process.argv.slice(2);
+const losslessRead = raw.includes("--url");
+const args = losslessRead ? ["api", new URL(raw[raw.indexOf("--url") + 1]).pathname.slice(1)] : raw[0] === "--repo" ? raw.slice(2) : raw;
+const endpoint = args[1] === "-i" ? args[2] : args[1];
+const method = args.includes("--method") ? args[args.indexOf("--method") + 1] : "GET";
+const response = (value, status = 200) => console.log((losslessRead ? "HTTP/1.1 " + status + "\\r\\nContent-Type: application/json\\r\\n\\r\\n" : "") + JSON.stringify(value));
+const comments = state.comments;
+const item = { number: 42, title: "Review publication", body: "", state: "open", locked: false,
+  created_at: "2026-04-01T00:00:00Z", updated_at: ${JSON.stringify(reviewedAt)}, author_association: "CONTRIBUTOR",
+  user: { login: "contributor" }, labels: state.labels, comments: comments.length, pull_request: {},
+  html_url: "https://example.test/openclaw/openclaw/pull/42", head: { sha: state.head, ref: "branch", repo: { full_name: "fork/repo" } },
+  base: { sha: "c".repeat(40), ref: "main", repo: { full_name: "openclaw/openclaw" } }, changed_files: 1,
+  commits: 1, review_comments: 0, additions: 1, deletions: 1, draft: false, mergeable: true, mergeable_state: "clean" };
+if (args[0] === "issue" && args[1] === "edit") {
+  const add = args.includes("--add-label") ? args[args.indexOf("--add-label")+1].split(",") : [];
+  const remove = args.includes("--remove-label") ? args[args.indexOf("--remove-label")+1].split(",") : [];
+  state.labels = [...new Set([...state.labels.filter(label => !remove.includes(label)), ...add])];
+  state.mutations.push({ kind: "labels", add, remove, labels: state.labels });
+  if (add.length) {
+    state.head = ${JSON.stringify(nextHead)};
+    if (${scenario === "newer verdict"}) {
+      comments.push({ id: 300, body: ${JSON.stringify(newerBody)}, user: { login: "clawsweeper[bot]", type: "Bot" },
+        html_url: "https://example.test/openclaw/openclaw/pull/42#issuecomment-300", created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+    }
+  }
+  save(); console.log("");
+} else if (args[0] === "label") { console.log(""); }
+else if (/issues\\/comments\\/\\d+$/.test(endpoint)) {
+  const id = Number(endpoint.split("/").pop());
+  let comment = comments.find(c => c.id === id);
+  if (method === "DELETE") { state.comments = comments.filter(c => c.id !== id); save(); console.log(""); }
+  else if (method === "PATCH") {
+    comment.body = JSON.parse(fs.readFileSync(args[args.indexOf("--input")+1],"utf8")).body;
+    state.mutations.push({kind:"comment",body:comment.body}); save(); response(comment);
+  } else if (comment) response(comment);
+  else if (losslessRead) response({ message: "Not Found" }, 404);
+  else { console.error("HTTP 404: Not Found"); process.exit(1); }
+} else if (/issues\\/42\\/comments(?:\\?|$)/.test(endpoint)) {
+  if (method === "POST") {
+    const body = JSON.parse(fs.readFileSync(args[args.indexOf("--input")+1],"utf8")).body;
+    const comment = { id: 200 + state.mutations.length, body, user: {login:"clawsweeper[bot]",type:"Bot"}, html_url:"https://example.test/comment",
+      created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
+    comments.push(comment); state.mutations.push({kind:"comment",body}); save(); response(comment);
+  } else response(args.includes("--slurp") || args.includes("--paginate") ? [comments] : comments);
+} else if (/\\/(issues|pulls)\\/42$/.test(endpoint)) response(item);
+else if (/timeline/.test(endpoint) && args.includes("-i")) console.log("HTTP/2 200\\n\\n[]");
+else if (/\\/(timeline|reviews|files|commits|comments)(?:\\?|$)/.test(endpoint)) response(args.includes("--slurp") || args.includes("--paginate") ? [[]] : []);
+else if (/check-runs/.test(endpoint)) response({total_count:0,check_runs:[]});
+else if (/\\/status(?:\\?|$)/.test(endpoint)) response({state:"success",total_count:0,statuses:[]});
+else if (/labels\\?/.test(endpoint)) response([[]]);
+else throw new Error("unexpected transport request: " + JSON.stringify(args));
+`;
+    const publish = () =>
+      withMockGh(root, transport, () => {
+        const result = spawnSync(
+          process.execPath,
+          [resolve("dist/repair/publish-event-result.js")],
+          {
+            env: {
+              ...process.env,
+              TARGET_REPO: "openclaw/openclaw",
+              ITEM_NUMBER: String(number),
+              GH_HOST: "github.localhost",
+              GH_CONFIG_DIR: join(root, "gh-config"),
+              GH_TOKEN: "fixture-token",
+              CURL_BIN: process.execPath,
+              CURL_BIN_ARGS: JSON.stringify([join(root, "bin/gh.cjs")]),
+              EXACT_REVIEW_WORK_ROOT: root,
+              CLAWSWEEPER_CODE_ROOT: process.cwd(),
+              EXACT_EVENT_PUBLICATION: "true",
+              REVIEW_ONLY: "true",
+              EXACT_REVIEW_BATCH_MUTATION_OUTPUT: join(root, "result.json"),
+              EXACT_REVIEW_BATCH_ITEM_KEY: "openclaw/openclaw#42",
+              EXACT_REVIEW_BATCH_REVISION: "1",
+              EXACT_REVIEW_BATCH_CLAIM_GENERATION: "1",
+            },
+            encoding: "utf8",
+            timeout: 60_000,
+          },
+        );
+        assert.equal(result.status, 0, result.stdout + result.stderr);
+      });
+    publish();
+    const state = JSON.parse(readFileSync(statePath, "utf8"));
+    const expectedLabel =
+      scenario === "needs proof" ? "status: 📣 needs proof" : "proof: sufficient";
+    assert.ok(state.mutations.some((m) => m.kind === "labels" && m.add.includes(expectedLabel)));
+    assert.equal(
+      JSON.parse(readFileSync(join(root, "result.json"), "utf8")).disposition.requeueLatestExpected,
+      true,
+    );
+    if (scenario === "newer verdict") {
+      assert.ok(state.labels.includes(expectedLabel));
+      assert.equal(state.comments.find((c) => c.id === 300)?.body, newerBody);
+      assert.equal(state.mutations.filter((m) => m.kind === "labels").length, 1);
+      return;
+    }
+    assert.deepEqual(state.labels.sort(), ["P2", "human-label"]);
+    assert.ok(state.comments.some((c) => /stale review; fresh review needed/.test(c.body)));
+    assert.ok(!state.comments.some((c) => /clawsweeper-verdict:/.test(c.body)));
+    if (scenario === "ready") {
+      state.comments.push({
+        ...lease,
+        id: 500,
+        body: renderReviewStartStatusComment({
+          number,
+          kind: "pull_request",
+          title: "Review publication",
+          headSha: nextHead,
+          startedAt: reviewedAt,
+          leaseExpiresAt: new Date(Date.now() + 1_800_000).toISOString(),
+          leaseOwner: "replacement-review",
+        }),
+      });
+      writeFileSync(statePath, JSON.stringify(state));
+      writeFileSync(join(artifacts, number + ".md"), replacementReport);
+      publish();
+      const replacement = JSON.parse(readFileSync(statePath, "utf8"));
+      assert.ok(replacement.labels.includes("proof: sufficient"));
+      assert.ok(replacement.labels.includes("status: 👀 ready for maintainer look"));
+      assert.ok(replacement.labels.includes("human-label"));
+      assert.ok(
+        replacement.comments.some(
+          (c) => c.body.includes(nextHead) && !c.body.includes("stale review; fresh review needed"),
+        ),
+      );
+    }
+  });
+}

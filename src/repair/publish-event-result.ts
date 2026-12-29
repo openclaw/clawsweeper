@@ -320,6 +320,15 @@ async function publishEventResult(options: EventOptions): Promise<void> {
     writePublicationCompletionOutputs("superseded", "remote_newer_tuple");
     return;
   }
+  if (
+    requeueLatestExpected &&
+    applyDisposition === "source_drift" &&
+    itemKind === "pull_request" &&
+    reviewedDecision?.decision === "keep_open"
+  ) {
+    runApplyDecisions(options, recordPaths, true);
+    captureEventSnapshot(recordStore);
+  }
   const rateLimitYield = exactActions.find(
     (action) =>
       action.action === "skipped_runtime_budget" &&
@@ -600,7 +609,12 @@ function prepareTupleMutationPlan(
   return plan;
 }
 
-function runApplyDecisions(options: EventOptions, paths: EventRecordPaths): void {
+function runApplyDecisions(
+  options: EventOptions,
+  paths: EventRecordPaths,
+  retractStaleReview = false,
+): void {
+  const reviewOnly = options.reviewOnly || retractStaleReview;
   const args = [
     "apply-decisions",
     "--target-repo",
@@ -611,11 +625,11 @@ function runApplyDecisions(options: EventOptions, paths: EventRecordPaths): void
     "all",
     "--apply-close-reasons",
     options.closeReasons,
-    ...(options.reviewOnly ? ["--sync-comments-only", "--suppress-automation-markers"] : []),
+    ...(reviewOnly ? ["--sync-comments-only", "--suppress-automation-markers"] : []),
     "--stale-min-age-days",
     "60",
     "--limit",
-    options.reviewOnly ? "0" : "1",
+    reviewOnly ? "0" : "1",
     "--processed-limit",
     "20",
     "--min-age-minutes",
@@ -627,10 +641,10 @@ function runApplyDecisions(options: EventOptions, paths: EventRecordPaths): void
     "--progress-every",
     "1",
     "--event-apply-proof",
-    "--exact-event-publication",
+    ...(retractStaleReview ? [] : ["--exact-event-publication"]),
     "--skip-dashboard",
     "--report-path",
-    options.reportPath,
+    retractStaleReview ? `${options.reportPath}.stale-cleanup.json` : options.reportPath,
     ...eventRecordDirectoryArgs(options, paths),
   ];
   runClawsweeper(options, args);
