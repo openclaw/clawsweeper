@@ -1910,9 +1910,11 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         setProcessedCount: (next) => { processedCount = next; },
         writeReportMarkdown: writeReportAfterDiscardingIssueLabelBatch,
       });
+      const interruptedPublication = syncCommentsOnly && !exactEventPublication && emitEventApplyProof &&
+        process.env.EXACT_EVENT_PUBLICATION === "true" && action === "skipped_changed_since_review";
       const stalePrReviewHead =
         state === "open" && item.kind === "pull_request"
-          ? stalePullRequestReviewHead(markdown, currentItemContext())
+          ? stalePullRequestReviewHead(markdown, currentItemContext(), interruptedPublication)
           : null;
       if (
         syncCommentsOnly && !exactEventPublication && !isCloseProposal &&
@@ -2141,7 +2143,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           ? stalePullRequestReviewComment({
               number,
               stale: stalePrReviewHead,
-              retryExpected: emitEventApplyProof && process.env.EXACT_EVENT_PUBLICATION === "true",
+              retryExpected: interruptedPublication,
               previousReviewIdentity: suppressAutomationMarkers ? null : renderOptions.previousReviewIdentity,
               ...(!suppressAutomationMarkers && renderOptions.previousReviewCommentBody
                 ? { previousReviewCommentBody: renderOptions.previousReviewCommentBody }

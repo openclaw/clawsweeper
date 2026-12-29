@@ -389,6 +389,7 @@ export interface CreateApplyDecisionWorkflowDependencies {
   stalePullRequestReviewHead: (
     markdown: string,
     context: ItemContext,
+    sourceDriftVerified?: boolean,
   ) => StalePullRequestReviewHead | null;
   staleReviewCommentSyncReason: (
     markdown: string,

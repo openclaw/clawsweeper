@@ -8,6 +8,7 @@ import { renderReviewStartStatusComment } from "../../dist/clawsweeper.js";
 import { renderReviewCommentFromReport } from "../../dist/clawsweeper-report-comment-presentation.js";
 import { parseReviewHistory } from "../../dist/review-history.js";
 import { reviewStartLeaseOwner } from "../../dist/clawsweeper-review-comment-leases.js";
+import { itemSourceRevisionSha256 } from "../../dist/clawsweeper-source-revision.js";
 import {
   markedReviewCommentForTest,
   reportFrontMatter,
@@ -263,6 +264,8 @@ for (const scenario of [
   "newer verdict",
   "cleanup failure",
   "history",
+  "description",
+  "description newer verdict",
 ] as const) {
   test(`publisher retracts labels left by a PR head change during apply: ${scenario}`, (t) => {
     const root = mkdtempSync(join(tmpdir(), "publication-stale-labels-"));
@@ -271,7 +274,17 @@ for (const scenario of [
     mkdirSync(artifacts, { recursive: true });
     const number = 42;
     const head = "a".repeat(40);
-    const nextHead = "b".repeat(40);
+    const descriptionDrift = scenario.startsWith("description");
+    const newerVerdict = scenario.endsWith("newer verdict");
+    const nextHead = descriptionDrift ? head : "b".repeat(40);
+    const source = { title: "Review publication", body: "", labels: ["human-label", "P2"] };
+    const nextDescription = "Updated description after review labels were accepted.";
+    const sourceRevision = itemSourceRevisionSha256(source, [], "pull_request");
+    const nextSourceRevision = itemSourceRevisionSha256(
+      { ...source, body: nextDescription },
+      [],
+      "pull_request",
+    );
     const reviewedAt = new Date(Date.now() - 120_000).toISOString();
     const owner = "fixture-review";
     const leaseId = 100;
@@ -290,6 +303,7 @@ for (const scenario of [
         reviewed_at: reviewedAt,
         item_updated_at: reviewedAt,
         item_snapshot_hash: "snapshot-a",
+        ...(descriptionDrift ? { item_source_revision: sourceRevision } : {}),
         pull_head_sha: head,
         review_lease_owner: owner,
         review_lease_comment_id: String(leaseId),
@@ -327,6 +341,10 @@ for (const scenario of [
     writeFileSync(join(artifacts, number + ".md"), report);
     const replacementReport = report
       .replace(head, nextHead)
+      .replace(
+        "item_source_revision: " + sourceRevision,
+        "item_source_revision: " + nextSourceRevision,
+      )
       .replace("review_lease_owner: " + owner, "review_lease_owner: replacement-review")
       .replace("review_lease_comment_id: 100", "review_lease_comment_id: 500")
       .replace("reviewed_at: " + reviewedAt, "reviewed_at: " + new Date().toISOString());
@@ -400,7 +418,7 @@ const endpoint = args[1] === "-i" ? args[2] : args[1];
 const method = args.includes("--method") ? args[args.indexOf("--method") + 1] : "GET";
 const response = (value, status = 200) => console.log((losslessRead ? "HTTP/1.1 " + status + "\\r\\nContent-Type: application/json\\r\\n\\r\\n" : "") + JSON.stringify(value));
 const comments = state.comments;
-const item = { number: 42, title: "Review publication", body: "", state: "open", locked: false,
+const item = { number: 42, title: "Review publication", body: state.body ?? "", state: "open", locked: false,
   created_at: "2026-04-01T00:00:00Z", updated_at: ${JSON.stringify(reviewedAt)}, author_association: "CONTRIBUTOR",
   user: { login: "contributor" }, labels: state.labels, comments: comments.length, pull_request: {},
   html_url: "https://example.test/openclaw/openclaw/pull/42", head: { sha: state.head, ref: "branch", repo: { full_name: "fork/repo" } },
@@ -413,7 +431,8 @@ if (args[0] === "issue" && args[1] === "edit") {
   state.mutations.push({ kind: "labels", add, remove, labels: state.labels });
   if (add.length) {
     state.head = ${JSON.stringify(nextHead)};
-    if (${scenario === "newer verdict"}) {
+    if (${descriptionDrift}) state.body = ${JSON.stringify(nextDescription)};
+    if (${newerVerdict}) {
       comments.push({ id: 300, body: ${JSON.stringify(newerBody)}, user: { login: "clawsweeper[bot]", type: "Bot" },
         html_url: "https://example.test/openclaw/openclaw/pull/42#issuecomment-300", created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
     }
@@ -511,7 +530,7 @@ else throw new Error("unexpected transport request: " + JSON.stringify(args));
       );
       return;
     }
-    if (scenario === "newer verdict") {
+    if (newerVerdict) {
       assert.ok(state.labels.includes(expectedLabel));
       assert.equal(state.comments.find((c) => c.id === 300)?.body, newerBody);
       assert.equal(state.mutations.filter((m) => m.kind === "labels").length, 1);
@@ -523,6 +542,11 @@ else throw new Error("unexpected transport request: " + JSON.stringify(args));
     const staleBody =
       state.comments.find((c) => /stale review; fresh review needed/.test(c.body))?.body ?? "";
     assert.match(staleBody, /was interrupted/);
+    if (descriptionDrift) {
+      assert.equal(state.head, head);
+      assert.match(staleBody, /content changed without a new commit/);
+      assert.doesNotMatch(staleBody, /changed to head/);
+    }
     assert.match(staleBody, /will retry.*current head/);
     assert.doesNotMatch(staleBody, /latest durable|@clawsweeper re-review/);
     if (scenario === "history") {

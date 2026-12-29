@@ -82,15 +82,20 @@ export function reviewStructuralPullStateFromContext(
 export function stalePullRequestReviewHead(
   markdown: string,
   context: ItemContext,
+  sourceDriftVerified = false,
 ): StalePullRequestReviewHead | null {
   if (frontMatterValue(markdown, "type") !== "pull_request") return null;
   const reportHeadSha = pullHeadShaFromReport(markdown);
   const liveHeadSha = pullHeadShaFromContext(context);
-  if (!reportHeadSha || !liveHeadSha || reportHeadSha === liveHeadSha) return null;
+  if (!reportHeadSha || !liveHeadSha || (reportHeadSha === liveHeadSha && !sourceDriftVerified))
+    return null;
   return {
     reportHeadSha,
     liveHeadSha,
-    reason: `live PR head ${liveHeadSha} differs from reviewed head ${reportHeadSha}`,
+    reason:
+      reportHeadSha === liveHeadSha
+        ? "PR source changed before review publication"
+        : `live PR head ${liveHeadSha} differs from reviewed head ${reportHeadSha}`,
   };
 }
 
@@ -169,7 +174,9 @@ export function stalePullRequestReviewComment(options: {
     "",
     "**Summary**",
     options.retryExpected
-      ? `The review of head \`${reportHeadSha}\` was interrupted when the PR changed to head \`${liveHeadSha}\`. The old PR readiness labels are no longer current.`
+      ? reportHeadSha === liveHeadSha
+        ? `The review of head \`${reportHeadSha}\` was interrupted because the PR content changed without a new commit. The old PR readiness labels are no longer current.`
+        : `The review of head \`${reportHeadSha}\` was interrupted when the PR changed to head \`${liveHeadSha}\`. The old PR readiness labels are no longer current.`
       : `The latest durable ClawSweeper review was for head \`${options.stale.reportHeadSha}\`, but the PR head is now \`${options.stale.liveHeadSha}\`. Its old verdict and PR readiness labels are no longer current.`,
     "",
     "**Next step**",
