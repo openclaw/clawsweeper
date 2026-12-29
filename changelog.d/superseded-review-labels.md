@@ -1,1 +1,1 @@
-- Clear outdated PR proof and readiness labels when a head or description change interrupts review publication, while preserving a newer review's verdict.
+- Clear outdated PR proof and readiness labels after interrupted publication only when that attempt wrote labels, preserving prior verdicts on pre-publication retries and newer reviews' verdicts.

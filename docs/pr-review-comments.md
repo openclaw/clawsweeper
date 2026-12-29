@@ -1200,11 +1200,14 @@ head reads also compare the PR description with the captured publication context
 A description edit during publication withholds the verdict and uses the existing
 source-drift retry, even when the head is unchanged. The comparison uses the full
 body identity and the canonical preflight-annotation exclusion. If the interrupted
-publication already wrote review labels, the publisher uses guarded comment-only
-cleanup to retire them even when the head is unchanged. The notice distinguishes
-content edits from new commits, retains prior review history, and explains that
-the interrupted attempt will retry. A cleanup failure does not replace the verified
-source-drift handoff or prevent the existing owned-lease release.
+publication confirms that this attempt wrote review labels, the publisher uses
+guarded comment-only cleanup to retire them even when the head is unchanged.
+Drift before a label write only requeues the attempt and preserves the prior
+verdict and labels. The notice names a changed head or otherwise describes the
+interruption without assuming a content edit, retains prior review history, and
+explains that the interrupted attempt will retry. A cleanup failure does not
+replace the verified source-drift handoff or prevent the existing owned-lease
+release.
 
 When comment maintenance finds a keep-open verdict for an older PR head, it
 removes the review-derived labels and edits the durable comment to name the

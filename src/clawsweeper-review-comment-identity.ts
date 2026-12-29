@@ -175,7 +175,7 @@ export function stalePullRequestReviewComment(options: {
     "**Summary**",
     options.retryExpected
       ? reportHeadSha === liveHeadSha
-        ? `The review of head \`${reportHeadSha}\` was interrupted because the PR content changed without a new commit. The old PR readiness labels are no longer current.`
+        ? `The review of head \`${reportHeadSha}\` was interrupted before publication finished. The old PR readiness labels are no longer current.`
         : `The review of head \`${reportHeadSha}\` was interrupted when the PR changed to head \`${liveHeadSha}\`. The old PR readiness labels are no longer current.`
       : `The latest durable ClawSweeper review was for head \`${options.stale.reportHeadSha}\`, but the PR head is now \`${options.stale.liveHeadSha}\`. Its old verdict and PR readiness labels are no longer current.`,
     "",

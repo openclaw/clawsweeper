@@ -3245,6 +3245,13 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
               dryRun,
             });
           }
+          if (emitEventApplyProof && exactEventPublication && publishedIssueLabelMutation) {
+            for (const result of results.slice(applyItemResultStart)) {
+              if ((result.repo ?? targetRepo()) === repo && result.number === number && result.sourceDriftVerified) {
+                result.reviewLabelsPublished = true;
+              }
+            }
+          }
           activeApplyItem = null;
         }
       }

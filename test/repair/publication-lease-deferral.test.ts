@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -10,6 +11,7 @@ import { parseReviewHistory } from "../../dist/review-history.js";
 import { reviewStartLeaseOwner } from "../../dist/clawsweeper-review-comment-leases.js";
 import { itemSourceRevisionSha256 } from "../../dist/clawsweeper-source-revision.js";
 import { createReviewedPrActivityCursor } from "../../dist/review-activity-cursor.js";
+import { stableJson } from "../../dist/stable-json.js";
 import {
   markedReviewCommentForTest,
   reportFrontMatter,
@@ -267,6 +269,8 @@ for (const scenario of [
   "history",
   "description",
   "description newer verdict",
+  "pre-label assignment",
+  "native activity",
 ] as const) {
   test(`publisher retracts labels left by a PR head change during apply: ${scenario}`, (t) => {
     const root = mkdtempSync(join(tmpdir(), "publication-stale-labels-"));
@@ -277,7 +281,21 @@ for (const scenario of [
     const head = "a".repeat(40);
     const descriptionDrift = scenario.startsWith("description");
     const newerVerdict = scenario.endsWith("newer verdict");
-    const nextHead = descriptionDrift ? head : "b".repeat(40);
+    const preLabelDrift = scenario === "pre-label assignment";
+    const nativeActivityOnly = scenario === "native activity";
+    const nextHead =
+      descriptionDrift || preLabelDrift || nativeActivityOnly ? head : "b".repeat(40);
+    const initialLabels = [
+      "human-label",
+      "P2",
+      ...(preLabelDrift
+        ? [
+            "proof: sufficient",
+            "rating: 🦞 diamond lobster",
+            "status: 👀 ready for maintainer look",
+          ]
+        : []),
+    ];
     const source = { title: "Review publication", body: "", labels: ["human-label", "P2"] };
     const nextDescription = "Updated description after review labels were accepted.";
     const sourceRevision = itemSourceRevisionSha256(source, [], "pull_request");
@@ -307,11 +325,19 @@ for (const scenario of [
         local_checkout_access: "verified",
         author: "contributor",
         author_association: "CONTRIBUTOR",
-        labels: '["human-label","P2"]',
+        labels: JSON.stringify(initialLabels),
         reviewed_at: reviewedAt,
         item_updated_at: reviewedAt,
         item_snapshot_hash: "snapshot-a",
-        ...(descriptionDrift ? { item_source_revision: sourceRevision } : {}),
+        ...(descriptionDrift || preLabelDrift ? { item_source_revision: sourceRevision } : {}),
+        ...(preLabelDrift
+          ? {
+              review_timeline_revision: createHash("sha256").update("[]").digest("hex"),
+              review_human_activity_revision: createHash("sha256")
+                .update(stableJson({ source: sourceRevision, timeline: [] }))
+                .digest("hex"),
+            }
+          : {}),
         pull_head_sha: head,
         review_lease_owner: owner,
         review_lease_comment_id: String(leaseId),
@@ -353,7 +379,7 @@ for (const scenario of [
         /^review_activity_cursor: .+$/m,
         "review_activity_cursor: " +
           createReviewedPrActivityCursor({
-            reviews: scenario === "ready" ? [nativeReview] : [],
+            reviews: scenario === "ready" || nativeActivityOnly ? [nativeReview] : [],
             inlineComments: [],
             reviewThreads: [],
           }),
@@ -405,11 +431,22 @@ for (const scenario of [
       statePath,
       JSON.stringify({
         head,
-        labels: ["human-label", "P2"],
+        labels: initialLabels,
+        timeline: preLabelDrift
+          ? [
+              {
+                id: 98,
+                event: "assigned",
+                actor: { login: "maintainer" },
+                assignee: { login: "triager" },
+                created_at: new Date(Date.parse(reviewedAt) + 30_000).toISOString(),
+              },
+            ]
+          : [],
         mutations: [],
         comments: [
           lease,
-          ...(scenario === "history"
+          ...(scenario === "history" || preLabelDrift
             ? [
                 {
                   ...lease,
@@ -448,7 +485,7 @@ if (args[0] === "issue" && args[1] === "edit") {
   state.mutations.push({ kind: "labels", add, remove, labels: state.labels });
   if (add.length) {
     state.head = ${JSON.stringify(nextHead)};
-    if (${scenario === "ready"}) state.reviews = [${JSON.stringify(nativeReview)}];
+    if (${scenario === "ready" || nativeActivityOnly}) state.reviews = [${JSON.stringify(nativeReview)}];
     if (${descriptionDrift}) state.body = ${JSON.stringify(nextDescription)};
     if (${newerVerdict}) {
       comments.push({ id: 300, body: ${JSON.stringify(newerBody)}, user: { login: "clawsweeper[bot]", type: "Bot" },
@@ -480,7 +517,8 @@ else if (/issues\\/comments\\/\\d+$/.test(endpoint)) {
   } else response(args.includes("--slurp") || args.includes("--paginate") ? [comments] : comments);
 } else if (/\\/(issues|pulls)\\/42$/.test(endpoint)) response(item);
 else if (/\\/pulls\\/42\\/reviews(?:\\?|$)/.test(endpoint)) response(args.includes("--slurp") || args.includes("--paginate") ? [state.reviews ?? []] : state.reviews ?? []);
-else if (/timeline/.test(endpoint) && args.includes("-i")) console.log("HTTP/2 200\\n\\n[]");
+else if (/timeline/.test(endpoint) && args.includes("-i")) console.log("HTTP/2 200\\n\\n" + JSON.stringify(state.timeline ?? []));
+else if (/timeline/.test(endpoint)) response(args.includes("--slurp") || args.includes("--paginate") ? [state.timeline ?? []] : state.timeline ?? []);
 else if (/\\/(timeline|reviews|files|commits|comments)(?:\\?|$)/.test(endpoint)) response(args.includes("--slurp") || args.includes("--paginate") ? [[]] : []);
 else if (/check-runs/.test(endpoint)) response({total_count:0,check_runs:[]});
 else if (/\\/status(?:\\?|$)/.test(endpoint)) response({state:"success",total_count:0,statuses:[]});
@@ -532,7 +570,9 @@ else throw new Error("unexpected transport request: " + JSON.stringify(args));
     }
     const expectedLabel =
       scenario === "needs proof" ? "status: 📣 needs proof" : "proof: sufficient";
-    assert.ok(state.mutations.some((m) => m.kind === "labels" && m.add.includes(expectedLabel)));
+    if (!preLabelDrift) {
+      assert.ok(state.mutations.some((m) => m.kind === "labels" && m.add.includes(expectedLabel)));
+    }
     assert.equal(
       JSON.parse(readFileSync(join(root, "result.json"), "utf8")).disposition.requeueLatestExpected,
       true,
@@ -545,6 +585,12 @@ else throw new Error("unexpected transport request: " + JSON.stringify(args));
       !state.comments.some((c) => reviewStartLeaseOwner(c) === owner),
       "no moved producer lease may remain",
     );
+    if (preLabelDrift) {
+      assert.deepEqual(state.labels, initialLabels);
+      assert.equal(state.comments.find((c) => c.id === 300)?.body, previousBody);
+      assert.equal(state.mutations.filter((m) => m.kind === "labels").length, 0);
+      return;
+    }
     if (scenario === "cleanup failure") {
       assert.ok(state.mutations.some((m) => m.kind === "cleanup-failure"));
       assert.ok(
@@ -565,9 +611,16 @@ else throw new Error("unexpected transport request: " + JSON.stringify(args));
     const staleBody =
       state.comments.find((c) => /stale review; fresh review needed/.test(c.body))?.body ?? "";
     assert.match(staleBody, /was interrupted/);
+    if (nativeActivityOnly) {
+      assert.equal(state.head, head);
+      assert.equal(state.body ?? "", "");
+      assert.deepEqual(state.reviews, [nativeReview]);
+      assert.doesNotMatch(staleBody, /(?:content|description|title) changed|changed to head/);
+    }
     if (descriptionDrift) {
       assert.equal(state.head, head);
-      assert.match(staleBody, /content changed without a new commit/);
+      assert.equal(state.body, nextDescription);
+      assert.match(staleBody, /interrupted before publication finished/);
       assert.doesNotMatch(staleBody, /changed to head/);
     }
     assert.match(staleBody, /will retry.*current head/);
