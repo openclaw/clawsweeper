@@ -48,11 +48,18 @@ test(
     timeout:
       240_000 +
       (process.env.CLAWSWEEPER_TEST_REAL_POLICY === "1" ? 60_000 : 0) +
+      (process.env.CLAWSWEEPER_TEST_STANDARD_ACCOUNT === "1" ? 180_000 : 0) +
       installedDecisionRepairTestMs,
   },
   async (t) => {
     // Match the import guard's native path spelling, including Windows short names in TEMP.
-    const root = realpathSync.native(mkdtempSync(join(tmpdir(), "local-package-install-")));
+    const fixtureParent =
+      process.env.CLAWSWEEPER_TEST_STANDARD_ACCOUNT === "1" ? process.env.RUNNER_TEMP : tmpdir();
+    assert.ok(
+      fixtureParent && isAbsolute(fixtureParent),
+      "a fixture temporary directory is required",
+    );
+    const root = realpathSync.native(mkdtempSync(join(fixtureParent, "local-package-install-")));
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const stage = join(root, "stage");
     const seed = join(root, "seed");
@@ -594,5 +601,93 @@ if (process.argv[1] && realpathSync.native(process.argv[1]).startsWith(${JSON.st
         ),
       }),
     );
+    if (process.env.CLAWSWEEPER_TEST_STANDARD_ACCOUNT === "1") {
+      assert.equal(process.platform, "win32");
+      assert.ok(qualifyFileProfile && input, "standard-account proof needs the canonical envelope");
+      const codexVersion = process.env.CLAWSWEEPER_TEST_CODEX_VERSION;
+      assert.ok(codexVersion, "standard-account proof needs the workflow-selected Codex version");
+      const publicFiles = new Map<string, { path: string; sha256: string }>();
+      const publicDirectories = new Set<string>();
+      for (const { path: packageRoot, files } of [
+        { path: installed, files: staged },
+        ...dependencyTrees,
+      ]) {
+        publicDirectories.add(packageRoot);
+        for (const file of files) {
+          const path = join(packageRoot, file.path);
+          publicFiles.set(path, { path, sha256: file.sha256.toUpperCase() });
+          for (
+            let directory = dirname(path);
+            directory !== packageRoot;
+            directory = dirname(directory)
+          )
+            publicDirectories.add(directory);
+        }
+      }
+      const publicInventory = join(root, "standard-public-inputs.json");
+      writeFileSync(
+        publicInventory,
+        JSON.stringify({ files: [...publicFiles.values()], directories: [...publicDirectories] }),
+      );
+      const standard = run(
+        "pwsh.exe",
+        [
+          "-NoLogo",
+          "-NoProfile",
+          "-NonInteractive",
+          "-File",
+          join(sourceRoot, "scripts/check-windows-standard-file-login.ps1"),
+          "-SourceRoot",
+          sourceRoot,
+          "-Entry",
+          bin,
+          "-Guard",
+          guard,
+          "-Node",
+          process.execPath,
+          "-ExpectedCodexVersion",
+          codexVersion,
+          "-PublicInventory",
+          publicInventory,
+        ],
+        { timeout: 180_000 },
+      );
+      const receipt = standard.match(/^standard-file-login (\{[^\r\n]+\})$/m);
+      assert.ok(receipt, "standard-account qualification must report its observed outcome");
+      const observed = JSON.parse(receipt[1]);
+      assert.equal(observed.schema, "clawsweeper-standard-file-login-v1");
+      assert.equal(observed.codex, codexVersion);
+      assert.equal(observed.token.account, "non-administrator");
+      assert.equal(observed.token.usersOnly, true);
+      assert.equal(observed.token.publicInputsReadOnly, true);
+      assert.equal(
+        observed.token.publicInputScope,
+        "selected-tools-installed-inputs-and-ancestor-replacement",
+      );
+      assert.ok(Number.isInteger(observed.token.publicInputAncestors));
+      assert.ok(observed.token.publicInputAncestors > 0);
+      assert.equal(observed.token.installedInputFiles, publicFiles.size);
+      assert.equal(observed.token.installedInputDirectories, publicDirectories.size);
+      assert.match(
+        observed.token.outcome,
+        /^(allowed review=completed model-requests=2|denied review=refused model-requests=0)$/,
+      );
+      assert.equal(observed.cleanup.childExited, true);
+      assert.equal(observed.cleanup.censusCompleted, true);
+      assert.equal(observed.cleanup.verifiedAccountProcesses, 0);
+      assert.ok(Number.isInteger(observed.cleanup.opaqueOwnerCount));
+      assert.ok(observed.cleanup.opaqueOwnerCount >= 0);
+      assert.equal(observed.cleanup.remainingProcesses, null);
+      assert.equal(observed.cleanup.profileRemoved, true);
+      assert.equal(observed.cleanup.accountRemoved, true);
+      assert.deepEqual(
+        tree(installed),
+        staged,
+        "standard review must not change the installed package",
+      );
+      for (const { path, files } of dependencyTrees)
+        assert.deepEqual(tree(path), files, "standard review must not change runtime dependencies");
+      t.diagnostic(receipt[0]);
+    }
   },
 );

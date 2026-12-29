@@ -159,6 +159,29 @@ installed entry. The harness prints the actual Node version, OS, architecture,
 and tarball hash. Runner labels do not qualify other architectures or every
 Node 24 patch release.
 
+The GitHub-hosted Windows CI consumer additionally creates one disposable standard
+account and runs only the installed plain saved-file-login case under its real
+logon token. Default Users-only membership, existing logon access, and read-only
+public inputs are prerequisites; the fixture changes no groups, permissions, or
+sandbox provisioning. The read-only assessment covers selected tools plus the
+existing installed package/dependency file inventories and their containing
+directories. Parent-chain checks also reject ownership or access rights that
+could replace those inputs, with separate coverage counts in the receipt.
+The fixture uses the workflow-selected Codex version and reports which mutable
+fixture role failed an ownership prerequisite. The child owns its profile and
+checked temporary directory; the synthetic login uses that same directory.
+Its same-token file-link probe determines
+whether the expected result is a
+completed review with two model requests or the documented symlink-permission
+refusal with zero requests. Both paths require zero refreshes and unchanged login
+and configuration bytes. The receipt records the actual image and cleanup: the
+held child exited, the final census found no verified matches for the fixture SID,
+and its unloaded profile and account were removed. Opaque process owners are
+counted separately; the unqualified process total stays unknown. A teardown
+failure retains any already-verified product result and still fails qualification.
+This adds no elevated sandbox identity or positive-review support without links;
+the normal administrator package coverage remains required.
+
 The committed-range suite expects 25 tests; Windows intentionally skips two
 POSIX Git fault wrappers and one case whose filenames Windows cannot represent.
 Scanner fixtures validate file types and excluded secret variables, and read

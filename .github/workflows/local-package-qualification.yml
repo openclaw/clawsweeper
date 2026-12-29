@@ -78,6 +78,7 @@ jobs:
         env:
           CLAWSWEEPER_TEST_REAL_POLICY: "1"
           CLAWSWEEPER_TEST_PACKAGE_INPUT: ${{ runner.temp }}/local-package-envelope
+          CLAWSWEEPER_TEST_STANDARD_ACCOUNT: ${{ github.repository == 'openclaw/clawsweeper' && runner.os == 'Windows' && runner.environment == 'github-hosted' && github.workflow == 'CI' && '1' || '' }}
         run: |
           version=$(node --input-type=module -e 'import { readFileSync } from "node:fs"; import { parse } from "yaml"; console.log(parse(readFileSync(".github/actions/setup-codex/action.yml", "utf8")).inputs["codex-version"].default)')
           # Keep the native policy probe and installed fixture on separate Windows test slots.
@@ -85,7 +86,7 @@ jobs:
           if [[ "$RUNNER_OS" == "Windows" ]]; then
             test_args+=(--test-concurrency=1)
           fi
-          npm exec --yes --package="@openai/codex@$version" -- node "${test_args[@]}" test/local-policy.test.ts test/local-package-install.test.ts
+          CLAWSWEEPER_TEST_CODEX_VERSION="$version" npm exec --yes --package="@openai/codex@$version" -- node "${test_args[@]}" test/local-policy.test.ts test/local-package-install.test.ts
 
       - name: Qualify transient review output cleanup
         if: ${{ !cancelled() && steps.envelope.outcome == 'success' }}
