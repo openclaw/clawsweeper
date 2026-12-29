@@ -245,6 +245,29 @@ test("initial fetch timeout retains native evidence before any review work", asy
   }
 });
 
+test("only a manual read-only local Codex range can select the app-server decision transport", () => {
+  const deps = new Proxy({} as Parameters<typeof prepareReviewCommand>[1], {
+    get: () => () => assert.fail("invalid transport selection reached checkout preparation"),
+  });
+  for (const args of [
+    ["--codex-decision-transport", "app-server"],
+    ["--local-range", "--codex-decision-transport", "unknown"],
+    ["--local-range", "--planned-automatic-review", "--codex-decision-transport", "app-server"],
+    [
+      "--local-range",
+      "--codex-sandbox",
+      "workspace-write",
+      "--codex-decision-transport",
+      "app-server",
+    ],
+  ]) {
+    assert.throws(
+      () => prepareReviewCommand(parseArgs(args), deps),
+      /manually started, read-only local Codex range review/,
+    );
+  }
+});
+
 test("only local Codex reviews accept an explicit zero deadline", () => {
   const deps = new Proxy({} as Parameters<typeof prepareReviewCommand>[1], {
     get: () => () => assert.fail("invalid deadline must fail before review preparation"),

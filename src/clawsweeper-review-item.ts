@@ -1,4 +1,4 @@
-import type { LocalCodexEnvironment } from "./local-review-policy.js";
+import type { LocalCodexEnvironment, LocalDecisionThread } from "./local-review-policy.js";
 import { localLfsEvidencePrompt } from "./clawsweeper-review-lfs.js";
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
@@ -62,6 +62,7 @@ export function runPreparedReviewItem(
     model: string;
     localModel?: string | null;
     localCodexEnv?: LocalCodexEnvironment | undefined;
+    localDecisionThread?: LocalDecisionThread | undefined;
     sandboxMode: string;
     localOnly: boolean;
     localRange: boolean;
@@ -210,6 +211,7 @@ export function runPreparedReviewItem(
       () =>
         runCodex({
           localCodexEnv: options.localCodexEnv,
+          localDecisionThread: options.localDecisionThread,
           item,
           context,
           git,

@@ -16,6 +16,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
+  CodexFailedTurnError,
   codexProcessCommand,
   codexProcessErrorCode,
   codexSpawnInvocation,
@@ -752,5 +753,188 @@ setInterval(() => {}, 1000);
     }
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+function runPrivateDecisionFixture(t: TestContext, mode: string, required = false) {
+  const root = mkdtempSync(tmpPrefix);
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const server = join(root, "server.cjs");
+  const output = join(root, "decision");
+  const trace = join(root, "calls");
+  const schemaPath = join(root, "schema.json");
+  writeFileSync(schemaPath, "{}");
+  writeFileSync(
+    server,
+    `const fs = require("node:fs");
+const record = call => fs.appendFileSync(process.env.FIXTURE_CALLS, call + "\\n");
+const mode = process.env.FIXTURE_MODE;
+if (!process.argv.includes("app-server")) {
+  record("exec");
+  process.stdin.resume();
+  process.stdout.write("legacy result\\n");
+} else {
+const lines = require("node:readline").createInterface({ input: process.stdin });
+const send = message => process.stdout.write(JSON.stringify(message) + "\\n");
+let turns = 0;
+lines.on("line", line => {
+  const {id, method, params} = JSON.parse(line);
+  if (method === "initialize") send({id, result: {codexHome: process.env.CODEX_HOME}});
+  if (method === "thread/start") {
+    record("thread");
+    const settings = {...params, thread: {id:"test-thread",ephemeral:true}, sandbox:{type:"readOnly"}};
+    if (mode === "older" || mode === "wrong-cwd") delete settings.runtimeWorkspaceRoots;
+    if (mode === "wrong-cwd") settings.cwd = "other";
+    if (mode === "wrong-roots") settings.runtimeWorkspaceRoots = [];
+    send({id,result:settings});
+  }
+  if (method === "turn/start") {
+    record("turn");
+    if (mode === "rejected-turn") { send({id,error:{code:-32601}}); return; }
+    const turnId = String(++turns);
+    send({id, result: {turn: {id: turnId}}});
+    if (mode.startsWith("provider-error")) {
+      const codexErrorInfo = mode === "provider-error" ? undefined :
+        mode === "provider-error-unknown" ? "unknownFutureCode" :
+        mode === "provider-error-capacity" ? "rateLimitExceeded" :
+        mode === "provider-error-unauthorized" ? "unauthorized" : "modelNotFound";
+      const message = "Fixture declined. CODEX_API_KEY=example-placeholder " + "ordinary detail ".repeat(350);
+      send({method: "turn/completed", params: {threadId: "test-thread",
+        turn: {id: mode.endsWith("mismatch") ? "other" : turnId, status: mode.endsWith("interrupted") ? "interrupted" : "failed", error: {message, codexErrorInfo}}}});
+      return;
+    }
+    send({method: "item/completed", params: {threadId: "test-thread", turnId,
+      item: {type: "agentMessage", text: "{"}}});
+    send({method: "turn/completed", params: {threadId: "test-thread",
+      turn: {id: turnId, status: "completed"}}});
+  }
+});
+lines.on("close", () => {
+  if (mode === "shutdown-error") process.exitCode = 9;
+  if (mode.endsWith("shutdown-signal")) process.kill(process.pid,"SIGTERM");
+  if (mode.endsWith("held-pipe")) {
+    const heldPipe = "setTimeout(()=>require('node:fs').appendFileSync(process.env.FIXTURE_CALLS,'unretired'),10000)";
+    require("node:child_process").spawn(process.execPath, ["-e", heldPipe], {stdio:["ignore",1,2]}).unref();
+  }
+  if (mode.endsWith("operator-signal")) process.kill(process.ppid, "SIGTERM");
+  if (mode.endsWith("held")) setTimeout(() => record("unretired"),10000);
+  if (mode.endsWith("shutdown-timeout") || mode.endsWith("operator-signal")) setInterval(() => {},1000);
+  const line = JSON.stringify({method: "test/trailing", params: {text: "x".repeat(4096)}}) + "\\n";
+  if (mode === "drain") process.stdout.write(line.repeat(512));
+});
+}
+`,
+  );
+  const result = runCodexProcess({
+    args: ["exec", "--ephemeral", "-"],
+    cwd: root,
+    env: {
+      ...process.env,
+      CODEX_HOME: root,
+      FIXTURE_CALLS: trace,
+      FIXTURE_MODE: mode,
+      CODEX_BIN: process.execPath,
+      CODEX_BIN_ARGS: JSON.stringify([server]),
+    },
+    input: "review",
+    outputLastMessagePath: output,
+    outputLastMessageBytes: 1024,
+    decisionRepair: {
+      item: { repo: "example/project", number: 1, kind: "issue" },
+      privateThread: { schemaPath, proofScratchDir: root, required },
+    },
+    timeoutMs: mode.endsWith("shutdown-timeout")
+      ? 1500
+      : mode.includes("provider-error-held")
+        ? null
+        : 5000,
+  });
+  return { result, output, calls: readFileSync(trace, "utf8").trimEnd().split("\n") };
+}
+
+test("private decision worker drains post-turn notifications before waiting for child close", (t) => {
+  const { result, output, calls } = runPrivateDecisionFixture(t, "drain");
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(output, "utf8").trimEnd(), "{");
+  assert.deepEqual(calls, ["thread", "turn", "turn"]);
+  assert.doesNotMatch(result.stdout, /test\/trailing/);
+});
+
+test("private decision worker distinguishes unsupported roots from policy denial before inference", (t) => {
+  const legacy = runPrivateDecisionFixture(t, "older");
+  assert.ifError(legacy.result.error);
+  assert.deepEqual(legacy.calls, ["thread", "exec"]);
+  assert.equal(readFileSync(legacy.output, "utf8").trim(), "legacy result");
+  for (const mode of ["older", "wrong-cwd", "wrong-roots", "rejected-turn"]) {
+    const { result, output, calls } = runPrivateDecisionFixture(t, mode, mode === "older");
+    assert.ok(result.error);
+    assert.equal(existsSync(output), false);
+    assert.deepEqual(calls, mode === "rejected-turn" ? ["thread", "turn"] : ["thread"]);
+  }
+});
+
+test("private decision worker bounds the masked provider reason and keeps the failed turn terminal", (t) => {
+  const { result, output, calls } = runPrivateDecisionFixture(t, "provider-error");
+  const masked = "Fixture declined. CODEX_API_KEY=[REDACTED] " + "ordinary detail ".repeat(350);
+  assert.ok(result.error instanceof CodexFailedTurnError);
+  assert.equal(result.error.message, `Codex review failed: ${masked.slice(0, 4096)}`);
+  assert.equal(result.error.codexErrorInfo, undefined);
+  assert.equal(result.signal, null);
+  assert.equal(existsSync(output), false);
+  assert.deepEqual(calls, ["thread", "turn"]);
+});
+
+test("private decision worker preserves only the structured model-not-found code", (t) => {
+  for (const suffix of ["model", "capacity", "unauthorized", "unknown"]) {
+    const { result, calls } = runPrivateDecisionFixture(t, "provider-error-" + suffix);
+    assert.ok(result.error instanceof CodexFailedTurnError);
+    assert.equal(result.error.codexErrorInfo, suffix === "model" ? "modelNotFound" : undefined);
+    assert.deepEqual(calls, ["thread", "turn"]);
+  }
+});
+
+test("private decision worker withholds failed-turn authority on mismatch, interruption and deadline", (t) => {
+  const modes = ["mismatch", "interrupted", "shutdown-timeout"];
+  if (process.platform !== "win32") modes.push("shutdown-signal", "operator-signal");
+  for (const suffix of modes) {
+    const { result, output, calls } = runPrivateDecisionFixture(t, "provider-error-" + suffix);
+    assert.ok(result.error);
+    assert.ok(!(result.error instanceof CodexFailedTurnError));
+    if (suffix === "shutdown-timeout")
+      assert.equal(codexProcessErrorCode(result.error), "ETIMEDOUT");
+    assert.equal(existsSync(output), false);
+    assert.deepEqual(calls, ["thread", "turn"]);
+  }
+});
+
+test("private decision worker retires an untimed launcher after its verified failed turn", (t) => {
+  const modes = process.platform === "win32" ? ["held"] : ["held", "held-pipe"];
+  for (const suffix of modes) {
+    const { result, output, calls } = runPrivateDecisionFixture(t, "provider-error-" + suffix);
+    assert.ok(result.error instanceof CodexFailedTurnError);
+    assert.equal(result.signal, null);
+    assert.equal(existsSync(output), false);
+    assert.deepEqual(calls, ["thread", "turn"]);
+  }
+});
+
+test("private decision worker preserves completed output and ordinary shutdown status", (t) => {
+  const { result, output, calls } = runPrivateDecisionFixture(t, "shutdown-error");
+  assert.ifError(result.error);
+  assert.equal(result.status, 9);
+  assert.equal(readFileSync(output, "utf8").trim(), "{");
+  assert.deepEqual(calls, ["thread", "turn", "turn"]);
+});
+
+test("private decision worker refuses completed output after signal or deadline", (t) => {
+  // Windows reports a self-termination as an exit code rather than a POSIX signal.
+  const modes =
+    process.platform === "win32" ? ["shutdown-timeout"] : ["shutdown-signal", "shutdown-timeout"];
+  for (const mode of modes) {
+    const { result, output, calls } = runPrivateDecisionFixture(t, mode);
+    assert.ok(result.error);
+    assert.equal(existsSync(output), false);
+    assert.deepEqual(calls, ["thread", "turn", "turn"]);
   }
 });

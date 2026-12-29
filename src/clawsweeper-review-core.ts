@@ -1,4 +1,4 @@
-import type { LocalCodexEnvironment } from "./local-review-policy.js";
+import type { LocalCodexEnvironment, LocalDecisionThread } from "./local-review-policy.js";
 import { offlineLfsConfig } from "./clawsweeper-review-lfs.js";
 import {
   chmodSync,
@@ -56,8 +56,12 @@ import type {
   RootCauseClusterAssessment,
   RootCauseNormalizationItem,
 } from "./clawsweeper-types.js";
-import { codexLoginConfig, redactInternalCodexModel } from "./codex-env.js";
-import { codexProcessErrorCode, type CodexProcessResult } from "./codex-process.js";
+import { codexLoginConfig, redactCodexCredentials, redactInternalCodexModel } from "./codex-env.js";
+import {
+  CodexFailedTurnError,
+  codexProcessErrorCode,
+  type CodexProcessResult,
+} from "./codex-process.js";
 import {
   codexHumanFailureDetail,
   codexHumanRetryHint,
@@ -103,6 +107,7 @@ const CODEX_FAILURE_LOG_KINDS = {
 type CodexFailureReason = keyof typeof CODEX_FAILURE_LOG_KINDS;
 export type CodexFailureLogKind = (typeof CODEX_FAILURE_LOG_KINDS)[CodexFailureReason];
 type CodexProcessFailure = {
+  terminalReason?: "model unavailable or access denied";
   errorCode?: string | null;
   signal?: NodeJS.Signals | null;
   diagnostic?: string;
@@ -533,9 +538,13 @@ ${extra}
     // evidence only, even when it resembles a native JSONL error.
     const diagnostic = redactInternalCodexModel(processResult.diagnostic ?? "");
     const retryHint = redactedOutputTail(processResult.retryHint, 4096);
-    const terminalError = codexTerminalErrorDetail(diagnostic);
+    const terminalError = processResult.terminalReason
+      ? diagnostic
+      : codexTerminalErrorDetail(diagnostic);
     const processFailureDetail = [failureDetail, diagnostic].filter(Boolean).join("\n");
-    const reason = codexFailureReason(processFailureDetail, processResult.errorCode, retryHint);
+    const reason =
+      processResult.terminalReason ??
+      codexFailureReason(processFailureDetail, processResult.errorCode, retryHint);
     const decision: Decision = {
       decision: "keep_open",
       closeReason: "none",
@@ -681,12 +690,7 @@ ${extra}
     logKind: CodexFailureLogKind;
   } {
     if (error instanceof CodexReviewError) {
-      return codexFailure(error.status, error.message, error.stdout, error.stderr, {
-        errorCode: error.errorCode,
-        signal: error.signal,
-        diagnostic: error.diagnostic,
-        ...(error.retryHint ? { retryHint: error.retryHint } : {}),
-      });
+      return codexFailure(error.status, error.message, error.stdout, error.stderr, error);
     }
     return codexFailure(
       null,
@@ -716,20 +720,7 @@ ${extra}
   }
 
   function redactedOutputTail(value: string | Buffer | null | undefined, maxLength = 6000): string {
-    return redactInternalCodexModel(
-      safeOutputTail(value, maxLength)
-        .replace(/\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b/g, "[REDACTED_OPENAI_KEY]")
-        .replace(/\bgithub_pat_[A-Za-z0-9_]{20,}\b/g, "[REDACTED_GITHUB_TOKEN]")
-        .replace(/\bgh[pousr]_[A-Za-z0-9_]{20,}\b/g, "[REDACTED_GITHUB_TOKEN]")
-        .replace(
-          /\b(OPENAI_API_KEY|CODEX_API_KEY|CODEX_ACCESS_TOKEN|GH_TOKEN|GITHUB_TOKEN)=([^\s"']+)/g,
-          "$1=[REDACTED]",
-        )
-        .replace(
-          /"((?:OPENAI_API_KEY|CODEX_API_KEY|CODEX_ACCESS_TOKEN|GH_TOKEN|GITHUB_TOKEN))"\s*:\s*"[^"]*"/g,
-          '"$1":"[REDACTED]"',
-        ),
-    );
+    return redactInternalCodexModel(redactCodexCredentials(safeOutputTail(value, maxLength)));
   }
 
   class CodexReviewError extends Error {
@@ -741,18 +732,17 @@ ${extra}
     readonly retryable: boolean;
     readonly diagnostic: string;
     readonly retryHint?: string;
+    readonly terminalReason?: NonNullable<CodexProcessFailure["terminalReason"]>;
 
-    constructor(options: {
-      message: string;
-      status: number | null;
-      stdout?: string;
-      stderr?: string;
-      errorCode?: string | null;
-      signal?: NodeJS.Signals | null;
-      retryable?: boolean;
-      diagnostic?: string;
-      retryHint?: string;
-    }) {
+    constructor(
+      options: {
+        message: string;
+        status: number | null;
+        stdout?: string;
+        stderr?: string;
+        retryable?: boolean;
+      } & CodexProcessFailure,
+    ) {
       super(options.message);
       this.name = "CodexReviewError";
       this.status = options.status;
@@ -762,6 +752,7 @@ ${extra}
       this.signal = options.signal ?? null;
       this.retryable = options.retryable ?? false;
       this.diagnostic = options.diagnostic ?? "";
+      if (options.terminalReason) this.terminalReason = options.terminalReason;
       if (options.retryHint !== undefined) this.retryHint = options.retryHint;
     }
   }
@@ -889,6 +880,7 @@ ${extra}
   }
 
   function runCodex(options: {
+    localDecisionThread?: LocalDecisionThread | undefined;
     localCodexEnv?: LocalCodexEnvironment | undefined;
     item: Item;
     context: ItemContext;
@@ -1063,6 +1055,18 @@ ${extra}
       outputLastMessageBytes: options.resultFileBytes,
       timeoutMs: remainingMs,
       decisionRepair: {
+        ...(options.localReview &&
+        options.localDecisionThread &&
+        options.localCodexEnv?.CODEX_HOME &&
+        options.sandboxMode === "read-only"
+          ? {
+              privateThread: {
+                schemaPath,
+                proofScratchDir,
+                required: options.localDecisionThread === "requested",
+              },
+            }
+          : {}),
         item: { repo: options.item.repo, number: options.item.number, kind: options.item.kind },
       },
     });
@@ -1099,7 +1103,9 @@ ${extra}
     const errorCode = codexProcessErrorCode(result.error);
     let failureDetail = "";
     if (result.error) {
-      failureDetail = `Codex review failed for #${options.item.number}: ${redactInternalCodexModel(result.error.message)}`;
+      // Process errors can contain the same provider diagnostics as stderr. Mask
+      // them before the message reaches either the caller or the failure report.
+      failureDetail = `Codex review failed for #${options.item.number}: ${redactedOutputTail(result.error.message)}`;
     }
     const hasOutput = existsSync(outputPath);
     if (!result.error && hasOutput) {
@@ -1165,25 +1171,31 @@ ${extra}
       result.status !== null &&
       result.status !== 0 &&
       result.signal === null;
+    const failedTurn = result.error instanceof CodexFailedTurnError ? result.error : undefined;
+    const nativeDiagnostic =
+      failedTurn?.message ?? (nativeFailureEligible ? codexHumanFailureDetail(result.stderr) : "");
     const trustedProcessError = redactInternalCodexModel(
-      plainNative
-        ? nativeFailureEligible
-          ? codexHumanFailureDetail(result.stderr)
-          : ""
-        : codexJsonlFailureDetail(result.stdout) || stderr,
+      plainNative ? nativeDiagnostic : codexJsonlFailureDetail(result.stdout) || stderr,
     );
     const retryHint =
       nativeFailureEligible && !trustedProcessError
         ? redactedOutputTail(codexHumanRetryHint(result.stderr), 4096)
         : "";
-    const processFailureDetail = [failureDetail, trustedProcessError].filter(Boolean).join("\n");
-    const terminalFailure = isTerminalCodexErrorMessage(
-      plainNative ? trustedProcessError : processFailureDetail,
-    );
+    const processFailureDetail = failedTurn
+      ? failureDetail
+      : [failureDetail, trustedProcessError].filter(Boolean).join("\n");
+    // A matching turn can identify a missing model independently of provider wording.
+    const terminalReason =
+      failedTurn?.codexErrorInfo === "modelNotFound"
+        ? "model unavailable or access denied"
+        : undefined;
+    const terminalFailure =
+      terminalReason ||
+      isTerminalCodexErrorMessage(plainNative ? trustedProcessError : processFailureDetail);
     const retryable =
       !terminalFailure &&
       (result.signal !== null ||
-        (result.status === 0 && !hasOutput) ||
+        (result.status === 0 && !hasOutput && !failedTurn) ||
         isRetryableCodexErrorMessage(processFailureDetail) ||
         isRetryableCodexTransportError(retryHint) ||
         /\b(?:ETIMEDOUT|ECONNRESET|EAI_AGAIN|ENOTFOUND|socket hang up|fetch failed|transport failure)\b/i.test(
@@ -1197,6 +1209,7 @@ ${extra}
       errorCode,
       signal: result.signal,
       retryable,
+      ...(terminalReason ? { terminalReason } : {}),
       diagnostic: plainNative ? trustedProcessError : trustedProcessError || failureDetail,
       ...(retryHint ? { retryHint } : {}),
     });

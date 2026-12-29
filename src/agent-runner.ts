@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { lstatSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { codexModelArgs, PUBLIC_CODEX_MODEL, redactInternalCodexModel } from "./codex-env.js";
-import { runCodexProcess, type CodexProcessResult } from "./codex-process.js";
+import { CodexFailedTurnError, runCodexProcess, type CodexProcessResult } from "./codex-process.js";
 import { runOpenclawProcess } from "./openclaw-process.js";
 import { AgentInputScanError, scanAgentInput, type AgentScanSource } from "./agent-input-scan.js";
 import type { DecisionRepairOptions } from "./review-decision-repair.js";
@@ -386,6 +386,8 @@ function redactModelFailure(
 }
 
 function copyError(error: Error, message: string): Error {
+  if (error instanceof CodexFailedTurnError)
+    return new CodexFailedTurnError(message, error.codexErrorInfo);
   const copy = new Error(message);
   copy.name = error.name;
   const code = "code" in error ? (error as NodeJS.ErrnoException).code : undefined;

@@ -19,6 +19,8 @@ import test from "node:test";
 import { resolveSpawnCommand } from "../dist/command.js";
 import { collectLocalModules, stageLocalPackage } from "../scripts/stage-local-package.mjs";
 
+import { installedDecisionRepairTestMs } from "./helpers/local-review-codex.ts";
+
 const sourceRoot = realpathSync(fileURLToPath(new URL("../", import.meta.url)));
 
 function tree(root: string): Array<{ path: string; sha256: string }> {
@@ -42,7 +44,7 @@ function tree(root: string): Array<{ path: string; sha256: string }> {
 
 test(
   "packed local reviewer installs and runs outside the source checkout",
-  { timeout: 240_000 },
+  { timeout: 240_000 + installedDecisionRepairTestMs },
   async (t) => {
     // Match the import guard's native path spelling, including Windows short names in TEMP.
     const root = realpathSync.native(mkdtempSync(join(tmpdir(), "local-package-install-")));
@@ -420,6 +422,8 @@ if (process.argv[1] && realpathSync.native(process.argv[1]).startsWith(${JSON.st
       process.execPath,
       [
         "--test",
+        // Native Codex and range fixtures share this Windows runner and keep their own deadlines.
+        ...(qualifyFileProfile && process.platform === "win32" ? ["--test-concurrency=1"] : []),
         "--test-reporter=tap",
         fileURLToPath(new URL("./local-range-review.test.ts", import.meta.url)),
         ...(qualifyFileProfile
@@ -428,6 +432,7 @@ if (process.argv[1] && realpathSync.native(process.argv[1]).startsWith(${JSON.st
       ],
       {
         cwd,
+        timeout: 220_000 + installedDecisionRepairTestMs,
         env: {
           ...installedEnv,
           CLAWSWEEPER_TEST_LOCAL_ENTRY_PATH: bin,

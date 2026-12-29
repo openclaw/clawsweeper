@@ -17,6 +17,10 @@ import {
 
 export type CodexSpawnInvocation = CommandInvocation;
 
+// The installed review fixture exercises the native launcher and sandbox on these hosts.
+export const supportsLocalDecisionThreads =
+  process.platform === "darwin" || (process.platform === "linux" && process.arch === "x64");
+
 const gracefulTerminations = new WeakSet<ChildProcess>();
 
 export function codexProcessCommand(

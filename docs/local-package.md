@@ -62,6 +62,19 @@ with an unsafe owner or permissions stops the review. Set
 profile directory to create a new cache.
 
 Local Codex reviews use a private Codex home for the lifetime of the review.
+On macOS and Linux x64 a read-only decision review can use a single ephemeral Codex app-server thread.
+If the decision fails validation, the reviewer corrects it once on that thread. The private
+thread closes with the review and does not create a saved conversation. An explicitly
+configured wrapper keeps its existing exec behavior unless it selects a stock Codex
+entrypoint directly. An explicit `CODEX_API_KEY` keeps the exec credential selection. Omit the transport option when using it. Older stock servers that cannot report the effective workspace roots also use exec before any model request. If the wrapper cannot resume an ephemeral thread, the command
+reports the failed repair. A clean decision needs one turn.
+
+To use a trusted wrapper that implements Codex inference over stdio, pass
+`--codex-decision-transport app-server` to the local review command. Its configured
+launcher and prefix must apply the same provider, credentials, permissions and tool
+policy to `app-server` as they do to `exec`. The wrapper must forward initialization,
+configuration reads, ephemeral thread creation and review turns. A failed transport
+request ends the review. Omit the option to use the wrapper's usual exec behavior.
 The reviewer reads the committed root and scoped guides from its checkout. Codex excludes
 the operator profile’s global `AGENTS.md` and `AGENTS.override.md` on every turn. The shell
 keeps its normal home directory. Codex resolves the trusted project’s model,

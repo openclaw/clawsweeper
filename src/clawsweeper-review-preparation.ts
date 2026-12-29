@@ -105,6 +105,19 @@ export function prepareReviewCommand(args: Args, dependencies: PrepareReviewDepe
   validateReviewPreflightArgs(args);
   const localRange = boolArg(args.local_range);
   const localOnly = boolArg(args.local_only) || localRange;
+  const decisionTransportRequested = args.codex_decision_transport !== undefined;
+  if (
+    decisionTransportRequested &&
+    (args.codex_decision_transport !== "app-server" ||
+      !localRange ||
+      !isExplicitReviewDispatch(args, true) ||
+      agentRunner() !== "codex" ||
+      stringArg(args.codex_sandbox, "read-only") !== "read-only")
+  ) {
+    throw new UserFacingCommandError(
+      "--codex-decision-transport app-server requires a manually started, read-only local Codex range review.",
+    );
+  }
   const timeoutMs = numberArg(args.codex_timeout_ms, DEFAULT_REVIEW_CODEX_TIMEOUT_MS);
   if (
     timeoutMs === 0 &&

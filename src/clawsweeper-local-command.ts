@@ -132,7 +132,12 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
       openclawDir,
       reviewWorkspace.path,
       model,
-      { preserveCodexAuth: true },
+      {
+        preserveCodexAuth: true,
+        ...(args.codex_decision_transport === "app-server"
+          ? { decisionTransport: "app-server" as const }
+          : {}),
+      },
     );
     const selection = reviewPolicySelection(settings.fallbacks);
     const reviewPolicy = localPolicyHash(basePolicy, settings);
@@ -202,6 +207,7 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
         model,
         localModel: settings.model,
         localCodexEnv: settings.localCodexEnv,
+        localDecisionThread: settings.localDecisionThread,
         sandboxMode,
         localOnly: true,
         localRange: true,

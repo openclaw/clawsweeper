@@ -8,6 +8,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   readlinkSync,
   realpathSync,
   rmSync,
@@ -17,15 +18,27 @@ import {
 } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { homedir, tmpdir } from "node:os";
-import { delimiter, isAbsolute, join, relative, sep } from "node:path";
+import { delimiter, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { zstdDecompressSync } from "node:zlib";
 import test from "node:test";
+import {
+  installedDecisionRepairTestMs,
+  linuxLegacyCodexFixture,
+  writeLocalReviewCodex,
+} from "./helpers/local-review-codex.ts";
+import { isInfrastructureFailedReview } from "../dist/clawsweeper-record-metadata.js";
 import { resolveSpawnCommand } from "../dist/command.js";
 import { spawnCodex, terminateCodexProcessTree } from "../dist/codex-spawn.js";
 
-async function finish(child: ChildProcessWithoutNullStreams, input = "") {
+async function finish(
+  child: ChildProcessWithoutNullStreams,
+  input = "",
+  expectedStatus = 0,
+  diagnostic?: RegExp,
+  omitted?: string,
+) {
   const exit = once(child, "close");
   let out = "",
     err = "",
@@ -39,7 +52,10 @@ async function finish(child: ChildProcessWithoutNullStreams, input = "") {
   });
   child.stdin.end(input);
   const [code] = await exit;
-  assert.equal(code, 0, [err, out.slice(-8192)].filter(Boolean).join("\n"));
+  if (omitted)
+    assert.ok(!out.includes(omitted) && !err.includes(omitted), "fixture detail must be masked");
+  assert.equal(code, expectedStatus, [err, out.slice(-8192)].filter(Boolean).join("\n"));
+  if (diagnostic) assert.match(out + err, diagnostic);
   assert.ok(bytes <= 2 * 1024 * 1024, "fixture result exceeded its output budget");
   return out;
 }
@@ -200,10 +216,12 @@ test(
   "file login retains native refresh locking and committed guidance across Codex turns",
   {
     skip: process.env.CLAWSWEEPER_TEST_REAL_POLICY !== "1",
-    // Each installed consumer runs the complete CLI twice, cold then offline.
-    timeout: process.env.CLAWSWEEPER_TEST_LOCAL_ENTRY_PATH ? 150_000 : 90_000,
+    // The installed matrix additionally exercises same-thread repair and the command deadline.
+    timeout: process.env.CLAWSWEEPER_TEST_LOCAL_ENTRY_PATH
+      ? 150_000 + installedDecisionRepairTestMs
+      : 90_000,
   },
-  async () => {
+  async (t) => {
     // The scanner deliberately excludes the ClawSweeper installation itself.
     // CI can put TMPDIR inside that installation; the synthetic operator home
     // must be external, just like the profile of an installed-package caller.
@@ -247,6 +265,7 @@ test(
       segment({
         "https://api.openai.com/auth": {
           chatgpt_plan_type: "enterprise",
+          chatgpt_user_id: "fixture-user",
           chatgpt_account_id: "fixture-account",
         },
       });
@@ -271,7 +290,15 @@ test(
       policies = 0,
       refreshes = 0,
       serverError: unknown;
+    let apiKeyRequests: number | undefined;
+    let providerFailures: number | undefined;
+    const diagnosticExample = "fixture-diagnostic-example";
     let finalMessage = "review complete";
+    let repairScenario: "correct" | "invalid" | "wrapper" | "opted" | "timeout" | undefined;
+    let scenarioRequests = 0;
+    let repairSession: string | undefined, repairThread: string | undefined;
+    let challenges = 0;
+    let activeResponseClosed: Promise<void> | undefined;
     let reviewedCheckout: string | undefined;
     let refreshed!: () => void;
     const sawRefresh = new Promise<void>((resolve) => {
@@ -284,8 +311,8 @@ test(
           res.writeHead(200, { "content-type": "application/json" }).end(
             JSON.stringify({
               id_token: idToken,
-              access_token: "fixture-next",
-              refresh_token: "fixture-rotated",
+              access_token: refreshes === 1 ? "fixture-next" : "fixture-repaired",
+              refresh_token: refreshes === 1 ? "fixture-rotated" : "fixture-rotated-again",
             }),
           );
           refreshed();
@@ -314,13 +341,76 @@ test(
           return;
         }
         const body = await readModelRequest(req);
-        assert.equal(req.headers.authorization, "Bearer fixture-next");
-        assert.equal(req.headers["chatgpt-account-id"], "fixture-account");
+        if (apiKeyRequests !== undefined) {
+          assert.ok(req.headers.authorization === "Bearer fixture-selected-api");
+          assert.equal(req.headers["chatgpt-account-id"], undefined);
+          apiKeyRequests++;
+        } else {
+          assert.equal(
+            req.headers.authorization,
+            refreshes === 1 ? "Bearer fixture-next" : "Bearer fixture-repaired",
+          );
+          assert.equal(req.headers["chatgpt-account-id"], "fixture-account");
+        }
         assert.equal(body.model, "gpt-5.5");
         if (process.platform === "linux") assert.ok(respectsSystemProxy(req));
         assert.equal(body.service_tier, "priority");
         assert.doesNotMatch(JSON.stringify(body), /personal-guide-marker/);
-        const firstTurn = ++turns % 2 === 1;
+        if (providerFailures !== undefined) {
+          providerFailures++;
+          res.writeHead(400, { "content-type": "application/json" }).end(
+            JSON.stringify({
+              error: {
+                message:
+                  "Fixture request was declined. CODEX_API_KEY=" +
+                  diagnosticExample +
+                  " Requested deployment was not found.",
+                code: "model_not_found",
+                type: "invalid_request_error",
+              },
+            }),
+          );
+          return;
+        }
+        let requested = 0;
+        if (repairScenario) {
+          const session = req.headers["session-id"],
+            thread = req.headers["thread-id"];
+          assert.equal(typeof session, "string");
+          assert.equal(typeof thread, "string");
+          assert.match(session as string, /^[0-9a-f-]{36}$/i);
+          assert.match(thread as string, /^[0-9a-f-]{36}$/i);
+          if (!scenarioRequests) {
+            repairSession = session as string;
+            repairThread = thread as string;
+          }
+          assert.equal(session, repairSession);
+          assert.equal(thread, repairThread);
+          if (repairScenario === "timeout") {
+            scenarioRequests++;
+            activeResponseClosed = new Promise((resolve) => res.once("close", resolve));
+            res.writeHead(200, { "content-type": "text/event-stream" });
+            res.flushHeaders();
+            return;
+          }
+          if (scenarioRequests === 2 && repairScenario === "correct" && refreshes === 1) {
+            assert.ok(++challenges <= 2);
+            res.writeHead(401, { "content-type": "application/json" }).end(
+              JSON.stringify({
+                error: { message: "Synthetic access token expired", code: "token_expired" },
+              }),
+            );
+            return;
+          }
+          requested = ++scenarioRequests;
+        }
+        turns++;
+        const firstTurn =
+          apiKeyRequests !== undefined
+            ? apiKeyRequests === 1
+            : repairScenario
+              ? requested === 1
+              : turns % 2 === 1;
         const cmd =
           process.platform === "win32"
             ? "(Get-Location).Path; Get-Content AGENTS.md,src/AGENTS.md"
@@ -346,7 +436,15 @@ test(
               type: "message",
               role: "assistant",
               id: "msg_review",
-              content: [{ type: "output_text", text: finalMessage }],
+              content: [
+                {
+                  type: "output_text",
+                  text:
+                    repairScenario && (requested === 2 || repairScenario === "invalid")
+                      ? "{"
+                      : finalMessage,
+                },
+              ],
             };
         if (firstTurn)
           writeFileSync(join(operator, "AGENTS.override.md"), "personal-guide-marker-updated");
@@ -357,9 +455,38 @@ test(
           )?.output;
           assert.match(output, /committed-root-guide/);
           assert.match(output, /committed-scoped-guide/);
+          if (repairScenario && requested === 2) {
+            writeFileSync(
+              join(operator, "AGENTS.override.md"),
+              "personal-guide-marker-between-turns",
+            );
+            writeFileSync(
+              join(source, "AGENTS.override.md"),
+              "personal-guide-marker-caller-between-turns",
+            );
+          }
+          if (repairScenario && requested === 3) {
+            assert.ok(
+              body.input.some(
+                (input: { role?: string; content?: unknown }) =>
+                  input.role === "user" &&
+                  JSON.stringify(input.content).includes("Return the corrected full JSON object"),
+              ),
+            );
+          }
           reviewedCheckout = output.split(/\r?\n/).find((line: string) => isAbsolute(line));
           assert.ok(reviewedCheckout && existsSync(reviewedCheckout));
           assert.notEqual(realpathSync(reviewedCheckout), source);
+          if (repairScenario) {
+            // Check the live review's private home before its owner retires the workspace.
+            const profiles = join(dirname(dirname(reviewedCheckout)), "codex-profiles");
+            const homes = readdirSync(profiles);
+            assert.ok(homes.length > 0);
+            for (const home of homes) {
+              assert.equal(existsSync(join(profiles, home, "sessions")), false);
+              assert.equal(existsSync(join(profiles, home, "archived_sessions")), false);
+            }
+          }
         }
         sendModelResponse(res, item);
       } catch (error) {
@@ -568,32 +695,55 @@ fn main() -> io::Result<()> {
       const cliEnv = process.env.CLAWSWEEPER_TEST_LOCAL_ENTRY_PATH
         ? { ...env, NODE_OPTIONS: process.env.NODE_OPTIONS }
         : env;
-      const invocation = resolveSpawnCommand(
-        batch ? cli : process.execPath,
-        batch ? args : [cli, ...args],
-        { cwd: source, env: cliEnv },
-      );
-      const runInstalled = async (environment: NodeJS.ProcessEnv) => {
+      const runInstalled = async (
+        environment: NodeJS.ProcessEnv,
+        expectedStatus = 0,
+        diagnostic?: RegExp,
+        selectedTransport = false,
+      ) => {
+        const commandArgs = selectedTransport
+          ? [...args, "--codex-decision-transport", "app-server"]
+          : args;
+        const invocation = resolveSpawnCommand(
+          batch ? cli : process.execPath,
+          batch ? commandArgs : [cli, ...commandArgs],
+          { cwd: source, env: environment },
+        );
         const output = await finish(
           spawn(invocation.command, invocation.args, {
             cwd: source,
             env: environment,
             windowsVerbatimArguments: invocation.windowsVerbatimArguments,
           }),
+          "",
+          expectedStatus,
+          diagnostic,
+          providerFailures === undefined ? undefined : diagnosticExample,
         );
-        assert.equal(JSON.parse(output).status, "completed");
+        const result = JSON.parse(output);
+        assert.equal(result.status, expectedStatus === 0 ? "completed" : "failed");
         assert.ok(reviewedCheckout && !existsSync(reviewedCheckout));
+        return result;
       };
       const qualifyScanner = Boolean(process.env.CLAWSWEEPER_TEST_LOCAL_ENTRY_PATH);
       if (qualifyScanner) {
         // Qualify the packaged cold bootstrap even on a runner with its own scanner.
         cliEnv.PATH = cliEnv.PATH?.split(delimiter)
-          .filter(
-            (dir) =>
-              !existsSync(
-                join(dir, process.platform === "win32" ? "trufflehog.exe" : "trufflehog"),
-              ),
-          )
+          .flatMap((dir, index) => {
+            if (
+              !existsSync(join(dir, process.platform === "win32" ? "trufflehog.exe" : "trufflehog"))
+            )
+              return [dir];
+            // A shared macOS tools directory can contain both the scanner and Git.
+            // Keep its Git at the same priority: Apple's fallback may run Xcode's
+            // cache initializer inside the read-only review during source inspection.
+            const git = join(dir, "git");
+            if (process.platform !== "darwin" || !existsSync(git)) return [];
+            const tools = join(root, `scanner-free-git-${index}`);
+            mkdirSync(tools);
+            symlinkSync(git, join(tools, "git"));
+            return [tools];
+          })
           .join(delimiter);
       }
       await runInstalled(cliEnv);
@@ -637,17 +787,160 @@ fn main() -> io::Result<()> {
         }
         // The scanner installer receives the Node proxy settings. A repeated archive
         // fetch would fail while the model and credential fixtures still use loopback.
-        await runInstalled({
+        const offline = {
           ...cliEnv,
           NODE_USE_ENV_PROXY: "1",
           HTTP_PROXY: "http://127.0.0.1:1",
           HTTPS_PROXY: "http://127.0.0.1:1",
           NO_PROXY: "127.0.0.1,localhost",
-        });
-        assert.equal(turns, 6);
+        };
+        if (installedDecisionRepairTestMs) {
+          const settings = readFileSync(join(operator, "config.toml"));
+          // This configured launcher has a command-specific policy contract. It
+          // forwards real vendor exec and gets its existing resumability diagnostic.
+          const wrapper = join(root, "configured-codex");
+          const forwarded = env.CODEX_BIN ?? "codex";
+          const quoted = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
+          const shutdown = join(root, "ordinary-shutdown");
+          writeFileSync(
+            wrapper,
+            [
+              "#!/bin/sh",
+              'if [ "$1" = app-server ] && [ "$4" = -c ]; then',
+              "  " + quoted(forwarded) + ' "$@" || exit $?',
+              "  echo completed >> " + quoted(shutdown),
+              "  exit 9",
+              "fi",
+              "exec " + quoted(forwarded) + ' "$@"',
+              "",
+            ].join("\n"),
+            { mode: 0o700 },
+          );
+          for (const scenario of ["correct", "invalid", "wrapper", "opted", "timeout"] as const) {
+            repairScenario = scenario;
+            scenarioRequests = 0;
+            const configured = scenario === "wrapper" || scenario === "opted";
+            await runInstalled(
+              configured ? { ...offline, CODEX_BIN: wrapper } : offline,
+              scenario === "correct" || scenario === "opted" ? 0 : 1,
+              scenario === "wrapper"
+                ? /Codex exec could not resume its ephemeral decision. Retry the review/
+                : scenario === "invalid"
+                  ? /decision.repair.turn.*failed/i
+                  : scenario === "timeout"
+                    ? /timed out|timeout/i
+                    : /decision.repair.turn/i,
+              scenario === "opted",
+            );
+            if (serverError) throw serverError;
+            assert.equal(
+              scenarioRequests,
+              scenario === "timeout" ? 1 : scenario === "wrapper" ? 2 : 3,
+            );
+            if (scenario === "opted") assert.equal(readFileSync(shutdown, "utf8"), "completed\n");
+            t.diagnostic(`${scenario}: ${scenarioRequests} accepted model requests`);
+          }
+          assert.ok(activeResponseClosed);
+          await activeResponseClosed;
+          providerFailures = 0;
+          const failed = await runInstalled(offline, 1, /Fixture request was declined/);
+          assert.equal(providerFailures, 1);
+          assert.ok(
+            failed.reports.some(
+              ({ report }: { report: string }) =>
+                report.includes("Fixture request was declined. CODEX_API_KEY=[REDACTED]") &&
+                report.includes("review_terminal_failure: true") &&
+                report.includes("model unavailable or access denied") &&
+                !isInfrastructureFailedReview(report),
+            ),
+          );
+          providerFailures = undefined;
+          const settingsOnly = join(root, "settings-only");
+          mkdirSync(settingsOnly);
+          const capture = join(settingsOnly, "unexpected-exec.json");
+          await runInstalled(
+            {
+              ...offline,
+              CODEX_BIN: writeLocalReviewCodex(settingsOnly),
+              LOCAL_REVIEW_CAPTURE: capture,
+            },
+            1,
+            /did not establish the required ephemeral read-only review thread/,
+            true,
+          );
+          assert.equal(existsSync(capture), false);
+
+          assert.equal(refreshes, 2);
+          assert.equal(challenges, 2);
+          assert.equal(
+            JSON.parse(readFileSync(auth, "utf8")).tokens.refresh_token,
+            "fixture-rotated-again",
+          );
+          assert.deepEqual(readFileSync(join(operator, "config.toml")), settings);
+          assert.equal(statSync(auth).nlink, 1);
+          assert.equal(existsSync(join(operator, "sessions")), false);
+          assert.equal(existsSync(join(operator, "archived_sessions")), false);
+          assert.equal(callerState()[3], "personal-guide-marker-caller-between-turns");
+          writeFileSync(join(source, "AGENTS.override.md"), before[3]!);
+          const previousScenario = repairScenario;
+          repairScenario = undefined;
+          const older = linuxLegacyCodexFixture;
+          for (const mode of older ? ["key-only", "mixed", "older-file"] : ["key-only", "mixed"]) {
+            const home = join(root, mode);
+            mkdirSync(home);
+            const config = [
+              'model="gpt-5.5"',
+              'service_tier="fast"',
+              'cli_auth_credentials_store="file"',
+              'approval_policy="never"',
+              'sandbox_mode="read-only"',
+              'openai_base_url="' + endpoint + '/v1"',
+              'chatgpt_base_url="' + endpoint + '/backend-api"',
+              ...(process.platform === "linux" ? ["features.respect_system_proxy=true"] : []),
+            ].join("\n");
+            writeFileSync(join(home, "config.toml"), config);
+            if (mode === "mixed") writeFileSync(join(home, "auth.json"), readFileSync(auth));
+            if (mode === "older-file")
+              writeFileSync(
+                join(home, "auth.json"),
+                JSON.stringify({ OPENAI_API_KEY: "fixture-selected-api" }),
+              );
+            const beforeAuth = existsSync(join(home, "auth.json"))
+              ? readFileSync(join(home, "auth.json"))
+              : undefined;
+            const selected: NodeJS.ProcessEnv = { ...offline, CODEX_HOME: home };
+            if (mode === "older-file") selected.CODEX_BIN = older;
+            else selected.CODEX_API_KEY = "fixture-selected-api";
+            apiKeyRequests = 0;
+            if (mode !== "older-file") {
+              await runInstalled(
+                selected,
+                1,
+                /CODEX_API_KEY requires the Codex exec transport/,
+                true,
+              );
+              assert.equal(apiKeyRequests, 0);
+            }
+            await runInstalled(selected);
+            if (serverError) throw serverError;
+            assert.equal(apiKeyRequests, 2);
+            assert.deepEqual(
+              existsSync(join(home, "auth.json"))
+                ? readFileSync(join(home, "auth.json"))
+                : undefined,
+              beforeAuth,
+            );
+            t.diagnostic(mode + ": 2 accepted requests using the selected API key");
+          }
+          apiKeyRequests = undefined;
+          repairScenario = previousScenario;
+        } else {
+          await runInstalled(offline);
+          assert.equal(turns, 6);
+        }
         if (process.platform !== "win32") assert.ok((statSync(binary).mode & 0o100) !== 0);
       }
-      assert.equal(refreshes, 1);
+      assert.equal(refreshes, repairScenario ? 2 : 1);
       assert.equal(existsSync(pythonAttempt), false);
       assert.deepEqual(callerState(), before);
       assert.ok(reviewedCheckout && !existsSync(reviewedCheckout));
