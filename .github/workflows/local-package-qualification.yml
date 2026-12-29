@@ -86,7 +86,7 @@ jobs:
           if [[ "$RUNNER_OS" == "Windows" ]]; then
             test_args+=(--test-concurrency=1)
           fi
-          npm exec --yes --package="@openai/codex@$version" -- node "${test_args[@]}" test/local-policy.test.ts test/local-package-install.test.ts
+          CLAWSWEEPER_TEST_CODEX_VERSION="$version" npm exec --yes --package="@openai/codex@$version" -- node "${test_args[@]}" test/local-policy.test.ts test/local-package-install.test.ts
 
       - name: Qualify transient review output cleanup
         if: ${{ !cancelled() && steps.envelope.outcome == 'success' }}

@@ -165,8 +165,12 @@ logon token. Default Users-only membership, existing logon access, and read-only
 public inputs are prerequisites; the fixture changes no groups, permissions, or
 sandbox provisioning. The read-only assessment covers selected tools plus the
 existing installed package/dependency file inventories and their containing
-directories, with coverage counts in the receipt. The child owns its profile,
-temporary files, and synthetic login. Its same-token file-link probe determines
+directories. Parent-chain checks also reject ownership or access rights that
+could replace those inputs, with separate coverage counts in the receipt.
+The fixture uses the workflow-selected Codex version and reports which mutable
+fixture role failed an ownership prerequisite. The child owns its profile and
+checked temporary directory; the synthetic login uses that same directory.
+Its same-token file-link probe determines
 whether the expected result is a
 completed review with two model requests or the documented symlink-permission
 refusal with zero requests. Both paths require zero refreshes and unchanged login

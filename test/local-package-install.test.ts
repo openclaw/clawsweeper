@@ -604,6 +604,8 @@ if (process.argv[1] && realpathSync.native(process.argv[1]).startsWith(${JSON.st
     if (process.env.CLAWSWEEPER_TEST_STANDARD_ACCOUNT === "1") {
       assert.equal(process.platform, "win32");
       assert.ok(qualifyFileProfile && input, "standard-account proof needs the canonical envelope");
+      const codexVersion = process.env.CLAWSWEEPER_TEST_CODEX_VERSION;
+      assert.ok(codexVersion, "standard-account proof needs the workflow-selected Codex version");
       const publicFiles = new Map<string, { path: string; sha256: string }>();
       const publicDirectories = new Set<string>();
       for (const { path: packageRoot, files } of [
@@ -643,6 +645,8 @@ if (process.argv[1] && realpathSync.native(process.argv[1]).startsWith(${JSON.st
           guard,
           "-Node",
           process.execPath,
+          "-ExpectedCodexVersion",
+          codexVersion,
           "-PublicInventory",
           publicInventory,
         ],
@@ -652,13 +656,16 @@ if (process.argv[1] && realpathSync.native(process.argv[1]).startsWith(${JSON.st
       assert.ok(receipt, "standard-account qualification must report its observed outcome");
       const observed = JSON.parse(receipt[1]);
       assert.equal(observed.schema, "clawsweeper-standard-file-login-v1");
+      assert.equal(observed.codex, codexVersion);
       assert.equal(observed.token.account, "non-administrator");
       assert.equal(observed.token.usersOnly, true);
       assert.equal(observed.token.publicInputsReadOnly, true);
       assert.equal(
         observed.token.publicInputScope,
-        "selected-tools-and-installed-package-dependency-inventories",
+        "selected-tools-installed-inputs-and-ancestor-replacement",
       );
+      assert.ok(Number.isInteger(observed.token.publicInputAncestors));
+      assert.ok(observed.token.publicInputAncestors > 0);
       assert.equal(observed.token.installedInputFiles, publicFiles.size);
       assert.equal(observed.token.installedInputDirectories, publicDirectories.size);
       assert.match(

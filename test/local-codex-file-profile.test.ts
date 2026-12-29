@@ -247,7 +247,11 @@ testFileLogins(
     const packageRoot = realpathSync(fileURLToPath(new URL("../", import.meta.url)));
     const platformTemp =
       process.platform === "win32" ? join(homedir(), "AppData", "Local", "Temp") : "/tmp";
-    const parent = [platformTemp, tmpdir()].find((path) => {
+    const candidates =
+      process.env.CLAWSWEEPER_TEST_EXPECT_STANDARD_ACCOUNT === "1"
+        ? [tmpdir()]
+        : [platformTemp, tmpdir()];
+    const parent = candidates.find((path) => {
       if (!path || !existsSync(path)) return false;
       const rel = relative(packageRoot, realpathSync(path));
       return isAbsolute(rel) || rel === ".." || rel.startsWith(".." + sep);

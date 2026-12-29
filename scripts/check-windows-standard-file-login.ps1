@@ -4,6 +4,7 @@ param(
     [string]$Entry,
     [string]$Guard,
     [string]$Node,
+    [string]$ExpectedCodexVersion,
     [string]$PublicInventory,
     [switch]$Child,
     [string]$InputFile,
@@ -14,10 +15,14 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 Set-StrictMode -Version Latest
 
-function Assert-Owned([string]$Path, [string]$Sid) {
+function Assert-Owned([string]$Path, [string]$Sid, [string]$Role) {
     if ((Get-Acl -LiteralPath $Path).GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $Sid) {
-        throw 'The standard account must own its mutable fixture.'
+        throw "The standard account must own its mutable fixture ($Role)."
     }
+}
+
+function Get-ApplicationPath([string]$Name) {
+    (Get-Command $Name -CommandType Application -TotalCount 1).Source
 }
 
 function Get-AccountProcesses([string]$Sid) {
@@ -52,7 +57,7 @@ if ($Child) {
             !$loaded[0].Loaded -or $loaded[0].LocalPath -ine $profile) {
             throw 'The exact child-owned account profile was not loaded.'
         }
-        Assert-Owned $profile $ExpectedSid
+        Assert-Owned $profile $ExpectedSid 'profile'
         foreach ($name in @('RUNNER_TOOL_CACHE', 'ACTIONS_RUNNER_ACTION_ARCHIVE_CACHE')) {
             if (!(Test-Path -LiteralPath "Env:$name")) { continue }
             if ([Environment]::GetEnvironmentVariable($name, 'Process') -cne
@@ -74,9 +79,23 @@ if ($Child) {
             [Security.AccessControl.FileSystemRights]::TakeOwnership
         $filePaths = @(@($InputFile) + @($inputData.files | ForEach-Object { $_.path }) | Sort-Object -Unique)
         $directoryPaths = @(@($inputData.directories) + @($filePaths | ForEach-Object { Split-Path $_ }) | Sort-Object -Unique)
-        foreach ($path in @($filePaths + $directoryPaths | Sort-Object -Unique)) {
+        $inputPaths = @($filePaths + $directoryPaths | Sort-Object -Unique)
+        $ancestors = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($path in $inputPaths) {
+            $parent = [IO.Path]::GetDirectoryName($path)
+            while ($parent -and $ancestors.Add($parent)) { $parent = [IO.Path]::GetDirectoryName($parent) }
+        }
+        $ancestorPaths = @($ancestors | Where-Object { $_ -notin $inputPaths })
+        # An ancestor may allow unrelated children without permitting replacement
+        # of an existing input. Check replacement authority separately from input writes.
+        $replacementRights = [Security.AccessControl.FileSystemRights]::Delete -bor
+            [Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor
+            [Security.AccessControl.FileSystemRights]::ChangePermissions -bor
+            [Security.AccessControl.FileSystemRights]::TakeOwnership
+        foreach ($path in @($inputPaths + $ancestorPaths | Sort-Object -Unique)) {
+            $ancestor = $path -in $ancestorPaths
             $item = Get-Item -LiteralPath $path
-            if ($item.PSIsContainer -ne ($path -in $directoryPaths) -or
+            if ($item.PSIsContainer -ne ($ancestor -or $path -in $directoryPaths) -or
                 ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
                 throw 'Public fixture inputs must have their inventoried regular file or directory type.'
             }
@@ -84,11 +103,13 @@ if ($Child) {
             if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ceq $ExpectedSid) {
                 throw 'Public inputs must remain owned by the parent.'
             }
+            $forbiddenRights = if ($ancestor) { $replacementRights } else { $writeRights }
             foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
                 if ($rule.IdentityReference.Value -cin $sids -and
                     !($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and
-                    $rule.AccessControlType -eq 'Allow' -and ($rule.FileSystemRights -band $writeRights)) {
-                    throw 'Existing public input access is writable by the standard account; qualification refused.'
+                    $rule.AccessControlType -eq 'Allow' -and ($rule.FileSystemRights -band $forbiddenRights)) {
+                    $role = if ($ancestor) { 'ancestor replacement' } else { 'input write' }
+                    throw "Existing public access permits $role by the standard account; qualification refused."
                 }
             }
         }
@@ -101,8 +122,8 @@ if ($Child) {
         $root = Join-Path $profile $inputData.runName
         $temporary = Join-Path $root 'temp'
         New-Item -ItemType Directory -Path $temporary | Out-Null
-        Assert-Owned $root $ExpectedSid
-        Assert-Owned $temporary $ExpectedSid
+        Assert-Owned $root $ExpectedSid 'fixture-root'
+        Assert-Owned $temporary $ExpectedSid 'temp'
         $env:HOME = $profile
         $env:TEMP = $temporary
         $env:TMP = $temporary
@@ -134,9 +155,10 @@ if ($Child) {
             outcome = $result[0].Groups[1].Value; refreshes = 0
             sourceAuthUnchanged = $true; sourceConfigUnchanged = $true; singleLink = $true
             profileOwned = $true; tempOwned = $true; publicInputsReadOnly = $true
-            publicInputScope = 'selected-tools-and-installed-package-dependency-inventories'
+            publicInputScope = 'selected-tools-installed-inputs-and-ancestor-replacement'
             installedInputFiles = $inputData.inventoryFileCount; installedInputDirectories = $inputData.directories.Count
             publicInputFiles = $filePaths.Count; publicInputDirectories = $directoryPaths.Count
+            publicInputAncestors = $ancestorPaths.Count
         } | ConvertTo-Json -Compress | Write-Output
         exit 0
     } catch {
@@ -186,7 +208,7 @@ try {
             if (@(Get-Command $probeName -CommandType Application -All).Count -ne 2) {
                 throw 'PATH selection control must expose two disposable locations.'
             }
-            $selected = (Get-Command $probeName -CommandType Application -TotalCount 1).Source
+            $selected = Get-ApplicationPath $probeName
             if ($selected -isnot [string] -or $selected -cne (Join-Path $first $probeName)) {
                 throw 'Native PATH selection must return one first-match path, including spaces.'
             }
@@ -196,9 +218,12 @@ try {
         $env:PATH = $originalPath
         if ($probeCreated) { Remove-Item -LiteralPath $probeRoot -Recurse }
     }
-    $git = (Get-Command git.exe -CommandType Application -TotalCount 1).Source
-    $codex = (Get-Command codex.cmd -CommandType Application -TotalCount 1).Source
-    if ((& $codex --version) -cne 'codex-cli 0.179.0') { throw 'Pinned genuine Codex 0.179.0 is required.' }
+    $git = Get-ApplicationPath 'git.exe'
+    $codex = Get-ApplicationPath 'codex.cmd'
+    if ([string]::IsNullOrWhiteSpace($ExpectedCodexVersion) -or
+        (& $codex --version) -cne "codex-cli $ExpectedCodexVersion") {
+        throw 'The genuine Codex version selected by the package workflow is required.'
+    }
     $nodeVersion = & $Node --version
     $gitVersion = & $git --version
     if ((Split-Path -Leaf $Entry) -cne 'clawsweeper.cmd') { throw 'The installed public CMD entry is required.' }
@@ -359,7 +384,7 @@ if ($failure -or $cleanupFailures) {
     exit 1
 }
 Write-Output ('standard-file-login ' + (@{
-    schema = 'clawsweeper-standard-file-login-v1'; token = $receipt; codex = '0.179.0'
+    schema = 'clawsweeper-standard-file-login-v1'; token = $receipt; codex = $ExpectedCodexVersion
     node = $nodeVersion; git = $gitVersion; publicInputsOutsideAdministratorProfile = $true
     pathSelectionControl = 'two locations, reversed precedence, spaces preserved'
     os = $os.Caption; build = $os.BuildNumber; image = $env:ImageOS; imageVersion = $env:ImageVersion
