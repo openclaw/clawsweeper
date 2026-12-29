@@ -25,6 +25,7 @@ import { zstdDecompressSync } from "node:zlib";
 import test from "node:test";
 import {
   installedDecisionRepairTestMs,
+  linuxLegacyCodexFixture,
   writeLocalReviewCodex,
 } from "./helpers/local-review-codex.ts";
 import { isInfrastructureFailedReview } from "../dist/clawsweeper-record-metadata.js";
@@ -883,7 +884,7 @@ fn main() -> io::Result<()> {
           writeFileSync(join(source, "AGENTS.override.md"), before[3]!);
           const previousScenario = repairScenario;
           repairScenario = undefined;
-          const older = process.env.CLAWSWEEPER_TEST_OLDER_CODEX_BIN;
+          const older = linuxLegacyCodexFixture;
           for (const mode of older ? ["key-only", "mixed", "older-file"] : ["key-only", "mixed"]) {
             const home = join(root, mode);
             mkdirSync(home);
