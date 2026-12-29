@@ -35,7 +35,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     throw new Error("Diagnostics are not available in this entrypoint yet. Use --help for usage.");
   }
   const { localReviewCommand } = await import("./clawsweeper-local-composition.js");
-  localReviewCommand({ ...args, local_range: true });
+  await localReviewCommand({ ...args, local_range: true });
 }
 
 // npm's POSIX bin is a symlink; Node resolves the module but leaves argv[1]

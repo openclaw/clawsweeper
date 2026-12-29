@@ -52,7 +52,10 @@ export type LocalRangeCommandDependencies = PrepareReviewDependencies &
 
 // Local preparation and output belong here; both CLI routes use the same full
 // prepared-item executor as hosted review, without admission or publication adapters.
-export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandDependencies): void {
+export async function runLocalRangeReview(
+  args: Args,
+  dependencies: LocalRangeCommandDependencies,
+): Promise<void> {
   if (!boolArg(args.local_range))
     throw new UserFacingCommandError("Local review requires --local-range.");
   const preparation = prepareReviewCommand(args, dependencies);
@@ -63,6 +66,8 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
     reviewWorkspace,
     stagedDestination,
     model,
+    reviewModels,
+    openclawModel,
     sandboxMode,
     timeoutMs,
     additionalPrompt,
@@ -149,8 +154,8 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
     const reviewTreesDir = dirname(reviewOpenclawDir);
     if (readonlyOpenclaw) dependencies.makeTreeReadOnly(reviewOpenclawDir, readonlyModeSnapshots);
     assertCurrentOutputBudget();
-    const itemOutputBudget = configureReviewOutputItems(outputBudget, 1);
-    assertReviewOutputFilePeak(outputSelection.retention, 1);
+    const itemOutputBudget = configureReviewOutputItems(outputBudget, 1, reviewModels ? 2 : 1);
+    assertReviewOutputFilePeak(outputSelection.retention, 1, reviewModels ? 2 : 1);
     const writeOutputMetadata = (path: string, content: string) =>
       writeReviewOutput(outputBudget, path, content);
     console.error(
@@ -194,7 +199,7 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
     const contextUpdatedAt = (context.issue as { updatedAt?: string }).updatedAt;
     if (contextUpdatedAt) item.updatedAt = contextUpdatedAt;
     const contentDigest = dependencies.itemContentDigest(item, context, git);
-    const result = runPreparedReviewItem(
+    const result = await runPreparedReviewItem(
       {
         item,
         context,
@@ -202,6 +207,8 @@ export function runLocalRangeReview(args: Args, dependencies: LocalRangeCommandD
         model,
         localModel: settings.model,
         localCodexEnv: settings.localCodexEnv,
+        ...(reviewModels ? { reviewModels } : {}),
+        ...(openclawModel ? { openclawModel } : {}),
         sandboxMode,
         localOnly: true,
         localRange: true,

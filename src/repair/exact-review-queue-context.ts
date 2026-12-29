@@ -5,6 +5,7 @@ import { MAX_MEDIA_PROOF_TIMEOUT_MS } from "../media-proof-budget.ts";
 const decision = JSON.parse(process.env.CLAIM_DECISION || "{}") as {
   targetRepo: string;
   itemNumber: number;
+  itemKind?: string;
   codexTimeoutMs: number;
   sourceAction: string;
   publicationPolicy: string;
@@ -53,7 +54,28 @@ const targetSlug = targetRepo
 const checkoutDir = targetRepo === process.env.GITHUB_REPOSITORY ? `${name}-target` : name;
 const hasCommandContext = Boolean(decision.commandStatusMarker || decision.statusCommentId);
 const targetEnabled = targetRepo !== "openclaw/clawhub" || process.env.CLAWHUB_ENABLED === "1";
+let reviewModels = "";
+if (
+  targetRepo.toLowerCase() === "openclaw/openclaw-windows-node" &&
+  decision.itemKind === "pull_request"
+) {
+  const runner = process.env.WINDOWS_NODE_REVIEW_RUNNER || "";
+  const models = process.env.WINDOWS_NODE_REVIEW_MODELS || "";
+  if (runner || models) {
+    if (
+      !["codex", "openclaw"].includes(runner) ||
+      !/^[A-Za-z0-9][A-Za-z0-9_./:-]*,[A-Za-z0-9][A-Za-z0-9_./:-]*$/.test(models)
+    ) {
+      throw new Error(
+        "Windows Node review override requires a codex/openclaw runner and exactly two model identifiers.",
+      );
+    }
+    reviewModels = models;
+    fs.appendFileSync(process.env.GITHUB_ENV!, `CLAWSWEEPER_RUNNER=${runner}\n`);
+  }
+}
 const output = {
+  review_models: reviewModels,
   target_repo: targetRepo,
   target_repo_owner: owner,
   target_repo_name: name,

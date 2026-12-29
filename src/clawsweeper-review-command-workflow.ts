@@ -242,7 +242,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
       return;
     }
     if (boolArg(args.local_range)) {
-      localReviewCommand(args);
+      await localReviewCommand(args);
       return;
     }
     const publicationPolicy = process.env.EXACT_REVIEW_DECISION
@@ -279,6 +279,8 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
       batchSize,
       maxPages,
       model,
+      reviewModels,
+      openclawModel,
       sandboxMode,
       timeoutMs,
       expectedSourceRevision,
@@ -415,8 +417,13 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
       const itemOutputBudget = configureReviewOutputItems(
         outputBudget,
         Math.max(1, candidates.length),
+        reviewModels ? 2 : 1,
       );
-      assertReviewOutputFilePeak(outputSelection.retention, Math.max(1, candidates.length));
+      assertReviewOutputFilePeak(
+        outputSelection.retention,
+        Math.max(1, candidates.length),
+        reviewModels ? 2 : 1,
+      );
       const writeOutputMetadata = (path: string, content: string): void => {
         writeReviewOutput(outputBudget, path, content);
       };
@@ -1470,8 +1477,10 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
         );
         const usageLedger = reviewLedger;
         reviewOpenclawDir = issueOrPreparedTree(context);
-        const { decision, runtime, codexFailure, codexFailureRetryable, snapshotHash } = runPreparedReviewItem({
-          item, context, git, model, localModel, localCodexEnv, sandboxMode, localOnly, localRange: false,
+        const { decision, runtime, codexFailure, codexFailureRetryable, snapshotHash } = await runPreparedReviewItem({
+          item, context, git, model, localModel, localCodexEnv,
+          ...(reviewModels ? { reviewModels } : {}),
+          ...(openclawModel ? { openclawModel } : {}), sandboxMode, localOnly, localRange: false,
           sourceCheckout: openclawDir,
           reviewOpenclawDir, reviewTreesDir: issueWorkspace ? join(realpathSync(issueWorkspace.path), "review-trees") : reviewTreesDir, additionalPrompt: policySelection.prompt(additionalPrompt), proofScratchDir,
           preparedMediaProof, resolveProvenancePull, shardIndex, shardCount, timeoutMs,

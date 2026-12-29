@@ -2,13 +2,17 @@ import type { LocalCodexEnvironment } from "./local-review-policy.js";
 import { localLfsEvidencePrompt } from "./clawsweeper-review-lfs.js";
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
+import { prepareOpenClawCodexSourceForReview } from "./openclaw-codex-source.js";
+import { executeReviewCall, produceConcurrentReviewOutput } from "./review-execution.js";
+import { completeActivityContextSymbol } from "./clawsweeper-types.js";
+import { reduceIndependentReviews, type IndependentReview } from "./independent-reviews.js";
 import { requiredDocsSources } from "./issue-docs-close-evidence.js";
 import { applyHiddenPayloadSecurityReview } from "./repair/security-signals.js";
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { UserFacingCommandError } from "./command.js";
 import { reviewStatusForDecision } from "./clawsweeper-report-document.js";
 import { AgentInputScanError } from "./agent-input-scan.js";
-import { reviewNetworkCapability } from "./agent-runner.js";
+import { agentRunner, reviewNetworkCapability } from "./agent-runner.js";
 import { mediaProofRuntimeHints } from "./clawsweeper-media-proof.js";
 import { PUBLIC_CODEX_MODEL } from "./codex-env.js";
 import {
@@ -54,7 +58,7 @@ function writeRangeHistory(path: string, body: string) {
   }
 }
 
-export function runPreparedReviewItem(
+export async function runPreparedReviewItem(
   options: {
     item: Item;
     context: ItemContext;
@@ -62,6 +66,9 @@ export function runPreparedReviewItem(
     model: string;
     localModel?: string | null;
     localCodexEnv?: LocalCodexEnvironment | undefined;
+    reviewModels?: [string, string];
+    openclawModel?: string;
+    disableDecisionRepair?: boolean;
     sandboxMode: string;
     localOnly: boolean;
     localRange: boolean;
@@ -88,7 +95,107 @@ export function runPreparedReviewItem(
     onUsage?: (usage: ReviewTokenUsage | null) => void;
   },
   dependencies: PreparedReviewDependencies,
-) {
+  execution: { worker?: boolean; outputReserved?: boolean; deadline?: number } = {},
+): Promise<{
+  decision: Decision;
+  runtime: import("./clawsweeper-types.js").ReviewRuntime & { codexElapsedMs: number };
+  codexFailure: { error: unknown; logKind: CodexFailureLogKind } | null;
+  codexFailureRetryable: boolean;
+  snapshotHash: string;
+}> {
+  if (options.reviewModels) {
+    const { reviewModels, ...ordinary } = options;
+    const startedAt = Date.now();
+    const deadline = options.timeoutMs === 0 ? undefined : startedAt + options.timeoutMs;
+    prepareOpenClawCodexSourceForReview({
+      targetRepo: options.item.repo,
+      reviewDir: options.reviewOpenclawDir,
+      reviewTreeRoot: options.reviewTreesDir,
+    });
+    const results = await produceConcurrentReviewOutput(
+      options.outputBudget,
+      {
+        paths: reviewModels.flatMap((_, index) =>
+          ["prompt.md", "json", "1.codex.stdout.log", "1.codex.stderr.log"].map((suffix) =>
+            join(options.codexWorkDir, `reviewer-${index + 1}`, `${options.item.number}.${suffix}`),
+          ),
+        ),
+        maxBytes:
+          2 *
+          (options.itemOutputBudget.promptFileBytes +
+            options.itemOutputBudget.resultFileBytes +
+            options.itemOutputBudget.streamFileBytes * 2),
+        maxFiles: 8,
+      },
+      async () => {
+        const settled = await Promise.allSettled(
+          reviewModels.map((model, index) =>
+            runPreparedReviewItem(
+              {
+                ...ordinary,
+                model,
+                ...(options.localOnly ? { localModel: model } : {}),
+                ...(agentRunner() === "openclaw"
+                  ? {
+                      openclawModel: model,
+                      itemCodexProfile: { ...options.itemCodexProfile, reasoningEffort: "high" },
+                    }
+                  : {}),
+                disableDecisionRepair: true,
+                context: {
+                  ...structuredClone(options.context),
+                  ...(options.context[completeActivityContextSymbol]
+                    ? {
+                        [completeActivityContextSymbol]: structuredClone(
+                          options.context[completeActivityContextSymbol],
+                        ),
+                      }
+                    : {}),
+                },
+                codexWorkDir: join(options.codexWorkDir, `reviewer-${index + 1}`),
+                proofScratchDir: join(options.proofScratchDir, `reviewer-${index + 1}`),
+              },
+              dependencies,
+              {
+                worker: true,
+                outputReserved: true,
+                ...(deadline === undefined ? {} : { deadline }),
+              },
+            ),
+          ),
+        );
+        const rejected = settled.find((result) => result.status === "rejected");
+        if (rejected?.status === "rejected") throw rejected.reason;
+        return settled.map((result) => {
+          if (result.status === "rejected") throw result.reason;
+          return result.value;
+        });
+      },
+    );
+    const reviews: IndependentReview[] = results.map((result, index) => ({
+      reviewer: index === 0 ? 1 : 2,
+      requestedModel: reviewModels[index]!,
+      executionModel: "unverified",
+      snapshotHash: result.snapshotHash,
+      status:
+        result.codexFailure || reviewStatusForDecision(result.decision) !== "complete"
+          ? "failed"
+          : "complete",
+      decision: result.decision,
+    }));
+    const first = results[0]!;
+    const failed = results.find((result) => result.codexFailure);
+    const neutral = dependencies.codexReviewFailure(
+      new Error("Independent review projection"),
+    ).decision;
+    return {
+      ...first,
+      decision: reduceIndependentReviews(reviews, first.snapshotHash, neutral),
+      runtime: { ...first.runtime, codexElapsedMs: Date.now() - startedAt },
+      codexFailure: failed?.codexFailure ?? null,
+      codexFailureRetryable: results.some((result) => result.codexFailureRetryable),
+    };
+  }
   const {
     item,
     context,
@@ -195,7 +302,12 @@ export function runPreparedReviewItem(
         );
       }
     }
-    decision = produceReviewOutput(
+    decision = await (
+      execution.outputReserved
+        ? async (_budget: unknown, _allowance: unknown, produce: () => Promise<Decision>) =>
+            produce()
+        : produceConcurrentReviewOutput
+    )(
       outputBudget,
       {
         paths: ["prompt.md", "json", "1.codex.stdout.log", "1.codex.stderr.log"].map((suffix) =>
@@ -208,38 +320,50 @@ export function runPreparedReviewItem(
         maxFiles: 4,
       },
       () =>
-        runCodex({
-          localCodexEnv: options.localCodexEnv,
-          item,
-          context,
-          git,
-          model,
-          ...(options.localModel ? { localModel: options.localModel } : {}),
-          openclawDir: reviewOpenclawDir,
-          sourceCheckout: options.sourceCheckout,
-          reviewTreeRoot: reviewTreesDir,
-          reasoningEffort: itemCodexProfile.reasoningEffort,
-          sandboxMode,
-          serviceTier: itemCodexProfile.serviceTier,
-          forcedLoginMethod,
-          preserveCodexAuth: localOnly,
-          localReview: localOnly,
-          timeoutMs: localOnly && timeoutMs === 0 ? null : timeoutMs,
-          workDir: codexWorkDir,
-          additionalPrompt,
-          proofScratchDir,
-          prompt,
-          reviewEnv,
-          promptFileBytes: itemOutputBudget.promptFileBytes,
-          resultFileBytes: itemOutputBudget.resultFileBytes,
-          streamFileBytes: itemOutputBudget.streamFileBytes,
-          quietLogs: humanLocalReview,
-          ...(options.onUsage ? { onUsage: options.onUsage } : {}),
-          extraCodexConfig: [
-            ...(localRange ? [LOCAL_REVIEW_WEB_SEARCH_CONFIG] : []),
-            ...(localOnly ? [LOCAL_REVIEW_PROJECT_DOC_CONFIG] : []),
-          ],
-        }),
+        executeReviewCall(
+          {
+            localCodexEnv: options.localCodexEnv,
+            item,
+            context,
+            git,
+            model,
+            ...(options.localModel ? { localModel: options.localModel } : {}),
+            ...(options.disableDecisionRepair ? { disableDecisionRepair: true } : {}),
+            ...(options.openclawModel ? { openclawModel: options.openclawModel } : {}),
+            openclawDir: reviewOpenclawDir,
+            sourceCheckout: options.sourceCheckout,
+            reviewTreeRoot: reviewTreesDir,
+            reasoningEffort: itemCodexProfile.reasoningEffort,
+            sandboxMode,
+            serviceTier: itemCodexProfile.serviceTier,
+            forcedLoginMethod,
+            preserveCodexAuth: localOnly,
+            localReview: localOnly,
+            timeoutMs:
+              localOnly && timeoutMs === 0
+                ? null
+                : execution.deadline === undefined
+                  ? timeoutMs
+                  : Math.max(1, execution.deadline - Date.now()),
+            workDir: codexWorkDir,
+            additionalPrompt,
+            proofScratchDir,
+            prompt,
+            reviewEnv,
+            promptFileBytes: itemOutputBudget.promptFileBytes,
+            resultFileBytes: itemOutputBudget.resultFileBytes,
+            streamFileBytes: itemOutputBudget.streamFileBytes,
+            quietLogs: humanLocalReview,
+            ...(options.onUsage ? { onUsage: options.onUsage } : {}),
+            extraCodexConfig: [
+              ...(localRange ? [LOCAL_REVIEW_WEB_SEARCH_CONFIG] : []),
+              ...(localOnly ? [LOCAL_REVIEW_PROJECT_DOC_CONFIG] : []),
+            ],
+          },
+          runCodex,
+          execution.worker ?? false,
+          execution.deadline,
+        ),
     );
   } catch (error) {
     if (error instanceof AgentInputScanError) throw error;
@@ -272,7 +396,7 @@ export function writePreparedReviewReport(
     context: ItemContext;
     decision: Decision;
     git: GitInfo;
-    runtime: ReturnType<typeof runPreparedReviewItem>["runtime"];
+    runtime: Awaited<ReturnType<typeof runPreparedReviewItem>>["runtime"];
     artifactDir: string;
     targetDir: string;
     snapshotHash: string;

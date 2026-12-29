@@ -596,9 +596,8 @@ else {
     let earlyHydrationError: unknown;
     let activeReviewMutationRunner = null;
 
-    const oldEnv = process.env;
-    process.env = {
-      ...oldEnv,
+    const oldEnv = { ...process.env };
+    Object.assign(process.env, {
       ...(mediaCase ? { PATH: `${tools}:${oldEnv.PATH}` } : {}),
       CLAWSWEEPER_ACTION_LEDGER_FORCE: "1",
       CLAWSWEEPER_ACTION_LEDGER_PARTITION_DATE: "2026-08-28",
@@ -619,9 +618,12 @@ else {
         : "",
       EXACT_REVIEW_ITEM_KEY: exactFailure ? `${REPO}#${ITEM_NUMBER}` : "",
       EXACT_REVIEW_SOURCE_HEAD_SHA: isPullRequest ? "f".repeat(40) : priorRecord.sourceRevision,
-    };
+    });
     t.after(() => {
-      process.env = oldEnv;
+      for (const key of Object.keys(process.env)) {
+        if (!(key in oldEnv)) delete process.env[key];
+      }
+      Object.assign(process.env, oldEnv);
     });
     const ledgerOwner = createReviewActionLedger({
       root,

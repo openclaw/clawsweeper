@@ -1,0 +1,1 @@
+- Add an explicit Windows Node PR-only hosted runner/model-pair opt-in without changing OpenClaw main's single-review selection or deadlines.

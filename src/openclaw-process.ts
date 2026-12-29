@@ -91,6 +91,11 @@ export function runOpenclawProcess(options: OpenClawProcessOptions): CodexProces
       OPENCLAW_WORKSPACE_DIR: options.cwd,
       ...(options.checkoutInspection ? { CLAWSWEEPER_OPENCLAW_RECEIPT_PATH: receiptPath } : {}),
     };
+    if (options.model.trim().startsWith("github-copilot/")) {
+      for (const name of ["COPILOT_GITHUB_TOKEN", "COPILOT_GITHUB_DOMAIN"] as const) {
+        if (options.env[name] !== undefined) childEnv[name] = options.env[name];
+      }
+    }
     if (!childEnv.OPENAI_API_KEY && options.env.CLAWSWEEPER_OPENCLAW_OPENAI_KEY) {
       childEnv.OPENAI_API_KEY = options.env.CLAWSWEEPER_OPENCLAW_OPENAI_KEY;
     }

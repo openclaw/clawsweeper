@@ -224,7 +224,10 @@ for (const unsafe of [
           chmodSync(f.payload, 0o600);
           linkSync(f.payload, f.archive);
         }
-        if (unsafe === "public-file") writeFileSync(f.archive, f.bytes, { mode: 0o644 });
+        if (unsafe === "public-file") {
+          writeFileSync(f.archive, f.bytes, { mode: 0o644 });
+          chmodSync(f.archive, 0o644);
+        }
         if (unsafe === "public-directory")
           chmodSync(join(f.temporary, "clawsweeper-review-archive"), 0o755);
         if (unsafe === "wrong-path") archivePath = f.payload;

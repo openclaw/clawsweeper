@@ -45,6 +45,8 @@ const record = {
   env: {
     GITHUB_TOKEN: process.env.GITHUB_TOKEN ?? null,
     GH_TOKEN: process.env.GH_TOKEN ?? null,
+    COPILOT_GITHUB_TOKEN: process.env.COPILOT_GITHUB_TOKEN ?? null,
+    COPILOT_GITHUB_DOMAIN: process.env.COPILOT_GITHUB_DOMAIN ?? null,
     CLAWSWEEPER_WEBHOOK_SECRET: process.env.CLAWSWEEPER_WEBHOOK_SECRET ?? null,
     CLAWSWEEPER_APP_PRIVATE_KEY: process.env.CLAWSWEEPER_APP_PRIVATE_KEY ?? null,
     KIMI_API_KEY: process.env.KIMI_API_KEY ?? null,
@@ -733,6 +735,46 @@ test("OpenClaw subprocess env strips workflow credentials and keeps provider key
     assert.equal(record.env.OPENCLAW_GATEWAY_PASSWORD, null);
     assert.equal(record.env.OPENCLAW_CRON_WEBHOOK_TOKEN, null);
     assert.equal(record.env.OPENCLAW_LOG_LEVEL, "debug");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("OpenClaw binds only dedicated Copilot credentials to Copilot runs", () => {
+  const root = mkdtempSync(join(tmpdir(), "clawsweeper-openclaw-test-"));
+  const binary = fakeOpenclaw(root);
+  try {
+    for (const model of ["github-copilot/gpt-5.6-sol", "openai/test"]) {
+      for (const token of ["copilot-provider-token", undefined]) {
+        const recordPath = join(root, "record.json");
+        const result = runOpenclawProcess({
+          label: "copilot-credentials",
+          prompt: "hi",
+          model,
+          cwd: root,
+          env: {
+            ...process.env,
+            CLAWSWEEPER_OPENCLAW_BIN: binary,
+            OPENCLAW_TEST_RECORD: recordPath,
+            OPENCLAW_STATE_DIR: root,
+            GH_TOKEN: "workflow-gh",
+            GITHUB_TOKEN: "workflow-github",
+            COPILOT_GITHUB_TOKEN: token,
+            COPILOT_GITHUB_DOMAIN: "example.ghe.com",
+          },
+          timeoutMs: 10_000,
+        });
+        assert.equal(result.status, 0, result.stderr);
+        const record = JSON.parse(readFileSync(recordPath, "utf8"));
+        const copilot = model.startsWith("github-copilot/");
+        assert.equal(record.env.COPILOT_GITHUB_TOKEN, copilot ? (token ?? null) : null);
+        assert.equal(record.env.COPILOT_GITHUB_DOMAIN, copilot ? "example.ghe.com" : null);
+        assert.equal(record.env.GH_TOKEN, null);
+        assert.equal(record.env.GITHUB_TOKEN, null);
+        assert.doesNotMatch(JSON.stringify(record.config), /copilot-provider-token|workflow-gh/);
+        assert.equal(existsSync(record.stateDir), false);
+      }
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

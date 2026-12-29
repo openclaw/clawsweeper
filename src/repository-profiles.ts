@@ -451,9 +451,17 @@ export function repoFromArgs(args: Args): RepositoryProfile {
 export function withTargetProfile<T>(profile: RepositoryProfile, fn: () => T): T {
   const previousProfile = activeRepositoryProfile;
   activeRepositoryProfile = profile;
+  let pending = false;
   try {
-    return fn();
+    const result = fn();
+    if (result instanceof Promise) {
+      pending = true;
+      return result.finally(() => {
+        activeRepositoryProfile = previousProfile;
+      }) as T;
+    }
+    return result;
   } finally {
-    activeRepositoryProfile = previousProfile;
+    if (!pending) activeRepositoryProfile = previousProfile;
   }
 }

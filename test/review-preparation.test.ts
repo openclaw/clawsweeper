@@ -503,7 +503,7 @@ test("invalid PR admission cleans private preparation scratch and preserves exis
 });
 
 for (const uncertain of [false, true])
-  test(`post-preparation cleanup follows nested recovery cause: uncertain=${uncertain}`, () => {
+  test(`post-preparation cleanup follows nested recovery cause: uncertain=${uncertain}`, async () => {
     const root = mkdtempSync(join(tmpdir(), "clawsweeper-readonly-preparation-"));
     const scratch = join(root, "tmp");
     const targetDir = join(root, "target");
@@ -577,7 +577,7 @@ for (const uncertain of [false, true])
           },
         },
       ) as unknown as Parameters<typeof runLocalRangeReview>[1];
-      assert.throws(
+      await assert.rejects(
         () =>
           runLocalRangeReview(
             parseArgs([

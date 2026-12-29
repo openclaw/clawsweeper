@@ -85,6 +85,40 @@ import {
   reviewPromptSections,
 } from "./review-prompt-sections.js";
 
+export class CodexReviewError extends Error {
+  readonly status: number | null;
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly errorCode: string | null;
+  readonly signal: NodeJS.Signals | null;
+  readonly retryable: boolean;
+  readonly diagnostic: string;
+  readonly retryHint?: string;
+
+  constructor(options: {
+    message: string;
+    status: number | null;
+    stdout?: string;
+    stderr?: string;
+    errorCode?: string | null;
+    signal?: NodeJS.Signals | null;
+    retryable?: boolean;
+    diagnostic?: string;
+    retryHint?: string;
+  }) {
+    super(options.message);
+    this.name = "CodexReviewError";
+    this.status = options.status;
+    this.stdout = options.stdout ?? "";
+    this.stderr = options.stderr ?? "";
+    this.errorCode = options.errorCode ?? null;
+    this.signal = options.signal ?? null;
+    this.retryable = options.retryable ?? false;
+    this.diagnostic = options.diagnostic ?? "";
+    if (options.retryHint !== undefined) this.retryHint = options.retryHint;
+  }
+}
+
 /** Prompt sources for an item review: the shared core, one template per item kind, and close reasons. */
 export type ReviewItemPrompts = Readonly<Record<"core" | Item["kind"] | "closeReasons", string>>;
 
@@ -732,40 +766,6 @@ ${extra}
     );
   }
 
-  class CodexReviewError extends Error {
-    readonly status: number | null;
-    readonly stdout: string;
-    readonly stderr: string;
-    readonly errorCode: string | null;
-    readonly signal: NodeJS.Signals | null;
-    readonly retryable: boolean;
-    readonly diagnostic: string;
-    readonly retryHint?: string;
-
-    constructor(options: {
-      message: string;
-      status: number | null;
-      stdout?: string;
-      stderr?: string;
-      errorCode?: string | null;
-      signal?: NodeJS.Signals | null;
-      retryable?: boolean;
-      diagnostic?: string;
-      retryHint?: string;
-    }) {
-      super(options.message);
-      this.name = "CodexReviewError";
-      this.status = options.status;
-      this.stdout = options.stdout ?? "";
-      this.stderr = options.stderr ?? "";
-      this.errorCode = options.errorCode ?? null;
-      this.signal = options.signal ?? null;
-      this.retryable = options.retryable ?? false;
-      this.diagnostic = options.diagnostic ?? "";
-      if (options.retryHint !== undefined) this.retryHint = options.retryHint;
-    }
-  }
-
   function codexReviewFailureRetryable(error: unknown): boolean {
     if (error instanceof AgentInputScanError) return false;
     if (!openClawCodexSourcePreparationFailureRetryable(error)) return false;
@@ -843,6 +843,7 @@ ${extra}
     schemaPath?: string;
     itemNumber: number;
     openclawDir: string;
+    openclawModel?: string;
     preserveCodexAuth?: boolean;
     timeoutMs: number;
     scanSource: AgentScanSource;
@@ -870,7 +871,10 @@ ${extra}
       scanSource: options.scanSource,
       initialPrompt: options.initialPrompt,
       cwd: options.openclawDir,
-      env,
+      env:
+        options.openclawModel && agentRunner(env) === "openclaw"
+          ? { ...env, CLAWSWEEPER_OPENCLAW_MODEL: options.openclawModel }
+          : env,
       timeoutMs: options.timeoutMs,
     });
   }
@@ -896,6 +900,9 @@ ${extra}
     model: string;
     localModel?: string | null;
     localReview?: boolean;
+    disableDecisionRepair?: boolean;
+    sourcePrepared?: boolean;
+    openclawModel?: string;
     openclawDir: string;
     reviewTreeRoot?: string;
     sourceCheckout?: string;
@@ -923,11 +930,12 @@ ${extra}
     const startedAt = Date.now();
     const remainingBudget = () =>
       options.timeoutMs === null ? null : options.timeoutMs - (Date.now() - startedAt);
-    prepareOpenClawCodexSourceForReview({
-      targetRepo: options.item.repo,
-      reviewDir: options.openclawDir,
-      ...(options.reviewTreeRoot === undefined ? {} : { reviewTreeRoot: options.reviewTreeRoot }),
-    });
+    if (!options.sourcePrepared)
+      prepareOpenClawCodexSourceForReview({
+        targetRepo: options.item.repo,
+        reviewDir: options.openclawDir,
+        ...(options.reviewTreeRoot === undefined ? {} : { reviewTreeRoot: options.reviewTreeRoot }),
+      });
     ensureDir(options.workDir);
     const schemaPath = join(options.workDir, `${options.item.number}.schema.json`);
     writeFileSync(
@@ -945,8 +953,12 @@ ${extra}
       : prepareMediaProofArtifacts(options.context, proofScratchDir);
     const outputPath = join(options.workDir, `${options.item.number}.json`);
     if (existsSync(outputPath)) unlinkSync(outputPath);
-    const codexEnv =
+    const reviewEnv =
       options.reviewEnv ?? reviewEnvironment(options.sandboxMode, options.preserveCodexAuth);
+    const codexEnv =
+      options.openclawModel && agentRunner(reviewEnv) === "openclaw"
+        ? { ...reviewEnv, CLAWSWEEPER_OPENCLAW_MODEL: options.openclawModel }
+        : reviewEnv;
     const built =
       options.prompt ??
       buildReviewPrompt(options.item, options.context, options.git, options.additionalPrompt, {
@@ -984,6 +996,7 @@ ${extra}
       initialPrompt: prompt,
       itemNumber: options.item.number,
       openclawDir: options.openclawDir,
+      ...(options.openclawModel ? { openclawModel: options.openclawModel } : {}),
       timeoutMs: remainingBudget() ?? DEFAULT_REVIEW_CODEX_TIMEOUT_MS,
       ...(options.preserveCodexAuth === undefined
         ? {}
@@ -1062,9 +1075,17 @@ ${extra}
         : { outputFileBytes: options.streamFileBytes }),
       outputLastMessageBytes: options.resultFileBytes,
       timeoutMs: remainingMs,
-      decisionRepair: {
-        item: { repo: options.item.repo, number: options.item.number, kind: options.item.kind },
-      },
+      ...(options.disableDecisionRepair
+        ? {}
+        : {
+            decisionRepair: {
+              item: {
+                repo: options.item.repo,
+                number: options.item.number,
+                kind: options.item.kind,
+              },
+            },
+          }),
     });
     const processFinishedAt = Date.now();
     // Complete the best-effort local handoff before failure can terminate the process.

@@ -1,21 +1,14 @@
-import { createReviewCoreRuntime } from "./clawsweeper-review-core.js";
+import { createReviewModelRuntime } from "./clawsweeper-review-core-composition.js";
 import { createLocalRangeReviewer } from "./clawsweeper-local-review.js";
 import { validateReviewPreflightArgs } from "./clawsweeper-review-preparation.js";
 import { runLocalRangeReview } from "./clawsweeper-local-command.js";
-import { reviewDecisionParser } from "./clawsweeper-decision-parser.js";
 import { run, ensureDir } from "./clawsweeper-review-io.js";
-import {
-  REVIEW_ITEM_PROMPT_PATHS,
-  CLAWSWEEPER_DECISION_SCHEMA_PATH,
-  PR_CLOSE_COVERAGE_PROOF_PROMPT_PATH,
-  defaultItemsDir,
-  reportFileName,
-} from "./clawsweeper-repository-paths.js";
+import { defaultItemsDir, reportFileName } from "./clawsweeper-repository-paths.js";
 import { targetRepo, withTargetProfile } from "./repository-profiles.js";
 import { localReviewRepositoryProfile } from "./commit-sweeper.js";
 import { stringArg } from "./clawsweeper-args.js";
 import { resolve } from "node:path";
-import { untrustedCodexEnv, withGitHubRun } from "./clawsweeper-github-runtime.js";
+import { withGitHubRun } from "./clawsweeper-github-runtime.js";
 import { ghJson } from "./clawsweeper-github-execution.js";
 import { createCommitPullResolver } from "./pr-review-provenance.js";
 import { reviewPolicyHash } from "./clawsweeper-review-policy-hash.js";
@@ -38,7 +31,7 @@ import { markdownFor } from "./clawsweeper-report-document.js";
 import { renderReviewCommentFromReport } from "./clawsweeper-report-comment-presentation.js";
 import type { Args } from "./clawsweeper-args.js";
 
-export function localReviewCommand(args: Args): void {
+export function localReviewCommand(args: Args): Promise<void> {
   validateReviewPreflightArgs(args);
   const profile = localReviewRepositoryProfile(
     args,
@@ -46,19 +39,9 @@ export function localReviewCommand(args: Args): void {
   );
   // Read-only provenance lookups still need the native command scope. This
   // does not enroll local review in hosted admission or action publication.
-  withTargetProfile(profile, () =>
+  return withTargetProfile(profile, () =>
     withGitHubRun(() => {
-      const core = createReviewCoreRuntime({
-        reviewItemPromptPaths: REVIEW_ITEM_PROMPT_PATHS,
-        decisionSchemaPath: CLAWSWEEPER_DECISION_SCHEMA_PATH,
-        prCloseCoverageProofPromptPath: PR_CLOSE_COVERAGE_PROOF_PROMPT_PATH,
-        run,
-        untrustedCodexEnv,
-        ensureDir,
-        defaultRootCauseCluster: reviewDecisionParser.defaultRootCauseCluster,
-        parseDecision: reviewDecisionParser.parseDecision,
-        repositoryProfileFor: () => profile,
-      });
+      const core = createReviewModelRuntime(() => profile);
       const buildLocalRangeReview = createLocalRangeReviewer({
         run,
         pullCommitContentRevision,
@@ -92,7 +75,7 @@ export function localReviewCommand(args: Args): void {
           { deadlineAt },
         ),
       );
-      runLocalRangeReview(args, {
+      return runLocalRangeReview(args, {
         ...core,
         buildLocalRangeReview,
         DEFAULT_PLAN_BATCH_SIZE: 3,

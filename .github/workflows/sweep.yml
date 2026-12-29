@@ -349,6 +349,8 @@ jobs:
         env:
           CLAIM_DECISION: ${{ steps.claim-exact-review-queue.outputs.decision }}
           CLAWHUB_ENABLED: ${{ vars.CLAWSWEEPER_ENABLE_CLAWHUB }}
+          WINDOWS_NODE_REVIEW_RUNNER: ${{ vars.CLAWSWEEPER_WINDOWS_NODE_REVIEW_RUNNER }}
+          WINDOWS_NODE_REVIEW_MODELS: ${{ vars.CLAWSWEEPER_WINDOWS_NODE_REVIEW_MODELS }}
           CONFIGURED_CODEX_TIMEOUT_MS: ${{ vars.CLAWSWEEPER_CODEX_TIMEOUT_MS || '1200000' }}
         run: |
           set -euo pipefail
@@ -700,6 +702,8 @@ jobs:
 
       - uses: ./.github/actions/setup-openclaw
         if: ${{ steps.claim-exact-review-queue.outputs.claimed == 'true' && steps.live-item.outputs.proceed == 'true' && steps.live-item.outputs.oversized != 'true' && steps.reserve-exact-review-lease.outputs.status == 'posted' }}
+        with:
+          openclaw-source-ref: ${{ steps.target.outputs.review_models != '' && steps.target.outputs.target_repo == 'openclaw/openclaw-windows-node' && vars.CLAWSWEEPER_WINDOWS_NODE_OPENCLAW_SOURCE_REF || '' }}
 
       # Preliminary labels stay visible while the source review runs. This short
       # phase joins before hydration; no label writer races the final publisher.
@@ -714,7 +718,7 @@ jobs:
           ITEM_NUMBER: ${{ steps.target.outputs.item_number }}
           EXACT_REVIEW_ITEM_KIND: ${{ steps.live-item.outputs.item_kind }}
           # Reuse native OpenAI auth; private Codex routes keep upstream keys withheld.
-          OPENAI_API_KEY: ${{ (vars.CLAWSWEEPER_RUNNER == 'openclaw' || vars.CLAWSWEEPER_CODEX_AUTH_MODE != 'clawrouter') && secrets.OPENAI_API_KEY || '' }}
+          OPENAI_API_KEY: ${{ (env.CLAWSWEEPER_RUNNER == 'openclaw' || vars.CLAWSWEEPER_CODEX_AUTH_MODE != 'clawrouter') && secrets.OPENAI_API_KEY || '' }}
           CLAWSWEEPER_INTAKE_BACKEND: ${{ vars.CLAWSWEEPER_INTAKE_BACKEND }}
           CLAWSWEEPER_DECISION_MODEL: ${{ vars.CLAWSWEEPER_DECISION_MODEL }}
           EXACT_REVIEW_ITEM_KEY: ${{ steps.claim-exact-review-queue.outputs.item_key }}
@@ -934,6 +938,14 @@ jobs:
         if: ${{ steps.claim-exact-review-queue.outputs.claimed == 'true' && steps.live-item.outputs.proceed == 'true' && steps.reserve-exact-review-lease.outputs.status == 'posted' && (steps.review-status-fence.outcome == 'skipped' || (steps.review-status-fence.outputs.authorized == 'true' && steps.release-review-status-fence.outputs.authorized == 'true')) }}
         continue-on-error: true
         env:
+          COPILOT_GITHUB_TOKEN: ${{ env.CLAWSWEEPER_RUNNER == 'openclaw' && steps.target.outputs.target_repo == 'openclaw/openclaw-windows-node' && contains(steps.target.outputs.review_models, 'github-copilot/') && secrets.COPILOT_GITHUB_TOKEN || '' }}
+          COPILOT_GITHUB_DOMAIN: ${{ env.CLAWSWEEPER_RUNNER == 'openclaw' && steps.target.outputs.target_repo == 'openclaw/openclaw-windows-node' && contains(steps.target.outputs.review_models, 'github-copilot/') && vars.COPILOT_GITHUB_DOMAIN || '' }}
+          SELECTED_REVIEW_MODELS: ${{ steps.target.outputs.review_models }}
+          CLAWSWEEPER_OPENCLAW_OPENAI_KEY: ${{ env.CLAWSWEEPER_RUNNER == 'openclaw' && secrets.OPENAI_API_KEY || '' }}
+          ANTHROPIC_API_KEY: ${{ env.CLAWSWEEPER_RUNNER == 'openclaw' && secrets.ANTHROPIC_API_KEY || '' }}
+          GEMINI_API_KEY: ${{ env.CLAWSWEEPER_RUNNER == 'openclaw' && secrets.GEMINI_API_KEY || '' }}
+          KIMI_API_KEY: ${{ env.CLAWSWEEPER_RUNNER == 'openclaw' && secrets.KIMI_API_KEY || '' }}
+          OPENROUTER_API_KEY: ${{ env.CLAWSWEEPER_RUNNER == 'openclaw' && secrets.OPENROUTER_API_KEY || '' }}
           CLAWSWEEPER_REVIEW_USAGE_PATH: ${{ runner.temp }}/clawsweeper-review-usage.jsonl
           PR_ADMISSION_FILE: ${{ (steps.intake-triage.outcome == 'skipped' || steps.intake-triage.outputs.admission_unchanged == 'true') && steps.live-item.outputs.pr_admission_file || '' }}
           OVERSIZED_PR: ${{ steps.live-item.outputs.oversized }}
@@ -1136,6 +1148,10 @@ jobs:
             echo "Invalid Codex timeout: $codex_timeout_ms" >&2
             exit 1
           fi
+          review_model_args=()
+          if [ -n "${SELECTED_REVIEW_MODELS:-}" ]; then
+            review_model_args=(--review-models "$SELECTED_REVIEW_MODELS")
+          fi
           additional_prompt_arg=()
           if [ -n "$ADDITIONAL_PROMPT" ]; then
             additional_prompt_arg=(--additional-prompt "$ADDITIONAL_PROMPT")
@@ -1177,7 +1193,7 @@ jobs:
             --shard-index 0 \
             --shard-count 1 \
             --review-source-action "$SOURCE_ACTION" \
-            "${admission_args[@]}" "${additional_prompt_arg[@]}" "${expected_source_revision_arg[@]}" &
+            "${review_model_args[@]}" "${admission_args[@]}" "${additional_prompt_arg[@]}" "${expected_source_revision_arg[@]}" &
           review_pid=$!
           review_pgid=$review_pid
           start_heartbeat
