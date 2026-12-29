@@ -608,6 +608,7 @@ test(
         throw new AggregateError(
           [bodyFailure.error, error],
           `Settings fixture: ${String(bodyFailure.error)}\nFixture cleanup: ${String(error)}`,
+          { cause: error },
         );
       }
       throw error;
