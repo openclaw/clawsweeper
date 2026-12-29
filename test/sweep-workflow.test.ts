@@ -1186,6 +1186,7 @@ test("scheduled claim-time no-op completes before target checkout with zero GitH
     const fakeGh = join(fakeBin, "gh");
     const outputPath = join(temporary, "output");
     const logPath = join(temporary, "gh.log");
+    const reviewedAt = new Date(Date.now() - 300_000).toISOString();
     const issue = {
       number: 41,
       html_url: "https://github.com/openclaw/libterminal/issues/41",
@@ -1193,7 +1194,7 @@ test("scheduled claim-time no-op completes before target checkout with zero GitH
       body: "Original body",
       state: "open",
       locked: false,
-      updated_at: "2026-08-09T21:12:38Z",
+      updated_at: new Date(Date.now() - 240_000).toISOString(),
       labels: [],
     };
     const human = {
@@ -1209,9 +1210,9 @@ test("scheduled claim-time no-op completes before target checkout with zero GitH
       {
         id: 2,
         user: { login: "clawsweeper[bot]" },
-        body: `Unchanged review\n\n<!-- clawsweeper-review-version item=41 reviewed_at=2026-08-09T21:12:33Z sha=na source_revision=${revision} lease_owner=old lease_comment_id=2 v=1 -->`,
+        body: `Unchanged review\n\n<!-- clawsweeper-review-version item=41 reviewed_at=${reviewedAt} sha=na source_revision=${revision} lease_owner=old lease_comment_id=2 v=1 -->\n\n<!-- clawsweeper-review item=41 -->`,
         created_at: "2026-08-09T20:00:00Z",
-        updated_at: "2026-08-09T21:12:33Z",
+        updated_at: reviewedAt,
       },
     ];
     writeFileSync(
@@ -1236,7 +1237,7 @@ fi
         ...process.env,
         CLAIM_DECISION: JSON.stringify({
           targetBranch: "main",
-          sourceAction: "scheduled_hot_intake",
+          sourceAction: "scheduled_normal_backfill",
           sourceUpdatedAt: issue.updated_at,
         }),
         CLAIM_TARGET_BRANCH: "main",

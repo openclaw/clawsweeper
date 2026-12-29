@@ -37,6 +37,7 @@ export function reviewVersionMarkerFromReport(markdown: string): string {
   const sourceRevision = frontMatterValue(markdown, "item_source_revision") ?? "unknown";
   const leaseOwner = frontMatterValue(markdown, "review_lease_owner") ?? "unknown";
   const leaseCommentId = frontMatterValue(markdown, "review_lease_comment_id") ?? "unknown";
+  const branch = itemKind === "issue" && frontMatterValue(markdown, "target_branch");
   const attrs = [
     `item=${markerAttributeValue(number)}`,
     `reviewed_at=${markerAttributeValue(reviewedAt)}`,
@@ -44,6 +45,7 @@ export function reviewVersionMarkerFromReport(markdown: string): string {
     `source_revision=${markerAttributeValue(sourceRevision)}`,
     `lease_owner=${markerAttributeValue(leaseOwner)}`,
     `lease_comment_id=${markerAttributeValue(leaseCommentId)}`,
+    ...(branch ? [`target_branch=${markerAttributeValue(branch)}`] : []),
     "v=1",
   ].join(" ");
   return `<!-- clawsweeper-review-version ${attrs} -->`;

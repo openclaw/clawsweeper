@@ -340,7 +340,7 @@ function canonicalMarkedReviewComment(
   return newestCausalReviewComment(number, supersedingReviews) ?? fallback;
 }
 
-function selectIssueReviewComment(
+export function selectIssueReviewComment(
   number: number,
   comments: Record<string, unknown>[],
   fallbackBodies: readonly string[] = [],

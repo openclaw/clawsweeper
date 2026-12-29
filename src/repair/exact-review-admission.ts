@@ -6,7 +6,10 @@ import {
 } from "../scheduled-advisory-policy.js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { oversizedPullRequestAdmission } from "../clawsweeper-oversized-pr-policy.js";
-import { classifyScheduledReviewNoop } from "../scheduled-review-noop.js";
+import {
+  classifyScheduledReviewNoop,
+  needsScheduledReviewCheck,
+} from "../scheduled-review-noop.js";
 import { ghRetryKind } from "../github-retry.js";
 import { ghErrorText, ghTextWithRetry } from "./github-cli.js";
 import { issueSourceRevisionSha256 } from "./issue-source-guard.js";
@@ -154,7 +157,10 @@ export function exactReviewAdmission(output: Output): void {
     );
     return;
   }
+  const readComments = (): unknown[] =>
+    JSON.parse(read(`issues/${number}/comments?per_page=100`, "--paginate", "--slurp")).flat();
   const scheduledReadOnly = isScheduledReadOnlyDecision(decision);
+  let issueComments: unknown[] | undefined;
   let restrictedPull: Record<string, unknown> | undefined;
   if (open && !locked && scheduledReadOnly) {
     const labels = Array.isArray(issue.labels)
@@ -175,11 +181,9 @@ export function exactReviewAdmission(output: Output): void {
       : undefined;
     if (pullRequest && !/^[0-9a-f]{40}$/i.test(head ?? ""))
       throw new Error("scheduled advisory review requires a live PR head");
-    const comments: unknown[] = JSON.parse(
-      read(`issues/${number}/comments?per_page=100`, "--paginate", "--slurp"),
-    ).flat();
+    issueComments = readComments();
     const securityHold =
-      !hold && !assignmentHold && hasScheduledSecurityHold(comments, Number(number), head);
+      !hold && !assignmentHold && hasScheduledSecurityHold(issueComments, Number(number), head);
     if (hold || assignmentHold || securityHold) {
       output({
         ...terminal,
@@ -197,12 +201,8 @@ export function exactReviewAdmission(output: Output): void {
     }
   }
   const hasCommandContext = Boolean(decision.commandStatusMarker || decision.statusCommentId);
-  let issueComments: unknown[] | undefined;
   if (open && !locked && !pullRequest && (hasCommandContext || decision.expectedSourceRevision)) {
-    const pages: unknown[] = JSON.parse(
-      read(`issues/${number}/comments?per_page=100`, "--paginate", "--slurp"),
-    );
-    issueComments = pages.flat();
+    issueComments ??= readComments();
     const sourceRevision = issueSourceRevisionSha256(issue, issueComments);
     output({ source_revision: sourceRevision });
     if (decision.expectedSourceRevision && decision.expectedSourceRevision !== sourceRevision) {
@@ -247,28 +247,21 @@ export function exactReviewAdmission(output: Output): void {
     }
   }
 
-  if (open && !locked && decision.sourceAction === "scheduled_hot_intake") {
-    let comments: unknown[] | undefined;
+  if (open && !locked && needsScheduledReviewCheck(decision.sourceAction, issue)) {
     try {
-      if (issueComments) comments = issueComments;
-      else {
-        const pages: unknown[] = JSON.parse(
-          read(`issues/${number}/comments?per_page=100`, "--paginate", "--slurp"),
-        );
-        comments = pages.flat();
-      }
+      issueComments ??= readComments();
     } catch (error) {
       console.error(
         "::warning::Unable to read comments for scheduled no-op classification; preserving normal review admission.",
       );
       console.error(ghErrorText(error));
     }
-    if (comments) {
+    if (issueComments) {
       try {
         const classification = classifyScheduledReviewNoop({
           decision,
           issue,
-          comments,
+          comments: issueComments,
           liveHeadSha,
         });
         output({

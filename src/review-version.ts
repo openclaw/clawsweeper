@@ -7,6 +7,7 @@ export function reviewVersionFromTail(
 ): {
   reviewedAt: string;
   headSha: string | null;
+  targetBranch?: string;
   sourceRevision: string | null;
   leaseOwner: string | null;
   leaseCommentId: string | null;
@@ -29,8 +30,10 @@ export function reviewVersionFromTail(
     if (!reviewedAt || parseIsoMs(reviewedAt) === null) continue;
     const headSha = attribute("sha");
     const sourceRevision = attribute("source_revision");
+    const targetBranch = attribute("target_branch");
     return {
       reviewedAt,
+      ...(targetBranch ? { targetBranch } : {}),
       headSha: headSha && headSha !== "na" && headSha !== "unknown" ? headSha : null,
       sourceRevision: sourceRevision && sourceRevision !== "unknown" ? sourceRevision : null,
       leaseOwner: attribute("lease_owner"),

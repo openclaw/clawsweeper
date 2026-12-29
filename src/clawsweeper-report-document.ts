@@ -611,7 +611,11 @@ labels: ${JSON.stringify(options.item.labels)}
 bulk_filer_detected: ${options.context.bulkFiler?.detected === true}
 review_lease_owner: ${options.reviewLeaseOwner ?? "unknown"}
 review_lease_comment_id: ${options.reviewLeaseCommentId ?? "unknown"}
-main_sha: ${options.git.mainSha}
+${
+  options.item.kind === "issue" && options.git.targetBranch && options.git.targetBranch !== "main"
+    ? `target_branch: ${options.git.targetBranch}\n`
+    : ""
+}main_sha: ${options.git.mainSha}
 reviewed_pull_state_digest: ${
     reviewedPullStateDigest
       ? (reviewStructuralPullStateDigest(reviewedPullStateDigest) ?? "unknown")

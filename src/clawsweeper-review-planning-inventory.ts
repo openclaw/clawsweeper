@@ -80,7 +80,10 @@ export function createReviewPlanningInventory(dependencies: ReviewPlanningDepend
       return null;
     }
     return {
-      item,
+      item:
+        item.kind === "issue" && review?.reviewedAt && hasReviewPolicyMismatch(review, reviewPolicy)
+          ? { ...item, policyRefreshFrom: review.reviewedAt }
+          : item,
       review,
       coverageTracked,
       priority: reviewPriority(item, review, now, reviewPolicy),
