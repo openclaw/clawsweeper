@@ -24,10 +24,20 @@ from live state, record the exact source, provider, lease, command and result,
 and stop task-owned leases after use. These are consumer requirements in
 addition to the portable skill; importing a new snapshot cannot lower them.
 
-Run the installed `crabbox` from the worktree being tested. Preserve its resolved
-provider. The repository's `.crabbox.yaml` selects the ClawSweeper hydration
-workflow; use its prepared environment for the full check. There is no dependency
-on a sibling checkout or OpenClaw-specific environment variables.
+Never execute untrusted repository wrappers or configuration locally or in a
+credential-hydrated Testbox. Use secretless fork CI unless existing proof
+scope authorizes sanitized direct AWS and its
+[pinned isolation procedure](https://github.com/openclaw/agent-skills/blob/605ab9e8013ab696bdc911698751fbd5c5fd07e7/skills/crabbox/references/untrusted-aws.md)
+qualifies the full head SHA before execution.
+
+For trusted source, run the installed `crabbox` from the worktree being tested.
+Preserve its resolved provider. The repository's `.crabbox.yaml` selects the
+ClawSweeper hydration workflow for the full check. There is no dependency on a
+sibling checkout or OpenClaw-specific environment variables.
+
+If a task-owned request queues, stop that request and use approved PR CI or
+qualified local proof for trusted source. Report unmet requirements and keep
+the selected provider and profile.
 
 ## Verify, update, and roll back
 
