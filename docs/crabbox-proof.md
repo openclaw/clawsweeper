@@ -8,9 +8,11 @@
 - Update when: the upstream bundle, local proof gates, or update workflow changes
 
 The complete Crabbox skill at `.agents/skills/crabbox` is generated from the
-recorded `openclaw/agent-skills` commit. Do not edit it locally. ClawSweeper owns
-this pin, verification, update workflow, and the consumer policy below; upstream
-owns the portable skill. A moving upstream branch does not invalidate the pin.
+recorded `openclaw/crabbox` commit. The capture includes `skills/crabbox` and
+the repository root `LICENSE`. Do not edit the snapshot locally. ClawSweeper
+owns the pin, verification, update workflow, and consumer policy below.
+Crabbox owns the portable skill. A moving upstream branch does not invalidate
+the pin.
 
 ## Consumer proof policy
 
@@ -36,10 +38,12 @@ node scripts/sync-crabbox-skill.mjs --revision FULL_UPSTREAM_COMMIT_SHA
 
 Verification fetches the exact recorded commit and compares the entire inventory,
 bytes and executable modes. A trusted local upstream checkout can be selected
-with `--source /path/to/agent-skills`; working-copy edits are never read.
+with `--source /path/to/crabbox`. The updater reads committed files.
 Synchronization validates all source blobs before replacing the snapshot.
 Review the generated diff and pin together, then run verification and normal
-checks. Roll back by restoring both from a previously reviewed commit.
+checks. Roll back by restoring the pin and generated snapshot from a previously
+reviewed commit. Restore the matching updater and guide as well when rolling
+back across the source migration.
 
 The scheduled/manual update workflow opens a PR when the upstream bundle changes;
 it cannot merge. Its existing GitHub App installation token is restricted to this
