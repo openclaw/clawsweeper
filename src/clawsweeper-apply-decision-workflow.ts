@@ -1920,8 +1920,8 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           ? stalePullRequestReviewHead(markdown, currentItemContext(), interruptedPublication)
           : null;
       if (
-        syncCommentsOnly && !exactEventPublication && !isCloseProposal &&
-        item.kind === "pull_request" && decision === "keep_open"
+        syncCommentsOnly && !exactEventPublication && item.kind === "pull_request" &&
+        (interruptedPublication || (!isCloseProposal && decision === "keep_open"))
       ) {
         if (action === "skipped_changed_since_review" && !stalePrReviewHead) continue;
         if (
@@ -2021,7 +2021,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           continue;
         }
       }
-      if (stalePrReviewHead && !isCloseProposal && decision === "keep_open" && !dryRun) {
+      if (stalePrReviewHead && (interruptedPublication || (!isCloseProposal && decision === "keep_open")) && !dryRun) {
         pendingStaleHead = stalePrReviewHead.liveHeadSha;
       }
       if (!restrictedPublication && !publishHeldReview && state === "open" && (exactEventPublication || pendingStaleHead) && !dryRun) {
@@ -2251,7 +2251,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         if (processedCount >= processedLimit) break;
         continue;
       }
-      if (isCloseProposal && stalePrReviewHead) {
+      if (isCloseProposal && stalePrReviewHead && !interruptedPublication) {
         if (
           markChangedSinceReview({
             reason: stalePrReviewHead.reason,
@@ -2261,7 +2261,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           break;
         continue;
       }
-      if (sameSecondCloseActivityIsAmbiguous) {
+      if (sameSecondCloseActivityIsAmbiguous && !interruptedPublication) {
         if (
           markChangedSinceReview({
             reason: "same-second activity requires a fresh review",

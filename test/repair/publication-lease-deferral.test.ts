@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { renderReviewStartStatusComment } from "../../dist/clawsweeper.js";
 import { renderReviewCommentFromReport } from "../../dist/clawsweeper-report-comment-presentation.js";
+import { createApplyGuardActivity } from "../../dist/clawsweeper-apply-guard-activity.js";
 import { parseReviewHistory } from "../../dist/review-history.js";
 import { reviewStartLeaseOwner } from "../../dist/clawsweeper-review-comment-leases.js";
 import {
@@ -278,6 +279,8 @@ for (const scenario of [
   "intake-only native activity",
   "carried history",
   "previous head assignment",
+  "same head handback",
+  "close proposal",
 ] as const) {
   test(`publisher retracts labels left by a PR head change during apply: ${scenario}`, (t) => {
     const root = mkdtempSync(join(tmpdir(), "publication-stale-labels-"));
@@ -285,21 +288,25 @@ for (const scenario of [
     const artifacts = join(root, "artifacts/event");
     mkdirSync(artifacts, { recursive: true });
     const number = 42;
+    const sameHeadHandback = scenario === "same head handback";
+    const closeProposal = scenario === "close proposal";
     const previousHeadAssignment = scenario === "previous head assignment";
     const carriedHistory = scenario === "carried history" || previousHeadAssignment;
+    const missingProof = scenario === "needs proof" || carriedHistory || sameHeadHandback;
     const intakeOnly = scenario === "intake-only native activity";
     const head = (carriedHistory ? "b" : "a").repeat(40);
     const descriptionDrift = scenario.startsWith("description");
     const newerVerdict = scenario.endsWith("newer verdict");
     const preLabelDrift = scenario === "pre-label assignment";
-    const nativeActivityOnly = scenario === "native activity" || intakeOnly || carriedHistory;
+    const nativeActivityOnly =
+      scenario === "native activity" || intakeOnly || carriedHistory || sameHeadHandback;
     const nextHead =
       descriptionDrift || preLabelDrift || nativeActivityOnly ? head : "b".repeat(40);
     const initialLabels = [
       "human-label",
       "P2",
       ...(intakeOnly ? ["clawsweeper:intake:bug"] : []),
-      ...(previousHeadAssignment
+      ...(previousHeadAssignment || sameHeadHandback
         ? ["status: ⏳ waiting on maintainer", "proof: sufficient", "rating: 🦞 diamond lobster"]
         : []),
       ...(preLabelDrift || intakeOnly
@@ -352,29 +359,32 @@ for (const scenario of [
                 .digest("hex"),
             }
           : {}),
+        ...(closeProposal
+          ? { decision: "close", close_reason: "incoherent", action_taken: "proposed_close" }
+          : {}),
         pull_head_sha: head,
         review_lease_owner: owner,
         review_lease_comment_id: String(leaseId),
       }),
       {
-        decision: "keep_open",
-        closeReason: "none",
+        decision: closeProposal ? "close" : "keep_open",
+        closeReason: closeProposal ? "incoherent" : "none",
+        ...(closeProposal ? { closeComment: "The reviewed change is too unclear to act on." } : {}),
         triagePriority: "none",
         nextStep: { kind: "none", text: "" },
-        realBehaviorProof:
-          scenario === "needs proof" || carriedHistory
-            ? {
-                status: "missing",
-                evidenceKind: "none",
-                needsContributorAction: true,
-                summary: "The runtime proof is missing.",
-              }
-            : {
-                status: "sufficient",
-                evidenceKind: "terminal",
-                needsContributorAction: false,
-                summary: "The real runtime transcript demonstrates the change.",
-              },
+        realBehaviorProof: missingProof
+          ? {
+              status: "missing",
+              evidenceKind: "none",
+              needsContributorAction: true,
+              summary: "The runtime proof is missing.",
+            }
+          : {
+              status: "sufficient",
+              evidenceKind: "terminal",
+              needsContributorAction: false,
+              summary: "The real runtime transcript demonstrates the change.",
+            },
         prRating: {
           overallTier: "A",
           proofTier: "A",
@@ -428,31 +438,35 @@ for (const scenario of [
       .replace("review_lease_comment_id: 100", "review_lease_comment_id: 75");
     const originHead = "a".repeat(40);
     const originReviewedAt = new Date(Date.parse(reviewedAt) - 240_000).toISOString();
-    const originBody = carriedHistory
-      ? reportWithSyncedReviewComment(
-          withReviewRecord(
-            previousReport
-              .replace(head, originHead)
-              .replace(new Date(Date.parse(reviewedAt) - 120_000).toISOString(), originReviewedAt),
-            {
-              decision: "keep_open",
-              closeReason: "none",
-              nextStep: { kind: "maintainer", text: "Verify the product direction." },
-              realBehaviorProof: {
-                status: "sufficient",
-                evidenceKind: "terminal",
-                needsContributorAction: false,
-                summary: "The real runtime transcript demonstrates the change.",
+    const originBody =
+      carriedHistory || sameHeadHandback
+        ? reportWithSyncedReviewComment(
+            withReviewRecord(
+              previousReport
+                .replace(head, originHead)
+                .replace(
+                  new Date(Date.parse(reviewedAt) - 120_000).toISOString(),
+                  originReviewedAt,
+                ),
+              {
+                decision: "keep_open",
+                closeReason: "none",
+                nextStep: { kind: "maintainer", text: "Verify the product direction." },
+                realBehaviorProof: {
+                  status: "sufficient",
+                  evidenceKind: "terminal",
+                  needsContributorAction: false,
+                  summary: "The real runtime transcript demonstrates the change.",
+                },
+                overallCorrectness: "patch is correct",
               },
-              overallCorrectness: "patch is correct",
-            },
-          ),
-          number,
-        ).comment
-      : undefined;
+            ),
+            number,
+          ).comment
+        : undefined;
     const origin = originBody ? { user: lease.user, body: originBody } : undefined;
     const previousBody =
-      previousHeadAssignment && originBody
+      (previousHeadAssignment || sameHeadHandback) && originBody
         ? originBody
         : markedReviewCommentForTest(
             number,
@@ -477,6 +491,10 @@ for (const scenario of [
       reviewedAt: originReviewedAt,
       kind: "waiting_on_maintainer",
     };
+    if (sameHeadHandback) {
+      assert.equal(durableReviewCausalIdentity(origin, number)?.assignedToMaintainer, true);
+      assert.equal(durableReviewCausalIdentity(origin, number)?.headSha, head);
+    }
     if (carriedHistory) {
       assert.equal(durableReviewCausalIdentity(origin, number)?.assignedToMaintainer, true);
       const previousIdentity = previousReviewForRender(
@@ -506,11 +524,24 @@ for (const scenario of [
                 created_at: new Date(Date.parse(reviewedAt) + 30_000).toISOString(),
               },
             ]
-          : [],
+          : sameHeadHandback
+            ? [
+                {
+                  event: "labeled",
+                  label: { name: "status: ⏳ waiting on maintainer" },
+                  actor: { login: "clawsweeper[bot]", type: "Bot" },
+                  created_at: originReviewedAt,
+                },
+              ]
+            : [],
         mutations: [],
         comments: [
           lease,
-          ...(scenario === "history" || carriedHistory || preLabelDrift || intakeOnly
+          ...(scenario === "history" ||
+          carriedHistory ||
+          sameHeadHandback ||
+          preLabelDrift ||
+          intakeOnly
             ? [
                 {
                   ...lease,
@@ -545,6 +576,10 @@ const item = { number: 42, title: "Review publication", body: state.body ?? "", 
 if (args[0] === "issue" && args[1] === "edit") {
   const add = args.includes("--add-label") ? args[args.indexOf("--add-label")+1].split(",") : [];
   const remove = args.includes("--remove-label") ? args[args.indexOf("--remove-label")+1].split(",") : [];
+  if (${sameHeadHandback}) for (const [event, names] of [["unlabeled", remove], ["labeled", add]]) {
+    for (const name of names) state.timeline.push({ event, label: { name },
+      actor: { login: "clawsweeper[bot]", type: "Bot" }, created_at: new Date().toISOString() });
+  }
   state.labels = [...new Set([...state.labels.filter(label => !remove.includes(label)), ...add])];
   state.mutations.push({ kind: "labels", add, remove, labels: state.labels });
   if (add.length || (${intakeOnly} && remove.includes("clawsweeper:intake:bug"))) {
@@ -608,7 +643,10 @@ else throw new Error("unexpected transport request: " + JSON.stringify(args));
               EXACT_REVIEW_WORK_ROOT: root,
               CLAWSWEEPER_CODE_ROOT: process.cwd(),
               EXACT_EVENT_PUBLICATION: "true",
-              REVIEW_ONLY: scenario === "history" || carriedHistory ? "false" : "true",
+              REVIEW_ONLY:
+                scenario === "history" || carriedHistory || sameHeadHandback || closeProposal
+                  ? "false"
+                  : "true",
               EXACT_REVIEW_BATCH_MUTATION_OUTPUT: join(root, "result.json"),
               EXACT_REVIEW_BATCH_ITEM_KEY: "openclaw/openclaw#42",
               EXACT_REVIEW_BATCH_REVISION: "1",
@@ -632,8 +670,7 @@ else throw new Error("unexpected transport request: " + JSON.stringify(args));
       assert.deepEqual(state.reviews, [nativeReview]);
       assert.equal(state.head, nextHead);
     }
-    const expectedLabel =
-      scenario === "needs proof" || carriedHistory ? "status: 📣 needs proof" : "proof: sufficient";
+    const expectedLabel = missingProof ? "status: 📣 needs proof" : "proof: sufficient";
     if (!preLabelDrift && !intakeOnly) {
       assert.ok(state.mutations.some((m) => m.kind === "labels" && m.add.includes(expectedLabel)));
     }
@@ -696,6 +733,17 @@ else throw new Error("unexpected transport request: " + JSON.stringify(args));
     const staleBody =
       state.comments.find((c) => /stale review; fresh review needed/.test(c.body))?.body ?? "";
     assert.match(staleBody, /was interrupted/);
+    if (closeProposal) {
+      const noticeIndex = state.mutations.findIndex(
+        (mutation) =>
+          mutation.kind === "comment" &&
+          mutation.body.includes("stale review; fresh review needed"),
+      );
+      const removalIndex = state.mutations.findIndex(
+        (mutation) => mutation.kind === "labels" && mutation.remove.includes(expectedLabel),
+      );
+      assert.ok(noticeIndex >= 0 && removalIndex > noticeIndex);
+    }
     if (nativeActivityOnly) {
       assert.equal(state.head, head);
       assert.equal(state.body ?? "", "");
@@ -720,13 +768,19 @@ else throw new Error("unexpected transport request: " + JSON.stringify(args));
       assert.ok(history.cycles.some((cycle) => cycle.sha === "c".repeat(40)));
       assert.match(staleBody, /prior_handoff=ready_for_maintainer_look/);
     }
+    const handbackAfterCleanup = sameHeadHandback
+      ? previousReviewForRender(
+          state.comments.find((c) => c.id === 300),
+          number,
+        )
+      : null;
     const carriedAfterCleanup = carriedHistory
       ? previousReviewForRender(
           state.comments.find((c) => c.id === 300),
           number,
         )
       : null;
-    if (scenario === "ready" || scenario === "history" || carriedHistory) {
+    if (scenario === "ready" || scenario === "history" || carriedHistory || sameHeadHandback) {
       state.comments.push({
         ...lease,
         id: 500,
@@ -744,10 +798,10 @@ else throw new Error("unexpected transport request: " + JSON.stringify(args));
       writeFileSync(join(artifacts, number + ".md"), replacementReport);
       publish();
       const replacement = JSON.parse(readFileSync(statePath, "utf8"));
-      assert.equal(replacement.labels.includes("proof: sufficient"), !carriedHistory);
+      assert.equal(replacement.labels.includes("proof: sufficient"), !missingProof);
       assert.ok(
         replacement.labels.includes(
-          carriedHistory ? "status: 📣 needs proof" : "status: 👀 ready for maintainer look",
+          missingProof ? "status: 📣 needs proof" : "status: 👀 ready for maintainer look",
         ),
       );
       assert.ok(replacement.labels.includes("human-label"));
@@ -769,6 +823,35 @@ else throw new Error("unexpected transport request: " + JSON.stringify(args));
             replacementState: "needs-changes",
           },
         );
+      }
+      if (sameHeadHandback) {
+        const completed = replacement.comments.find((c) => c.id === 300);
+        const guard = createApplyGuardActivity({
+          targetRepo: () => "example/project",
+          ghJson: ([, path]: string[]) =>
+            path.includes("actions/runs?") ? { workflow_runs: [] } : { head: { sha: head } },
+          ghPaged: (path: string) =>
+            path.endsWith("/timeline") ? replacement.timeline : replacement.comments,
+        } as never).inactivityHandoffBlock(
+          { number, kind: "pull_request", labels: replacement.labels },
+          30,
+          "low_signal_unmergeable_pr",
+        );
+        const handback = { kind: "waiting_on_maintainer", reviewedAt: originReviewedAt };
+        assert.equal(
+          durableReviewCausalIdentity(completed, number)?.assignedToMaintainer,
+          undefined,
+        );
+        assert.deepEqual(
+          {
+            afterCleanup: handbackAfterCleanup?.handback ?? null,
+            afterReplacement: durableReviewCausalIdentity(completed, number)?.handback ?? null,
+            graceVerified: guard?.closePolicyHoldVerified ?? false,
+          },
+          { afterCleanup: handback, afterReplacement: handback, graceVerified: true },
+        );
+        assert.match(completed.body, / handback=waiting_on_maintainer handoff_reviewed_at=/);
+        assert.match(guard?.reason ?? "", /30 days since removal/);
       }
       if (scenario === "history") {
         assert.equal(

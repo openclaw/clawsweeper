@@ -324,7 +324,7 @@ async function publishEventResult(options: EventOptions): Promise<void> {
     requeueLatestExpected &&
     applyDisposition === "source_drift" &&
     itemKind === "pull_request" &&
-    reviewedDecision?.decision === "keep_open" &&
+    (reviewedDecision?.decision === "keep_open" || reviewedDecision?.decision === "close") &&
     exactActions.some(
       (action) => action.sourceDriftVerified && action.reviewLabelsPublished === true,
     )

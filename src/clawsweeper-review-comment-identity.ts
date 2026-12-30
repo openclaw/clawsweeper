@@ -152,13 +152,14 @@ export function stalePullRequestReviewComment(options: {
     kind &&
     (previous.headSha === reportHeadSha || reportHeadSha === liveHeadSha)
       ? { sha: previous.headSha, reviewedAt: previous.reviewedAt, kind }
-      : (previous?.state === null || previous?.state === "needs-changes") &&
-          previous.headSha === liveHeadSha
-        ? previous.priorHead
+      : previous?.headSha === liveHeadSha
+        ? ((previous.state === null || previous.state === "needs-changes"
+            ? previous.priorHead
+            : undefined) ??
+          (previous.handback ? { sha: liveHeadSha, ...previous.handback } : undefined))
         : undefined;
   const handoff =
     prior &&
-    prior.sha !== liveHeadSha &&
     (prior.sha === reportHeadSha || reportHeadSha === liveHeadSha) &&
     /^[a-f0-9]{40}$/.test(liveHeadSha)
       ? prior

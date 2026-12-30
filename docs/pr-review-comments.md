@@ -1152,6 +1152,11 @@ verified assignment in these same fields, whether it is still published on the o
 head or already carried by the current head: `reviewed_sha` remains the original
 assigned head and `current_sha` remains the head returned to the author. The notice
 reader and replacement verdict retain that context without creating a new hold.
+When the assignment and interrupted review share a head, the same stale attributes
+carry a historical `handback` rather than `priorHead`. The replacement verdict
+retains `handback` and `handoff_reviewed_at`; inactivity checks still require the
+matching dated label removal to establish grace. The stale notice is not an active
+maintainer assignment or an independent release.
 
 When a required check also blocks a verified return to the author, the
 review state and history record `needs-changes` for the handback. The human
@@ -1208,6 +1213,10 @@ publication confirms that this attempt changed labels owned by stale-review clea
 the publisher uses guarded comment-only cleanup to retire the stale verdict's
 managed label set, not just the changed labels, even when the head is unchanged.
 Unrelated labels and newer verified verdicts remain protected by the existing guards.
+This also covers eligible close-result reviews that wrote labels before source drift.
+Their cleanup is comment-only, pins current activity and publishes the stale notice
+before label removal. It does not execute the close proposal or relax normal close
+admission and freshness checks.
 Drift before a label write only requeues the attempt and preserves the prior
 verdict and labels. Intake-only label changes do not authorize that cleanup, and
 unconfirmed writes do not establish a publication receipt. The notice names a
