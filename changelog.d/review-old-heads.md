@@ -1,0 +1,1 @@
+- ClawSweeper now reviews pull requests that are months behind their base instead of failing while it reads file sizes.

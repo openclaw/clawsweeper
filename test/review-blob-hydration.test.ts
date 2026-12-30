@@ -4479,3 +4479,23 @@ test("large pinned deltas hydrate historical blobs after head checkout and produ
     rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+test("a review checkout waits for the blob sizes of a head far behind its base", () => {
+  const fixture = partialCloneFixture();
+  try {
+    let allowedMs = 0;
+    materializePullRequestReviewTree({
+      targetDir: fixture.target,
+      worktreeDir: join(fixture.root, "review-tree"),
+      itemNumber: 982,
+      headSha: fixture.headSha,
+      resolveBlobSizes: (ids, timeoutMs) => {
+        allowedMs = Math.max(allowedMs, timeoutMs);
+        return resolveFixtureBlobSizes(fixture.source)(ids);
+      },
+    });
+    assert.ok(allowedMs > 60_000, `only ${allowedMs} ms allowed`);
+  } finally {
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
