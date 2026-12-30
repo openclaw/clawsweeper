@@ -1,4 +1,4 @@
-import { durableReviewCausalIdentity } from "./clawsweeper-review-comment-state.js";
+import { previousReviewForRender } from "./clawsweeper-review-comment-state.js";
 import { CLAWSWEEPER_APP_BOT_LOGINS } from "./clawsweeper-bot-identity.js";
 import {
   NEEDS_MAINTAINER_REVIEW_LABEL,
@@ -442,14 +442,15 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
           (comment) =>
             CLAWSWEEPER_APP_BOT_LOGINS.has(login(comment.user)?.toLowerCase() ?? "") &&
             typeof comment.body === "string" &&
-            comment.body.includes("<!-- clawsweeper-review-state:"),
+            (comment.body.includes("<!-- clawsweeper-review-state:") ||
+              comment.body.includes("<!-- clawsweeper-review-status:stale ")),
         )
         .sort(
           (a, b) =>
             (githubActivityTimestampMs(b) ?? 0) - (githubActivityTimestampMs(a) ?? 0) ||
             Number(b.id) - Number(a.id),
         )[0];
-      const review = durableReviewCausalIdentity(latest, item.number);
+      const review = previousReviewForRender(latest, item.number);
       if (!review || review.headSha !== headSha) return unavailable;
       const status = statuses.find((s) =>
         s.kind === "ready_for_maintainer_look"

@@ -2506,7 +2506,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         const mutationBoundaryGuard = applyCanonicalCommentSyncGuard(true);
         if (mutationBoundaryGuard.stopApply) break;
         if (mutationBoundaryGuard.skipCurrentItem) continue;
-        if (changedSinceReviewDuplicateCommentRepair && !staleCanonicalCommentSyncPending) {
+        if (changedSinceReviewDuplicateCommentRepair && !staleCanonicalCommentSyncPending && !interruptedPublication) {
           needsReviewCommentSync = false;
         }
         if (!wasStaleCanonicalCommentSyncPending && staleCanonicalCommentSyncPending) {

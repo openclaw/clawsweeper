@@ -1155,7 +1155,9 @@ reader and replacement verdict retain that context without creating a new hold.
 When the assignment and interrupted review share a head, the same stale attributes
 carry a historical `handback` rather than `priorHead`. The replacement verdict
 retains `handback` and `handoff_reviewed_at`; inactivity checks still require the
-matching dated label removal to establish grace. The stale notice is not an active
+matching dated label removal to establish grace, including while the trusted stale
+notice is live before replacement publication. An untrusted notice or missing
+matching removal cannot establish that grace. The stale notice is not an active
 maintainer assignment or an independent release.
 
 When a required check also blocks a verified return to the author, the
@@ -1216,7 +1218,9 @@ Unrelated labels and newer verified verdicts remain protected by the existing gu
 This also covers eligible close-result reviews that wrote labels before source drift.
 Their cleanup is comment-only, pins current activity and publishes the stale notice
 before label removal. It does not execute the close proposal or relax normal close
-admission and freshness checks.
+admission and freshness checks. Duplicate-result cleanup still verifies the live
+canonical PR; suppression of an obsolete duplicate verdict does not suppress the
+interrupted stale notice or its post-comment label removal.
 Drift before a label write only requeues the attempt and preserves the prior
 verdict and labels. Intake-only label changes do not authorize that cleanup, and
 unconfirmed writes do not establish a publication receipt. The notice names a

@@ -18,6 +18,7 @@ import { itemSourceRevisionSha256 } from "../../dist/clawsweeper-source-revision
 import { createReviewedPrActivityCursor } from "../../dist/review-activity-cursor.js";
 import { stableJson } from "../../dist/stable-json.js";
 import {
+  canonicalPullRequestClusterForTest,
   markedReviewCommentForTest,
   reportFrontMatter,
   reportWithSyncedReviewComment,
@@ -281,6 +282,7 @@ for (const scenario of [
   "previous head assignment",
   "same head handback",
   "close proposal",
+  "duplicate close proposal",
 ] as const) {
   test(`publisher retracts labels left by a PR head change during apply: ${scenario}`, (t) => {
     const root = mkdtempSync(join(tmpdir(), "publication-stale-labels-"));
@@ -289,7 +291,11 @@ for (const scenario of [
     mkdirSync(artifacts, { recursive: true });
     const number = 42;
     const sameHeadHandback = scenario === "same head handback";
-    const closeProposal = scenario === "close proposal";
+    const duplicateClose = scenario === "duplicate close proposal";
+    const closeProposal = scenario === "close proposal" || duplicateClose;
+    const repo = "openclaw/openclaw";
+    const canonicalUrl = `https://github.com/${repo}/pull/${number + 1}`;
+    const closeReason = duplicateClose ? "duplicate_or_superseded" : "incoherent";
     const previousHeadAssignment = scenario === "previous head assignment";
     const carriedHistory = scenario === "carried history" || previousHeadAssignment;
     const missingProof = scenario === "needs proof" || carriedHistory || sameHeadHandback;
@@ -338,10 +344,11 @@ for (const scenario of [
     const statePath = join(root, "github.json");
     const report = withReviewRecord(
       reportFrontMatter({
+        repository: repo,
         type: "pull_request",
         number,
         title: "Review publication",
-        url: "https://example.test/openclaw/openclaw/pull/42",
+        url: `https://example.test/${repo}/pull/42`,
         review_status: "complete",
         local_checkout_access: "verified",
         author: "contributor",
@@ -360,7 +367,7 @@ for (const scenario of [
             }
           : {}),
         ...(closeProposal
-          ? { decision: "close", close_reason: "incoherent", action_taken: "proposed_close" }
+          ? { decision: "close", close_reason: closeReason, action_taken: "proposed_close" }
           : {}),
         pull_head_sha: head,
         review_lease_owner: owner,
@@ -368,8 +375,17 @@ for (const scenario of [
       }),
       {
         decision: closeProposal ? "close" : "keep_open",
-        closeReason: closeProposal ? "incoherent" : "none",
-        ...(closeProposal ? { closeComment: "The reviewed change is too unclear to act on." } : {}),
+        closeReason: closeProposal ? closeReason : "none",
+        ...(closeProposal
+          ? {
+              closeComment: duplicateClose
+                ? `The canonical change is maintained in ${canonicalUrl}.`
+                : "The reviewed change is too unclear to act on.",
+            }
+          : {}),
+        ...(duplicateClose
+          ? { rootCauseCluster: JSON.parse(canonicalPullRequestClusterForTest(canonicalUrl)) }
+          : {}),
         triagePriority: "none",
         nextStep: { kind: "none", text: "" },
         realBehaviorProof: missingProof
@@ -513,6 +529,9 @@ for (const scenario of [
       statePath,
       JSON.stringify({
         head,
+        state: "open",
+        canonicalReads: 0,
+        closeAttempts: 0,
         labels: initialLabels,
         timeline: preLabelDrift
           ? [
@@ -567,13 +586,20 @@ const endpoint = args[1] === "-i" ? args[2] : args[1];
 const method = args.includes("--method") ? args[args.indexOf("--method") + 1] : "GET";
 const response = (value, status = 200) => console.log((losslessRead ? "HTTP/1.1 " + status + "\\r\\nContent-Type: application/json\\r\\n\\r\\n" : "") + JSON.stringify(value));
 const comments = state.comments;
-const item = { number: 42, title: "Review publication", body: state.body ?? "", state: "open", locked: false,
+const item = { number: 42, title: "Review publication", body: state.body ?? "", state: state.state, locked: false,
   created_at: "2026-04-01T00:00:00Z", updated_at: ${JSON.stringify(reviewedAt)}, author_association: "CONTRIBUTOR",
   user: { login: "contributor" }, labels: state.labels, comments: comments.length, pull_request: {},
-  html_url: "https://example.test/openclaw/openclaw/pull/42", head: { sha: state.head, ref: "branch", repo: { full_name: "fork/repo" } },
-  base: { sha: "c".repeat(40), ref: "main", repo: { full_name: "openclaw/openclaw" } }, changed_files: 1,
+  html_url: ${JSON.stringify(`https://example.test/${repo}/pull/42`)}, head: { sha: state.head, ref: "branch", repo: { full_name: "fork/repo" } },
+  base: { sha: "c".repeat(40), ref: "main", repo: { full_name: ${JSON.stringify(repo)} } }, changed_files: 1,
   commits: 1, review_comments: 0, additions: 1, deletions: 1, draft: false, mergeable: true, mergeable_state: "clean" };
-if (args[0] === "issue" && args[1] === "edit") {
+if (args.includes("close") || (method === "PATCH" && /\\/(issues|pulls)\\/42$/.test(endpoint))) {
+  state.closeAttempts++; save(); throw new Error("unexpected close mutation");
+} else if (${duplicateClose} && /\\/pulls\\/43$/.test(endpoint)) {
+  state.canonicalReads++; save();
+  response({ ...item, number: 43, title: "Canonical change", body: "Carries the same change.",
+    html_url: ${JSON.stringify(canonicalUrl)}, state: "open", merged_at: null,
+    labels: ["proof: sufficient"], head: { ...item.head, sha: "d".repeat(40) } });
+} else if (args[0] === "issue" && args[1] === "edit") {
   const add = args.includes("--add-label") ? args[args.indexOf("--add-label")+1].split(",") : [];
   const remove = args.includes("--remove-label") ? args[args.indexOf("--remove-label")+1].split(",") : [];
   if (${sameHeadHandback}) for (const [event, names] of [["unlabeled", remove], ["labeled", add]]) {
@@ -632,7 +658,7 @@ else throw new Error("unexpected transport request: " + JSON.stringify(args));
           {
             env: {
               ...process.env,
-              TARGET_REPO: "openclaw/openclaw",
+              TARGET_REPO: repo,
               ITEM_NUMBER: String(number),
               GH_HOST: "github.localhost",
               GH_CONFIG_DIR: join(root, "gh-config"),
@@ -648,7 +674,7 @@ else throw new Error("unexpected transport request: " + JSON.stringify(args));
                   ? "false"
                   : "true",
               EXACT_REVIEW_BATCH_MUTATION_OUTPUT: join(root, "result.json"),
-              EXACT_REVIEW_BATCH_ITEM_KEY: "openclaw/openclaw#42",
+              EXACT_REVIEW_BATCH_ITEM_KEY: `${repo}#42`,
               EXACT_REVIEW_BATCH_REVISION: "1",
               EXACT_REVIEW_BATCH_CLAIM_GENERATION: "1",
             },
@@ -727,6 +753,11 @@ else throw new Error("unexpected transport request: " + JSON.stringify(args));
       assert.equal(state.mutations.filter((m) => m.kind === "labels").length, 1);
       return;
     }
+    if (closeProposal) {
+      assert.equal(state.state, "open");
+      assert.equal(state.closeAttempts, 0);
+      if (duplicateClose) assert.ok(state.canonicalReads > 0);
+    }
     assert.deepEqual(state.labels.sort(), ["P2", "human-label"]);
     assert.ok(state.comments.some((c) => /stale review; fresh review needed/.test(c.body)));
     assert.ok(!state.comments.some((c) => /clawsweeper-verdict:/.test(c.body)));
@@ -774,6 +805,37 @@ else throw new Error("unexpected transport request: " + JSON.stringify(args));
           number,
         )
       : null;
+    if (sameHeadHandback) {
+      const staleComment = state.comments.find((comment) => comment.id === 300);
+      assert.equal(handbackAfterCleanup?.state, null);
+      assert.equal(handbackAfterCleanup?.assignedToMaintainer, undefined);
+      assert.deepEqual(handbackAfterCleanup?.handback, {
+        kind: "waiting_on_maintainer",
+        reviewedAt: originReviewedAt,
+      });
+      const handoffBlock = (timeline = state.timeline, comments = state.comments) =>
+        createApplyGuardActivity({
+          targetRepo: () => repo,
+          ghJson: ([, path]: string[]) =>
+            path.includes("actions/runs?") ? { workflow_runs: [] } : { head: { sha: head } },
+          ghPaged: (path: string) => (path.endsWith("/timeline") ? timeline : comments),
+        } as never).inactivityHandoffBlock(
+          { number, kind: "pull_request", labels: state.labels },
+          30,
+          "low_signal_unmergeable_pr",
+        );
+      const withoutMatchingRemoval = state.timeline.filter(
+        (event) =>
+          event.event !== "unlabeled" || event.label?.name !== "status: ⏳ waiting on maintainer",
+      );
+      assert.equal(handoffBlock(withoutMatchingRemoval), null);
+      const untrusted = { ...staleComment, user: { login: "contributor", type: "User" } };
+      assert.equal(previousReviewForRender(untrusted, number), null);
+      assert.equal(handoffBlock(state.timeline, [untrusted]), null);
+      const liveStaleGuard = handoffBlock();
+      assert.equal(liveStaleGuard?.closePolicyHoldVerified, true);
+      assert.match(liveStaleGuard?.reason ?? "", /30 days since removal/);
+    }
     const carriedAfterCleanup = carriedHistory
       ? previousReviewForRender(
           state.comments.find((c) => c.id === 300),
