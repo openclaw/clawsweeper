@@ -9,8 +9,12 @@ import { pathToFileURL } from "node:url";
 const source = process.cwd();
 const productHoldProof = process.env.PROOF_PRODUCT_DIRECTION_HOLD === "1";
 const lowSignalHoldProof = process.env.PROOF_LOW_SIGNAL_HOLD === "1";
+const promotionHoldProof = process.env.PROOF_PROMOTION_HOLD === "1";
 const holdProof =
-  productHoldProof || lowSignalHoldProof || process.env.PROOF_CLOSE_POLICY_HOLD === "1";
+  productHoldProof ||
+  lowSignalHoldProof ||
+  promotionHoldProof ||
+  process.env.PROOF_CLOSE_POLICY_HOLD === "1";
 const targetRepo = holdProof ? "openclaw/openclaw" : "openclaw/clawsweeper";
 const staleProof = process.env.PROOF_STALE_REVIEW_PUBLICATION === "1";
 const publisherProof = staleProof || holdProof || process.env.PROOF_ACTIVE_LEASE_DEFERRAL === "1";
@@ -109,58 +113,63 @@ const results = [];
 const replayNow = Date.now();
 const candidateBoundaryReads = {};
 const deferralStepOutputs = {};
-for (const kind of productHoldProof || lowSignalHoldProof
+for (const kind of productHoldProof || lowSignalHoldProof || promotionHoldProof
   ? ["pull_request"]
   : ["issue", "pull_request"]) {
-  for (const [variant, dist, newerLive] of lowSignalHoldProof
+  for (const [variant, dist, newerLive] of promotionHoldProof
     ? [
         ["baseline", baseline, false],
         ["candidate", candidate, false],
-        ["changed-source", candidate, false],
       ]
-    : holdProof
+    : lowSignalHoldProof
       ? [
           ["baseline", baseline, false],
           ["candidate", candidate, false],
-          ["missing-evidence", candidate, false],
-          ["read-failure", candidate, false],
           ["changed-source", candidate, false],
-          ["incomplete-receipt", candidate, false],
-          ...(kind === "pull_request" ? [["changed-during-apply", candidate, false]] : []),
-          ...(productHoldProof
-            ? [
-                ["young-pr", candidate, false],
-                ["disabled-policy", candidate, false],
-              ]
-            : []),
         ]
-      : staleProof
+      : holdProof
         ? [
-            ["baseline", baseline, true],
-            ["candidate", candidate, true],
-            ["equal-time", candidate, true],
-            ["older-live", candidate, false],
-            ["unknown-owner", candidate, true],
-            ["missing-source", candidate, true],
-            ["different-source", candidate, true],
-            ["duplicate-version", candidate, true],
-            ...(kind === "pull_request" ? [["inconsistent-state", candidate, true]] : []),
-            ["read-failure", candidate, true],
-            ["changed-source", candidate, true],
+            ["baseline", baseline, false],
+            ["candidate", candidate, false],
+            ["missing-evidence", candidate, false],
+            ["read-failure", candidate, false],
+            ["changed-source", candidate, false],
+            ["incomplete-receipt", candidate, false],
+            ...(kind === "pull_request" ? [["changed-during-apply", candidate, false]] : []),
+            ...(productHoldProof
+              ? [
+                  ["young-pr", candidate, false],
+                  ["disabled-policy", candidate, false],
+                ]
+              : []),
           ]
-        : deferralProof
+        : staleProof
           ? [
-              ["baseline", baseline, false],
-              ["candidate", candidate, false],
+              ["baseline", baseline, true],
+              ["candidate", candidate, true],
+              ["equal-time", candidate, true],
+              ["older-live", candidate, false],
+              ["unknown-owner", candidate, true],
+              ["missing-source", candidate, true],
+              ["different-source", candidate, true],
+              ["duplicate-version", candidate, true],
+              ...(kind === "pull_request" ? [["inconsistent-state", candidate, true]] : []),
+              ["read-failure", candidate, true],
+              ["changed-source", candidate, true],
             ]
-          : [
-              ["baseline", baseline, false],
-              ["candidate", candidate, false],
-              ["newer-live-control", candidate, true],
-              ["no-original-lease", candidate, false],
-              ["expired-original-lease", candidate, false],
-              ["lease-replaced-at-boundary", candidate, false],
-            ]) {
+          : deferralProof
+            ? [
+                ["baseline", baseline, false],
+                ["candidate", candidate, false],
+              ]
+            : [
+                ["baseline", baseline, false],
+                ["candidate", candidate, false],
+                ["newer-live-control", candidate, true],
+                ["no-original-lease", candidate, false],
+                ["expired-original-lease", candidate, false],
+                ["lease-replaced-at-boundary", candidate, false],
+              ]) {
     const name = kind + "-" + variant;
     const root = join(out, name);
     mkdirSync(join(root, "items"), { recursive: true });
@@ -221,12 +230,29 @@ for (const kind of productHoldProof || lowSignalHoldProof
                 nextSteps: [],
               },
             }
-          : {},
+          : promotionHoldProof
+            ? { mergeRiskLabels: ["merge-risk: 🚨 security-boundary"] }
+            : {},
       );
     if (productHoldProof && variant === "missing-evidence") issue.created_at = "invalid";
     if (productHoldProof && variant === "young-pr")
       issue.created_at = new Date(now - 10 * 86400000).toISOString();
-    const labelReport = proofReport({ type: kind, reviewed_at: reportAt });
+    const promotionFields = promotionHoldProof
+      ? {
+          decision: "keep_open",
+          action_taken: "kept_open",
+          close_reason: "none",
+          merge_risk_options: JSON.stringify([
+            {
+              title: "Pause this branch",
+              body: "A maintainer can pause it.",
+              category: "pause_or_close",
+              recommended: true,
+            },
+          ]),
+        }
+      : {};
+    const labelReport = proofReport({ type: kind, reviewed_at: reportAt, ...promotionFields });
     const labelDecision = reportReviewDecision(labelReport);
     const labelNames =
       kind === "issue"
@@ -235,6 +261,13 @@ for (const kind of productHoldProof || lowSignalHoldProof
             nextPrRatingLabels([], labelDecision.prRating),
             prStatusLabelKindFromReport(labelReport, { comments: [], timeline: [] }, []),
           );
+    if (promotionHoldProof)
+      labelNames.splice(
+        0,
+        labelNames.length,
+        ...labelNames.filter((name) => !name.startsWith("status:")),
+        "merge-risk: 🚨 security-boundary",
+      );
     issue.labels = labelNames.map((name) => ({ name }));
     const humanComment = {
       id: 6161755397,
@@ -290,13 +323,16 @@ for (const kind of productHoldProof || lowSignalHoldProof
             ...(variant === "incomplete-receipt" ? {} : { review_timeline_revision: hash("[]") }),
           }
         : {}),
+      ...promotionFields,
     };
     const report = proofReport(fields);
     let durable = reportWithSyncedReviewComment(
       proofReport({
         ...fields,
         reviewed_at: liveAt,
-        ...(productHoldProof || lowSignalHoldProof ? { pull_head_sha: "c".repeat(40) } : {}),
+        ...(productHoldProof || lowSignalHoldProof || promotionHoldProof
+          ? { pull_head_sha: "c".repeat(40) }
+          : {}),
         review_lease_owner: "github-run-previous-1",
       }),
       number,
@@ -523,6 +559,8 @@ for (const kind of productHoldProof || lowSignalHoldProof
         // The stale replay's producer lease is already gone; owned cleanup ends here.
         if (staleProof && index < 0 && Number(match[1]) === leaseId && req.method === "GET")
           return send({ message: "Not Found" }, 404);
+        if (promotionHoldProof && Number(match[1]) === leaseId && req.method === "GET")
+          return index < 0 ? send({ message: "Not Found" }, 404) : send(comments[index]);
         if (index >= 0 && req.method === "PATCH") {
           const payload = JSON.parse(text);
           if (Number(match[1]) === 6161755396) {
@@ -576,8 +614,9 @@ for (const kind of productHoldProof || lowSignalHoldProof
             CLAWSWEEPER_OBSOLETE_FIX_PR_CLOSE_ENABLED: "true",
             CLAWSWEEPER_UNCONFIRMED_PRODUCT_DIRECTION_CLOSE_ENABLED:
               variant === "disabled-policy" ? "false" : "true",
-            CLOSE_REASONS:
-              "stale_insufficient_info,obsolete_fix_pr,unconfirmed_product_direction,low_signal_unmergeable_pr",
+            CLOSE_REASONS: promotionHoldProof
+              ? "all"
+              : "stale_insufficient_info,obsolete_fix_pr,unconfirmed_product_direction,low_signal_unmergeable_pr",
             EXACT_REVIEW_BATCH_ITEM_KEY: "proof-member",
             EXACT_REVIEW_BATCH_REVISION: "1",
             EXACT_REVIEW_BATCH_CLAIM_GENERATION: "1",
@@ -730,6 +769,20 @@ for (const kind of productHoldProof || lowSignalHoldProof
         assert.equal(actions[0]?.newerReviewTupleVerified, undefined);
         assert.equal(batchOutcome?.kind, "permanent_failure");
         assert.equal(batchOutcome?.reasonCode, "unknown_failure");
+      }
+    } else if (promotionHoldProof) {
+      assert.equal(code, 0, stderr + stdout);
+      if (variant === "baseline") {
+        assert.equal(actions[0]?.action, "skipped_protected_label");
+        assert.equal(patches.length, 0, JSON.stringify(result));
+      } else {
+        assert.equal(actions[0]?.action, "review_comment_synced", JSON.stringify(result));
+        assert.equal(patches.length, 1, JSON.stringify(result));
+        assert.ok(resultingBody.includes(`sha=${head}`));
+        assert.doesNotMatch(
+          resultingBody,
+          /closing this|clawsweeper-(?:verdict:close|action:close)/i,
+        );
       }
     } else if (lowSignalHoldProof) {
       assert.equal(code, 0, stderr + stdout);
