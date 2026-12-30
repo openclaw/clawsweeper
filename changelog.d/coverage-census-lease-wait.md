@@ -1,0 +1,1 @@
+- Keep the weekly review coverage summary from failing when another scheduled run is already collecting coverage.
