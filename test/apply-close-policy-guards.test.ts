@@ -92,6 +92,95 @@ test("inactivity windows restart on release, fail closed on missing history and 
     assert.equal(guard.inactivityHandoffBlock({ ...subject, labels }, 60), null);
   }
 });
+test("fresh issue handoffs block inactivity in every same-second label order", () => {
+  const wait = "status: ⏳ waiting on maintainer";
+  const ask = "clawsweeper:needs-info";
+  const route = "clawsweeper:needs-maintainer-review";
+  const ago = (days: number) => new Date(Date.now() - days * 86400000).toISOString();
+  const at = ago(1);
+  const change = (event: string, name: string, created_at = at) => ({
+    event,
+    label: { name },
+    created_at,
+  });
+  for (const closeReason of ["stale_insufficient_info", "stale_version_bug"]) {
+    const check = (labels: string[], timeline: ReturnType<typeof change>[]) => {
+      const guard = createApplyGuardActivity({
+        targetRepo: () => currentItem.repo,
+        ghPaged: () => timeline,
+        ghJson: () => assert.fail("unexpected PR read"),
+      } as never);
+      return evaluateApplyClosePolicy(
+        { ...guard, closeReasonEnabled: () => true } as never,
+        {
+          item: { ...currentItem, kind: "issue", labels },
+          number: currentItem.number,
+          state: "open",
+          phase: "before-canonical",
+          isCloseProposal: true,
+          closeReason,
+          applyKind: "all",
+          applyCloseReasons: null,
+          syncCommentsOnly: false,
+          comments: [],
+          currentStaleVersionBugBlock: () => null,
+          markdown: "",
+        } as never,
+      ).block;
+    };
+    for (const target of [route, "clawsweeper:needs-product-decision"]) {
+      for (const request of [ask, "clawsweeper:needs-live-repro", "clawsweeper:queueable-fix"]) {
+        const W = change("labeled", wait);
+        const R = change("labeled", target);
+        const C = change("unlabeled", request);
+        for (const order of [
+          [W, R, C],
+          [R, W, C],
+          [W, C, R],
+          [R, C, W],
+          [C, W, R],
+          [C, R, W],
+        ]) {
+          const block = check([wait, target], [change("labeled", request, ago(150)), ...order]);
+          assert.equal(
+            block?.closePolicyHoldVerified,
+            true,
+            JSON.stringify({ closeReason, order }),
+          );
+          assert.equal(block.reason, wait + " blocks inactivity auto-close");
+        }
+      }
+    }
+    const clear = change("unlabeled", ask);
+    const pair = [wait, route];
+    assert.equal(
+      check(pair, [change("labeled", ask, ago(150)), change("labeled", wait, ago(100)), clear]),
+      null,
+    );
+    const original = change("labeled", ask, ago(150));
+    const live = "clawsweeper:needs-live-repro";
+    assert.equal(
+      check(pair, [
+        original,
+        change("labeled", wait),
+        change("labeled", live),
+        clear,
+        change("unlabeled", live),
+      ]),
+      null,
+    );
+    assert.equal(
+      check(pair, [original, change("labeled", wait, ""), change("unlabeled", ask, "")]),
+      null,
+    );
+    const handback = check(pair, [change("labeled", ask, ago(75)), clear]);
+    if (closeReason === "stale_insufficient_info") assert.equal(handback, null);
+    else assert.match(handback?.reason ?? "", /90 days since reporter handback/);
+    const newer = check(pair, [change("labeled", wait), change("labeled", ask), clear]);
+    assert.match(newer?.reason ?? "", /since reporter handback/);
+  }
+});
+
 test("only current paired issue and authenticated PR handoffs verify policy holds", () => {
   const sha = "a".repeat(40);
   const waiting = "status: ⏳ waiting on maintainer";

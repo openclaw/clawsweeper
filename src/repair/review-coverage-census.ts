@@ -169,10 +169,21 @@ export type PreparedCensusObservation = {
   attempt: string;
   observationWindow: CensusObservationWindow;
 };
+// A live peer finishes within a minute or two and releases its lease. A killed peer
+// never does, so the wait outlasts one full lease before the conflict is final.
+export const CENSUS_LEASE_POLL_MS = 5_000;
+export const CENSUS_LEASE_WAIT_MS = CENSUS.leaseMs + 30_000;
 // MUST precede the source count read. A 404 alone negotiates safe legacy fallback;
 // an advertised/prepared window is never silently downgraded after an error.
 export async function prepareCensusObservation(
-  options: Parameters<typeof censusHttpControl>[0],
+  options: Parameters<typeof censusHttpControl>[0] & {
+    // Set only by a caller that must publish; the frequent fanouts skip a busy census.
+    waitForLease?: {
+      sleep: (milliseconds: number) => Promise<unknown>;
+      // Monotonic, so request latency counts toward the wait.
+      elapsed?: () => number;
+    };
+  },
 ): Promise<PreparedCensusObservation | null> {
   let unsupported = false;
   const request = options.fetchImpl ?? fetch;
@@ -185,17 +196,33 @@ export async function prepareCensusObservation(
     },
   });
   const attempt = randomUUID();
-  try {
-    const result = await control("/internal/review-coverage/census/prepare", {
-      version: CENSUS.version,
-      attempt,
-    });
-    if (result.clock !== "server-query-window-v1")
-      throw new Error("invalid census observation clock");
-    return { attempt, observationWindow: censusObservationWindow(result.observationWindow) };
-  } catch (error) {
-    if (unsupported) return null;
-    throw error;
+  const elapsed = options.waitForLease?.elapsed ?? (() => performance.now());
+  const deadline = elapsed() + CENSUS_LEASE_WAIT_MS;
+  for (;;) {
+    let conflict: unknown;
+    try {
+      const result = await control("/internal/review-coverage/census/prepare", {
+        version: CENSUS.version,
+        attempt,
+      });
+      if (result.clock !== "server-query-window-v1")
+        throw new Error("invalid census observation clock");
+      return { attempt, observationWindow: censusObservationWindow(result.observationWindow) };
+    } catch (error) {
+      if (unsupported) return null;
+      if (
+        !options.waitForLease ||
+        elapsed() >= deadline ||
+        failureDiagnostic(error)?.category !== "lease"
+      )
+        throw error;
+      conflict = error;
+    }
+    await options.waitForLease.sleep(
+      Math.max(0, Math.min(CENSUS_LEASE_POLL_MS, deadline - elapsed())),
+    );
+    // Timers can wake late; never start a poll past the deadline.
+    if (elapsed() > deadline) throw conflict;
   }
 }
 export async function runReviewCoverageCensus(

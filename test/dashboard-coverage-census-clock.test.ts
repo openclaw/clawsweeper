@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { censusFixture } from "./fixtures/review-coverage-census.ts";
-import { censusPage } from "../src/review-coverage-census.ts";
+import { CENSUS, censusPage } from "../src/review-coverage-census.ts";
 import {
   runReviewCoverageCensus,
   censusQuery,
   censusQueryPages,
   prepareCensusObservation,
+  censusOperationalFailure,
+  CENSUS_LEASE_POLL_MS,
+  CENSUS_LEASE_WAIT_MS,
 } from "../dist/repair/review-coverage-census.js";
 
 function prepared(f, attempt = "clock-test") {
@@ -152,6 +155,100 @@ test("only explicit old-Worker 404 negotiates legacy, never lease/auth/checkpoin
     });
     if (status === 404) assert.equal(await call, null);
     else await assert.rejects(call);
+  }
+});
+
+const leaseBusy = () =>
+  Response.json(
+    {
+      error: "coverage_checkpoint_rejected",
+      diagnostic: { phase: "start", category: "lease" },
+    },
+    { status: 409 },
+  );
+
+test("a publisher that must publish waits for a peer lease and keeps one attempt", async () => {
+  const f = censusFixture([{ name: "clock", issues: 1, pulls: 1 }]);
+  prepared(f, "peer");
+  const attempts = new Set();
+  const waits: number[] = [];
+  const observation = await prepareCensusObservation({
+    baseUrl: "https://synthetic.invalid",
+    secret: "synthetic",
+    fetchImpl: async (_url, init) => {
+      const body = JSON.parse(String(init?.body));
+      attempts.add(body.attempt);
+      try {
+        return Response.json(f.store.prepare(body, f.time));
+      } catch (error) {
+        assert.match(String(error), /census lease conflict/);
+        return leaseBusy();
+      }
+    },
+    waitForLease: {
+      sleep: async (ms) => {
+        waits.push(ms);
+        if (waits.length === 3) f.store.release({ version: 2, attempt: "peer" }, f.time);
+      },
+    },
+  });
+  assert.deepEqual(waits, Array(3).fill(CENSUS_LEASE_POLL_MS));
+  assert.equal(attempts.size, 1);
+  assert.ok(observation && attempts.has(observation.attempt));
+});
+
+test("a lease wait outlasts one dead holder's lease and counts request latency", async () => {
+  assert.ok(CENSUS_LEASE_WAIT_MS > CENSUS.leaseMs);
+  for (const [latency, timerLag] of [
+    [0, 0],
+    [1_000, 0],
+    [19_000, 0],
+    [0, 700],
+    [1_000, 1_100],
+  ] as const) {
+    let clock = 1_000_000,
+      lastRequestAt = 0;
+    const started = clock;
+    let rejection: unknown;
+    await prepareCensusObservation({
+      baseUrl: "https://synthetic.invalid",
+      secret: "synthetic",
+      fetchImpl: async () => {
+        lastRequestAt = clock;
+        clock += latency;
+        return leaseBusy();
+      },
+      waitForLease: {
+        sleep: async (ms) => void (clock += ms + timerLag),
+        elapsed: () => clock,
+      },
+    }).catch((error) => (rejection = error));
+    assert.equal(censusOperationalFailure(rejection), "census_failed phase=start category=lease");
+    assert.ok(lastRequestAt - started > CENSUS.leaseMs, `latency ${latency} gave up early`);
+    assert.ok(lastRequestAt - started <= CENSUS_LEASE_WAIT_MS, `latency ${latency} overran`);
+    assert.ok(clock - started <= CENSUS_LEASE_WAIT_MS + latency + timerLag);
+  }
+});
+
+test("a lease wait never retries other failures, and is opt-in", async () => {
+  for (const [waits, reply] of [
+    [true, () => Response.json({ error: "unauthorized" }, { status: 401 })],
+    [true, () => Response.json({ error: "coverage_checkpoint_rejected" }, { status: 409 })],
+    [false, leaseBusy],
+  ] as const) {
+    let requests = 0;
+    await assert.rejects(
+      prepareCensusObservation({
+        baseUrl: "https://synthetic.invalid",
+        secret: "synthetic",
+        fetchImpl: async () => {
+          requests++;
+          return reply();
+        },
+        ...(waits ? { waitForLease: { sleep: async () => assert.fail("must not wait") } } : {}),
+      }),
+    );
+    assert.equal(requests, 1);
   }
 });
 
