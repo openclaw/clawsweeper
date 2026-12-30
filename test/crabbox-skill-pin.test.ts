@@ -33,7 +33,8 @@ function fixture(t: { after: (fn: () => void) => void }) {
   git("config", "user.name", "Fixture");
   git("config", "user.email", "fixture@example.invalid");
   writeFileSync(join(source, "skills/crabbox/SKILL.md"), "# Synthetic skill\n");
-  writeFileSync(join(source, "skills/crabbox/LICENSE"), "Synthetic license\n");
+  writeFileSync(join(source, "LICENSE"), "Synthetic license\n");
+  writeFileSync(join(source, "README.md"), "Outside the skill capture\n");
   writeFileSync(join(source, "skills/crabbox/references/proof.md"), "Exact proof bytes\r\n");
   git("add", ".");
   git("commit", "-qm", "fixture");
@@ -49,7 +50,22 @@ test("sync and verification use complete committed bytes and the immutable pin",
   const f = fixture(t);
   assert.equal(f.run("--revision", f.revision).status, 0);
   const pin = readFileSync(join(f.consumer, "config/crabbox-skill-pin.json"));
+  const manifest = JSON.parse(pin.toString("utf8"));
+  assert.equal(manifest.version, 1);
+  assert.equal(manifest.repository, "https://github.com/openclaw/crabbox.git");
+  assert.equal(manifest.path, "skills/crabbox");
+  assert.equal(manifest.commit, f.revision);
+  assert.deepEqual(Object.keys(manifest.files).sort(), [
+    "LICENSE",
+    "SKILL.md",
+    "references/proof.md",
+  ]);
+  assert.equal(
+    readFileSync(join(f.consumer, ".agents/skills/crabbox/LICENSE"), "utf8"),
+    "Synthetic license\n",
+  );
   writeFileSync(join(f.source, "skills/crabbox/SKILL.md"), "changed upstream\n");
+  writeFileSync(join(f.source, "LICENSE"), "changed upstream license\n");
   f.git("commit", "-qam", "advance main");
   assert.equal(f.run("--check").status, 0);
   assert.equal(f.run("--revision", f.revision).status, 0);
@@ -84,6 +100,11 @@ test("failed upstream retrieval leaves snapshot and pin unchanged", (t) => {
   const pin = readFileSync(join(f.consumer, "config/crabbox-skill-pin.json"));
   const bytes = readFileSync(join(f.consumer, ".agents/skills/crabbox/SKILL.md"));
   assert.notEqual(f.run("--revision", "a".repeat(40)).status, 0);
+  f.git("rm", "LICENSE");
+  f.git("commit", "-qm", "remove repository license");
+  const missingLicense = f.run();
+  assert.notEqual(missingLicense.status, 0);
+  assert.match(missingLicense.stderr, /missing SKILL.md or the repository root LICENSE/);
   assert.deepEqual(readFileSync(join(f.consumer, "config/crabbox-skill-pin.json")), pin);
   assert.deepEqual(readFileSync(join(f.consumer, ".agents/skills/crabbox/SKILL.md")), bytes);
   assert.notEqual(f.run("--check", "--revision", f.revision).status, 0);
