@@ -1,3 +1,4 @@
+import { completeActivityContextSymbol } from "../dist/clawsweeper-types.js";
 import { labelJustificationsMarkdown } from "../dist/clawsweeper-label-presentation.js";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -13,11 +14,14 @@ import {
   prStatusLabelKindFromReport,
 } from "../dist/clawsweeper-label-policy.js";
 import {
+  issueAdvisoryLabelState,
   nextImpactLabels,
   nextIssueAdvisoryLabels,
   nextMaturityLabels,
   nextMergeRiskLabels,
   nextPriorityLabels,
+  ownsQueueableExemption,
+  reporterRequestSinceWait,
 } from "../dist/clawsweeper-label-selection.js";
 import {
   IMPACT_LABELS,
@@ -28,6 +32,8 @@ import {
   PRIORITY_LABELS,
 } from "../dist/clawsweeper-policy.js";
 import { reportRealBehaviorProofPolicy } from "../dist/clawsweeper-proof-policy.js";
+import { reportReviewDecision } from "../dist/report-review-decision.js";
+import { syncStalePullRequestReviewLabels } from "../dist/clawsweeper-review-comment-identity.js";
 import { nextPrRatingLabels } from "../dist/clawsweeper-rating.js";
 import { syncApplyPullRequestLabels } from "../dist/clawsweeper-apply-pull-request-labels.js";
 import type { MergeRiskOption, PublicBeforeMergeItem } from "../dist/clawsweeper-types.js";
@@ -44,6 +50,170 @@ import {
 } from "./helpers.ts";
 
 const noActivity = { comments: [], timeline: [] };
+
+test("issue handoff needs a current explicit maintainer step, not routing labels or prose", () => {
+  const waiting = "status: ⏳ waiting on maintainer";
+  const manual = "clawsweeper:needs-maintainer-review";
+  const protect = ["no-stale", "clawsweeper:human-review"];
+  function project(labels: string[], overrides = {}, status = "complete") {
+    const report = withReviewRecord(
+      reportFrontMatter({ type: "issue", number: 42, review_status: status }),
+      {
+        decision: "keep_open",
+        closeReason: "none",
+        workCandidate: "manual_review",
+        workReason: "Await a maintainer decision.",
+        reproductionStatus: "not_applicable",
+        requiresProductDecision: false,
+        nextStep: { kind: "maintainer", text: "Choose policy." },
+        ...overrides,
+      },
+    );
+    const state = issueAdvisoryLabelState(report, reportReviewDecision(report));
+    return nextIssueAdvisoryLabels(labels, state);
+  }
+  const active = project(protect);
+  assert.ok(active.includes(waiting) && active.includes(manual));
+  assert.deepEqual(project(active), active);
+  const product = project([], { workCandidate: "none", requiresProductDecision: true });
+  assert.ok(product.includes(waiting) && product.includes(manual));
+  assert.ok(product.includes("clawsweeper:needs-product-decision"));
+  assert.ok(!product.includes("no-stale"));
+  for (const facts of [
+    { nextStep: undefined },
+    { nextStep: { kind: "none", text: "" } },
+    { nextStep: { kind: "required", text: "Await a maintainer decision." } },
+    { workCandidate: "none" },
+    { reproductionStatus: "unclear", reproductionConfidence: "low" },
+    { reproductionStatus: "source_reproducible", reproductionConfidence: "medium" },
+  ]) {
+    const released = project(active, facts);
+    assert.ok(!released.includes(waiting));
+    assert.ok(protect.every((label) => released.includes(label)));
+  }
+  assert.ok(!project([], {}, "failed").includes(waiting));
+});
+
+test("a fresh issue assignment after a reporter request publishes a new wait exactly once", () => {
+  const wait = "status: ⏳ waiting on maintainer";
+  const report = withReviewRecord(
+    reportFrontMatter({ type: "issue", number: 42, review_status: "complete" }),
+    {
+      decision: "keep_open",
+      closeReason: "none",
+      workCandidate: "manual_review",
+      reproductionStatus: "not_applicable",
+      requiresProductDecision: true,
+      nextStep: { kind: "maintainer", text: "Choose policy." },
+    },
+  );
+  const state = issueAdvisoryLabelState(report, reportReviewDecision(report));
+  const active = nextIssueAdvisoryLabels(["no-stale"], state);
+  assert.ok(active.includes(wait));
+  for (const batched of [false, true])
+    for (const reporter of ["clawsweeper:needs-info", "clawsweeper:needs-live-repro"]) {
+      const edits: string[][] = [];
+      const mutations = createLabelMutationOperations({
+        readLabelCatalogPages: () => [[]],
+        ghObservedMutationCommand: ({ args }) => {
+          if (args[0] === "issue") edits.push(args);
+          return "";
+        },
+      });
+      const sync = createLabelSyncOperations(mutations);
+      const labels = [...active, reporter];
+      if (batched) mutations.beginIssueLabelMutationBatch(42);
+      assert.equal(
+        sync.syncIssueAdvisoryLabels({ number: 42, labels, state, dryRun: true }).changed,
+        true,
+      );
+      assert.equal(edits.length, 0);
+      const result = sync.syncIssueAdvisoryLabels({ number: 42, labels, state, dryRun: false });
+      if (batched) {
+        assert.equal(edits.length, 0);
+        const receipts: boolean[] = [];
+        mutations.flushIssueLabelMutationBatch(42, undefined, (ok) => receipts.push(ok));
+        assert.deepEqual(receipts, [true, true]);
+      }
+      const events = edits.flatMap((args) =>
+        args
+          .slice(3)
+          .flatMap((arg, index, rest) =>
+            arg.startsWith("--") ? rest[index + 1].split(",").map((label) => [arg, label]) : [],
+          ),
+      );
+      assert.deepEqual(
+        events.filter(([, name]) => name === wait),
+        [
+          ["--remove-label", wait],
+          ["--add-label", wait],
+        ],
+      );
+      assert.deepEqual(events.at(-1), ["--add-label", wait]);
+      assert.ok(events.some(([op, label]) => op === "--remove-label" && label === reporter));
+      assert.ok(!events.some(([, label]) => label === "no-stale"));
+      assert.deepEqual(result.labels, active);
+      assert.equal(
+        sync.syncIssueAdvisoryLabels({ number: 42, labels: result.labels, state, dryRun: false })
+          .changed,
+        false,
+      );
+    }
+});
+
+test("reporter cleanup before a new review needs a new wait, not repeated renewals", () => {
+  const request = {
+    event: "labeled",
+    label: "clawsweeper:needs-info",
+    createdAt: "2026-01-02T00:00:00Z",
+  };
+  const wait = {
+    ...request,
+    label: "status: ⏳ waiting on maintainer",
+    createdAt: "2026-01-01T00:00:00Z",
+  };
+  const timeline = [
+    wait,
+    request,
+    { ...request, event: "unlabeled", createdAt: "2026-01-03T00:00:00Z" },
+  ];
+  const at = "2026-01-04T00:00:00Z";
+  assert.equal(reporterRequestSinceWait({ timeline }, at), true);
+  assert.equal(reporterRequestSinceWait({ timeline }, wait.createdAt), false);
+  assert.equal(
+    reporterRequestSinceWait({ timeline, counts: { timelineTruncated: true } }, at),
+    false,
+  );
+  const complete = [...timeline, { ...wait, createdAt: "2026-01-05T00:00:00Z" }];
+  assert.equal(
+    reporterRequestSinceWait(
+      { timeline, [completeActivityContextSymbol]: { timeline: complete } },
+      at,
+    ),
+    false,
+  );
+});
+
+test("PR proof decisions never hide independent author work; stale heads clear handoffs", () => {
+  const waiting = "status: ⏳ waiting on maintainer";
+  assert.deepEqual(
+    prStatusLabels([waiting], {
+      proofStatus: "missing",
+      needsContributorAction: false,
+      beforeMergeItems: ["needs-changes"],
+    }),
+    ["status: ⏳ waiting on author"],
+  );
+  const result = syncStalePullRequestReviewLabels(
+    {
+      number: 42,
+      dryRun: true,
+      labels: [waiting, "status: 👀 ready for maintainer look", "no-stale"],
+    },
+    () => assert.fail("dry run"),
+  );
+  assert.deepEqual(result.labels, ["no-stale"]);
+});
 
 // Label sync that records each gh command and reads an empty label catalog.
 function recordingLabelSync(commands: string[][]) {
@@ -866,6 +1036,12 @@ test("ClawSweeper merge-risk label scheme exposes PR-only merge warning labels",
         "🚨 Merging this PR could break CI, automerge, proof capture, label sync, or automation.",
     },
     {
+      name: "merge-risk: 🚨 agent-instructions",
+      color: "D93F0B",
+      description:
+        "🚨 Merging this PR could make agents skip, refuse, or mishandle requests they should support.",
+    },
+    {
       name: "merge-risk: 🚨 other",
       color: "C5DEF5",
       description: "🚨 Merging this PR has meaningful risk outside the owned taxonomy.",
@@ -1360,10 +1536,51 @@ test("ClawSweeper issue advisory labels do not stale-proof non-queueable issues"
   assert.equal(manualReviewLabels.includes("clawsweeper:fix-shape-clear"), true);
   assert.equal(manualReviewLabels.includes("clawsweeper:needs-maintainer-review"), true);
 
+  const added = { event: "labeled", actor: "clawsweeper[bot]", label: "no-stale" };
+  const prior = ["bug", "no-stale", "clawsweeper:queueable-fix"];
+  const full = [added, ...Array.from({ length: 80 }, () => ({ event: "mentioned" }))];
+  const window = {
+    timeline: full.slice(-80),
+    counts: { comments: 0, timeline: 81, timelineTruncated: true },
+  };
+  assert.equal(ownsQueueableExemption(window), false);
+  assert.equal(
+    ownsQueueableExemption({
+      ...window,
+      [completeActivityContextSymbol]: { timeline: full, comments: [], pullReviewComments: [] },
+    }),
+    true,
+  );
+  assert.equal(
+    ownsQueueableExemption({
+      ...window,
+      [completeActivityContextSymbol]: {
+        timeline: [...full, { ...added, actor: "human" }],
+        comments: [],
+        pullReviewComments: [],
+      },
+    }),
+    false,
+  );
+  for (const context of [
+    { timeline: [] },
+    { timeline: [added], counts: { comments: 0, timeline: 90, timelineTruncated: true } },
+    { timeline: [added, { ...added, event: "unlabeled" }, { ...added, actor: "human" }] },
+  ]) {
+    const result = nextIssueAdvisoryLabels(prior, {
+      type: "issue",
+      workCandidate: "manual_review",
+      maintainerOnly: true,
+      ownsQueueableExemption: ownsQueueableExemption(context),
+    });
+    assert.ok(result.includes("no-stale"));
+    assert.ok(result.includes("status: ⏳ waiting on maintainer"));
+  }
   const demotedQueueableLabels = nextIssueAdvisoryLabels(
     ["bug", "no-stale", "clawsweeper:queueable-fix"],
     {
       type: "issue",
+      ownsQueueableExemption: ownsQueueableExemption({ timeline: [added] }),
       workCandidate: "queue_fix_pr",
       workStatus: "candidate",
       workConfidence: "medium",

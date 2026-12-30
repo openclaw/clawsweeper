@@ -164,12 +164,16 @@ export async function runTargetFanout(argv: string[]): Promise<void> {
   if (!["v1", "v2"].includes(coverageProtocol)) throw new Error("unsupported coverage protocol");
   let observation: PreparedCensusObservation | null = null;
   let observationFailure: { error: unknown } | undefined;
-  const readCoverageCounts = async (repositories: readonly SelectedRepository[]) => {
+  const readCoverageCounts = async (
+    repositories: readonly SelectedRepository[],
+    waitForLease = false,
+  ) => {
     if (publishUrl && coverageProtocol === "v2") {
       try {
         observation = await prepareCensusObservation({
           baseUrl: publishUrl,
           secret: process.env.CLAWSWEEPER_WEBHOOK_SECRET ?? "",
+          ...(waitForLease ? { waitForLease: { sleep: delay } } : {}),
         });
       } catch (error) {
         observationFailure = { error };
@@ -248,13 +252,14 @@ export async function runTargetFanout(argv: string[]): Promise<void> {
       let collectionFailure: { error: unknown } | undefined;
       try {
         const repositories = await loadEligibleRepositories(config, options.owners);
-        const openCounts = await readCoverageCounts(repositories);
+        const openCounts = await readCoverageCounts(repositories, true);
         const progress = await publishCoverage(repositories, openCounts);
         console.error(JSON.stringify({ coverage_collection: progress }));
       } catch (error) {
         collectionFailure = { error };
         console.error(
-          "[target-fanout] coverage_collection_unavailable: retaining failure after report",
+          "[target-fanout] coverage_collection_unavailable: retaining failure after report: " +
+            censusOperationalFailure(error),
         );
       }
       let summary: CoverageSummaryRead;

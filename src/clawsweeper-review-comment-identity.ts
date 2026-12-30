@@ -2,9 +2,14 @@ import {
   IMPACT_LABEL_NAMES,
   MATURITY_LABEL_NAMES,
   PRIORITY_LABEL_NAMES,
+  PR_STATUS_LABEL_NAMES,
   REVIEW_COMMENT_MARKER_PREFIX,
 } from "./clawsweeper-policy.js";
-import type { ItemContext, StalePullRequestReviewHead } from "./clawsweeper-types.js";
+import type {
+  ItemContext,
+  ReviewCommentRenderOptions,
+  StalePullRequestReviewHead,
+} from "./clawsweeper-types.js";
 import { renderReviewHistorySection } from "./review-history.js";
 import type { ReviewStructuralPullState } from "./review-structural-cache.js";
 import type { LabelMutations } from "./clawsweeper-label-mutations.js";
@@ -102,7 +107,7 @@ function isStalePullRequestReviewLabel(label: string): boolean {
     !PRIORITY_LABEL_NAMES.has(label) &&
     !IMPACT_LABEL_NAMES.has(label) &&
     !MATURITY_LABEL_NAMES.has(label) &&
-    !isIssueAdvisoryLabel(label)
+    (PR_STATUS_LABEL_NAMES.has(label) || !isIssueAdvisoryLabel(label))
   );
 }
 
@@ -129,13 +134,31 @@ export function syncStalePullRequestReviewLabels(
 export function stalePullRequestReviewComment(options: {
   number: number;
   stale: StalePullRequestReviewHead;
+  previousReviewIdentity?: ReviewCommentRenderOptions["previousReviewIdentity"];
   previousReviewCommentBody?: string;
 }): string {
+  const previous = options.previousReviewIdentity;
+  const { reportHeadSha, liveHeadSha } = options.stale;
+  const kind = previous?.state === "ready" ? "ready_for_maintainer_look" : previous?.handoff;
+  const prior =
+    previous?.headSha === reportHeadSha && previous.assignedToMaintainer && kind
+      ? { sha: reportHeadSha, reviewedAt: previous.reviewedAt, kind }
+      : previous?.state === null && previous.headSha === liveHeadSha
+        ? previous.priorHead
+        : undefined;
   const attrs = [
     `item=${markerAttributeValue(String(options.number))}`,
     `reviewed_sha=${markerAttributeValue(options.stale.reportHeadSha)}`,
     `current_sha=${markerAttributeValue(options.stale.liveHeadSha)}`,
     "reason=stale_head",
+    ...(prior?.sha === reportHeadSha &&
+    reportHeadSha !== liveHeadSha &&
+    /^[a-f0-9]{40}$/.test(liveHeadSha)
+      ? [
+          `prior_head_reviewed_at=${markerAttributeValue(prior.reviewedAt)}`,
+          `prior_handoff=${prior.kind}`,
+        ]
+      : []),
   ].join(" ");
   const history = renderReviewHistorySection(
     reviewHistoryForStaleComment(options.previousReviewCommentBody),

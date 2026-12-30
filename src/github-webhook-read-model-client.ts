@@ -34,7 +34,6 @@ type GithubReadModelOperation =
   | "comments"
   | "activity"
   | "workflows"
-  | "placeholders"
   | "repair"
   | "pending-comment-sync";
 
@@ -202,26 +201,6 @@ export function githubReadModelItemObject(
     itemKind: issue.pull_request ? "pull_request" : "issue",
     sourceUpdatedAt: updatedAt,
     snapshot: issue,
-  };
-}
-
-export function githubReadModelCommentObject(
-  repository: string,
-  numberValue: unknown,
-  comment: JsonRecord,
-): JsonRecord | null {
-  const number = positiveInteger(numberValue);
-  const id = positiveInteger(comment.id);
-  const updatedAt = timestamp(comment.updated_at) ?? timestamp(comment.created_at);
-  if (!validRepository(repository) || !number || !id || !updatedAt) return null;
-  return {
-    kind: "comment",
-    repository: repository.toLowerCase(),
-    number,
-    id,
-    sourceUpdatedAt: updatedAt,
-    tombstone: false,
-    snapshot: comment,
   };
 }
 

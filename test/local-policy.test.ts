@@ -1,0 +1,618 @@
+import assert from "node:assert/strict";
+import { createInterface } from "node:readline";
+import { once } from "node:events";
+import { runCodexProcess } from "../dist/codex-process.js";
+import {
+  codexSpawnInvocation,
+  spawnCodex,
+  terminateCodexProcessTree,
+} from "../dist/codex-spawn.js";
+import { execFileSync } from "node:child_process";
+import {
+  copyFileSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, delimiter, dirname, isAbsolute, join, relative } from "node:path";
+import test from "node:test";
+import { readLocalReviewSettings, localPolicyHash } from "../dist/local-review-policy.js";
+import { createTransientReviewOutput } from "../dist/review-output-policy.js";
+import { policyServerFixture, writeNodeCodex } from "./helpers/local-review-codex.ts";
+
+test("local Codex reads only source policy names and the selected model", (t) => {
+  const owner = createTransientReviewOutput("local-policy-config-");
+  try {
+    const source = join(owner.path, "source");
+    mkdirSync(source);
+    t.mock.property(process, "env", {
+      ...process.env,
+      CLAWSWEEPER_RUNNER: "codex",
+      CODEX_BIN: writeNodeCodex(owner.path, "throw Error('unexpected inference');"),
+      FIXTURE_POLICY_SOURCE: source,
+      FIXTURE_POLICY_NAMES: JSON.stringify([
+        "../outside",
+        "Optional\\rules.md",
+        "Local rules.md",
+        ".",
+        "REVIEW.md",
+        "Local rules.md",
+        "AGENTS.md",
+      ]),
+    });
+    const fallbacks =
+      process.platform === "win32"
+        ? ["Local rules.md", "REVIEW.md"]
+        : ["Optional\\rules.md", "Local rules.md", "REVIEW.md"];
+    assert.deepEqual(readLocalReviewSettings(source, owner.path, "internal"), {
+      fallbacks,
+      model: null,
+    });
+    assert.deepEqual(readLocalReviewSettings(source, owner.path, "explicit-fixture"), {
+      fallbacks,
+      model: "explicit-fixture",
+    });
+    const launcher = process.env.CODEX_BIN!;
+    const configured = relative(source, launcher);
+    process.env.CODEX_BIN = configured;
+    assert.deepEqual(readLocalReviewSettings(source, owner.path, "internal"), {
+      fallbacks,
+      model: null,
+      localCodexEnv: { CODEX_BIN: realpathSync.native(launcher) },
+    });
+    assert.equal(process.env.CODEX_BIN, configured);
+    if (process.platform !== "win32") {
+      const tools = join(owner.path, "tools");
+      const release = join(owner.path, "release");
+      mkdirSync(tools);
+      mkdirSync(join(release, "current"), { recursive: true });
+      mkdirSync(join(release, "bin"));
+      symlinkSync(join(release, "current"), join(tools, "current"));
+      const physical = writeNodeCodex(join(release, "bin"), "process.exit(1)");
+      process.env.CODEX_BIN = "../tools/current/../bin/fake-codex";
+      const profile = join(release, "profile with space ");
+      mkdirSync(profile);
+      process.env.CODEX_HOME = "../tools/current/../profile with space ";
+      assert.deepEqual(readLocalReviewSettings(source, owner.path, "internal"), {
+        fallbacks,
+        model: null,
+        localCodexEnv: {
+          CODEX_BIN: realpathSync.native(physical),
+          CODEX_HOME: realpathSync.native(profile),
+        },
+      });
+    }
+    process.env.CODEX_BIN = "./" + relative(source, writeNodeCodex(source, "process.exit(1)"));
+    assert.throws(
+      () => readLocalReviewSettings(source, owner.path, "internal"),
+      /outside the reviewed checkout/,
+    );
+    if (process.platform !== "win32") {
+      const projectLink = join(owner.path, "tools", "project");
+      symlinkSync(source, projectLink);
+      process.env.CODEX_BIN = "../tools/project/fake-codex";
+      assert.throws(
+        () => readLocalReviewSettings(source, owner.path, "internal"),
+        /outside the reviewed checkout/,
+      );
+    }
+    process.env.CODEX_BIN = launcher;
+    process.env.FIXTURE_POLICY_NAMES = '["REVIEW.md",42]';
+    assert.throws(
+      () => readLocalReviewSettings(source, owner.path, "internal"),
+      /app-server config\/read/,
+    );
+    process.env.CLAWSWEEPER_RUNNER = "openclaw";
+    assert.deepEqual(readLocalReviewSettings(source, owner.path, "internal"), {
+      fallbacks: [],
+      model: null,
+    });
+    const empty = { fallbacks: [], model: null };
+    assert.equal(localPolicyHash("base", empty), "base");
+    assert.notEqual(
+      localPolicyHash("base", { fallbacks, model: null }),
+      localPolicyHash("base", { fallbacks: [...fallbacks].reverse(), model: null }),
+    );
+    assert.notEqual(
+      localPolicyHash("base", { fallbacks, model: "first" }),
+      localPolicyHash("base", { fallbacks, model: "second" }),
+    );
+  } finally {
+    owner.cleanup();
+  }
+});
+
+test("bare Codex launchers bind to the operator PATH before entering scratch", (t) => {
+  const owner = createTransientReviewOutput("bare-launcher-");
+  try {
+    const source = join(owner.path, "source");
+    const tools = join(owner.path, "tools", "bin");
+    const helpers = join(owner.path, "tools", "native");
+    const workspace = join(owner.path, "scratch", "settings");
+    for (const dir of [source, tools, helpers, workspace]) mkdirSync(dir, { recursive: true });
+    const alias = writeNodeCodex(tools, "process.exit(72)");
+    const downstream = writeNodeCodex(helpers, "process.exit(72)");
+    copyFileSync(
+      downstream,
+      join(helpers, process.platform === "win32" ? "operator-cli.cmd" : "operator-cli"),
+    );
+    writeFileSync(
+      alias,
+      process.platform === "win32"
+        ? "@echo off\r\ncall operator-cli %*\r\n"
+        : '#!/bin/sh\nexec operator-cli "$@"\n',
+    );
+    const nodeDir = dirname(process.execPath);
+    const expectedPath = [realpathSync.native(tools), realpathSync.native(helpers), nodeDir].join(
+      delimiter,
+    );
+    const defaultCli = join(tools, process.platform === "win32" ? "codex.cmd" : "codex");
+    copyFileSync(alias, defaultCli);
+    t.mock.property(process, "env", {
+      ...Object.fromEntries(
+        Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "PATH"),
+      ),
+      CLAWSWEEPER_RUNNER: "codex",
+      CODEX_BIN: "fake-codex",
+      PATH: ["../tools/bin", "../tools/native", source, "", nodeDir].join(delimiter),
+      FIXTURE_POLICY_SOURCE: source,
+      FIXTURE_POLICY_NAMES: '["TEAM.md"]',
+    });
+    delete process.env.CODEX_BIN_ARGS;
+    const settings = () => readLocalReviewSettings(source, workspace, "internal");
+    assert.deepEqual(settings(), {
+      fallbacks: ["TEAM.md"],
+      model: null,
+      localCodexEnv: { CODEX_BIN: realpathSync.native(alias), PATH: expectedPath },
+    });
+    delete process.env.CODEX_BIN;
+    const server = join(helpers, "fake-codex.mjs");
+    writeFileSync(
+      server,
+      'if (process.argv[2] !== "--operator-profile") process.exit(73);\n' +
+        "process.argv.splice(2, 1);\n" +
+        readFileSync(server, "utf8"),
+    );
+    process.env.CODEX_BIN_ARGS = '["--operator-profile"]';
+    assert.deepEqual(settings(), {
+      fallbacks: ["TEAM.md"],
+      model: null,
+      localCodexEnv: { CODEX_BIN: realpathSync.native(defaultCli), PATH: expectedPath },
+    });
+    copyFileSync(alias, join(source, basename(alias)));
+    process.env.CODEX_BIN = "fake-codex";
+    process.env.PATH = "." + delimiter + process.env.PATH;
+    assert.throws(settings, /outside the reviewed checkout/);
+  } finally {
+    owner.cleanup();
+  }
+});
+
+test("Codex launcher environment uses native spelling precedence and literal values", () => {
+  const first = join(process.cwd(), "first.exe");
+  const env = {
+    codex_bin: join(process.cwd(), "later.exe"),
+    Codex_Bin: first,
+    codex_bin_args: '["later"]',
+    Codex_Bin_Args: '[" first "]',
+  };
+  assert.deepEqual(codexSpawnInvocation(["exec"], env, "win32"), {
+    command: first,
+    args: [" first ", "exec"],
+  });
+  assert.deepEqual(codexSpawnInvocation(["exec"], env, "linux"), {
+    command: "codex",
+    args: ["exec"],
+  });
+});
+
+test(
+  "automatic Windows Desktop selection keeps mixed-case profile and argument settings",
+  {
+    skip: process.platform !== "win32",
+  },
+  (t) => {
+    const owner = createTransientReviewOutput("desktop-selection-");
+    try {
+      const source = join(owner.path, "source");
+      const scratch = join(owner.path, "settings");
+      const bin = join(owner.path, "OpenAI", "Codex", "bin");
+      const empty = join(owner.path, "empty");
+      const profile = join(owner.path, "profile with space");
+      for (const dir of [source, scratch, bin, empty, profile]) mkdirSync(dir, { recursive: true });
+      const desktop = join(bin, "codex.exe");
+      copyFileSync(process.execPath, desktop);
+      writeFileSync(
+        join(scratch, "app-server"),
+        "if (process.env.CODEX_HOME !== process.env.FIXTURE_PROFILE) process.exit(9);\n" +
+          policyServerFixture,
+      );
+      const inherited = Object.fromEntries(
+        Object.entries(process.env).filter(
+          ([key]) =>
+            !["PATH", "LOCALAPPDATA", "CODEX_BIN", "CODEX_HOME", "CODEX_BIN_ARGS"].includes(
+              key.toUpperCase(),
+            ),
+        ),
+      );
+      const prefix = "--invalid-desktop-fixture-option";
+      t.mock.property(process, "env", {
+        ...inherited,
+        LocalAppData: owner.path,
+        Path: empty,
+        Codex_Bin_Args: JSON.stringify([prefix]),
+        Codex_Home: relative(source, profile),
+        FIXTURE_PROFILE: realpathSync.native(profile),
+        CLAWSWEEPER_RUNNER: "codex",
+        FIXTURE_POLICY_SOURCE: source,
+        FIXTURE_POLICY_NAMES: '["TEAM.md"]',
+      });
+      const settings = readLocalReviewSettings(source, scratch, "internal");
+      assert.deepEqual(settings.fallbacks, ["TEAM.md"]);
+      assert.equal(settings.localCodexEnv?.CODEX_BIN, realpathSync.native(desktop));
+      assert.equal(settings.localCodexEnv?.CODEX_HOME, realpathSync.native(profile));
+      assert.equal(settings.localCodexEnv?.CODEX_BIN_ARGS, "");
+      const run = (env: NodeJS.ProcessEnv) =>
+        runCodexProcess({
+          args: [
+            "-e",
+            "process.stdout.write(JSON.stringify(process.argv.slice(1)))",
+            "--",
+            "fixture",
+          ],
+          cwd: scratch,
+          env,
+          input: "",
+          timeoutMs: 10000,
+          tailBytes: 4096,
+        });
+      for (const env of [process.env, { ...process.env, ...settings.localCodexEnv }]) {
+        const result = run(env);
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.stdout, '["fixture"]');
+      }
+      const explicit = run({ ...process.env, Codex_Bin: desktop });
+      assert.notEqual(explicit.status, 0);
+      assert.ok(explicit.stderr.includes(prefix));
+      process.env.Codex_Bin = relative(source, desktop);
+      process.env.Codex_Bin_Args = "[]";
+      assert.equal(
+        readLocalReviewSettings(source, scratch, "internal").localCodexEnv?.CODEX_BIN,
+        realpathSync.native(desktop),
+      );
+    } finally {
+      owner.cleanup();
+    }
+  },
+);
+
+test("Codex settings preserve only the caller's opted-in local authentication", (t) => {
+  const owner = createTransientReviewOutput("settings-auth-");
+  try {
+    const source = join(owner.path, "source");
+    mkdirSync(source);
+    const launcher = writeNodeCodex(owner.path, "");
+    const script = join(owner.path, "fake-codex.mjs");
+    writeFileSync(
+      script,
+      `if (process.env.CODEX_API_KEY !== process.env.FIXTURE_AUTH_EXPECTED) process.exit(70);
+if (["GH_TOKEN", "CLAWSWEEPER_PROOF_INSPECTION_TOKEN", "EXACT_REVIEW_FIXTURE"].some(k => process.env[k])) process.exit(71);
+` + readFileSync(script, "utf8"),
+    );
+    t.mock.property(process, "env", {
+      ...process.env,
+      CLAWSWEEPER_RUNNER: "codex",
+      CODEX_BIN: launcher,
+      CODEX_BIN_ARGS: "",
+      CODEX_API_KEY: "fixture-only",
+      GH_TOKEN: "fixture-only",
+      CLAWSWEEPER_PROOF_INSPECTION_TOKEN: "fixture-only",
+      FIXTURE_POLICY_NAMES: '["TEAM.md"]',
+    });
+    delete process.env.FIXTURE_AUTH_EXPECTED;
+    delete process.env.EXACT_REVIEW_FIXTURE;
+    const read = (auth?: { preserveCodexAuth: boolean }) =>
+      readLocalReviewSettings(source, owner.path, "internal", auth);
+    assert.deepEqual(read().fallbacks, ["TEAM.md"]);
+    process.env.FIXTURE_AUTH_EXPECTED = "fixture-only";
+    assert.throws(() => read(), /exited before returning settings/);
+    process.env.EXACT_REVIEW_FIXTURE = "fixture-only";
+    const settings = read({ preserveCodexAuth: true });
+    assert.deepEqual(settings.fallbacks, ["TEAM.md"]);
+    assert.ok(!JSON.stringify(settings).includes("fixture-only"));
+  } finally {
+    owner.cleanup();
+  }
+});
+
+test("Codex settings failures identify the recovery action without exposing configuration", (t) => {
+  const owner = createTransientReviewOutput("policy-diagnostic-");
+  try {
+    const fixture = writeNodeCodex(owner.path, "");
+    t.mock.property(process, "env", {
+      ...process.env,
+      CLAWSWEEPER_RUNNER: "codex",
+      CODEX_BIN: join(owner.path, "missing-codex"),
+    });
+    const read = () => readLocalReviewSettings(owner.path, owner.path, "internal");
+    assert.throws(read, /Could not start the Codex launcher/);
+    process.env.CODEX_BIN = fixture;
+    const script = join(owner.path, "fake-codex.mjs");
+    for (const [error, expected] of [
+      [
+        { code: -32601, message: "secret-fixture" },
+        /CLI with config\/read support.*forward app-server/,
+      ],
+      [
+        {
+          code: -32603,
+          message:
+            "failed to read configuration layers: secret-fixture/config.toml:7:11: secret-fixture",
+        },
+        /line 7, column 11/,
+      ],
+      [
+        {
+          code: -32603,
+          message: "failed to read configuration layers\nsecret-fixture config.toml:7:11:",
+        },
+        /Check the profile and trusted project config\.toml/,
+      ],
+    ] as const) {
+      writeFileSync(
+        script,
+        `import {createInterface} from "node:readline";
+        for await (const line of createInterface({input:process.stdin})) {
+          const {id} = JSON.parse(line);
+          if (id) console.log(JSON.stringify(id === 1 ? {id,result:{}} : {id,error:${JSON.stringify(error)}}));
+        }`,
+      );
+      assert.throws(read, (e: Error) => {
+        assert.match(e.message, expected);
+        assert.doesNotMatch(e.message, /secret-fixture/);
+        return true;
+      });
+    }
+    writeFileSync(
+      script,
+      'if (!["sandbox", "exec"].includes(process.argv[2])) { console.error("secret-fixture"); process.exit(64); }',
+    );
+    assert.throws(read, (e: Error) => {
+      assert.match(e.message, /forward app-server --listen stdio:\/\//);
+      assert.doesNotMatch(e.message, /secret-fixture/);
+      return true;
+    });
+    writeFileSync(script, "process.stdin.resume();");
+    assert.throws(read, /settings discovery timed out/);
+  } finally {
+    owner.cleanup();
+  }
+});
+
+test(
+  "genuine Codex resolves trusted project overrides independently of the review workspace",
+  {
+    skip: process.env.CLAWSWEEPER_TEST_REAL_POLICY !== "1",
+  },
+  async (t) => {
+    const owner = createTransientReviewOutput("local-policy-protocol-");
+    let phase = "prepare fixture";
+    let bodyFailure: { error: unknown } | undefined;
+    let directChild:
+      | { code: number | null; signal: NodeJS.Signals | null; timedOut: boolean }
+      | undefined;
+    try {
+      const root = realpathSync(owner.path);
+      const source = join(root, "source");
+      const home = join(root, "profile");
+      const workspace = join(root, "review");
+      for (const dir of [home, workspace, join(source, ".codex")])
+        mkdirSync(dir, { recursive: true });
+      execFileSync("git", ["init", "--quiet", "--template=", source]);
+      writeFileSync(
+        join(home, "config.toml"),
+        'model="profile-fixture"\nproject_doc_fallback_filenames=["HOME.md"]\n[projects.' +
+          JSON.stringify(source) +
+          ']\ntrust_level="trusted"\n',
+      );
+      writeFileSync(
+        join(source, ".codex", "config.toml"),
+        'model="project-fixture"\nproject_doc_fallback_filenames=["Optional\\\\rules.md","TEAM.md","Project rules.md"]\n',
+      );
+      t.mock.property(process, "env", {
+        ...process.env,
+        CODEX_HOME: home,
+        CLAWSWEEPER_RUNNER: "codex",
+      });
+      const fallbacks =
+        process.platform === "win32"
+          ? ["TEAM.md", "Project rules.md"]
+          : ["Optional\\rules.md", "TEAM.md", "Project rules.md"];
+      phase = "read trusted project settings";
+      const { localCodexEnv, ...projectSettings } = readLocalReviewSettings(
+        source,
+        workspace,
+        "internal",
+      );
+      assert.deepEqual(projectSettings, { fallbacks, model: "project-fixture" });
+      if (localCodexEnv?.CODEX_BIN) {
+        assert.ok(isAbsolute(localCodexEnv.CODEX_BIN));
+        // The remaining protocol checks reuse the executable that served config/read.
+        process.env.CODEX_BIN = localCodexEnv.CODEX_BIN;
+      }
+      phase = "resolve relative profile and explicit model";
+      const scratch = join(workspace, "settings");
+      mkdirSync(scratch);
+      const relativeHome = relative(source, home);
+      process.env.CODEX_HOME = relativeHome;
+      assert.deepEqual(readLocalReviewSettings(source, scratch, "internal"), {
+        fallbacks,
+        model: "project-fixture",
+        localCodexEnv: { CODEX_HOME: realpathSync.native(home) },
+      });
+      assert.equal(process.env.CODEX_HOME, relativeHome);
+      process.env.CODEX_HOME = relative(source, join(home, "absent"));
+      assert.throws(
+        () => readLocalReviewSettings(source, scratch, "internal"),
+        /existing profile directory/,
+      );
+      process.env.CODEX_HOME = relative(source, join(home, "config.toml"));
+      assert.throws(
+        () => readLocalReviewSettings(source, scratch, "internal"),
+        /existing profile directory/,
+      );
+      process.env.CODEX_HOME = home;
+      assert.deepEqual(readLocalReviewSettings(source, workspace, "explicit-fixture"), {
+        fallbacks,
+        model: "explicit-fixture",
+      });
+      const profile = { fallbacks: ["HOME.md"], model: "profile-fixture" };
+      assert.deepEqual(readLocalReviewSettings(workspace, workspace, "internal"), profile);
+      // Codex accepts the trusted project's model and strips its provider settings,
+      // even when the same provider ID exists in the operator profile.
+      phase = "resolve configured provider";
+      const config = join(home, "config.toml");
+      writeFileSync(
+        config,
+        'model_provider="primary"\n' +
+          readFileSync(config, "utf8") +
+          '\n[model_providers.primary]\nname="Primary"\nbase_url="http://localhost/primary"\n' +
+          '\n[model_providers.secondary]\nname="Secondary"\nbase_url="http://localhost/secondary"\n',
+      );
+      const projectConfig = join(source, ".codex", "config.toml");
+      writeFileSync(
+        projectConfig,
+        'model_provider="secondary"\n' +
+          readFileSync(projectConfig, "utf8") +
+          '\n[model_providers.secondary]\nbase_url="http://localhost/project-only"\n',
+      );
+      assert.deepEqual(readLocalReviewSettings(source, workspace, "internal"), {
+        fallbacks,
+        model: "project-fixture",
+      });
+      // Inspect the native result directly. A worker returning only the model cannot
+      // establish which provider genuine Codex would use when launched from the source.
+      phase = "read settings through the direct app-server";
+      const vendor = spawnCodex(["app-server", "--listen", "stdio://"], {
+        cwd: source,
+        env: process.env,
+      });
+      const exited = once(vendor, "close");
+      vendor.stderr.resume();
+      let timedOut = false;
+      const deadline = setTimeout(() => {
+        timedOut = true;
+        terminateCodexProcessTree(vendor, "SIGKILL");
+      }, 10_000);
+      const reader = createInterface({ input: vendor.stdout });
+      const send = (request: unknown) => vendor.stdin.write(JSON.stringify(request) + "\n");
+      try {
+        let checked = false;
+        send({
+          id: 1,
+          method: "initialize",
+          params: { clientInfo: { name: "clawsweeper-test", version: "1" } },
+        });
+        for await (const line of reader) {
+          const message = JSON.parse(line);
+          if (message.id === 1) {
+            assert.ok(message.result);
+            send({ method: "initialized", params: {} });
+            send({
+              id: 2,
+              method: "config/read",
+              params: { cwd: source, includeLayers: false, excludeOrigins: true },
+            });
+          } else if (message.id === 2) {
+            const selected = message.result.config;
+            assert.equal(selected.model, "project-fixture");
+            assert.equal(selected.model_provider, "primary");
+            assert.equal(selected.model_providers.secondary.base_url, "http://localhost/secondary");
+            checked = true;
+            break;
+          }
+        }
+        assert.ok(checked, "Codex must return effective configuration for the trusted source");
+      } finally {
+        vendor.stdin.end();
+        reader.close();
+        try {
+          await exited;
+          directChild = { code: vendor.exitCode, signal: vendor.signalCode, timedOut };
+        } finally {
+          clearTimeout(deadline);
+        }
+      }
+      phase = "read untrusted project settings";
+      writeFileSync(
+        config,
+        readFileSync(config, "utf8").replace('trust_level="trusted"', 'trust_level="untrusted"'),
+      );
+      assert.deepEqual(readLocalReviewSettings(source, workspace, "internal"), profile);
+      phase = "reject malformed trusted settings and profile";
+      writeFileSync(
+        config,
+        'model="profile-fixture"\n[projects.' +
+          JSON.stringify(source) +
+          ']\ntrust_level="trusted"\n',
+      );
+      writeFileSync(projectConfig, 'model="test"\nbroken=secret-fixture-value\n');
+      assert.throws(
+        () => readLocalReviewSettings(source, workspace, "internal"),
+        (error: Error) => {
+          assert.match(error.message, /line 2, column \d+/);
+          assert.doesNotMatch(error.message, /secret-fixture-value/);
+          assert.ok(!error.message.includes(source));
+          return true;
+        },
+      );
+      writeFileSync(config, 'model="test"\nbroken=private-profile-fixture\n');
+      assert.throws(
+        () => readLocalReviewSettings(workspace, workspace, "internal"),
+        (error: Error) => {
+          assert.match(error.message, /line 2, column \d+/);
+          assert.doesNotMatch(error.message, /private-profile-fixture/);
+          assert.ok(!error.message.includes(home));
+          return true;
+        },
+      );
+      phase = "completed all settings assertions";
+    } catch (error) {
+      bodyFailure = { error };
+    }
+    if (bodyFailure) t.diagnostic(`Settings fixture failed during: ${phase}`);
+    try {
+      owner.cleanup();
+    } catch (error) {
+      t.diagnostic(
+        `Settings fixture cleanup failed after: ${phase}. Direct app-server: ${JSON.stringify(directChild ?? null)}`,
+      );
+      try {
+        const paths = readdirSync(owner.path, { withFileTypes: true })
+          .slice(0, 8)
+          .map((entry) =>
+            entry.isDirectory()
+              ? [entry.name, readdirSync(join(owner.path, entry.name)).slice(0, 8)]
+              : [entry.name],
+          );
+        t.diagnostic(`Remaining fixture entries: ${JSON.stringify(paths)}`);
+      } catch (listingError) {
+        t.diagnostic(
+          `Fixture listing failed: ${(listingError as NodeJS.ErrnoException).code ?? "unknown"}`,
+        );
+      }
+      if (bodyFailure) {
+        throw new AggregateError(
+          [bodyFailure.error, error],
+          `Settings fixture: ${String(bodyFailure.error)}\nFixture cleanup: ${String(error)}`,
+          { cause: error },
+        );
+      }
+      throw error;
+    }
+    if (bodyFailure) throw bodyFailure.error;
+  },
+);

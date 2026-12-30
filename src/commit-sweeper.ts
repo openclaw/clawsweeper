@@ -7,6 +7,13 @@ import { fileURLToPath } from "node:url";
 import { argNumber, argString, parseArgs, type Args } from "./clawsweeper-args.js";
 import { safeOutputTail } from "./clawsweeper-text.js";
 import { runAgentProcess } from "./agent-runner.js";
+import { localLfsEvidencePrompt } from "./clawsweeper-review-lfs.js";
+import {
+  readLocalReviewSettings,
+  reviewPolicySelection,
+  type LocalCodexEnvironment,
+} from "./local-review-policy.js";
+import { materializeLocalReviewTree } from "./clawsweeper-review-blobs.js";
 import { codexEnv, codexLoginConfig, PUBLIC_CODEX_MODEL } from "./codex-env.js";
 import { codexProcessErrorCode } from "./codex-process.js";
 import { isUserFacingCommandError, runText, UserFacingCommandError } from "./command.js";
@@ -269,11 +276,14 @@ function ensureCommitReportTimestamps(markdown: string, metadata: CommitMetadata
 
 function runCodex(options: {
   targetDir: string;
+  sourceCheckout: string;
   targetRepo: string;
   sha: string;
   baseSha: string;
   metadata: CommitMetadata;
   model: string;
+  localModel: string | null;
+  localCodexEnv?: LocalCodexEnvironment | undefined;
   reasoningEffort: string;
   sandboxMode: string;
   serviceTier: string;
@@ -296,11 +306,20 @@ function runCodex(options: {
     ...(options.extraCodexConfig ?? []),
   ];
   if (options.serviceTier) codexConfig.unshift(`service_tier="${options.serviceTier}"`);
+  const env = codexEnv({ ghToken: process.env.COMMIT_SWEEPER_TARGET_GH_TOKEN });
+  Object.assign(env, options.localCodexEnv);
   const result = runAgentProcess({
-    scanSource: { kind: "committed", baseSha: options.baseSha, headSha: options.sha },
+    localReview: true,
+    scanSource: {
+      kind: "committed",
+      baseSha: options.baseSha,
+      headSha: options.sha,
+      sourceCheckout: options.sourceCheckout,
+    },
     label: `commit-review-${options.sha}`,
-    prompt: promptForCommit(options),
+    prompt: localLfsEvidencePrompt(promptForCommit(options), options.targetDir),
     model: options.model,
+    localModel: options.localModel,
     reasoningEffort: options.reasoningEffort,
     codexExtraArgs: [
       ...codexConfig.flatMap((config) => ["-c", config]),
@@ -314,7 +333,7 @@ function runCodex(options: {
       "-",
     ],
     cwd: options.targetDir,
-    env: codexEnv({ ghToken: process.env.COMMIT_SWEEPER_TARGET_GH_TOKEN }),
+    env,
     timeoutMs: options.timeoutMs,
     ...(options.streamFileBytes === undefined ? {} : { outputFileBytes: options.streamFileBytes }),
     outputLastMessageBytes: options.resultFileBytes,
@@ -352,6 +371,7 @@ export const LOCAL_REVIEW_SCRUBBED_TOKEN_ENV: readonly string[] = [
   "CLAWSWEEPER_PROOF_INSPECTION_TOKEN",
 ];
 export const LOCAL_REVIEW_WEB_SEARCH_CONFIG = 'web_search="disabled"';
+export const LOCAL_REVIEW_PROJECT_DOC_CONFIG = "project_doc_max_bytes=0";
 
 // `git status --porcelain` of a checkout (empty string = clean). Shared by the offline
 // committed-range review paths (commit-sweeper `local-review` and clawsweeper `--local-range`)
@@ -435,6 +455,9 @@ function localReviewCommand(args: Args): void {
     : resolve(argString(args, "report_dir", join(homedir(), ".clawsweeper-local-reviews")));
   let retainedReviewOutput: ReturnType<typeof prepareRetainedReviewOutput> | null = null;
   let retainedOutputFinalized = false;
+  let commandError: unknown;
+  let output: Parameters<typeof emitReviewOutput> | undefined;
+  let reviewWorkspace: ReturnType<typeof createTransientReviewOutput> | undefined;
 
   try {
     // Spec: genuinely offline — withhold every GitHub credential from the review engine.
@@ -462,6 +485,14 @@ function localReviewCommand(args: Args): void {
     }
 
     const metadata = commitMetadata(targetDir, targetRepo, headSha, true);
+    reviewWorkspace = createTransientReviewOutput("clawsweeper-commit-workspace-");
+    const model = argString(args, "codex_model", DEFAULT_CODEX_MODEL);
+    const settings = readLocalReviewSettings(targetDir, reviewWorkspace.path, model);
+    const selection = reviewPolicySelection(settings.fallbacks);
+    const reviewDir = materializeLocalReviewTree(targetDir, headSha, reviewWorkspace, {
+      ...selection,
+      baseSha,
+    });
 
     // Spec: unique per-run dir so concurrent retained runs never collide.
     const runDir =
@@ -479,7 +510,9 @@ function localReviewCommand(args: Args): void {
     // no cached credentials. Belt-and-suspenders with Codex's read-only sandbox.
     isolateGitHubConfigDir(runDir);
 
-    const additionalPrompt = localReviewAdditionalPrompt(baseSha, headSha, baseBranch);
+    const additionalPrompt = selection.prompt(
+      localReviewAdditionalPrompt(baseSha, headSha, baseBranch),
+    );
 
     console.error(
       `[local-review] repo=${targetRepo} profile=${profileSlug} base=${baseBranch} range=${baseSha.slice(0, 8)}..${headSha.slice(0, 8)}`,
@@ -495,12 +528,15 @@ function localReviewCommand(args: Args): void {
         },
         () =>
           runCodex({
-            targetDir,
+            targetDir: reviewDir,
+            sourceCheckout: targetDir,
             targetRepo,
             sha: headSha,
             baseSha,
             metadata,
-            model: argString(args, "codex_model", DEFAULT_CODEX_MODEL),
+            model,
+            localModel: settings.model,
+            localCodexEnv: settings.localCodexEnv,
             reasoningEffort: argString(
               args,
               "codex_reasoning_effort",
@@ -512,7 +548,7 @@ function localReviewCommand(args: Args): void {
               args.codex_timeout_ms === "0" ? null : argNumber(args, "codex_timeout_ms", 1_800_000),
             workDir: runDir,
             additionalPrompt,
-            extraCodexConfig: [LOCAL_REVIEW_WEB_SEARCH_CONFIG],
+            extraCodexConfig: [LOCAL_REVIEW_WEB_SEARCH_CONFIG, LOCAL_REVIEW_PROJECT_DOC_CONFIG],
             resultFileBytes: itemOutputBudget.resultFileBytes,
             streamFileBytes: itemOutputBudget.streamFileBytes,
           }),
@@ -534,7 +570,7 @@ function localReviewCommand(args: Args): void {
     if (outputSelection.retention !== "none") {
       console.error(`[local-review] report written to ${outputPath}`);
     }
-    emitReviewOutput(
+    output = [
       outputSelection,
       /^result:\s*failed$/m.test(markdown) ? "failed" : "completed",
       [
@@ -543,17 +579,33 @@ function localReviewCommand(args: Args): void {
           markdown,
         },
       ],
-    );
-  } finally {
-    transientOutput?.cleanup();
-    if (
-      retainedReviewOutput?.retention === "summary" &&
-      !retainedOutputFinalized &&
-      existsSync(retainedReviewOutput.path)
-    ) {
-      discardOwnedSummaryOutput(retainedReviewOutput);
+    ];
+  } catch (error) {
+    commandError = error;
+  }
+  // Release every owned output and preserve the first error for the single
+  // terminal response, even if another cleanup also fails.
+  for (const cleanup of [
+    () => reviewWorkspace?.cleanup(),
+    () => transientOutput?.cleanup(),
+    () => {
+      if (
+        retainedReviewOutput?.retention === "summary" &&
+        !retainedOutputFinalized &&
+        existsSync(retainedReviewOutput.path)
+      )
+        discardOwnedSummaryOutput(retainedReviewOutput);
+    },
+  ]) {
+    try {
+      cleanup();
+    } catch (error) {
+      if (commandError === undefined) commandError = error;
+      else console.error(`[local-review] cleanup failed after an earlier error: ${String(error)}`);
     }
   }
+  if (commandError !== undefined) throw commandError;
+  if (output) emitReviewOutput(...output);
 }
 
 export function main(argv = process.argv.slice(2)): void {

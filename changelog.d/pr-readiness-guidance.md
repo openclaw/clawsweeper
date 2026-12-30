@@ -1,0 +1,1 @@
+- Clarify why reviewers usually rate partial fixes at 3/6 or below without promising a fixed limit.

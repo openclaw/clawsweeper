@@ -41,6 +41,7 @@ if (process.argv[2] === "--worker") {
       load("clawsweeper-github-execution"),
       load("clawsweeper-apply-close-execution"),
     ]);
+  const { createApplyGuardActivity } = await load("clawsweeper-apply-guard-activity");
   const emit = (value) => process.stdout.write(JSON.stringify(value) + "\n");
   const { withReviewRecord, reviewReportFrontMatter } = await import("../../test/helpers.ts");
   profiles.withTargetProfile(profiles.repositoryProfileFor(repo), () =>
@@ -172,10 +173,21 @@ if (process.argv[2] === "--worker") {
                 };
               },
             });
+          const { inactivityHandoffBlock } = createApplyGuardActivity(
+            strict({
+              targetRepo: () => repo,
+              ghPaged: (path) => {
+                if (path !== `repos/${repo}/issues/${number}/timeline`)
+                  throw new Error(`unexpected timeline read ${path}`);
+                return [];
+              },
+            }),
+          );
           closeModule.executeApplyClose(
             strict({
               closeReasonEnabled: () => true,
-              ghJson: () => ({ body: "Synthetic stale issue." }),
+              ghJson: () => ({ body: "Synthetic stale issue.", labels: [] }),
+              inactivityHandoffBlock,
               fetchIssueReviewComments: () => [],
               implementedOnMainPullRequestProvenanceApplyBlock: () => null,
               validateCloseDecision: () => ({ ok: true }),

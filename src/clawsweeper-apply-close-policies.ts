@@ -20,7 +20,10 @@ import type {
   Item,
 } from "./clawsweeper-types.js";
 import { frontMatterValue } from "./report-front-matter.js";
-import { issueRecentHumanCommentBlockFromComments } from "./clawsweeper-apply-guard-activity.js";
+import {
+  inactivityWindow,
+  issueRecentHumanCommentBlockFromComments,
+} from "./clawsweeper-apply-guard-activity.js";
 
 type ApplyClosePolicyDependencies = Pick<
   CreateApplyDecisionWorkflowDependencies,
@@ -28,6 +31,7 @@ type ApplyClosePolicyDependencies = Pick<
   | "applyAuthorPrBudgetStateToReport"
   | "closeReasonEnabled"
   | "ghJson"
+  | "inactivityHandoffBlock"
   | "issueRecentHumanCommentBlockSafe"
   | "stalledUnprovenPrApplyBlockReasonSafe"
   | "unconfirmedProductDirectionApplyBlockSafe"
@@ -48,6 +52,7 @@ interface ApplyClosePolicyOptions {
   number: number;
   phase: "before-canonical" | "after-canonical";
   state: string;
+  staleMinAgeDays: number;
   storedUpdatedAt: string | undefined;
   syncCommentsOnly: boolean;
 }
@@ -56,6 +61,18 @@ type ApplyCloseReasonPolicyOptions = Omit<
   ApplyClosePolicyOptions,
   "applyCloseReasons" | "applyKind" | "isCloseProposal" | "state" | "syncCommentsOnly"
 > & { closeReason: CloseReason };
+
+function inactivityPublicationBlock(
+  dependencies: ApplyClosePolicyDependencies,
+  { closeReason, item, phase, staleMinAgeDays }: ApplyCloseReasonPolicyOptions,
+) {
+  if (phase !== "before-canonical") return null;
+  const days = inactivityWindow(closeReason, staleMinAgeDays);
+  if (days === undefined) return null;
+  const hold = dependencies.inactivityHandoffBlock(item, days, closeReason);
+  return hold ? { ...hold, preserveOriginalAction: false } : null;
+}
+
 export function evaluateApplyCloseReasonPolicy(
   dependencies: ApplyClosePolicyDependencies,
   options: ApplyCloseReasonPolicyOptions,
@@ -83,6 +100,8 @@ export function evaluateApplyCloseReasonPolicy(
   if (managedReason) return blocked(managedReason);
 
   if (phase === "before-canonical") {
+    const hold = inactivityPublicationBlock(dependencies, options);
+    if (hold) return { authorPrBudgetGate: undefined, block: hold };
     switch (closeReason) {
       case "oversized_pull_request": {
         if (!oversizedPrCloseEnabled())
@@ -194,15 +213,16 @@ export function evaluateApplyClosePolicy(
   let { markdown } = options;
   const allowed = () => ({ block: null, markdown });
 
+  if (state !== "open" || !isCloseProposal || !closeReason) return allowed();
   if (
-    state !== "open" ||
-    !isCloseProposal ||
-    !closeReason ||
     syncCommentsOnly ||
     (applyKind !== "all" && item.kind !== applyKind) ||
     !dependencies.closeReasonEnabled(closeReason, applyCloseReasons)
   ) {
-    return allowed();
+    return {
+      block: inactivityPublicationBlock(dependencies, { ...options, closeReason }),
+      markdown,
+    };
   }
 
   const policy = evaluateApplyCloseReasonPolicy(dependencies, { ...options, closeReason });

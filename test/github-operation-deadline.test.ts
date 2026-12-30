@@ -465,6 +465,32 @@ test("queued concurrent reads expire without dispatch when the shared deadline d
   assert.match(budget.yieldReason ?? "", /before GitHub operation/);
 });
 
+test("queued concurrent reads past an operation deadline leave the run budget usable", (t) => {
+  installGhFixture(
+    t,
+    `
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10_000);
+    process.stdout.write("{}");
+  `,
+  );
+  const requests = Array.from({ length: runtime.GITHUB_CONCURRENT_READS + 1 }, (_, index) => [
+    "api",
+    "repos/openclaw/openclaw/issues/" + (index + 1),
+    "--jq",
+    ".",
+  ]);
+  const budget: GitHubRuntimeBudget = { startedAtMs: Date.now(), maxRuntimeMs: 60_000 };
+  const results = runtime.withGitHubRuntimeBudget(budget, () =>
+    execution.ghJsonEach(requests, { deadlineAt: Date.now() + 2_000 }),
+  );
+  assert.ok(
+    results.every(
+      (result) => !result.ok && result.error instanceof runtime.GitHubOperationDeadlineError,
+    ),
+  );
+  assert.equal(budget.yieldReason, undefined);
+});
+
 test("a hung gh process is bounded by the operation deadline without yielding the outer budget", (t) => {
   const f = fixture(
     t,

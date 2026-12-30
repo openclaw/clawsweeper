@@ -19,6 +19,7 @@ type PlanCandidate = {
   kind: "issue" | "pull_request";
   updatedAt: string;
   labels?: string[];
+  policyRefreshFrom?: string;
 };
 
 type ScheduledReviewPlan = {
@@ -125,6 +126,9 @@ export async function enqueueScheduledReviewPlan(
           : {}),
         supersedesInProgress: false,
         sourceUpdatedAt: candidate.updatedAt,
+        ...(options.lane === "normal_backfill" && candidate.policyRefreshFrom
+          ? { policyRefreshFrom: candidate.policyRefreshFrom }
+          : {}),
         ...(options.codexTimeoutMs === undefined ? {} : { codexTimeoutMs: options.codexTimeoutMs }),
         ...(options.additionalPrompt === undefined
           ? {}

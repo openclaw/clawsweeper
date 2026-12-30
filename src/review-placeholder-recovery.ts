@@ -3,7 +3,12 @@ import { createHmac } from "node:crypto";
 import { sha256 } from "./content-hash.js";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { clearInPlaceReviewStartStatus } from "./review-comment-markers.js";
+import {
+  clearInPlaceReviewStartStatus,
+  OVERSIZED_REVIEW_STATUS,
+  REVIEW_STARTED_STATUS,
+  REVIEW_STATUS_PREFIX,
+} from "./review-comment-markers.js";
 import { CLAWSWEEPER_BOT_LOGINS } from "./clawsweeper-bot-identity.js";
 import {
   fetchDurableCursor,
@@ -16,14 +21,8 @@ import {
   REVIEW_RECOVERY_STUCK_LABEL,
   runReviewRecoveryLabelBackfill,
 } from "./review-recovery-label-backfill.js";
-import {
-  githubReadModelCommentObject,
-  githubReadModelItemObject,
-  githubReadModelRequest,
-  usableGithubReadModelResponse,
-} from "./github-webhook-read-model-client.js";
 
-export const REVIEW_PLACEHOLDER_MARKER = "ClawSweeper status: review started.";
+export const REVIEW_PLACEHOLDER_MARKER = REVIEW_STARTED_STATUS;
 export const DEFAULT_REVIEW_PLACEHOLDER_MAX_CHECKS = 20;
 export const DEFAULT_REVIEW_PLACEHOLDER_MIN_AGE_HOURS = 2;
 export const DEFAULT_REVIEW_PLACEHOLDER_MAX_RECOVERIES = 5;
@@ -185,7 +184,11 @@ export function isOrphanedReviewPlaceholder(
   minimumAgeHours = DEFAULT_REVIEW_PLACEHOLDER_MIN_AGE_HOURS,
 ): boolean {
   if (!comment || !isClawSweeperBotComment(comment)) return false;
-  if (typeof comment.body !== "string" || !comment.body.includes(REVIEW_PLACEHOLDER_MARKER)) {
+  if (
+    typeof comment.body !== "string" ||
+    (!comment.body.includes(REVIEW_PLACEHOLDER_MARKER) &&
+      !comment.body.startsWith(OVERSIZED_REVIEW_STATUS))
+  ) {
     return false;
   }
   const createdAtMs = commentCreatedAtMs(comment);
@@ -450,50 +453,6 @@ export async function runReviewPlaceholderRecovery(
     return { comments, complete: false };
   };
   const candidates = new Map<number, { candidate: ReviewPlaceholderCandidate; closed: boolean }>();
-  const readModelComments = new Map<number, ReviewPlaceholderComment[]>();
-  const repairObjects: Record<string, unknown>[] = [];
-  let readModelUsable = true;
-  for (const state of ["open", "closed"] as const) {
-    const snapshot = await githubReadModelRequest(
-      "placeholders",
-      { repository: repo, state, limit: maximumChecks },
-      {
-        env: {
-          QUEUE_URL: queueUrl,
-          CLAWSWEEPER_WEBHOOK_SECRET: webhookSecret,
-        },
-        fetchImpl,
-      },
-    );
-    if (
-      !usableGithubReadModelResponse(snapshot, "review_placeholder_discovery", "issue_comments")
-    ) {
-      readModelUsable = false;
-      continue;
-    }
-    for (const value of Array.isArray(snapshot.candidates) ? snapshot.candidates : []) {
-      const entry = value && typeof value === "object" && !Array.isArray(value) ? value : {};
-      const number = Number((entry as Record<string, unknown>).number);
-      const itemValue = (entry as Record<string, unknown>).item;
-      const item =
-        itemValue && typeof itemValue === "object" && !Array.isArray(itemValue)
-          ? (itemValue as ReviewPlaceholderCandidate)
-          : null;
-      if (!Number.isSafeInteger(number) || number <= 0 || !item) continue;
-      const commentsValue = (entry as Record<string, unknown>).comments;
-      const comments = Array.isArray(commentsValue)
-        ? (commentsValue as ReviewPlaceholderComment[])
-        : [];
-      candidates.set(number, { candidate: item, closed: state === "closed" });
-      readModelComments.set(number, comments);
-      matched += 1;
-    }
-  }
-  if (!readModelUsable) {
-    candidates.clear();
-    readModelComments.clear();
-    matched = 0;
-  }
   const updatedSince = new Date(now.getTime() - lookbackHours * 60 * 60 * 1_000).toISOString();
   const cursors = new Map<
     ReviewPlaceholderState,
@@ -532,7 +491,7 @@ export async function runReviewPlaceholderRecovery(
   // advances through every examined search slot, not only actionable rows, so
   // a permanent false positive cannot pin later placeholders behind it.
   const searchCandidates = async (state: ReviewPlaceholderState): Promise<void> => {
-    const query = `repo:${repo} "${REVIEW_PLACEHOLDER_MARKER}" in:comments updated:>=${updatedSince} is:${state}`;
+    const query = `repo:${repo} "${REVIEW_STATUS_PREFIX}" in:comments updated:>=${updatedSince} is:${state}`;
     const cursor = cursors.get(state)!;
     const pages = new Map<number, { items: unknown[]; total: number; incomplete: boolean }>();
     const fetchPage = async (page: number) => {
@@ -616,19 +575,14 @@ export async function runReviewPlaceholderRecovery(
     }
     cursorUpdates.set(state, reachedEnd || nextCursor >= SEARCH_RESULT_LIMIT ? 0 : nextCursor);
   };
-  let liveDiscoveryComplete = !readModelUsable;
-  if (!readModelUsable) {
-    liveDiscoveryComplete = true;
-    for (const state of ["open", "closed"] as const) {
-      try {
-        await searchCandidates(state);
-      } catch (error) {
-        liveDiscoveryComplete = false;
-        errors += 1;
-        console.warn(
-          `review-placeholder discovery (is:${state}) skipped: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      }
+  for (const state of ["open", "closed"] as const) {
+    try {
+      await searchCandidates(state);
+    } catch (error) {
+      errors += 1;
+      console.warn(
+        `review-placeholder discovery (is:${state}) skipped: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
   }
 
@@ -641,18 +595,7 @@ export async function runReviewPlaceholderRecovery(
   for (const [number, { candidate, closed }] of candidates) {
     checked += 1;
     try {
-      const cached = readModelComments.get(number);
-      // Discovery snapshots omit verdicts. Recheck aged open starts live,
-      // including older pages where the durable comment may have been edited.
-      if (cached) {
-        const start = selectReviewPlaceholderComment(number, cached);
-        if (!isOrphanedReviewPlaceholder(start, now, minimumAgeHours)) continue;
-      }
-      const { comments, complete } =
-        cached && closed
-          ? { comments: cached, complete: false }
-          : await fetchReviewComments(number, closed);
-      if (!cached) readModelComments.set(number, comments);
+      const { comments, complete } = await fetchReviewComments(number, closed);
       const comment = selectReviewPlaceholderComment(number, comments);
       if (!comment || !isOrphanedReviewPlaceholder(comment, now, minimumAgeHours)) continue;
       const isPullRequest = Boolean(candidate.pull_request);
@@ -755,29 +698,6 @@ export async function runReviewPlaceholderRecovery(
         }`,
       );
     }
-  }
-  if (!readModelUsable && liveDiscoveryComplete) {
-    for (const [number, { candidate }] of candidates) {
-      const object = githubReadModelItemObject(repo, candidate as Record<string, unknown>);
-      if (object) repairObjects.push(object);
-      if (!readModelComments.has(number)) continue;
-      for (const comment of readModelComments.get(number) ?? []) {
-        const commentObject = githubReadModelCommentObject(
-          repo,
-          number,
-          comment as Record<string, unknown>,
-        );
-        if (commentObject) repairObjects.push(commentObject);
-      }
-    }
-    await githubReadModelRequest(
-      "repair",
-      { repository: repo, repair_kind: "placeholders", objects: repairObjects },
-      {
-        env: { QUEUE_URL: queueUrl, CLAWSWEEPER_WEBHOOK_SECRET: webhookSecret },
-        fetchImpl,
-      },
-    );
   }
   if (cursorStoreUrl) {
     for (const state of ["open", "closed"] as const) {

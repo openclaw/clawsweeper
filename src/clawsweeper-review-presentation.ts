@@ -68,6 +68,10 @@ export function priorityLabel(priority: ReviewFinding["priority"]): string {
   return `P${priority}`;
 }
 
+export function isBlockingFinding(finding: ReviewFinding): boolean {
+  return finding.priority < 3;
+}
+
 export function unprefixedFindingTitle(title: string): string {
   return title.trim().replace(/^(?:\[P[0-3]\](?:\s+|$))+/i, "");
 }
@@ -116,30 +120,6 @@ export function reviewFindingLocation(
   return `${finding.file}:${line}`;
 }
 
-function realBehaviorProofReReviewGuidance(needsContributorAction: boolean): string {
-  if (!needsContributorAction) {
-    return "After a maintainer adds that proof, request a new review with `@clawsweeper re-review`.";
-  }
-  return "After adding proof, update the PR body, then request a new review with `@clawsweeper re-review`. The PR author or someone with repository write access can request it.";
-}
-
-function realBehaviorProofBlockerSummary(
-  summary: string,
-  fallback: string,
-  needsContributorAction: boolean,
-): string {
-  // Stored proof summaries may still contain the retired automatic-review promise.
-  const body =
-    sentence(summary).replace(
-      /ClawSweeper should re-review automatically/gi,
-      "request a new review with `@clawsweeper re-review`",
-    ) || fallback;
-  if (/@clawsweeper re-review/i.test(body)) {
-    return body;
-  }
-  return `${body} ${realBehaviorProofReReviewGuidance(needsContributorAction)}`;
-}
-
 export function publicConditionalProofRequest(
   request: string,
   maintainerDecisionPending: boolean,
@@ -150,19 +130,32 @@ export function publicConditionalProofRequest(
 }
 
 // The Before merge item owns the proof ask. Other sections point to it.
-export function publicRealBehaviorProofLine(policy: RealBehaviorProofPolicy): string {
+export function publicRealBehaviorProofLine(
+  policy: RealBehaviorProofPolicy,
+  proofInBody = false,
+): string {
   const proof = policy.assessment;
-  const summary = sentence(proof.summary);
-  if (proof.status === "not_applicable") {
-    return `Required by policy: the recorded not-applicable assessment does not satisfy the current PR proof policy. Put relevant after-change evidence in the main PR body, then request a fresh review with \`@clawsweeper re-review\`.${summary ? ` Recorded reviewer context: ${summary}` : ""}`;
-  }
-  return realBehaviorProofBlockerSummary(
-    summary,
-    proof.status === "mock_only"
-      ? "Tests, mocks, snapshots, lint, typechecks, and CI are supplemental only. Screenshots or videos are preferred when they can show the behavior; terminal screenshots, console output, copied live output, linked artifacts, and redacted logs count. Redact private information like IP addresses, API keys, phone numbers, non-public endpoints, and other private details before posting evidence."
-      : "The PR must include after-fix evidence from a real setup. Screenshots or videos are preferred when they can show the behavior; terminal screenshots, console output, copied live output, linked artifacts, and redacted logs count. Redact private information like IP addresses, API keys, phone numbers, non-public endpoints, and other private details before posting evidence.",
-    policy.needsContributorAction,
+  const summary = sentence(proof.summary).replace(
+    /ClawSweeper should re-review automatically/gi,
+    "request a new review with `@clawsweeper re-review`",
   );
+  const detail =
+    proof.status === "not_applicable"
+      ? `Required by policy: the recorded not-applicable assessment does not satisfy the current PR proof policy.${summary ? ` Recorded reviewer context: ${summary}` : ""}`
+      : summary ||
+        (proof.status === "mock_only"
+          ? "Tests, mocks, snapshots, lint, typechecks, and CI are supplemental only."
+          : "Show the changed behavior in a real setup.") +
+          " Screenshots or videos are preferred when they can show the behavior; terminal screenshots, console output, copied live output, linked artifacts, and redacted logs count. Redact private information like IP addresses, API keys, phone numbers, non-public endpoints, and other private details before posting evidence.";
+  const placement =
+    proofInBody && policy.needsContributorAction
+      ? " Include the requested evidence in the main PR body."
+      : "";
+  if (/@clawsweeper re-review/i.test(detail)) return detail + placement;
+  if (!policy.needsContributorAction) {
+    return `${detail} After a maintainer adds that proof, request a new review with \`@clawsweeper re-review\`.`;
+  }
+  return `${detail}${placement} After sharing the evidence, request a new review with \`@clawsweeper re-review\`. The PR author or someone with repository write access can request it.`;
 }
 
 export function publicReviewTextIsSame(left: string, right: string): boolean {
@@ -383,7 +376,7 @@ function publicProofMeaning(
 }
 
 const overallReadinessExplanation =
-  "Overall readiness starts with the lower of the proof and patch scores. It is capped at 3/6 if the fix is partial, the change offers little benefit, a product decision is still open, or the PR reverses an earlier decision without saying why.";
+  "The reviewer weighs both proof and patch quality. Partial fixes, limited benefits, unresolved product decisions, and unexplained reversals of earlier decisions usually keep overall readiness at 3/6 or below.";
 
 export function publicRankScaleLine(): string {
   const tiers: readonly PrRatingTier[] = ["S", "A", "B", "C", "D", "F"];
@@ -442,14 +435,17 @@ export function publicReviewScoresBlock(
   if (policy.proofBlocksMerge && policy.assessment.status === "not_applicable") {
     overallMeaning = `Recorded reviewer rating: ${overallMeaning} Real behavior proof remains required by host policy.`;
   }
+  const blockingCount = findings.filter(isBlockingFinding).length;
   const patchMeaning =
     securityReview.status === "needs_attention" || securityReview.concerns.length > 0
       ? "Security review found an item that needs attention."
-      : findings.length > 0
-        ? `${findings.length} actionable review ${findings.length === 1 ? "finding remains" : "findings remain"}.`
+      : blockingCount > 0
+        ? `${blockingCount} actionable review ${blockingCount === 1 ? "finding remains" : "findings remain"}.`
         : rating.patchTier === "F" || rating.patchTier === "D"
           ? ratingSummary || "Patch quality blocks readiness; see the Before merge checklist."
-          : "No actionable review findings were identified.";
+          : findings.length
+            ? "P3 findings are advisory. No actionable review findings remain."
+            : "No actionable review findings were identified.";
   const rows = [
     "| Measure | Result | What it means |",
     "|---|---|---|",

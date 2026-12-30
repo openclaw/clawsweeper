@@ -1,0 +1,1 @@
+- Remove `proof: sufficient` when a review still asks for runtime or upgrade evidence.

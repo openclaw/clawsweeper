@@ -1134,8 +1134,8 @@ not pinned to an older head). None writes a completed review
 the scheduled planners can see, so without the hold the same unchanged item is
 offered and claimed again every tick. The queue keeps the completed row parked instead,
 scheduled offers dedupe against it with that reason, and automatic recoveries
-dedupe with `dedupe_scope: review_hold`. Any other admitted input releases the
-hold: an organic webhook event such as `unlocked` or `synchronize`, an explicit
+dedupe with `dedupe_scope: review_hold`. Verified title or body edits keep an oversized
+hold on the same head and base. Other inputs can release the hold, including `unlocked` or `synchronize`, an explicit
 command, or a manual review. The periodic terminal check removes closed and
 head-advanced targets, and the parked-review reconciler recovers a row whose
 source identity changed (for example an unlock or a `size: accepted-large`
@@ -1165,7 +1165,9 @@ status at the limit. The queue records each
 newly claimed review run per item (publication and finalizer-only claims
 excluded) and reports `degraded` with reason `review_runaway` when any item
 claimed more than `EXACT_REVIEW_RUNAWAY_REVIEWS_PER_DAY` (production: 24)
-reviews in the trailing 24 hours; otherwise it is `healthy`. A failed history
+reviews in the trailing 24 hours; otherwise it is `healthy`. The first claimed
+review of each pull request head does not count, and a claim without a recorded
+head always does. Per-item evidence still shows every claim. A failed history
 read reports `unknown` with reason `telemetry_unavailable`. New snapshots declare
 `counting_basis: "claimed_review_runs"`, including cache hits, semantic no-ops,
 and failures before model execution. The alert does not count model calls.
@@ -1870,7 +1872,11 @@ Limits are centralized in CENSUS in src/review-coverage-census.ts:
   exhaustion finishes only the affected connection as an invalid witness, never
   a complete one. A terminal pass releases its bounded cursor-check set.
   A five-minute producer
-  lease can expire without losing accepted pages. An accepted progress timestamp,
+  lease can expire without losing accepted pages. Only one producer holds it at a
+  time. The frequent fanouts skip publication when a peer holds the lease. The
+  six-hourly `coverage` command must publish, so it polls every five seconds. No
+  poll starts later than one full lease plus 30 seconds after the first; request
+  time counts toward that limit. It then fails with `category=lease`. An accepted progress timestamp,
   not a new counts-only attempt, extends the seven-day staging expiry.
 - Page admission charges each accepted replacement once and reclaims expendable
   older-pass payloads before enforcing count/byte pressure. Only the same

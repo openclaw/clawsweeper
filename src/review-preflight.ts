@@ -18,14 +18,36 @@ export function serializeReviewPreflight(payload: ReviewPreflightPayload): strin
   }
 }
 
-export function localRangeReviewPreflight(options: {
+interface ReviewedRange {
   targetDir: string;
   baseRef: string;
-  repo: string;
   base: string;
   head: string;
-  decision: Pick<Decision, "localCheckoutAccess" | "summary" | "reviewFindings"> | undefined;
-}): ReviewPreflight {
+}
+
+export function localRangeSourceIsCurrent({
+  targetDir,
+  baseRef,
+  head,
+  base,
+}: ReviewedRange): boolean {
+  try {
+    return (
+      runText("git", ["rev-parse", "HEAD"], { cwd: targetDir }) === head &&
+      runText("git", ["merge-base", baseRef, "HEAD"], { cwd: targetDir }) === base &&
+      !dirtyWorktree(targetDir)
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function localRangeReviewPreflight(
+  options: ReviewedRange & {
+    repo: string;
+    decision: Pick<Decision, "localCheckoutAccess" | "summary" | "reviewFindings"> | undefined;
+  },
+): ReviewPreflight {
   if (!options.decision) {
     return {
       block: null,
@@ -34,15 +56,7 @@ export function localRangeReviewPreflight(options: {
   }
   try {
     // Recheck the reviewed range at export. Never restamp old evidence with a new HEAD.
-    const currentHead = runText("git", ["rev-parse", "HEAD"], { cwd: options.targetDir });
-    const currentBase = runText("git", ["merge-base", options.baseRef, "HEAD"], {
-      cwd: options.targetDir,
-    });
-    if (
-      currentHead !== options.head ||
-      currentBase !== options.base ||
-      dirtyWorktree(options.targetDir)
-    ) {
+    if (!localRangeSourceIsCurrent(options)) {
       return {
         block: null,
         error: "Reviewed source changed or is dirty; preflight was not exported.",

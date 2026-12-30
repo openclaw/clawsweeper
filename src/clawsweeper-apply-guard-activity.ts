@@ -1,8 +1,23 @@
-import { isGitHubNotFoundError } from "./github-retry.js";
+import { durableReviewCausalIdentity } from "./clawsweeper-review-comment-state.js";
+import { CLAWSWEEPER_APP_BOT_LOGINS } from "./clawsweeper-bot-identity.js";
 import {
+  NEEDS_MAINTAINER_REVIEW_LABEL,
+  NEEDS_PRODUCT_DECISION_LABEL,
+} from "./repair/exact-review-guard-labels.js";
+import { GitHubRateLimitError, isGitHubNotFoundError } from "./github-retry.js";
+import { GitHubRuntimeBudgetError } from "./clawsweeper-github-runtime.js";
+import {
+  ABANDONED_PR_MIN_INACTIVE_DAYS,
   DAY_MS,
+  ISSUE_REPORTER_WORK_LABELS,
   LOW_SIGNAL_UNMERGEABLE_PR_MIN_INACTIVE_DAYS,
+  MAINTAINER_HANDOFF,
+  NO_STALE_LABEL,
   PR_AUTO_CLOSE_EXEMPT_LABELS,
+  PR_STATUS_LABELS,
+  STALE_INSUFFICIENT_INFO_MIN_INACTIVE_DAYS,
+  STALE_VERSION_BUG_MIN_INACTIVE_DAYS,
+  STALLED_UNPROVEN_PR_MIN_INACTIVE_DAYS,
   STALLED_UNPROVEN_PROOF_STATUSES,
 } from "./clawsweeper-policy.js";
 import type {
@@ -18,6 +33,20 @@ import { isOlderThanDays } from "./iso-time.js";
 import { reportReviewDecision } from "./report-review-decision.js";
 import { githubHumanContentEditTimes } from "./github-content-edits.js";
 import { readCommitChecks } from "./github-commit-checks.js";
+
+export function rethrowApplyReadLimit(error: unknown): void {
+  if (error instanceof GitHubRateLimitError || error instanceof GitHubRuntimeBudgetError)
+    throw error;
+}
+
+export function readInactivityTimeline(read: () => unknown[]) {
+  try {
+    return { timeline: read(), error: null };
+  } catch (error) {
+    rethrowApplyReadLimit(error);
+    return { timeline: [], error: error instanceof Error ? error : new Error(String(error)) };
+  }
+}
 
 export function maintainerAssociatedEntries(entries: readonly unknown[]): unknown[] {
   return entries.filter((entry) =>
@@ -128,7 +157,7 @@ function latestPullRequestAuthorActivityAtMs(options: {
   return Number.isFinite(latest) ? latest : null;
 }
 
-export function lowSignalUnmergeablePrAuthorActivityBlockReason(options: {
+export function lowSignalUnmergeablePrAuthorActivityBlock(options: {
   author: string;
   createdAt: string;
   comments?: readonly unknown[];
@@ -139,27 +168,30 @@ export function lowSignalUnmergeablePrAuthorActivityBlockReason(options: {
   staleMinAgeDays: number;
   requireHeadActivityEvidence?: boolean;
   now?: number;
-}): string | null {
+}): { reason: string; verified: boolean } | null {
   if (
     options.requireHeadActivityEvidence &&
     (options.headActivityAtMs === null || options.headActivityAtMs === undefined)
   ) {
-    return "low_signal_unmergeable_pr requires dated activity evidence for the current head";
+    return {
+      reason: "low_signal_unmergeable_pr requires dated activity evidence for the current head",
+      verified: false,
+    };
   }
   const latestActivityAtMs = latestPullRequestAuthorActivityAtMs(options);
   if (latestActivityAtMs === null) {
-    return "low_signal_unmergeable_pr requires dated author and current-head activity evidence";
+    return {
+      reason: "low_signal_unmergeable_pr requires dated author and current-head activity evidence",
+      verified: false,
+    };
   }
   const now = options.now ?? Date.now();
-  const configuredInactiveDays = Number.isFinite(options.staleMinAgeDays)
-    ? Math.max(0, options.staleMinAgeDays)
-    : LOW_SIGNAL_UNMERGEABLE_PR_MIN_INACTIVE_DAYS;
-  const minimumInactiveDays = Math.max(
-    LOW_SIGNAL_UNMERGEABLE_PR_MIN_INACTIVE_DAYS,
-    configuredInactiveDays,
-  );
+  const minimumInactiveDays = lowSignalWindow(options.staleMinAgeDays);
   if (now - latestActivityAtMs <= minimumInactiveDays * DAY_MS) {
-    return `low_signal_unmergeable_pr requires ${minimumInactiveDays} days without author comments or head activity`;
+    return {
+      reason: `low_signal_unmergeable_pr requires ${minimumInactiveDays} days without author comments or head activity`,
+      verified: true,
+    };
   }
   return null;
 }
@@ -254,6 +286,23 @@ export function authorPrBudgetSignalBlockReason(markdown: string): string | null
 
 const FAILING_CHECK_RUN_CONCLUSIONS = new Set(["failure", "timed_out"]);
 
+const inactivityWindows: Partial<Record<CloseReason, number>> = {
+  stale_insufficient_info: STALE_INSUFFICIENT_INFO_MIN_INACTIVE_DAYS,
+  stale_version_bug: STALE_VERSION_BUG_MIN_INACTIVE_DAYS,
+  stalled_unproven_pr: STALLED_UNPROVEN_PR_MIN_INACTIVE_DAYS,
+  abandoned_pr: ABANDONED_PR_MIN_INACTIVE_DAYS,
+};
+
+export function lowSignalWindow(days: number): number {
+  return Math.max(LOW_SIGNAL_UNMERGEABLE_PR_MIN_INACTIVE_DAYS, Number.isFinite(days) ? days : 0);
+}
+
+export function inactivityWindow(reason: CloseReason, staleMinAgeDays = 0): number | undefined {
+  return reason === "low_signal_unmergeable_pr"
+    ? lowSignalWindow(staleMinAgeDays)
+    : inactivityWindows[reason];
+}
+
 // Guard reads go through this context. The apply guards give it a memo cache.
 export interface GuardReads {
   ghJson: <T>(args: string[]) => T;
@@ -271,6 +320,205 @@ export type PullRequestHeadActivityReader = (
 ) => Pick<PullRequestLiveActivity, "headSha" | "headActivityAtMs">;
 
 export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardReads) {
+  function inactivityHandoffBlock(
+    item: Pick<Item, "kind" | "number" | "labels">,
+    days: number,
+    reason?: CloseReason,
+  ): ApplyCloseGuardBlock | null {
+    const verified = (reason: string): ApplyCloseGuardBlock => ({
+      reason,
+      closePolicyHoldVerified: true,
+    });
+    const labels = new Set(item.labels.map(normalizeLabelName));
+    if (labels.has(NO_STALE_LABEL)) return verified("no-stale blocks inactivity auto-close");
+    const isPr = item.kind === "pull_request";
+    const waiting = MAINTAINER_HANDOFF.name;
+    const statuses = PR_STATUS_LABELS.filter(
+      ({ kind }) =>
+        kind === "ready_for_maintainer_look" ||
+        kind === "needs_maintainer_proof_decision" ||
+        kind === "waiting_on_maintainer",
+    );
+    const holds = new Set<string>([NO_STALE_LABEL, waiting]);
+    if (isPr) for (const status of statuses) holds.add(status.name);
+    const path = "repos/" + targetRepo();
+    const issue = path + "/issues/" + item.number;
+    try {
+      const { timeline, error: timelineError } = readInactivityTimeline(() =>
+        isPr && reason !== "low_signal_unmergeable_pr"
+          ? pullLabelEvents(item.number)
+          : ghPaged<unknown>(issue + "/timeline"),
+      );
+      if (!isPr && timelineError) throw timelineError;
+      const changes = timeline.map(asRecord).flatMap((event) => {
+        const name = asRecord(event.label).name;
+        if (typeof name !== "string" || (event.event !== "labeled" && event.event !== "unlabeled"))
+          return [];
+        return [
+          {
+            name: normalizeLabelName(name),
+            added: event.event === "labeled",
+            at: nonBlankStringOrUndefined(event.created_at),
+          },
+        ];
+      });
+      const releaseBlock = (change: (typeof changes)[number]) => {
+        const reason = `inactivity requires ${days} days since ${change.added ? "reporter handback via " : "removal of "}${change.name}`;
+        return change.at && Date.parse(change.at) <= Date.now() ? verified(reason) : { reason };
+      };
+      const exemption = changes.findLast(
+        (change) =>
+          !change.added && change.name === NO_STALE_LABEL && !isOlderThanDays(change.at, days),
+      );
+      if (exemption) return releaseBlock(exemption);
+      if (!isPr) {
+        const routes = [NEEDS_MAINTAINER_REVIEW_LABEL, NEEDS_PRODUCT_DECISION_LABEL];
+        const state = new Set(labels);
+        for (const { added, name } of changes.toReversed()) {
+          if (added) state.delete(name);
+          else state.add(name);
+        }
+        const paired = () => state.has(waiting) && routes.some((route) => state.has(route));
+        const reporterWork = () => ISSUE_REPORTER_WORK_LABELS.some((name) => state.has(name));
+        let held = paired() && !reporterWork();
+        let pendingPairAt: string | undefined;
+        let release: (typeof changes)[number] | undefined;
+        for (const change of changes) {
+          const wasPaired = paired();
+          if (change.added) state.add(change.name);
+          else state.delete(change.name);
+          if (!paired() || (change.added && ISSUE_REPORTER_WORK_LABELS.includes(change.name))) {
+            if (held) release = change;
+            held = false;
+            pendingPairAt = undefined;
+          } else if (!wasPaired || (pendingPairAt && pendingPairAt === change.at)) {
+            held = !reporterWork();
+            pendingPairAt =
+              !held && change.at && Number.isFinite(Date.parse(change.at)) ? change.at : undefined;
+          }
+        }
+        if (held && labels.has(waiting) && routes.some((route) => labels.has(route)))
+          return verified(waiting + " blocks inactivity auto-close");
+        return release && !isOlderThanDays(release.at, days) ? releaseBlock(release) : null;
+      }
+      const pull = ghJson<Parameters<typeof pullRequestHeadActivity>[1]>([
+        "api",
+        path + "/pulls/" + item.number,
+      ]);
+      const headSha = pull.head?.sha;
+      let unavailable: ApplyCloseGuardBlock | null = null;
+      try {
+        const activity = pullRequestHeadActivity(item.number, pull, timeline, true, {
+          days,
+          lowSignal: reason === "low_signal_unmergeable_pr",
+        });
+        if (activity.ciAuthorizationPending)
+          return verified("current-head CI requires maintainer authorization");
+        if (
+          activity.firstStartAtMs !== undefined &&
+          Date.now() - activity.firstStartAtMs <= days * DAY_MS
+        ) {
+          return verified("inactivity requires " + days + " days since first CI execution");
+        }
+      } catch (error) {
+        rethrowApplyReadLimit(error);
+        unavailable = {
+          reason:
+            "cannot verify inactivity handoff history: " +
+            (error instanceof Error ? error.message : String(error)),
+        };
+      }
+      if (timelineError) throw timelineError;
+      const active = statuses.filter((status) => labels.has(status.name));
+      const removals = changes.filter(
+        (change) =>
+          !change.added &&
+          holds.has(change.name) &&
+          change.name !== NO_STALE_LABEL &&
+          !isOlderThanDays(change.at, days),
+      );
+      if (!active.length && !removals.length) return unavailable;
+      if (!/^[a-f0-9]{40}$/i.test(headSha ?? ""))
+        return { reason: "cannot verify inactivity handoff head" };
+      const comments = ghPaged<Record<string, unknown>>(issue + "/comments");
+      const latest = comments
+        .filter(
+          (comment) =>
+            CLAWSWEEPER_APP_BOT_LOGINS.has(login(comment.user)?.toLowerCase() ?? "") &&
+            typeof comment.body === "string" &&
+            comment.body.includes("<!-- clawsweeper-review-state:"),
+        )
+        .sort(
+          (a, b) =>
+            (githubActivityTimestampMs(b) ?? 0) - (githubActivityTimestampMs(a) ?? 0) ||
+            Number(b.id) - Number(a.id),
+        )[0];
+      const review = durableReviewCausalIdentity(latest, item.number);
+      if (!review || review.headSha !== headSha) return unavailable;
+      const status = statuses.find((s) =>
+        s.kind === "ready_for_maintainer_look"
+          ? review.state === "ready"
+          : review.state === "blocked" && review.handoff === s.kind,
+      );
+      const firstRemoval = (name: string, assignedAt: number) =>
+        changes.find(
+          (change) =>
+            !change.added &&
+            change.name === name &&
+            (!change.at ||
+              !Number.isFinite(Date.parse(change.at)) ||
+              Date.parse(change.at) >= assignedAt),
+        );
+      const removalBlock = (removal: (typeof changes)[number]) => {
+        if (!removal.at || !Number.isFinite(Date.parse(removal.at)))
+          return { reason: "cannot date inactivity handoff removal" };
+        return !isOlderThanDays(removal.at, days) ? releaseBlock(removal) : null;
+      };
+      let fallback = unavailable;
+      if (review.handback) {
+        const prior = statuses.find((s) => s.kind === review.handback?.kind);
+        const released = prior && firstRemoval(prior.name, Date.parse(review.handback.reviewedAt));
+        const block = released && removalBlock(released);
+        if (block) fallback = block;
+      }
+      if (!status) return fallback;
+      const reviewedAt = Date.parse(review.reviewedAt);
+      const removal = firstRemoval(status.name, reviewedAt);
+      if (removal) return removalBlock(removal) ?? fallback;
+      if (active.length !== 1 || !labels.has(status.name)) return fallback;
+      const authorWork = PR_STATUS_LABELS.filter((s) => !holds.has(s.name) && labels.has(s.name));
+      for (const authorStatus of authorWork) {
+        const added = timeline
+          .map(asRecord)
+          .findLast((e) => e.event === "labeled" && asRecord(e.label).name === authorStatus.name);
+        const at = githubActivityTimestampMs(added);
+        if (!at) return fallback;
+        if (at > reviewedAt)
+          return Date.now() - at <= days * DAY_MS
+            ? verified("inactivity requires " + days + " days since return to author")
+            : fallback;
+      }
+      const reviews = ghPaged<Record<string, unknown>>(path + "/pulls/" + item.number + "/reviews");
+      if (
+        reviews.some(
+          (r) =>
+            r.state === "CHANGES_REQUESTED" &&
+            r.commit_id === headSha &&
+            isMaintainerAuthorAssociation(r.author_association) &&
+            (githubActivityTimestampMs(r) ?? 0) > reviewedAt,
+        )
+      )
+        return fallback;
+      return verified(status.name + " blocks inactivity auto-close");
+    } catch (error) {
+      rethrowApplyReadLimit(error);
+      return {
+        reason:
+          "cannot verify inactivity handoff history: " +
+          (error instanceof Error ? error.message : String(error)),
+      };
+    }
+  }
   function issueRecentHumanCommentBlock(number: number, days: number): ApplyCloseGuardBlock | null {
     return issueRecentHumanCommentBlockFromComments(
       ghPaged<unknown>(`repos/${targetRepo()}/issues/${number}/comments`),
@@ -395,6 +643,62 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
     }
     return null;
   }
+  function pullLabelEvents(number: number): unknown[] {
+    const [owner, name] = targetRepo().split("/");
+    const events: unknown[] = [];
+    let after: string | undefined;
+    for (let page = 0; page < 10; page++) {
+      const response = ghJson<{
+        data?: {
+          repository?: {
+            pullRequest?: {
+              timelineItems?: {
+                nodes?: unknown[];
+                pageInfo?: { hasNextPage?: boolean; endCursor?: string };
+              };
+            };
+          };
+        };
+        errors?: unknown[];
+      }>([
+        "api",
+        "graphql",
+        "-f",
+        `owner=${owner}`,
+        "-f",
+        `name=${name}`,
+        "-F",
+        `number=${number}`,
+        ...(after ? ["-f", `after=${after}`] : []),
+        "-f",
+        "query=query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$number){timelineItems(itemTypes:[LABELED_EVENT,UNLABELED_EVENT],first:100,after:$after){nodes{__typename ...on LabeledEvent{createdAt label{name}} ...on UnlabeledEvent{createdAt label{name}}} pageInfo{hasNextPage endCursor}}}}}",
+      ]);
+      const connection = response.data?.repository?.pullRequest?.timelineItems;
+      if (
+        response.errors?.length ||
+        !Array.isArray(connection?.nodes) ||
+        typeof connection.pageInfo?.hasNextPage !== "boolean"
+      )
+        throw new Error("PR label history unavailable");
+      for (const node of connection.nodes) {
+        const entry = asRecord(node);
+        if (
+          (entry.__typename !== "LabeledEvent" && entry.__typename !== "UnlabeledEvent") ||
+          typeof asRecord(entry.label).name !== "string"
+        )
+          throw new Error("PR label event unavailable");
+        events.push({
+          event: entry.__typename === "LabeledEvent" ? "labeled" : "unlabeled",
+          label: entry.label,
+          created_at: entry.createdAt,
+        });
+      }
+      if (!connection.pageInfo.hasNextPage) return events;
+      after = nonBlankStringOrUndefined(connection.pageInfo.endCursor);
+      if (!after) break;
+    }
+    throw new Error("PR label history exceeds the read bound");
+  }
   // Only force-push events matter here. The REST timeline returns every
   // event (megabytes on a busy PR), so read just this type over GraphQL.
   function headRefForcePushedEvents(number: number): unknown[] {
@@ -442,6 +746,67 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
     }
     throw new Error(`force-push timeline for #${number} exceeds the read bound`);
   }
+  function firstExecution(
+    run: Record<string, unknown>,
+    headSha: string,
+    created: number,
+  ): number | undefined | null {
+    const id = Number(run.id);
+    if (
+      !Number.isSafeInteger(id) ||
+      id < 1 ||
+      run.head_sha !== headSha ||
+      !Number.isFinite(created)
+    )
+      throw new Error("CI execution identity is incomplete");
+    let earliest: number | undefined;
+    let unexecuted = run.status === "completed" && run.conclusion === "cancelled";
+    let count = 0;
+    for (let page = 1; page <= 10; page++) {
+      const response = ghJson<{ jobs?: unknown[]; total_count?: number }>([
+        "api",
+        `repos/${targetRepo()}/actions/runs/${id}/jobs?filter=all&per_page=100&page=${page}`,
+      ]);
+      if (!Array.isArray(response.jobs) || typeof response.total_count !== "number")
+        throw new Error("CI job history unavailable");
+      for (const job of response.jobs) {
+        const entry = asRecord(job);
+        if (entry.run_id !== id || entry.head_sha !== headSha)
+          throw new Error("CI job identity changed");
+        unexecuted &&=
+          entry.status === "completed" &&
+          (entry.conclusion === "cancelled" || entry.conclusion === "skipped") &&
+          Array.isArray(entry.steps) &&
+          entry.steps.every((step) => {
+            const s = asRecord(step);
+            return (s.conclusion === "skipped" || s.conclusion === "cancelled") && !s.started_at;
+          });
+        const start = Date.parse(nonBlankStringOrUndefined(entry.started_at) ?? "");
+        if (
+          !Array.isArray(entry.steps) ||
+          !entry.steps.some((step) => {
+            const s = asRecord(step);
+            const stepStart = Date.parse(nonBlankStringOrUndefined(s.started_at) ?? "");
+            return (
+              s.status === "completed" &&
+              (s.conclusion === "success" ||
+                s.conclusion === "failure" ||
+                s.conclusion === "cancelled") &&
+              stepStart >= start &&
+              stepStart <= Date.now()
+            );
+          })
+        )
+          continue;
+        if (start >= created && start <= Date.now()) earliest = Math.min(earliest ?? start, start);
+      }
+      count += response.jobs.length;
+      if (count === response.total_count) return unexecuted ? null : earliest;
+      if (response.jobs.length < 100) break;
+    }
+    throw new Error("CI job history incomplete");
+  }
+
   function pullRequestHeadActivity(
     number: number,
     pull: {
@@ -449,8 +814,18 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
       head?: { ref?: string; repo?: { full_name?: string; id?: unknown }; sha?: string };
     },
     timeline: readonly unknown[] | null = null,
-  ): Pick<PullRequestLiveActivity, "headSha" | "headActivityAtMs"> {
+    checkAuthorization = false,
+    window?: { days: number; lowSignal: boolean },
+  ): Pick<PullRequestLiveActivity, "headSha" | "headActivityAtMs" | "ciAuthorizationPending"> & {
+    firstStartAtMs?: number;
+  } {
+    let firstStartAtMs: number | undefined;
+    let latestSkipAtMs: number | undefined;
     const headSha = typeof pull.head?.sha === "string" ? pull.head.sha : "";
+    const decided = new Set<unknown>();
+    const approvals = new Set<unknown>();
+    const executionCandidates: { created: number; run: Record<string, unknown> }[] = [];
+    const ambiguous = new Map<unknown, Error>();
     let headActivityAtMs: number | null = null;
     const observe = (value: unknown): void => {
       const ms = Date.parse(typeof value === "string" ? value : "");
@@ -459,20 +834,46 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
       }
     };
     if (headSha) {
-      const sourceRuns = ghJson<{ workflow_runs?: unknown[] }>([
-        "api",
-        `repos/${targetRepo()}/actions/runs?head_sha=${encodeURIComponent(headSha)}&event=pull_request&per_page=100`,
-      ]);
-      for (const run of sourceRuns.workflow_runs ?? []) {
-        const record = asRecord(run);
+      const runListPath = `repos/${targetRepo()}/actions/runs?head_sha=${encodeURIComponent(headSha)}&event=pull_request&per_page=100`;
+      let sourceRuns: { workflow_runs?: unknown[]; total_count?: number };
+      let inventoryError: Error | undefined;
+      try {
+        sourceRuns = ghJson(["api", runListPath]);
+      } catch (error) {
+        rethrowApplyReadLimit(error);
+        if (!checkAuthorization || !window?.lowSignal) throw error;
+        inventoryError = error instanceof Error ? error : new Error(String(error));
+        sourceRuns = {};
+      }
+      const incompleteInventory =
+        checkAuthorization &&
+        (!Array.isArray(sourceRuns?.workflow_runs) ||
+          (sourceRuns.total_count ?? 0) > sourceRuns.workflow_runs.length);
+      const runs = (incompleteInventory ? [] : (sourceRuns.workflow_runs ?? [])).map((value) => {
+        const record = asRecord(value);
+        return {
+          record,
+          created: Date.parse(nonBlankStringOrUndefined(record.created_at) ?? ""),
+          needsApproval:
+            record.conclusion === "action_required" || record.status === "action_required",
+        };
+      });
+      if (checkAuthorization) {
+        runs.sort(
+          (a, b) =>
+            (b.created || 0) - (a.created || 0) ||
+            Number(b.record.id ?? 0) - Number(a.record.id ?? 0) ||
+            Number(b.needsApproval) - Number(a.needsApproval),
+        );
+      }
+      for (const { record, created: runCreatedAtMs, needsApproval } of runs) {
+        if (checkAuthorization && record.head_sha !== undefined && record.head_sha !== headSha)
+          continue;
         const directlyAssociated = Array.isArray(record.pull_requests)
           ? record.pull_requests.some((pull) => Number(asRecord(pull).number) === number)
           : false;
         const runRepo = asRecord(record.head_repository);
         const pullCreatedAtMs = Date.parse(pull.created_at ?? "");
-        const runCreatedAtMs = Date.parse(
-          typeof record.created_at === "string" ? record.created_at : "",
-        );
         const sameSourceBranch =
           typeof pull.head?.ref === "string" &&
           record.head_branch === pull.head.ref &&
@@ -483,22 +884,169 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
           Number.isFinite(pullCreatedAtMs) &&
           Number.isFinite(runCreatedAtMs) &&
           runCreatedAtMs >= pullCreatedAtMs;
-        if (record.event === "pull_request" && (directlyAssociated || sameSourceBranch)) {
-          observe(record.created_at);
+        if (
+          record.event === "pull_request" &&
+          (directlyAssociated ||
+            (sameSourceBranch &&
+              (!checkAuthorization ||
+                !Array.isArray(record.pull_requests) ||
+                record.pull_requests.length === 0)))
+        ) {
+          const terminalCancellation =
+            !needsApproval && record.status === "completed" && record.conclusion === "cancelled";
+          const sourceRepo =
+            pull.head?.repo?.full_name ?? nonBlankStringOrUndefined(runRepo.full_name);
+          const forkCancellation =
+            terminalCancellation && sourceRepo?.toLowerCase() !== targetRepo().toLowerCase();
+          if (!checkAuthorization) {
+            if (!forkCancellation) observe(record.created_at);
+            continue;
+          }
+          const workflow = record.workflow_id ?? record.path ?? record;
+          if (decided.has(workflow)) {
+            if (
+              !Number.isFinite(runCreatedAtMs) &&
+              (needsApproval || record.conclusion === "skipped")
+            ) {
+              approvals.delete(workflow);
+              ambiguous.set(
+                workflow,
+                new Error("current-head CI authorization evidence is incomplete"),
+              );
+            }
+            if (needsApproval) continue;
+          }
+          if (
+            !directlyAssociated &&
+            !needsApproval &&
+            record.id === undefined &&
+            record.run_attempt === undefined
+          )
+            continue;
+          try {
+            if (!directlyAssociated) {
+              const source = pull.head?.repo?.full_name;
+              const ref = pull.head?.ref;
+              if (!source || !ref) {
+                if (record.conclusion === "skipped" && !needsApproval) continue;
+                throw new Error("CI source is unconfirmed");
+              }
+              const head = encodeURIComponent(source.split("/")[0] + ":" + ref);
+              const matches = ghPaged<unknown>(
+                `repos/${targetRepo()}/pulls?state=all&head=${head}`,
+              );
+              const candidates = matches.map(asRecord).filter((pr) => {
+                const opened = Date.parse(nonBlankStringOrUndefined(pr.created_at) ?? "");
+                const closed = Date.parse(nonBlankStringOrUndefined(pr.closed_at) ?? "");
+                return !(opened > runCreatedAtMs || closed < runCreatedAtMs);
+              });
+              const only = asRecord(candidates[0]);
+              const candidate = asRecord(only.head);
+              if (
+                candidates.length !== 1 ||
+                only.number !== number ||
+                candidate.sha !== headSha ||
+                candidate.ref !== ref ||
+                asRecord(candidate.repo).full_name !== source
+              ) {
+                if (record.conclusion === "skipped" && !needsApproval) continue;
+                throw new Error("CI source does not uniquely identify this pull request");
+              }
+            }
+          } catch (error) {
+            rethrowApplyReadLimit(error);
+            if (record.conclusion === "skipped" && !needsApproval) continue;
+            if (!decided.has(workflow)) {
+              ambiguous.set(workflow, error instanceof Error ? error : new Error(String(error)));
+              decided.add(workflow);
+            }
+            continue;
+          }
+          if (needsApproval || record.conclusion === "skipped") {
+            if (
+              !Number.isFinite(runCreatedAtMs) ||
+              runCreatedAtMs > Date.now() ||
+              record.head_sha !== headSha
+            ) {
+              if (needsApproval) {
+                ambiguous.set(
+                  workflow,
+                  new Error("current-head CI authorization evidence is incomplete"),
+                );
+                decided.add(workflow);
+              }
+              continue;
+            }
+            if (needsApproval) approvals.add(workflow);
+            else latestSkipAtMs = Math.max(latestSkipAtMs ?? runCreatedAtMs, runCreatedAtMs);
+          } else if (
+            sourceRepo?.toLowerCase() !== targetRepo().toLowerCase() &&
+            (record.id !== undefined || record.run_attempt !== undefined)
+          ) {
+            executionCandidates.push({ created: runCreatedAtMs, run: record });
+          }
+          if (!forkCancellation) observe(record.created_at);
+          decided.add(workflow);
         }
       }
+      if (approvals.size) return { headSha, headActivityAtMs, ciAuthorizationPending: true };
+      let executionError = incompleteInventory
+        ? (inventoryError ?? new Error("current-head workflow run inventory is incomplete"))
+        : ambiguous.values().next().value;
+      let latestExecution: number | undefined;
+      for (const { created, run } of executionCandidates) {
+        try {
+          if (!Number.isFinite(created) || created > Date.now() || run.head_sha !== headSha)
+            throw new Error("current-head CI authorization evidence is incomplete");
+          const at = firstExecution(run, headSha, created);
+          if (at === null) continue;
+          if (at === undefined) throw new Error("first CI execution is unavailable");
+          latestExecution = Math.max(latestExecution ?? at, at);
+          observe(new Date(at).toISOString());
+          if (at > created || run.conclusion === "cancelled")
+            firstStartAtMs = Math.max(firstStartAtMs ?? 0, at);
+        } catch (error) {
+          rethrowApplyReadLimit(error);
+          executionError ??= error instanceof Error ? error : new Error(String(error));
+        }
+      }
+      let latestForcePushAtMs: number | undefined;
       for (const event of timeline ?? headRefForcePushedEvents(number)) {
         const record = asRecord(event);
         const commitId =
           nonBlankStringOrUndefined(record.commitId) ?? nonBlankStringOrUndefined(record.commit_id);
         if (record.event === "head_ref_force_pushed" && commitId === headSha) {
-          observe(nonBlankStringOrUndefined(record.createdAt) ?? record.created_at);
+          const at = nonBlankStringOrUndefined(record.createdAt) ?? record.created_at;
+          const ms = Date.parse(typeof at === "string" ? at : "");
+          if (Number.isFinite(ms) && ms <= Date.now()) {
+            latestForcePushAtMs = Math.max(latestForcePushAtMs ?? ms, ms);
+            observe(at);
+          }
+        }
+      }
+      if (executionError) {
+        if (!window) throw executionError;
+        const cutoff = Date.now() - window.days * DAY_MS;
+        if (latestExecution !== undefined && latestExecution >= cutoff) {
+          firstStartAtMs = latestExecution;
+        } else if (
+          !window.lowSignal ||
+          Math.max(latestSkipAtMs ?? -Infinity, latestForcePushAtMs ?? -Infinity) < cutoff
+        ) {
+          throw executionError;
         }
       }
     }
-    return { headSha, headActivityAtMs };
+    return {
+      headSha,
+      headActivityAtMs,
+      ...(firstStartAtMs !== undefined ? { firstStartAtMs } : {}),
+    };
   }
-  function pullRequestLiveActivity(number: number): PullRequestLiveActivity {
+  function pullRequestLiveActivity(
+    number: number,
+    checkAuthorization = false,
+  ): PullRequestLiveActivity {
     const pull = ghJson<{
       created_at?: string;
       draft?: boolean;
@@ -510,7 +1058,12 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
       requested_teams?: unknown[];
       head?: { ref?: string; repo?: { full_name?: string; id?: unknown }; sha?: string };
     }>(["api", `repos/${targetRepo()}/pulls/${number}`]);
-    const { headSha, headActivityAtMs } = pullRequestHeadActivity(number, pull);
+    const { headSha, headActivityAtMs, ciAuthorizationPending } = pullRequestHeadActivity(
+      number,
+      pull,
+      null,
+      checkAuthorization,
+    );
     let headChecksFailing = false;
     let headStatusActivityAtMs: number | null = null;
     const observeStatusActivity = (value: unknown): void => {
@@ -566,6 +1119,7 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
       headActivityAtMs,
       headStatusActivityAtMs,
       headChecksFailing,
+      ciAuthorizationPending: ciAuthorizationPending === true,
       headConflicted,
     };
   }
@@ -608,10 +1162,12 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
   }
 
   return {
+    inactivityHandoffBlock,
     issueRecentHumanCommentBlock,
     issueRecentHumanCommentBlockSafe,
     pullRequestHumanEngagementBlockReason,
     pullRequestHeadActivity,
+    pullLabelEvents,
     pullRequestLiveActivity,
     defaultBranchPathMissing,
     authorOpenPullRequestCount,

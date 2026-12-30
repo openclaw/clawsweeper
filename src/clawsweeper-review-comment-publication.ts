@@ -5,6 +5,7 @@ import {
 import {
   clearInPlaceReviewStartStatus,
   trailingHtmlComments,
+  OVERSIZED_REVIEW_STATUS,
   REVIEW_STARTED_STATUS,
 } from "./review-comment-markers.js";
 import { reviewCommentMarker } from "./clawsweeper-review-comment-identity.js";
@@ -258,6 +259,7 @@ export function upsertReviewComment(
 ): Record<string, unknown> {
   const lease = options.preserveReviewStartLease;
   let inPlaceMarker: string | undefined;
+  let status = REVIEW_STARTED_STATUS;
   if (lease && lease.commentId === commentId(existing)) {
     const current = losslessReviewComment(lease.commentId);
     const currentBody = commentBody(current) ?? "";
@@ -270,12 +272,13 @@ export function upsertReviewComment(
       throw new Error("in-place apply lease changed before review publication");
     }
     inPlaceMarker = marker;
+    if (currentBody.startsWith(OVERSIZED_REVIEW_STATUS)) status = OVERSIZED_REVIEW_STATUS;
   }
   const retainLease = (value: string): string => {
     if (!inPlaceMarker) return value;
     const clean = clearInPlaceReviewStartStatus(value, number);
     const index = clean.lastIndexOf(reviewCommentMarker(number));
-    return `${REVIEW_STARTED_STATUS}\n\n${clean.slice(0, index)}${inPlaceMarker}\n\n${clean.slice(index)}`;
+    return `${status}\n\n${clean.slice(0, index)}${inPlaceMarker}\n\n${clean.slice(index)}`;
   };
   const markedBody = retainLease(markedReviewCommentBody(number, body));
   if (

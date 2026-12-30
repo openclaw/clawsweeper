@@ -87,7 +87,10 @@ export function createAssistWorkflow({
       projected.goodFirstIssueHumanLabelState = context.goodFirstIssueHumanLabelState;
     }
     if (context.previousClawSweeperReview !== undefined) {
-      projected.previousClawSweeperReview = context.previousClawSweeperReview;
+      projected.previousClawSweeperReview = omitRecordFields(
+        context.previousClawSweeperReview,
+        new Set(["findingEvidenceCandidates"]),
+      );
     }
     if (context.closingPullRequests !== undefined) {
       projected.closingPullRequests = context.closingPullRequests.map((pull) =>

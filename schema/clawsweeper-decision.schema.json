@@ -397,10 +397,11 @@
           "merge-risk: 🚨 security-boundary",
           "merge-risk: 🚨 availability",
           "merge-risk: 🚨 automation",
+          "merge-risk: 🚨 agent-instructions",
           "merge-risk: 🚨 other"
         ]
       },
-      "description": "PR-only merge risks green CI does not settle, at most 3. merge-risk: 🚨 compatibility: 🚨 Merging this PR could break existing users, config, migrations, defaults, or upgrades. merge-risk: 🚨 message-delivery: 🚨 Merging this PR could drop, duplicate, misroute, suppress, or wrongly target messages. merge-risk: 🚨 session-state: 🚨 Merging this PR could lose, corrupt, stale, or mis-associate session or agent state. merge-risk: 🚨 auth-provider: 🚨 Merging this PR could break OAuth, tokens, provider routing, model choice, or credentials. merge-risk: 🚨 security-boundary: 🚨 Merging this PR could weaken sandboxing, authorization, credentials, or sensitive data. merge-risk: 🚨 availability: 🚨 Merging this PR could cause crashes, hangs, restart loops, stalls, or process outages. merge-risk: 🚨 automation: 🚨 Merging this PR could break CI, automerge, proof capture, label sync, or automation. merge-risk: 🚨 other: 🚨 Merging this PR has meaningful risk outside the owned taxonomy."
+      "description": "PR-only merge risks green CI does not settle, at most 3. merge-risk: 🚨 compatibility: 🚨 Merging this PR could break existing users, config, migrations, defaults, or upgrades. merge-risk: 🚨 message-delivery: 🚨 Merging this PR could drop, duplicate, misroute, suppress, or wrongly target messages. merge-risk: 🚨 session-state: 🚨 Merging this PR could lose, corrupt, stale, or mis-associate session or agent state. merge-risk: 🚨 auth-provider: 🚨 Merging this PR could break OAuth, tokens, provider routing, model choice, or credentials. merge-risk: 🚨 security-boundary: 🚨 Merging this PR could weaken sandboxing, authorization, credentials, or sensitive data. merge-risk: 🚨 availability: 🚨 Merging this PR could cause crashes, hangs, restart loops, stalls, or process outages. merge-risk: 🚨 automation: 🚨 Merging this PR could break CI, automerge, proof capture, label sync, or automation. merge-risk: 🚨 agent-instructions: 🚨 Merging this PR could make agents skip, refuse, or mishandle requests they should support. merge-risk: 🚨 other: 🚨 Merging this PR has meaningful risk outside the owned taxonomy."
     },
     "maturityLabels": {
       "type": "array",
@@ -488,6 +489,7 @@
               "merge-risk: 🚨 security-boundary",
               "merge-risk: 🚨 availability",
               "merge-risk: 🚨 automation",
+              "merge-risk: 🚨 agent-instructions",
               "merge-risk: 🚨 other"
             ]
           },
@@ -877,7 +879,7 @@
     },
     "reviewFindings": {
       "type": "array",
-      "description": "Bugs the patch introduces; [] for issues, closes, or no discrete bug.",
+      "description": "Bugs introduced by the patch and evidence-backed P3 advice. Return [] for issues, closes, or neither.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -898,7 +900,7 @@
           },
           "body": {
             "type": "string",
-            "description": "The concrete bug and why it breaks."
+            "description": "Explain the bug and its effect, or for P3 advice, the observation and a concrete improvement."
           },
           "priority": {
             "type": "integer",

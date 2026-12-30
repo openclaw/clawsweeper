@@ -1,4 +1,6 @@
-import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 // These API models expose 1,050,000 total tokens and reserve 128,000 for output.
@@ -44,6 +46,25 @@ function withApiContext(model, version) {
   };
 }
 
+// Raw-content 503s can outlast the retries, so read the same release tag over git.
+// Discard git output: only the fixed messages here reach the log.
+function fetchCatalogueWithGit(version) {
+  console.error("Native model catalogue: trying the pinned release over git.");
+  const path = "codex-rs/models-manager/models.json";
+  const root = mkdtempSync(join(tmpdir(), "codex-catalogue-"));
+  const git = (...args) =>
+    execFileSync("git", ["-C", root, ...args], { stdio: "ignore", timeout: 60_000 });
+  try {
+    git("init", "--quiet");
+    git("remote", "add", "origin", "https://github.com/openai/codex");
+    git("fetch", "--depth=1", "--filter=blob:none", "origin", `refs/tags/rust-v${version}`);
+    git("checkout", "FETCH_HEAD", "--", path);
+    return readFileSync(join(root, path), "utf8");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
 // GitHub raw content intermittently fails with 5xx, 429 or dropped connections.
 // Retry only those, and report only the status: errors can contain private routing details.
 async function fetchCatalogue(version) {
@@ -64,9 +85,8 @@ async function fetchCatalogue(version) {
     console.error(
       `Native model catalogue attempt ${attempt} of ${catalogueAttempts} failed: ${failure}`,
     );
-    if (!retryable || attempt === catalogueAttempts) {
-      throw new Error("Native model catalogue unavailable.");
-    }
+    if (!retryable) throw new Error("Native model catalogue unavailable.");
+    if (attempt === catalogueAttempts) return fetchCatalogueWithGit(version);
     await new Promise((resolve) => setTimeout(resolve, 1_000 * 2 ** (attempt - 1)));
   }
 }

@@ -41,7 +41,7 @@ import {
   type StagedScanInput,
 } from "./agent-input-scan-classifier.js";
 
-export type AgentScanSource =
+export type AgentScanSource = { sourceCheckout?: string | undefined } & (
   | { kind: "prompt" }
   | {
       kind: "committed";
@@ -57,7 +57,8 @@ export type AgentScanSource =
       indexTreeSha: string;
       objectEnv: NodeJS.ProcessEnv;
       assertCurrent: () => void;
-    };
+    }
+);
 
 export class AgentInputScanError extends Error {
   readonly retryable = false;
@@ -107,27 +108,34 @@ function within(root: string, candidate: string): boolean {
   return !rel || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
-function trustedExecutable(name: string, cwd: string, lexicalCwd: string): string {
+function excludedScannerRoots(cwd: string, lexicalCwd: string, sourceCheckout?: string): string[] {
+  // The detached tree supplies review data. Both it and the caller's checkout
+  // are repository-owned and must stay out of host tool and cache selection.
+  const roots = [cwd, resolve(lexicalCwd), hostRoot, realpathSync(hostRoot)];
+  if (sourceCheckout) roots.push(resolve(sourceCheckout), realpathSync(sourceCheckout));
+  return [...new Set(roots)];
+}
+
+function inScannerExcludedRoot(roots: readonly string[], path: string): boolean {
+  return roots.some((root) => within(root, path));
+}
+
+function trustedExecutable(name: string, roots: readonly string[]): string {
   for (const dir of (process.env.PATH ?? "").split(delimiter)) {
     if (!isAbsolute(dir)) continue;
     const candidate = join(dir, process.platform === "win32" ? `${name}.exe` : name);
-    if (
-      [cwd, resolve(lexicalCwd), hostRoot, realpathSync(hostRoot)].some((root) =>
-        within(root, candidate),
-      )
-    )
-      continue;
+    if (inScannerExcludedRoot(roots, candidate)) continue;
     let actual: string;
     try {
       // Resolve parent aliases (for example /tmp -> /private/tmp) without
       // losing the location of a target-owned executable symlink itself.
-      const location = join(realpathSync(dir), name);
-      if (within(cwd, location) || within(realpathSync(hostRoot), location)) continue;
+      const location = join(realpathSync(dir), basename(candidate));
+      if (inScannerExcludedRoot(roots, location)) continue;
       actual = realpathSync(candidate);
     } catch {
       continue;
     }
-    if (within(cwd, actual) || within(realpathSync(hostRoot), actual)) continue;
+    if (inScannerExcludedRoot(roots, actual)) continue;
     try {
       accessSync(actual, constants.X_OK);
       if (!statSync(actual).isFile()) continue;
@@ -170,7 +178,12 @@ export function managedScannerCacheRoot(
   env: NodeJS.ProcessEnv,
   cwd: string,
   lexicalCwd: string,
+  sourceCheckout?: string,
 ): string {
+  return scannerCacheRoot(env, excludedScannerRoots(cwd, lexicalCwd, sourceCheckout));
+}
+
+function scannerCacheRoot(env: NodeJS.ProcessEnv, protectedRoots: readonly string[]): string {
   let root: string;
   try {
     root = reviewToolCacheRoot(env);
@@ -178,7 +191,6 @@ export function managedScannerCacheRoot(
     if (error instanceof AgentInputScanError) throw error;
     throw new AgentInputScanError("scanner_unavailable");
   }
-  const protectedRoots = [cwd, resolve(lexicalCwd), hostRoot, realpathSync(hostRoot)];
   let resolvedRoot: string;
   try {
     resolvedRoot = realpathWithMissingTail(root);
@@ -204,7 +216,7 @@ export function reviewToolBootstrapEnvironment(env: NodeJS.ProcessEnv): NodeJS.P
   return child;
 }
 
-function trustedScanner(cwd: string, lexicalCwd: string, timeoutMs: number): string {
+function trustedScanner(roots: readonly string[], timeoutMs: number): string {
   const deadlineAt = Date.now() + timeoutMs;
   const remaining = () => {
     const ms = deadlineAt - Date.now();
@@ -213,7 +225,7 @@ function trustedScanner(cwd: string, lexicalCwd: string, timeoutMs: number): str
   };
   let candidate: string | undefined;
   try {
-    candidate = trustedExecutable("trufflehog", cwd, lexicalCwd);
+    candidate = trustedExecutable("trufflehog", roots);
   } catch (error) {
     if (!(error instanceof AgentInputScanError) || error.reason !== "scanner_unavailable")
       throw error;
@@ -228,7 +240,7 @@ function trustedScanner(cwd: string, lexicalCwd: string, timeoutMs: number): str
     }
     if (version === TRUFFLEHOG_VERSION) return candidate;
   }
-  const cacheRoot = managedScannerCacheRoot(process.env, cwd, lexicalCwd);
+  const cacheRoot = scannerCacheRoot(process.env, roots);
   const installer = join(hostRoot, "scripts", "setup-review-tools.mjs");
   const bootstrapTimeoutMs = remaining();
   const result = spawnSync(
@@ -262,11 +274,7 @@ function trustedScanner(cwd: string, lexicalCwd: string, timeoutMs: number): str
   } catch {
     throw new AgentInputScanError("scanner_unavailable");
   }
-  if (
-    [cwd, resolve(lexicalCwd), hostRoot, realpathSync(hostRoot)].some((root) =>
-      within(root, actual),
-    )
-  )
+  if (inScannerExcludedRoot(roots, path) || inScannerExcludedRoot(roots, actual))
     throw new AgentInputScanError("unsafe_path");
   return actual;
 }
@@ -305,6 +313,13 @@ function normalizedScanView(bytes: Buffer) {
   return text || undefined;
 }
 
+export function gitBlobOid(bytes: Buffer, hexLength: number): string {
+  return createHash(hexLength === 64 ? "sha256" : "sha1")
+    .update(`blob ${bytes.length}\0`)
+    .update(bytes)
+    .digest("hex");
+}
+
 export function scanAgentInput(options: {
   cwd: string;
   prompt: string;
@@ -325,15 +340,13 @@ export function scanAgentInput(options: {
   let classified: ScanClassificationNotice[] | undefined;
   try {
     const cwd = realpathSync(options.cwd);
-    const scanner = trustedScanner(cwd, options.cwd, remaining());
+    const roots = excludedScannerRoots(cwd, options.cwd, options.source.sourceCheckout);
+    const scanner = trustedScanner(roots, remaining());
     let stagingParent = realpathSync(tmpdir());
-    if (within(cwd, stagingParent) || within(realpathSync(hostRoot), stagingParent))
-      stagingParent = ensurePrivateCacheRoot(
-        managedScannerCacheRoot(process.env, cwd, options.cwd),
-      );
+    if (inScannerExcludedRoot(roots, stagingParent))
+      stagingParent = ensurePrivateCacheRoot(scannerCacheRoot(process.env, roots));
     root = mkdtempSync(join(stagingParent, "clawsweeper-input-scan-"));
-    if (within(cwd, root) || within(realpathSync(hostRoot), root))
-      throw new AgentInputScanError("unsafe_path");
+    if (inScannerExcludedRoot(roots, root)) throw new AgentInputScanError("unsafe_path");
     const inputDir = join(root, "input");
     mkdirSync(inputDir, { mode: 0o700 });
     const inputs = new Map<string, StagedScanInput>();
@@ -379,7 +392,7 @@ export function scanAgentInput(options: {
     let assertCurrent = () => {};
     if (source.kind !== "prompt") {
       const readOptions: ReviewGitReadOptions = {
-        executable: trustedExecutable("git", cwd, options.cwd),
+        executable: trustedExecutable("git", roots),
         deadlineAt,
         maxBytes: MAX_SCAN_BYTES,
         ...(source.kind === "snapshot" ? { objectEnv: source.objectEnv } : {}),
@@ -404,13 +417,13 @@ export function scanAgentInput(options: {
         throw new AgentInputScanError("incomplete_source");
       const mergeBase = reviewMergeBase(cwd, source.baseSha, source.headSha, readOptions);
       if (mergeBase.status !== "verified") throw new AgentInputScanError("incomplete_source");
-      const currentFiles: Array<{ path: string; mode: string; oid: string }> = [];
+      const currentFiles: Array<{
+        path: string;
+        mode: string;
+        oid: string;
+        removedPin?: boolean;
+      }> = [];
       const rawIdentities = new Map<string, string>();
-      const hash = (bytes: Buffer, length: number) =>
-        createHash(length === 64 ? "sha256" : "sha1")
-          .update(`blob ${bytes.length}\0`)
-          .update(bytes)
-          .digest("hex");
       // Git's built-in text conversion runs only in a private repository with no
       // target config or filter commands. The raw bytes are still scanned below.
       const canonicalOid = (entry: (typeof currentFiles)[number], bytes: Buffer) => {
@@ -532,6 +545,13 @@ export function scanAgentInput(options: {
             }
             if (entry.mode === "000000") {
               if (!stat.isDirectory()) throw new AgentInputScanError("source_drift");
+              // Files tracked here now are in the diff and scanned. Anything else is
+              // content the removed submodule left behind.
+              if (
+                entry.removedPin &&
+                git(["ls-files", "--others", "-z", "--", `:(literal)${entry.path}`]).length !== 0
+              )
+                throw new AgentInputScanError("unsupported_content");
               continue;
             }
             if (entry.mode === "160000") {
@@ -562,7 +582,7 @@ export function scanAgentInput(options: {
                 closeSync(fd);
               }
             }
-            const oid = hash(bytes, entry.oid.length);
+            const oid = gitBlobOid(bytes, entry.oid.length);
             const previous = rawIdentities.get(entry.path);
             if (previous !== undefined) {
               if (previous !== oid) throw new AgentInputScanError("source_drift");
@@ -633,20 +653,25 @@ export function scanAgentInput(options: {
             throw new AgentInputScanError("unsafe_path");
           if (!match) throw new AgentInputScanError("incomplete_source");
           if (source.kind === "committed")
-            currentFiles.push({ path, mode: match[2]!, oid: match[4]! });
-          // A committed, unpopulated submodule update has only the two pins
-          // in the raw diff and patch. Fence the directory on both sides of the scan.
-          if (source.kind === "committed" && match[1] === "160000" && match[2] === "160000") {
-            if (!OBJECT_ID.test(match[3]!) || !OBJECT_ID.test(match[4]!))
-              throw new AgentInputScanError("incomplete_source");
-            continue;
-          }
+            currentFiles.push({
+              path,
+              mode: match[2]!,
+              oid: match[4]!,
+              removedPin: match[1] === "160000",
+            });
           const changedReferences: readonly [string, string, string, ScanSourceRole][] = [
             [match[1]!, match[3]!, from, fromRole],
             [match[2]!, match[4]!, to, toRole],
           ];
           for (const [mode, oid, revision, role] of changedReferences) {
             if (mode === "000000") continue;
+            // A committed submodule pin has no content beyond its object ID, which the
+            // raw diff and patch already stage. Fence its directory on both sides of
+            // the scan; the other side of the change is still scanned here.
+            if (source.kind === "committed" && mode === "160000") {
+              if (!OBJECT_ID.test(oid!)) throw new AgentInputScanError("incomplete_source");
+              continue;
+            }
             if (!["100644", "100755", "120000"].includes(mode!))
               throw new AgentInputScanError("unsupported_content");
             if (!OBJECT_ID.test(oid!)) throw new AgentInputScanError("incomplete_source");

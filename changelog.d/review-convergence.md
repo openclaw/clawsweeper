@@ -1,0 +1,1 @@
+- Ask reviewers to report independent defects together and focus follow-ups on repairs, regressions and missed blockers without repeating unchanged optional advice. Thanks @brokemac79.

@@ -28,6 +28,7 @@ import { reportRealBehaviorProofPolicy } from "./clawsweeper-proof-policy.js";
 import { reportReviewDecision } from "./report-review-decision.js";
 import {
   closeEvidenceLine,
+  isBlockingFinding,
   isReportNoneList,
   likelyOwnerLines,
   normalizePublicReviewText,
@@ -58,13 +59,14 @@ import {
   neutralizeReviewControlMarkers,
   parseReviewHistory,
   reviewHistoryCycleFromCommentBody,
+  type ReviewHistoryCycle,
   type ReviewHistoryLedger,
 } from "./review-history.js";
 import {
   closeReviewLineFromDecision,
   closeReviewLineFromReport,
 } from "./clawsweeper-report-context.js";
-import { parseIsoMs } from "./iso-time.js";
+import { isIsoTimestamp, parseIsoMs } from "./iso-time.js";
 import { frontMatterValue } from "./report-front-matter.js";
 import {
   agentsPolicyStatusLine,
@@ -72,7 +74,7 @@ import {
   neutralizeOwnedSectionSpoofing,
 } from "./clawsweeper-report-helpers.js";
 import { markdownLink, repoUrlFor } from "./clawsweeper-links.js";
-import type { RepositoryProfile } from "./repository-profiles.js";
+import { requiresProofInPrBody, type RepositoryProfile } from "./repository-profiles.js";
 import { formatReviewFreshnessTimestamp } from "./clawsweeper-status-presentation.js";
 import { markdownRepository } from "./clawsweeper-repository-paths.js";
 import { pullHeadShaFromReport } from "./clawsweeper-record-metadata.js";
@@ -86,6 +88,7 @@ function publicBeforeMergeItems(options: {
   reviewFailed: boolean;
   maintainerDecisionPending: boolean;
   proofPolicy: RealBehaviorProofPolicy;
+  proofInBody: boolean;
   findings: readonly ReviewFinding[];
   securityReview: SecurityReview;
   risks: string;
@@ -150,14 +153,14 @@ function publicBeforeMergeItems(options: {
       options.proofPolicy.needsContributorAction
         ? "Add real behavior proof"
         : "Maintainer: supply the remaining proof or override it",
-      publicRealBehaviorProofLine(options.proofPolicy),
+      publicRealBehaviorProofLine(options.proofPolicy, options.proofInBody),
       undefined,
       "blocked",
       options.proofPolicy.needsContributorAction ? undefined : "maintainer",
     );
   }
   // P3 findings are advice: they stay in the Findings section but never gate merge.
-  for (const finding of options.findings.filter((candidate) => candidate.priority < 3)) {
+  for (const finding of options.findings.filter(isBlockingFinding)) {
     const title = unprefixedFindingTitle(finding.title);
     add(
       `${title} (${priorityLabel(finding.priority)})`,
@@ -228,6 +231,7 @@ function publicBeforeMergeItems(options: {
       ? {
           state: "blocked",
           label: "Add data-model compatibility proof",
+          proofAction: "provide_proof",
           detail:
             "The review found that existing stored data may not work after upgrade. Show that existing data still loads and works with this change.",
         }
@@ -268,7 +272,7 @@ function publicBeforeMergeItems(options: {
   if (
     options.patchQualityBlocked &&
     !ratingRemediationRepresented &&
-    !options.findings.some((finding) => finding.priority < 3) &&
+    !options.findings.some(isBlockingFinding) &&
     options.securityReview.concerns.length === 0
   ) {
     addRatingStep();
@@ -281,6 +285,10 @@ function publicBeforeMergeItems(options: {
     upgradeProof = undefined;
   }
   if (runtimeProof) {
+    runtimeProof.proofAction =
+      options.maintainerDecisionPending || !options.proofPolicy.needsContributorAction
+        ? "ask_maintainer"
+        : "provide_proof";
     runtimeProof.detail = publicConditionalProofRequest(
       runtimeProof.detail,
       options.maintainerDecisionPending,
@@ -343,6 +351,7 @@ export function pullRequestReviewReadinessFromReport(
       reviewFailed: reviewStatus !== "complete",
       maintainerDecisionPending: decisionPending,
       proofPolicy: reportRealBehaviorProofPolicy(markdown),
+      proofInBody: requiresProofInPrBody(markdownRepository(markdown)),
       findings: decision.reviewFindings,
       securityReview: decision.securityReview,
       risks: decision.risks,
@@ -359,6 +368,7 @@ export function pullRequestReviewReadinessFromReport(
       if (condition) items.push({ state: "blocked", label, detail, ...(owner ? { owner } : {}) });
     };
     // Required results gate readiness. Only findings and explicit next steps assign work.
+    const checkStart = items.length;
     const checks = reviewedRequiredChecks(markdown);
     block(
       checks === null,
@@ -389,6 +399,7 @@ export function pullRequestReviewReadinessFromReport(
         );
       }
     }
+    for (const item of items.slice(checkStart)) item.requiredCheck = true;
     const number = frontMatterValue(markdown, "number") ?? "";
     block(
       !headSha ||
@@ -440,8 +451,7 @@ export function pullRequestReviewReadinessFromReport(
     const correctness = decision.overallCorrectness;
     // P3 findings are advice; an incorrect verdict or queued repair backed only by them never gates merge.
     const advisoryOnly =
-      decision.reviewFindings.length > 0 &&
-      decision.reviewFindings.every((finding) => finding.priority === 3);
+      decision.reviewFindings.length > 0 && !decision.reviewFindings.some(isBlockingFinding);
     if (
       correctness === "patch is incorrect" &&
       !advisoryOnly &&
@@ -1102,6 +1112,47 @@ export function reviewFreshnessText(markdown: string, revision?: number): string
 }
 
 export const REVIEW_HISTORY_RENDER_SLOT = "CLAWSWEEPER_REVIEW_HISTORY_RENDER_SLOT";
+
+export function reviewCheckpoint(
+  markdown: string,
+  readiness: PullRequestReviewReadiness,
+  earlier: readonly ReviewHistoryCycle[],
+): string | undefined {
+  const reviewedAt = frontMatterValue(markdown, "reviewed_at") ?? "";
+  if (
+    earlier.length < 2 ||
+    !readiness.headSha ||
+    /^0+$/.test(readiness.headSha) ||
+    readiness.normalizationFailed ||
+    !isIsoTimestamp(reviewedAt, { allowOffset: true }) ||
+    frontMatterValue(markdown, "review_status") !== "complete"
+  )
+    return;
+  const decision = reportReviewDecision(markdown);
+  if (decision.decision !== "keep_open" || !decision.reviewFindings.some(isBlockingFinding)) return;
+
+  const heads = new Set([readiness.headSha]);
+  let before = Date.parse(reviewedAt);
+  for (const cycle of earlier.toReversed()) {
+    if (
+      !/^[0-9a-f]{40}$/i.test(cycle.sha) ||
+      /^0+$/.test(cycle.sha) ||
+      !isIsoTimestamp(cycle.reviewedAt, { allowOffset: true }) ||
+      Date.parse(cycle.reviewedAt) >= before ||
+      ![
+        "needs changes before merge.",
+        "blocked before merge.",
+        "needs real behavior proof before merge.",
+      ].includes(cycle.verdict) ||
+      !cycle.findings.some((title) => /^\[P[0-2]\] \S/.test(title))
+    )
+      break;
+    before = Date.parse(cycle.reviewedAt);
+    heads.add(cycle.sha.toLowerCase());
+    if (heads.size >= 3)
+      return "Consecutive reviews found P0–P2 patch blockers across at least 3 distinct commits.";
+  }
+}
 
 export function reviewHistoryForRender(
   markdown: string,

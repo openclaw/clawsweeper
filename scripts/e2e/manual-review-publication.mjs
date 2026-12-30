@@ -353,8 +353,6 @@ const server = createServer(async (req, res) => {
         },
       });
     }
-    if (path === "/registry" && req.method === "GET")
-      return send({ schema_version: 2, repositories: [{ target_repo: repo }] });
     if (target && Number(target[1]) === 99) throw new Error("unselected sibling was accessed");
     if (path === `/repos/${producerRepo}/dispatches` && req.method === "POST") {
       assert.equal(body.event_type, "clawsweeper_item");

@@ -38,7 +38,10 @@ import { legacyCommandCommentId } from "../src/repair/command-ack-convergence.ts
 import { commandAckMarker } from "../src/repair/markers.ts";
 import { directReReviewIntake } from "../src/repair/direct-re-review-admission.ts";
 import { reviewCommandAccess } from "../src/repair/comment-router/admission.ts";
-import { closeGuardRemovalRequestsReview } from "../src/repair/exact-review-guard-labels.ts";
+import {
+  closeGuardRemovalRequestsReview,
+  hasOversizedPullRequestExemption,
+} from "../src/repair/exact-review-guard-labels.ts";
 import { sha256Hex } from "./exact-review-direct-publication.ts";
 import { exactReviewSourceRevisionMaterial } from "./exact-review-source-revision.ts";
 import {
@@ -101,10 +104,9 @@ import {
   type ExactReviewDecision,
   type ExactReviewIngress,
   type HostedTargetAdmission,
-  type HostedTargetEligibility,
   probeHostedPublicTarget,
-  resolveHostedTargetEligibility,
 } from "./exact-review-queue.ts";
+import { hostedTargetEligibility } from "./hosted-target-eligibility.ts";
 import {
   EXACT_REVIEW_QUEUE_TRACE_HEADER,
   exactReviewQueueEndpointTemplate,
@@ -1327,7 +1329,7 @@ export default {
       return authenticatedGithubEtagCacheRequest(request, env, "/github-etag-cache/confirm");
     const githubReadModelRoute =
       request.method === "POST"
-        ? /^\/internal\/state\/github-read-model\/(item|comments|activity|workflows|placeholders|repair|pending-comment-sync)$/.exec(
+        ? /^\/internal\/state\/github-read-model\/(item|comments|activity|workflows|repair|pending-comment-sync)$/.exec(
             url.pathname,
           )
         : null;
@@ -3732,7 +3734,7 @@ async function githubWebhook(request, env, ctx) {
   }
 
   const targetRepo = String(objectValue(payload.repository).full_name || "");
-  const eligibility = await workerHostedTargetEligibility(env, targetRepo);
+  const eligibility = await hostedTargetEligibility(env, targetRepo);
   if (eligibility.outcome === "terminal") {
     return json({ ok: true, accepted: false, reason: "target not eligible" }, 202);
   }
@@ -4147,27 +4149,6 @@ async function handleGithubCommentCommand(
   return json({ ok: true, status_comment_id: statusCommentId }, 202);
 }
 
-async function workerHostedTargetEligibility(
-  env: DashboardEnv,
-  targetRepo: string,
-): Promise<HostedTargetEligibility> {
-  const configuredRepositories = Array.isArray(env.hostedTargetConfiguredRepositories)
-    ? env.hostedTargetConfiguredRepositories.filter(
-        (value): value is string => typeof value === "string",
-      )
-    : undefined;
-  return resolveHostedTargetEligibility(targetRepo, fetch, {
-    ...(configuredRepositories ? { configuredRepositories } : {}),
-    ...(typeof env.hostedTargetPredicate === "function"
-      ? {
-          predicate: env.hostedTargetPredicate as (
-            targetRepo: string,
-          ) => boolean | Promise<boolean>,
-        }
-      : {}),
-  });
-}
-
 async function workerHostedTargetVisibilityAdmission(
   env: DashboardEnv,
   targetRepo: string,
@@ -4567,9 +4548,17 @@ async function bindLivePullRequestHeadAuthority({
   const liveHeadSha = String(objectValue(objectValue(pull).head).sha || "")
     .trim()
     .toLowerCase();
-  return !requiresMaintainerReviewRequest(objectValue(pull)) && liveHeadSha === sourceHeadSha
-    ? { ...decision, sourceHeadVerified: true, sourceAuthoritySeq: Number(sourceAuthoritySeq) }
-    : null;
+  if (requiresMaintainerReviewRequest(objectValue(pull)) || liveHeadSha !== sourceHeadSha) {
+    return null;
+  }
+  return {
+    ...decision,
+    sourceHeadVerified: true,
+    sourceAuthoritySeq: Number(sourceAuthoritySeq),
+    ...(hasOversizedPullRequestExemption(objectValue(pull).labels)
+      ? { sourceSizeExempt: true }
+      : {}),
+  };
 }
 
 async function exactReviewPullRequestIngress({
@@ -5880,7 +5869,7 @@ async function githubTargetDispatch(request: Request, env, ctx) {
 async function githubTargetCommentDispatch(payload, identity: TargetDispatchIdentity, env, ctx) {
   const intake = targetDispatchCommentIntake(payload, identity);
   if (!intake.ok) return json({ error: intake.error }, intake.status);
-  const eligibility = await workerHostedTargetEligibility(env, intake.targetRepo);
+  const eligibility = await hostedTargetEligibility(env, intake.targetRepo);
   if (eligibility.outcome !== "eligible") {
     if (eligibility.outcome === "terminal")
       return hostedTargetProbeResponse({ outcome: "terminal" });
@@ -5967,7 +5956,7 @@ async function hostedTargetQueueRequest(env, path: string, body: string) {
     objectValue(objectValue(parseJsonObject(body)).decision).targetRepo || "",
   ).trim();
   if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(targetRepo)) {
-    const eligibility = await workerHostedTargetEligibility(env, targetRepo);
+    const eligibility = await hostedTargetEligibility(env, targetRepo);
     if (eligibility.outcome === "terminal") {
       return hostedTargetProbeResponse({ outcome: "terminal" });
     }

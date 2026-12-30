@@ -1,0 +1,1 @@
+- Explain why automatic review skipped a large pull request kept open by protected labels, and avoid restarting it after title or description edits.

@@ -1,3 +1,9 @@
+import { HOT_INTAKE_FRESHNESS_MS } from "./scheduler-policy.js";
+import {
+  durableReviewVersion,
+  selectIssueReviewComment,
+} from "./clawsweeper-review-comment-state.js";
+import { trailingHtmlComments } from "./review-comment-markers.js";
 import { CLAWSWEEPER_BOT_LOGINS } from "./clawsweeper-bot-identity.ts";
 import { itemSourceRevisionSha256 } from "./clawsweeper-source-revision.ts";
 
@@ -31,6 +37,19 @@ function trustedClawSweeperComment(comment: JsonObject): boolean {
   return TRUSTED_AUTHORS.has(login(comment.user) || scalar(comment.author).trim().toLowerCase());
 }
 
+export function needsScheduledReviewCheck(
+  action: unknown,
+  issue: Record<string, unknown>,
+): boolean {
+  return (
+    action === "scheduled_hot_intake" ||
+    (action === "scheduled_normal_backfill" &&
+      !issue.pull_request &&
+      issue.comments !== 0 &&
+      Date.now() - Date.parse(scalar(issue.updated_at)) < HOT_INTAKE_FRESHNESS_MS)
+  );
+}
+
 function durableSourceRevision(body: string): string | null {
   let revision: string | null = null;
   for (const match of body.matchAll(SOURCE_REVISION_PATTERN)) revision = match[1] ?? null;
@@ -43,6 +62,27 @@ function durableReviewedSha(body: string): string | null {
   return sha;
 }
 
+function matchingIssueReview(issue: JsonObject, comments: readonly unknown[]) {
+  const number = Number(issue.number);
+  const comment = selectIssueReviewComment(number, comments.map(object));
+  const review = durableReviewVersion(comment, number);
+  if (
+    !comment ||
+    !review?.sourceRevision ||
+    trailingHtmlComments(scalar(comment.body)).includes(
+      `<!-- clawsweeper-verdict:needs-human item=${number} -->`,
+    ) ||
+    review.sourceRevision !== itemSourceRevisionSha256(issue, [...comments])
+  )
+    return null;
+  return { comment, review };
+}
+
+function settled(comment: JsonObject, liveUpdatedAt: number): boolean {
+  const elapsed = liveUpdatedAt - Date.parse(scalar(comment.updated_at ?? comment.created_at));
+  return elapsed >= 0 && elapsed <= SETTLING_WINDOW_MS;
+}
+
 export function classifyScheduledReviewNoop(options: {
   decision: unknown;
   issue: unknown;
@@ -51,11 +91,36 @@ export function classifyScheduledReviewNoop(options: {
 }): { noop: boolean; reason: string } {
   const decision = object(options.decision);
   const issue = object(options.issue);
-  if (decision.sourceAction !== "scheduled_hot_intake") {
+  if (!needsScheduledReviewCheck(decision.sourceAction, issue)) {
     return { noop: false, reason: "not_scheduled_hot" };
   }
   if (issue.state !== "open" || issue.locked === true) {
     return { noop: false, reason: "live_state_requires_guard" };
+  }
+  if (!issue.pull_request) {
+    const current = matchingIssueReview(issue, options.comments);
+    if (!current) return { noop: false, reason: "missing_or_changed_durable_source" };
+    const { review, comment } = current;
+    if (
+      scalar(decision.additionalPrompt).trim() ||
+      (decision.targetBranch ?? "main") !== (review.targetBranch ?? "main")
+    ) {
+      return { noop: false, reason: "different_review_scope" };
+    }
+    const reviewedAt = Date.parse(review.reviewedAt);
+    if (reviewedAt <= Date.parse(scalar(decision.policyRefreshFrom))) {
+      return { noop: false, reason: "policy_refresh" };
+    }
+    const age = Date.now() - reviewedAt;
+    if (age >= 0 && age < HOT_INTAKE_FRESHNESS_MS) {
+      return { noop: true, reason: "recent_issue_review" };
+    }
+    const updatedAt = Date.parse(scalar(issue.updated_at));
+    return decision.sourceAction === "scheduled_hot_intake" &&
+      updatedAt === Date.parse(scalar(decision.sourceUpdatedAt)) &&
+      settled(comment, updatedAt)
+      ? { noop: true, reason: "trusted_owned_activity_only" }
+      : { noop: false, reason: "no_recent_issue_review" };
   }
   const queuedUpdatedAt = Date.parse(scalar(decision.sourceUpdatedAt));
   const liveUpdatedAt = Date.parse(scalar(issue.updated_at));
@@ -80,20 +145,21 @@ export function trustedOwnedActivityOnly(options: {
   const issue = object(options.issue);
   const liveUpdatedAt = Date.parse(scalar(issue.updated_at));
   if (!Number.isFinite(liveUpdatedAt)) return false;
+  if (!issue.pull_request) {
+    const current = matchingIssueReview(issue, options.comments);
+    return Boolean(current && settled(current.comment, liveUpdatedAt));
+  }
   // The writer's own revision function, so the recorded and live revisions cannot drift.
   const liveRevision = itemSourceRevisionSha256(issue, [...options.comments]);
   for (const comment of [...options.comments].map(object).reverse()) {
     if (!trustedClawSweeperComment(comment)) continue;
     const recordedRevision = durableSourceRevision(scalar(comment.body));
     const recordedSha = durableReviewedSha(scalar(comment.body));
-    const commentUpdatedAt = Date.parse(scalar(comment.updated_at ?? comment.created_at));
     if (
       recordedRevision === liveRevision &&
-      (!issue.pull_request ||
-        (Boolean(options.liveHeadSha) && recordedSha === options.liveHeadSha)) &&
-      Number.isFinite(commentUpdatedAt) &&
-      liveUpdatedAt >= commentUpdatedAt &&
-      liveUpdatedAt - commentUpdatedAt <= SETTLING_WINDOW_MS
+      options.liveHeadSha &&
+      recordedSha === options.liveHeadSha &&
+      settled(comment, liveUpdatedAt)
     ) {
       return true;
     }

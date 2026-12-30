@@ -178,6 +178,11 @@ export const PR_RATING_LABELS = [
   description: string;
 }[];
 export const PR_RATING_LABEL_NAMES = new Set<string>(PR_RATING_LABELS.map((label) => label.name));
+export const MAINTAINER_HANDOFF = {
+  name: "status: ⏳ waiting on maintainer",
+  color: "FBCA04",
+  description: "Only explicit maintainer approvals or decisions remain.",
+} as const;
 export const PR_STATUS_LABELS = [
   // Retired lane: never selected. Kept so status sync recognizes the label still
   // on older PRs and replaces it with the current status.
@@ -220,9 +225,7 @@ export const PR_STATUS_LABELS = [
   },
   {
     kind: "waiting_on_maintainer",
-    name: "status: ⏳ waiting on maintainer",
-    color: "FBCA04",
-    description: "Only explicit maintainer approvals or decisions remain; merge is still blocked.",
+    ...MAINTAINER_HANDOFF,
   },
   {
     kind: "ready_for_maintainer_look",
@@ -381,6 +384,12 @@ export const MERGE_RISK_LABELS = [
       "🚨 Merging this PR could break CI, automerge, proof capture, label sync, or automation.",
   },
   {
+    name: "merge-risk: 🚨 agent-instructions",
+    color: "D93F0B",
+    description:
+      "🚨 Merging this PR could make agents skip, refuse, or mishandle requests they should support.",
+  },
+  {
     name: "merge-risk: 🚨 other",
     color: "C5DEF5",
     description: "🚨 Merging this PR has meaningful risk outside the owned taxonomy.",
@@ -415,7 +424,13 @@ export const GOOD_FIRST_ISSUE_LABEL_DEFINITION = {
   description: "Good for newcomers",
 } as const;
 export const QUEUEABLE_FIX_LABEL = "clawsweeper:queueable-fix";
+export const ISSUE_REPORTER_WORK_LABELS = [
+  "clawsweeper:needs-info",
+  "clawsweeper:needs-live-repro",
+  QUEUEABLE_FIX_LABEL,
+];
 export const ISSUE_ADVISORY_LABELS = [
+  MAINTAINER_HANDOFF,
   {
     name: "issue-rating: 🦀 challenger crab",
     color: "1F883D",
@@ -816,7 +831,6 @@ export const MODEL_DECISION_DEFAULTS = {
     },
     featureShowcase: { status: "none", reason: "Not a pull request." },
     overallCorrectness: "not a patch",
-    nextStep: { kind: "none", text: "" },
   },
 } satisfies Record<ItemKind, Partial<Decision>>;
 

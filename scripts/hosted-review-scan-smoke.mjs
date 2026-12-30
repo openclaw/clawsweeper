@@ -634,11 +634,11 @@ try {
     resolveBlobSizes(objectIds) {
       return githubReviewBlobSizes({
         repository: repo, objectIds,
-        request(query) {
+        request: (queries) => queries.map((query) => {
           const response = spawnSync(process.execPath, ["--input-type=module", "--eval", process.env.BLOB_METADATA_SOURCE, ...reviewBlobMetadataArgs(query)], { encoding: "utf8", timeout: 15000 });
           assert.equal(response.status, 0);
           return JSON.parse(response.stdout);
-        },
+        }),
       });
     },
   });

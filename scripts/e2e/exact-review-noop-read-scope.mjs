@@ -171,7 +171,7 @@ function scenarios() {
     comments.push({
       id: 102,
       user: { login: "clawsweeper[bot]" },
-      body: `<!-- clawsweeper-review-version sha=${kind === "pull_request" ? sha : "na"} source_revision=${revision} -->`,
+      body: `<!-- clawsweeper-review-version item=41 reviewed_at=2026-08-09T21:12:33Z sha=${kind === "pull_request" ? sha : "na"} source_revision=${revision} lease_owner=fixture lease_comment_id=102 v=1 -->\n\n<!-- clawsweeper-review item=41 -->`,
       updated_at: "2026-08-09T21:12:33Z",
     });
     const make = (name, sourceAction, extra = {}) => ({

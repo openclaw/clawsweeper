@@ -1,0 +1,1 @@
+- Surface confirmed maintainer-only issue and PR handoffs, protect them and pending CI approvals from inactivity closure, and restart inactivity windows when holds are removed.

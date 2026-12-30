@@ -1,0 +1,1 @@
+- Keep accepting review commands and scheduled reviews when GitHub raw downloads return 503.

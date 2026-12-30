@@ -1186,6 +1186,7 @@ test("scheduled claim-time no-op completes before target checkout with zero GitH
     const fakeGh = join(fakeBin, "gh");
     const outputPath = join(temporary, "output");
     const logPath = join(temporary, "gh.log");
+    const reviewedAt = new Date(Date.now() - 300_000).toISOString();
     const issue = {
       number: 41,
       html_url: "https://github.com/openclaw/libterminal/issues/41",
@@ -1193,7 +1194,7 @@ test("scheduled claim-time no-op completes before target checkout with zero GitH
       body: "Original body",
       state: "open",
       locked: false,
-      updated_at: "2026-08-09T21:12:38Z",
+      updated_at: new Date(Date.now() - 240_000).toISOString(),
       labels: [],
     };
     const human = {
@@ -1209,9 +1210,9 @@ test("scheduled claim-time no-op completes before target checkout with zero GitH
       {
         id: 2,
         user: { login: "clawsweeper[bot]" },
-        body: `Unchanged review\n\n<!-- clawsweeper-review-version item=41 reviewed_at=2026-08-09T21:12:33Z sha=na source_revision=${revision} lease_owner=old lease_comment_id=2 v=1 -->`,
+        body: `Unchanged review\n\n<!-- clawsweeper-review-version item=41 reviewed_at=${reviewedAt} sha=na source_revision=${revision} lease_owner=old lease_comment_id=2 v=1 -->\n\n<!-- clawsweeper-review item=41 -->`,
         created_at: "2026-08-09T20:00:00Z",
-        updated_at: "2026-08-09T21:12:33Z",
+        updated_at: reviewedAt,
       },
     ];
     writeFileSync(
@@ -1236,7 +1237,7 @@ fi
         ...process.env,
         CLAIM_DECISION: JSON.stringify({
           targetBranch: "main",
-          sourceAction: "scheduled_hot_intake",
+          sourceAction: "scheduled_normal_backfill",
           sourceUpdatedAt: issue.updated_at,
         }),
         CLAIM_TARGET_BRANCH: "main",
@@ -6797,10 +6798,8 @@ test("all workflow control-plane curls use the shared helper after download or f
         const run = step.run ?? "";
         assert.doesNotMatch(run, /\bcurl --/, `${file}: ${step.name}`);
         if (step.name === "Fetch control-plane retry helper") {
-          assert.match(
-            run,
-            /curl -fsSL --retry 3 --retry-all-errors --retry-connrefused "https:\/\/raw\.githubusercontent\.com\/\$\{GITHUB_REPOSITORY\}\/\$\{GITHUB_SHA\}\/scripts\/control-plane-curl\.sh"/,
-          );
+          assert.doesNotMatch(run, /https:\/\/raw\.githubusercontent\.com/);
+          assert.match(run, /fetch --quiet --depth=1 --filter=blob:none origin "\$GITHUB_SHA"/);
           assert.match(run, /test -s "\$RUNNER_TEMP\/control-plane-curl\.sh"/);
           assert.match(run, /declare -F control_plane_curl/);
           downloaded = true;
@@ -6825,35 +6824,119 @@ test("all workflow control-plane curls use the shared helper after download or f
   }
 });
 
-test("pre-checkout helper bootstrap fails on download errors, empty files, and missing functions", () => {
-  const workflow = YAML.parse(readText(".github/workflows/sweep.yml"));
-  const bootstrap = workflow.jobs["event-review-apply"].steps.find(
-    (step: any) => step.name === "Fetch control-plane retry helper",
-  ).run;
+// raw.githubusercontent.com is down in every case. Real git reads a local origin.
+test("pre-checkout bootstraps fetch pinned source over git and fail closed", () => {
   const root = mkdtempSync(`${tmpPrefix}helper-bootstrap-`);
   try {
     const bin = join(root, "bin");
     mkdirSync(bin);
-    for (const [fixture, expected] of [
-      ["exit 22", 22],
-      ['while [ "$1" != "-o" ]; do shift; done; : > "$2"', 1],
-      ['while [ "$1" != "-o" ]; do shift; done; echo ":" > "$2"', 1],
-      ['while [ "$1" != "-o" ]; do shift; done; echo "control_plane_curl() { :; }" > "$2"', 0],
-    ] as const) {
-      writeFileSync(join(bin, "curl"), `#!/usr/bin/env bash\n${fixture}\n`, { mode: 0o755 });
-      const result = spawnSync("bash", ["-c", bootstrap], {
-        cwd: root,
-        encoding: "utf8",
-        env: {
-          ...process.env,
-          PATH: `${bin}${delimiter}${process.env.PATH}`,
-          RUNNER_TEMP: root,
-          GITHUB_REPOSITORY: "openclaw/clawsweeper",
-          GITHUB_SHA: "synthetic-commit",
-        },
-      });
-      assert.equal(result.status, expected, `${fixture}: ${result.stderr}`);
-      assert.equal(existsSync(join(root, ".git")), false);
+    const stub = (name: string, body: string) =>
+      writeFileSync(join(bin, name), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
+    stub("curl", "exit 22");
+    stub("sleep", 'echo "$1" >> "$SLEEPS"');
+    const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+    stub(
+      "git",
+      `if [[ " $* " == *" fetch "* ]] && [ "$(cat "$FAILURES")" -gt 0 ]; then
+  echo $(( $(cat "$FAILURES") - 1 )) > "$FAILURES"
+  exit 128
+fi
+exec "${realGit}" "$@"`,
+    );
+    const origin = join(root, "origin");
+    const git = (...args: string[]) =>
+      execFileSync(realGit, ["-C", origin, ...args], { encoding: "utf8" }).trim();
+    mkdirSync(join(origin, "scripts"), { recursive: true });
+    mkdirSync(join(origin, "src/repair"), { recursive: true });
+    git("init", "--quiet");
+    git("config", "uploadpack.allowFilter", "true");
+    git("config", "uploadpack.allowAnySHA1InWant", "true");
+    const commit = (helper: string) => {
+      writeFileSync(join(origin, "scripts/control-plane-curl.sh"), helper);
+      for (const name of ["request", "response", "reconcile"]) {
+        writeFileSync(join(origin, `src/repair/exact-review-queue-${name}.ts`), `// ${name}\n`);
+      }
+      git("add", ".");
+      git(
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "--quiet",
+        "-m",
+        "fixture",
+      );
+      return git("rev-parse", "HEAD");
+    };
+    const valid = commit("control_plane_curl() { :; }\n");
+    const empty = commit("");
+    const missing = commit(":\n");
+    const steps = ["sweep.yml", "exact-review-reconcile-run.yml"].flatMap((file) =>
+      Object.entries(YAML.parse(readText(`.github/workflows/${file}`)).jobs).flatMap(
+        ([job, { steps }]: [string, any]) =>
+          (steps ?? [])
+            .filter((step: any) => step.name === "Fetch control-plane retry helper")
+            .map((step: any) => ({ job, run: step.run as string })),
+      ),
+    );
+    assert.equal(steps.length, 5);
+    const fetchBlock = (run: string) =>
+      /source_dir=[\s\S]*?\n}\n/.exec(run)?.[0] ?? assert.fail("missing fetch block");
+    const scheduled = YAML.parse(readText(".github/workflows/exact-review-reconcile.yml"));
+    const scheduledRuns = Object.values(scheduled.jobs)
+      .flatMap((job: any) => job.steps ?? [])
+      .map((step: any) => step.run ?? "")
+      .filter((run) => run.includes("exact-review-queue-reconcile.mts"));
+    assert.equal(scheduledRuns.length, 1);
+    for (const run of [...steps.map((step) => step.run), ...scheduledRuns]) {
+      assert.equal(fetchBlock(run), fetchBlock(steps[0].run));
+    }
+    for (const { job, run } of steps) {
+      for (const [fixture, sha, failures, expected, sleeps] of [
+        ["available", valid, 0, 0, ""],
+        ["recovers", valid, 3, 0, "2\n4\n8\n"],
+        ["unavailable", valid, 99, 1, "2\n4\n8\n16\n"],
+        ["empty helper", empty, 0, 1, ""],
+        ["missing function", missing, 0, 1, ""],
+      ] as const) {
+        // The steps share one fetch block, so one job covers its failure cases.
+        if (fixture !== "available" && job !== "event-review-apply") continue;
+        const runnerTemp = join(root, "runner-temp");
+        const workspace = join(root, "workspace");
+        rmSync(runnerTemp, { recursive: true, force: true });
+        mkdirSync(runnerTemp);
+        mkdirSync(workspace, { recursive: true });
+        writeFileSync(join(root, "sleeps"), "");
+        writeFileSync(join(root, "failures"), String(failures));
+        const result = spawnSync("bash", ["-c", run], {
+          cwd: workspace,
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            PATH: `${bin}${delimiter}${process.env.PATH}`,
+            RUNNER_TEMP: runnerTemp,
+            SLEEPS: join(root, "sleeps"),
+            FAILURES: join(root, "failures"),
+            GITHUB_REPOSITORY: "openclaw/clawsweeper",
+            GITHUB_SHA: sha,
+            GIT_CONFIG_COUNT: "1",
+            GIT_CONFIG_KEY_0: `url.file://${origin}.insteadOf`,
+            GIT_CONFIG_VALUE_0: "https://github.com/openclaw/clawsweeper",
+          },
+        });
+        assert.equal(result.status, expected, `${job}/${fixture}: ${result.stderr}`);
+        assert.equal(readText(join(root, "sleeps")), sleeps, `${job}/${fixture}`);
+        assert.equal(existsSync(join(workspace, ".git")), false);
+        if (expected === 0) {
+          for (const [, name] of run.matchAll(/"\$RUNNER_TEMP\/exact-review-queue-(\w+)\.mts"/g)) {
+            assert.equal(
+              readText(join(runnerTemp, `exact-review-queue-${name}.mts`)),
+              `// ${name}\n`,
+            );
+          }
+        }
+      }
     }
   } finally {
     rmSync(root, { recursive: true, force: true });

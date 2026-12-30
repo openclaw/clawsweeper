@@ -26,11 +26,13 @@ import type {
   OverallCorrectness,
   PrStatusLabelKind,
   PublicBeforeMergeItem,
+  PullRequestReviewReadiness,
   SecurityReview,
 } from "./clawsweeper-types.js";
 import { asRecord, nonBlankStringOrUndefined } from "./value-coerce.js";
 import { parseIsoMs } from "./iso-time.js";
-import { frontMatterValue } from "./report-front-matter.js";
+import { nextStepAssessments } from "./clawsweeper-next-step.js";
+import { frontMatterStringArray, frontMatterValue } from "./report-front-matter.js";
 
 export function shouldApplyFeatureShowcaseLabel(options: {
   isPullRequest: boolean;
@@ -103,9 +105,9 @@ export function prStatusLabelKind(options: {
   if (options.hasRecentReReviewRequest) return "re_review_loop";
   if (options.hasRecentAuthorActivity && unresolvedWork) return "actively_grinding";
   if (options.proofPolicy.needsContributorAction) return "needs_proof";
-  if (options.proofPolicy.blocksMerge && !unresolvedWork) return "needs_maintainer_proof_decision";
   if (options.reviewFailed) return null;
   if (unresolvedWork) return "waiting_on_author";
+  if (options.proofPolicy.blocksMerge) return "needs_maintainer_proof_decision";
   if (options.beforeMergeItems.length === 0) {
     return options.maintainerDecisionPending
       ? "waiting_on_maintainer"
@@ -215,13 +217,14 @@ export function prStatusLabelKindFromReport(
   const decision = reportReviewDecision(markdown);
   const readiness = pullRequestReviewReadinessFromReport(markdown);
   const proof = reportRealBehaviorProofPolicy(markdown);
-  return prStatusLabelKind({
+  const routingItems = readiness.items.filter((item) => !item.requiredCheck);
+  const status = prStatusLabelKind({
     reviewFailed: frontMatterValue(markdown, "review_status") === "failed",
     proofPolicy: {
       blocksMerge: proof.proofBlocksMerge,
       needsContributorAction: proof.needsContributorAction,
     },
-    beforeMergeItems: readiness.items,
+    beforeMergeItems: routingItems,
     maintainerDecisionPending: readiness.maintainerDecisionPending,
     securityReview: decision.securityReview,
     mergeRiskOptions: decision.mergeRiskOptions,
@@ -235,4 +238,48 @@ export function prStatusLabelKindFromReport(
       author: frontMatterValue(markdown, "author"),
     }),
   });
+  if (status === "ready_for_maintainer_look" && routingItems.length !== readiness.items.length)
+    return null;
+  return status;
+}
+
+export const reviewActionText = {
+  hand_off:
+    "Stop iterating on P3 findings or rating guidance alone. Once proof and checks are current and passing, hand off for maintainer review, not merge.",
+  fix_blockers:
+    "Address the contributor blockers together before another review. For code fixes, test the result the user or caller receives.",
+  provide_proof: "Provide the requested evidence in the PR body.",
+  ask_maintainer: "Wait for a maintainer decision. Do not start another repair round.",
+  wait_for_author: "Respect the author hold. Do not start another repair round.",
+  blocked: "Check the outstanding hold before proceeding. Do not assume a code fix is needed.",
+  review_incomplete:
+    "No current verdict. Check for failures or source changes and obtain a complete review.",
+};
+
+export function reviewActionFromReport(
+  markdown: string,
+  readiness: PullRequestReviewReadiness,
+): keyof typeof reviewActionText {
+  if (readiness.normalizationFailed || frontMatterValue(markdown, "review_status") !== "complete") {
+    return "review_incomplete";
+  }
+  const decision = reportReviewDecision(markdown);
+  if (nextStepAssessments(decision.nextStep).some((step) => step.kind === "author_hold"))
+    return "wait_for_author";
+  if (hasRepairLoopPauseLabel(frontMatterStringArray(markdown, "labels"))) return "blocked";
+  const { items, state } = readiness;
+  if (
+    items.some((item) => !item.proofAction && beforeMergeItemNeedsAuthor(item)) ||
+    securityReviewNeedsContributorWork(decision)
+  )
+    return "fix_blockers";
+  if (items.some((item) => item.proofAction === "provide_proof")) return "provide_proof";
+  if (state === "ready") return "hand_off";
+  if (
+    state === "awaiting-maintainer" ||
+    (items.length &&
+      items.every((item) => item.owner === "maintainer" || item.proofAction === "ask_maintainer"))
+  )
+    return "ask_maintainer";
+  return "blocked";
 }

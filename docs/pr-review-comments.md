@@ -224,10 +224,17 @@ editing its acknowledgement, then converges on one status comment containing
 both `clawsweeper-command-ack:<source-comment-id>` and a version-specific
 `clawsweeper-command-status` marker. Retries may repeat GitHub reads and writes,
 but they must reuse the command receipt and must not enqueue the same comment
-version twice. An edit that only adds or removes trailing whitespace on an
-accepted re-review keeps the original review and status marker. Editing the
-requested focus creates a new version with its own receipt. The first progress update replaces the queued notice, so the
-receipt shows the current command state.
+version twice. Editing an accepted command keeps the original review and status
+marker when the reviewer gets the same focus. Text before the command and notes
+from authors without write access do not supply focus. Changing the authorized
+focus or posting a new command creates a separate request with its own receipt.
+[Scanner retries](scheduler.md) keep their existing rules. Older receipts have
+no saved focus. Until the queue accepts a new request, only edits that add or
+remove trailing whitespace reuse those receipts. Restoring the original text
+can submit instructions that the author now has permission to give.
+
+The first progress update replaces the queued notice, so the receipt shows
+the current command state.
 
 Automatically received pull requests keep their lightweight
 `clawsweeper-pr-ack` receipt separate from command status. The opening text only
@@ -333,6 +340,14 @@ merge, and why not yet" in this order:
 3. `## Merge readiness` leads with one dynamic plain-language outcome, the
    number of real items remaining, a short bottom line, priority, the reviewed
    head, and an owner-decision pointer only when a decision packet exists.
+   The summary may suggest one clarification about the problem, change or
+   impact. Formatting has no effect on readiness or scores. Required behavior
+   proof is assessed separately. For ClawSweeper itself, the checklist directs
+   authors to put required evidence in the main PR body.
+   **Next action** follows the checklist rather than the label's display priority.
+   An author hold pauses work; independent fixes come before proof. Proof of a
+   pending choice waits, but a separate upgrade request still needs evidence.
+   Handoff means stop iterating, not approval.
    When author policy waives a proof gap, the comment omits the reviewer's
    bottom line because it can still ask for that proof. A PR
    whose only open hold is that decision reads
@@ -369,7 +384,8 @@ merge, and why not yet" in this order:
    file). Each removed behavior needs a verified assertion or input in the
    named surviving case. A test with distinct coverage can still be the sole survivor.
 7. `## Review scores` separates the three ratings into a scannable
-   `Measure | Result | What it means` table. Crab ranks stay visible, and every
+   `Measure | Result | What it means` table. The patch row counts only P0–P2
+   findings as actionable, never advisory P3s. Crab ranks stay visible, and every
    ranked value also shows its six-point score: S is `6/6`, A is `5/6`, B is
    `4/6`, C is `3/6`, D is `2/6`, and F is `1/6`. The `Proof confidence` row
    pairs the reviewer's tier with their recorded evidence assessment. When host
@@ -967,6 +983,15 @@ review onward, using this lifetime count plus the current review. A first review
 and issue comments have no revision suffix; re-syncing the same review keeps
 the same revision number.
 
+**Checkpoint** appears beside **Next action** when consecutive completed
+reviews found P0–P2 patch blockers across at least three distinct commits,
+including the current head. The same line stays visible while the retained
+history supports it. It does not imply the same defect recurred or change
+the action, readiness or labels. Each full head SHA counts once. An earlier
+cycle needs a recognized blocking verdict and a retained P0–P2 finding;
+a pass, advice alone, proof or maintainer requests alone, or an uncertain
+cycle breaks the sequence. The lifetime revision count is not evidence.
+
 Each ledger line records one completed earlier cycle: reviewed-at timestamp,
 reviewed head sha, verdict, and finding titles. The marker's `total` attribute
 keeps the lifetime count when the visible ledger is capped. When the apply lane
@@ -979,11 +1004,20 @@ than erasing its findings before the fresh review runs.
 The review lane feeds the parsed ledger back to the reviewer as
 `previousClawSweeperReview.earlierReviewCycles` plus a
 `completedReviewCycles` count, and the review prompt requires re-review
-continuity: verify prior findings first, report every remaining blocking
-concern in one pass, and mark findings on previously reviewed, unchanged code
-with `lateFinding: true` only after comparing the current file with an earlier
-reviewed SHA, so review churn stays measurable without guessing from titles or
-line numbers.
+continuity. The first pass covers the full introduced change and reports
+independent defects together, even when one would already block the PR.
+On each pass, reviewers check a nearby path governed by the same rule and
+group confirmed cases that need the same repair. For example, evidence that
+a PR must stay open does not by itself require an approval reminder.
+
+Later passes verify repairs and inspect new changes and their effects, including
+failures outside the latest diff. An unresolved failure, a regression and a
+previously missed blocker all still need reporting.
+
+Only the last case merits `lateFinding: true`. The reviewer cites the earlier
+reviewed SHA and shows that the same failure was already visible then. If a
+truncated list could have included it, or the comparison is unavailable, the
+reviewer reports the bug without claiming it was missed.
 
 Trusted raw self-comments are deliberately removed from discussion and replaced
 by this reviewer-only projection. It now includes bounded parsed `rankUpMoves`
@@ -992,19 +1026,62 @@ URL, and digest. Coverage distinguishes a completed comment from a history-only
 fallback or unavailable completed context. Section states distinguish recognized
 items, explicit empty content, no published section, unrecognized content, and
 truncation. An unpublished or legacy field is not evidence that no advice existed.
-Finding titles keep the six-item cap and a 160-character input limit; rank-ups
-retain up to six items of 600 characters each. Coverage records recognized,
-retained, omitted, and shortened item counts. It does not claim full finding bodies.
+Current, debug and compact reviews share one title budget: up to 16 entries,
+160 UTF-16 units each including priority, 975 units per cycle including separators
+(the previous six full-length titles). Fill in priority order, skipping titles
+that no longer fit, then present in original order. Identical titles still count
+as separate observations. Rank-ups retain up to six items of 600 characters each.
 
-The persisted public v1 ledger, append/deduplication, hashing, and publisher
-contracts are unchanged. Reviewer history coverage separates retained from
-lifetime cycle counts and absent, malformed, or cycle-capped history. Its bounded
-finding titles do not retain full risks or rank-ups; original item/text counts
-are unknown, and observed item/text caps are flagged. A history-only fallback
-therefore supplies known finding titles with unavailable rank-up context.
+When a cycle loses titles or shortens text, the v1 marker adds an optional
+`loss=2:1,-` attribute (example: two omitted and one shortened in the first
+cycle, no recorded counts for the second). Entries follow visible cycle order.
+Older standalone v1 parsers can ignore the attribute. The previous compact CLI
+instead checks that re-rendering reproduces the stored ledger exactly. It reports
+the store as invalid if any cycle contains more than six titles or the marker
+includes `loss`. Before rolling back, back up and move the private store aside
+or use `--no-local-history`. The new CLI can read older stores. Cycle identity,
+lifetime count, ledger lines and digest rules remain unchanged. Missing original counts are unknown,
+including older six-title cycles, not proof that every finding survived. A
+history-only fallback does not recover finding bodies, risks or rank-ups.
 
-Continuity instructions require checking concrete prior items against current
-evidence and recorded dispositions. Historical next steps, including old
+The follow-up PR prompt adds `findingReconciliation` beside the prior review.
+Its `latest` and `earlier` arrays align with the completed and earlier titles.
+Each reference scopes one observation to the repository, item (or range base),
+reviewed SHA, time, normalized priority/title and duplicate occurrence. Missing
+revision identity yields null. When a manual PR review omits automation markers,
+the trailing v1 review version supplies its head and timestamp, including on
+rollover. These are navigation aids, not cross-revision
+defect IDs. They are derived at prompt time, not written to compact storage.
+The index points to up to 16 mentions in the visible PR body, comments,
+inline discussion and additional prompt (including `--body-file`), with an
+omitted count. Both the index and the evidence list below count distinct
+reference/outcome pairs per source. Explicit outcomes get space before bare
+references; conflicting claims stay separate. A reference followed by `resolved`,
+`disputed`, `superseded`, `unresolved`, `regression` or `evidence` labels a
+claim only. The current completed hosted or debug comment can also supply up
+to 16 reference mentions from the `What I checked:` list inside `### Evidence`
+(`findingEvidence`). Both limits apply after matching the observations in the
+final retained cycles. Retired references take no slots and do not count as
+omitted. Only the reference and outcome label are projected, not
+the evidence prose. The six published slots go first to entries introducing
+a distinct outcome for an observation retained after rollover. A combined
+compact and debug reload counts the current completion among eight cycles,
+so publication prioritizes the seven earlier cycles that will still be visible.
+Hosted and debug-only reviews keep eight earlier cycles. Other rechecks
+and then supporting evidence fill any spare slots in input order. Group
+related rechecks within six entries; later entries beyond the cap do not publish.
+The list label is reserved so quoted prose cannot supply the list. Evidence
+labels render on one line so a wrapped label cannot interrupt the list. Compact-only
+history cannot recover that section. Ordinary prose in the PR and discussion
+still reaches the reviewer without any special syntax.
+No reference, claim, repeated title, shared line, later pass or missing item
+settles a finding. Check the underlying behavior and evidence on the current
+revision before repeating a blocker, accepting a fix or reporting a regression.
+
+Prior P3 advice and optional rating suggestions are reconciled in evidence,
+not reissued or replaced for unchanged work. Fresh advice needs a new or
+worsened issue since the last completed review. This does not excuse required
+patch repairs. Historical next steps, including old
 context-only warnings, remain evidence rather than fresh instructions to repeat
 them. Intentional filtering alone must not create a finding, risk, decision,
 next step, or rank-up requiring another reading of unspecified advice. Genuine
@@ -1039,7 +1116,52 @@ hands, ClawSweeper emits a human-only verdict:
 <!-- clawsweeper-verdict:needs-human item=<number> sha=<pull-head-sha> confidence=<confidence> hold=<hold> findings=<count> -->
 ```
 
-Every PR `needs-human` verdict has two typed attributes for review consumers.
+A blocked `needs-human` verdict may also carry `handoff=waiting_on_maintainer`
+or `handoff=needs_maintainer_proof_decision`. This is the review’s ownership
+assessment, not permission to merge. For inactivity decisions, match the live
+status, item, head, review timestamp and lease to the same durable review. A
+generic `blocked` marker does not assign ownership. The explicit v1
+`hold=maintainer_decision` state remains readable.
+
+A replacement verdict on the same head may preserve `handback` (the outgoing
+maintainer status kind) and `handoff_reviewed_at` (its original review time).
+These fields travel with the current item, head and lease. They are evidence
+for the matching label removal, not a standalone release or an active hold.
+They follow `source_revision` and precede any incoming `handoff`, so switching
+from review to a proof decision preserves both assignments in the verdict.
+
+On a confirmed continuation, optional `handoff_since=<UTC timestamp>` follows
+`handoff=<kind>` before `hold`. On a `pass` verdict it follows `source_revision`
+and any outgoing handback pair, without `handoff`. It preserves the first typed review time for
+reminders only. It does not authorize a hold or date a handback. Without it,
+use the current typed review time. A push, changed assignment, intervening
+removal or untyped block breaks continuity.
+
+When a verified maintainer assignment on one head becomes `needs-changes` on
+another, the verdict may carry `prior_head`, `prior_head_reviewed_at` and
+`prior_handoff` after `source_revision` and before any `handback`. These identify
+the previous head, its review and the assigned status kind, not the push time.
+An older pair without the kind remains readable but cannot identify which
+wait ended. Never infer the kind from leftover labels. Same-head author confirmations retain the three fields
+independently of the visible history limit. A different state or another push
+clears it. A leased v1 `blocked` decision with `hold=maintainer_decision` also
+qualifies as the prior assignment without a newer `handoff` field. Consumers
+still need independent evidence of the new head.
+
+If stale-head cleanup runs first, the stale status records the old assignment
+kind and review date against the reviewed and current heads. It is not a
+verdict or a live hold. Only a later author verdict on that specific current
+head can carry the assignment forward. Older stale notices without those
+fields do not establish an assignment.
+
+When a required check also blocks a verified return to the author, the
+review state and history record `needs-changes` for the handback. The human
+verdict, merge-readiness block and failed-check checklist remain in place.
+An explicit contributor proof request preserves the same handback even
+after the check recovers. Neither a required check alone nor a proof
+decision owned by a maintainer is a return to the author.
+
+Every PR `needs-human` verdict has two required typed attributes for review consumers.
 Neither attribute enrolls a repair or merge workflow.
 
 - `hold` tells why the verdict is human-only: `normalization_failed`,

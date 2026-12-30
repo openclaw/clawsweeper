@@ -49,6 +49,7 @@ import {
   requiresLockedReviewCommentMutation,
 } from "./clawsweeper-apply-close-guards.js";
 import { evaluateApplyClosePolicy } from "./clawsweeper-apply-close-policies.js";
+import { lowSignalMaintainerCommentBlock } from "./clawsweeper-apply-guard-policy.js";
 import type { CreateApplyDecisionWorkflowDependencies } from "./clawsweeper-apply-dependencies.js";
 import { createApplyLeaseGuards } from "./clawsweeper-apply-lease-guards.js";
 import { primaryBodySourceSha256 } from "./clawsweeper-primary-body.js";
@@ -85,6 +86,7 @@ import {
 import { rawCommentBody } from "./clawsweeper-review-comments.js";
 import {
   canPatchReviewComment,
+  previousReviewForRender,
   losslessReviewComment,
 } from "./clawsweeper-review-comment-state.js";
 import { DurableReviewPublicationBlockedError } from "./clawsweeper-review-comment-publication.js";
@@ -1775,16 +1777,30 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           number,
           phase,
           state,
+          staleMinAgeDays,
           storedUpdatedAt,
           syncCommentsOnly,
         });
-      const recordClosePolicyBlock = (block: NonNullable<ReturnType<typeof applyClosePolicy>["block"]>): boolean => {
+      const recordClosePolicyBlock = (block: NonNullable<ReturnType<typeof applyClosePolicy>["block"]>, fresh = false): boolean => {
+        if (closeReason === "low_signal_unmergeable_pr" && !block.preserveOriginalAction && !block.closePolicyHoldVerified) {
+          const live = withGuardReadOptions({ bypassGenerationCache: fresh }, () =>
+            lowSignalUnmergeablePrApplyBlockReasonSafe(number, staleMinAgeDays),
+          );
+          if (live?.verified) return markApplySkipped("skipped_low_signal_live_guard", live.reason, true);
+        }
         if (labelRetry && block.retryLabelRemoval !== undefined)
           return keepOversizedProposalOpen(block.reason, block.retryLabelRemoval);
         return block.preserveOriginalAction
           ? recordApplySkipped("kept_open", block.reason, false, { closePolicyHoldVerified: block.closePolicyHoldVerified === true })
           : markApplySkipped("kept_open", block.reason, false, { closePolicyHoldVerified: block.closePolicyHoldVerified === true });
       };
+      if (state === "open" && isCloseProposal && closeReason === "low_signal_unmergeable_pr") {
+        const commentBlock = lowSignalMaintainerCommentBlock(earlyLeaseState.comments);
+        if (commentBlock) {
+          if (markApplySkipped("skipped_low_signal_live_guard", commentBlock, true)) break;
+          continue;
+        }
+      }
       const earlyClosePolicy = applyClosePolicy("before-canonical");
       markdown = earlyClosePolicy.markdown;
       if (earlyClosePolicy.block) {
@@ -1810,7 +1826,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           staleMinAgeDays,
         );
         if (lowSignalBlockReason) {
-          if (markApplySkipped("skipped_low_signal_live_guard", lowSignalBlockReason, true)) break;
+          if (markApplySkipped("skipped_low_signal_live_guard", lowSignalBlockReason.reason, lowSignalBlockReason.verified)) break;
           continue;
         }
       }
@@ -2107,6 +2123,10 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       const renderOptions: ReviewCommentRenderOptions = {
         pullChecks: pullContext?.pullChecks,
         prStatusKind: currentPrStatusKind,
+        priorLabelEvents: pullContext?.[completeActivityContextSymbol]?.timeline ??
+          pullContext?.[labelOnlyActivityContextSymbol]?.timeline ??
+          (pullContext?.counts?.timelineTruncated ? undefined : pullContext?.timeline),
+        previousReviewIdentity: previousReviewForRender(existingReviewComment, number),
         previousLabels,
         suppressAutomationMarkers,
       };
@@ -2121,6 +2141,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           ? stalePullRequestReviewComment({
               number,
               stale: stalePrReviewHead,
+              previousReviewIdentity: suppressAutomationMarkers ? null : renderOptions.previousReviewIdentity,
               ...(!suppressAutomationMarkers && renderOptions.previousReviewCommentBody
                 ? { previousReviewCommentBody: renderOptions.previousReviewCommentBody }
                 : {}),
@@ -2534,7 +2555,9 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
             if (finalCanonicalGuard.stopApply) break;
             if (finalCanonicalGuard.skipCurrentItem) continue;
             existingReviewComment = latestLeaseState.comment;
-            if (staleCanonicalCommentSyncPending) {
+            const hadPreviousReview = Boolean(renderOptions.previousReviewIdentity);
+            renderOptions.previousReviewIdentity = previousReviewForRender(existingReviewComment, number);
+            if (staleCanonicalCommentSyncPending || (item.kind === "pull_request" && (hadPreviousReview || renderOptions.previousReviewIdentity))) {
               const latestReviewCommentBody = rawCommentBody(existingReviewComment);
               if (latestReviewCommentBody.trim()) {
                 renderOptions.previousReviewCommentBody = latestReviewCommentBody;
@@ -2568,22 +2591,22 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
               if (processedCount >= processedLimit) break;
               continue;
             }
-            const lowSignalCommentSyncBlockReason =
-              closeReason === "low_signal_unmergeable_pr"
-                ? withGuardReadOptions({ bypassGenerationCache: true }, () =>
-                    lowSignalUnmergeablePrApplyBlockReasonSafe(number, staleMinAgeDays),
-                  )
-                : null;
-            if (lowSignalCommentSyncBlockReason) {
-              if (
-                markApplySkipped(
-                  "skipped_low_signal_live_guard",
-                  lowSignalCommentSyncBlockReason,
-                  true,
-                )
-              )
-                break;
-              continue;
+            if (closeReason === "low_signal_unmergeable_pr") {
+              resetGuardReadCache();
+              const freshPolicy = withGuardReadOptions({ bypassGenerationCache: true }, () =>
+                applyClosePolicy("before-canonical"),
+              );
+              if (freshPolicy.block) {
+                if (recordClosePolicyBlock(freshPolicy.block, true)) break;
+                continue;
+              }
+              const block = withGuardReadOptions({ bypassGenerationCache: true }, () =>
+                lowSignalUnmergeablePrApplyBlockReasonSafe(number, staleMinAgeDays),
+              );
+              if (block) {
+                if (markApplySkipped("skipped_low_signal_live_guard", block.reason, block.verified)) break;
+                continue;
+              }
             }
             const delayIssueLabelBatchForRecoveryCleanup = Boolean(
               exactEventPublication &&
