@@ -1,0 +1,1 @@
+- ClawSweeper no longer turns a finished keep-open review into a close that a protected label, exemption or maintainer ownership would refuse, so the review is posted instead of dropped.
