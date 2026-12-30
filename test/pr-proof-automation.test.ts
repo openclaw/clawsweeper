@@ -1150,14 +1150,14 @@ Full review comments:
 });
 
 test("blocked reviews give the proof destination for the reviewed repository", () => {
-  for (const status of ["missing", "mock_only", "not_applicable"]) {
+  for (const status of ["missing", "mock_only", "insufficient", "not_applicable"]) {
     for (const repository of ["openclaw/clawsweeper", "openclaw/openclaw"]) {
       const report = typedProofReport(notApplicableProofReport({ repository }), {
         realBehaviorProof: {
           ...recordedNotApplicableProof,
           status,
           evidenceKind: status === "not_applicable" ? "not_applicable" : "none",
-          needsContributorAction: status !== "not_applicable",
+          needsContributorAction: status === "missing" || status === "mock_only",
           summary:
             status === "not_applicable"
               ? "Authority-chain proof required: the nearest forbidden principal was not exercised."

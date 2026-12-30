@@ -147,13 +147,10 @@ export function publicRealBehaviorProofLine(
           ? "Tests, mocks, snapshots, lint, typechecks, and CI are supplemental only."
           : "Show the changed behavior in a real setup.") +
           " Screenshots or videos are preferred when they can show the behavior; terminal screenshots, console output, copied live output, linked artifacts, and redacted logs count. Redact private information like IP addresses, API keys, phone numbers, non-public endpoints, and other private details before posting evidence.";
-  const placement =
-    proofInBody && policy.needsContributorAction
-      ? " Include the requested evidence in the main PR body."
-      : "";
+  const placement = proofInBody ? " Include the requested evidence in the main PR body." : "";
   if (/@clawsweeper re-review/i.test(detail)) return detail + placement;
   if (!policy.needsContributorAction) {
-    return `${detail} After a maintainer adds that proof, request a new review with \`@clawsweeper re-review\`.`;
+    return `${detail}${placement} After a maintainer adds that proof, request a new review with \`@clawsweeper re-review\`.`;
   }
   return `${detail}${placement} After sharing the evidence, request a new review with \`@clawsweeper re-review\`. The PR author or someone with repository write access can request it.`;
 }
