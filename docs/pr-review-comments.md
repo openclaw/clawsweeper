@@ -423,7 +423,10 @@ requirements. Use the same capture if it shows both; otherwise include the
 additional evidence. A maintainer proof decision remains a separate item. The
 reviewer assigns it when the only gap is a runtime proof run whose credentials or
 execution repository policy reserves for maintainers. Missing upgrade proof stays
-a contributor item. The PR then gets
+a contributor item. The reviewer lists each behavior with the evidence that shows
+it, and an answer that hands off without a live run or production trace for every
+entry is refused and repaired. The reserved run appears once, as the proof item.
+The PR then gets
 `status: needs maintainer proof decision` unless other work remains for the
 author, and merge stays blocked.
 The compatibility checklist item also covers a D/F patch rating when the

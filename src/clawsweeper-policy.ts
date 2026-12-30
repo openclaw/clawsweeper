@@ -925,6 +925,7 @@ export const EVIDENCE_SCHEMA_KEYS = new Set([
 ]);
 export const SECURITY_REVIEW_SCHEMA_KEYS = new Set(["status", "summary", "concerns"]);
 export const REAL_BEHAVIOR_PROOF_SCHEMA_KEYS = new Set([
+  "behaviorEvidence",
   "status",
   "summary",
   "evidenceKind",

@@ -89,7 +89,7 @@ import type {
 } from "./clawsweeper-types.js";
 import { normalizePrRating } from "./clawsweeper-rating.js";
 import { closeReasonItemKindError } from "./clawsweeper-close-reasons.js";
-import { parseNextStep } from "./clawsweeper-next-step.js";
+import { assignMaintainerProof, parseNextStep } from "./clawsweeper-next-step.js";
 import { parseMaintainerDecision } from "./decision-packets.js";
 import { normalizeRepo } from "./repository-profiles.js";
 import { rejectUnexpectedKeys, requireRecord, requireString } from "./value-coerce.js";
@@ -489,9 +489,29 @@ export function createDecisionParser({
     };
   }
 
-  function parseRealBehaviorProof(value: unknown, path: string): RealBehaviorProof {
+  function parseRealBehaviorProof(
+    value: unknown,
+    path: string,
+    source: "model" | "stored",
+  ): RealBehaviorProof {
     const record = requireRecord(value, path);
     rejectUnexpectedKeys(record, REAL_BEHAVIOR_PROOF_SCHEMA_KEYS, path);
+    if (
+      source === "model" &&
+      record.status === "insufficient" &&
+      record.needsContributorAction === false &&
+      !(
+        Array.isArray(record.behaviorEvidence) &&
+        record.behaviorEvidence.length > 0 &&
+        record.behaviorEvidence.every((entry) =>
+          ["live_run", "production_trace"].includes(requireRecord(entry, path).evidence as string),
+        )
+      )
+    ) {
+      throw new Error(
+        `${path}.needsContributorAction must be true unless behaviorEvidence shows every behavior by live_run or production_trace; request the missing evidence in summary`,
+      );
+    }
     return {
       status: requireEnum(record.status, REAL_BEHAVIOR_PROOF_STATUSES, `${path}.status`),
       summary: requireReportText(record.summary, `${path}.summary`),
@@ -1008,11 +1028,22 @@ export function createDecisionParser({
       "decision.testingReview",
       source,
     );
+    const realBehaviorProof = parseRealBehaviorProof(
+      record.realBehaviorProof,
+      "decision.realBehaviorProof",
+      source,
+    );
     const nextStep =
       record.nextStep === undefined
         ? undefined
         : parseNextStep(
-            record.nextStep,
+            modelKind === "pull_request"
+              ? assignMaintainerProof(
+                  record.nextStep,
+                  realBehaviorProof.status === "insufficient" &&
+                    !realBehaviorProof.needsContributorAction,
+                )
+              : record.nextStep,
             "decision.nextStep",
             source === "stored" || modelKind === "pull_request" ? "combined" : "legacy",
           );
@@ -1115,10 +1146,7 @@ export function createDecisionParser({
       testingReview,
       reviewFindings,
       securityReview: parseSecurityReview(record.securityReview, "decision.securityReview"),
-      realBehaviorProof: parseRealBehaviorProof(
-        record.realBehaviorProof,
-        "decision.realBehaviorProof",
-      ),
+      realBehaviorProof,
       prRating: parsePrRating(record.prRating, "decision.prRating"),
       featureShowcase: parseFeatureShowcase(record.featureShowcase, "decision.featureShowcase"),
       overallCorrectness: requireEnum(

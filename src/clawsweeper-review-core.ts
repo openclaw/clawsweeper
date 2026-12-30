@@ -294,10 +294,10 @@ export function createReviewCoreRuntime({
     if (kind === "pull_request") {
       const nextStep = schema.properties.nextStep;
       const action = nextStep.anyOf[1];
-      action.properties.kind.enum.push("author_hold");
+      action.properties.kind.enum.push("author_hold", "maintainer_proof");
       nextStep.anyOf.push({ type: "array", minItems: 1, items: action });
       nextStep.description +=
-        " Use author_hold for an active author pause. Return a list for multiple independent actions.";
+        " Use author_hold for an active author pause and maintainer_proof for a proof run that repository policy reserves for maintainers. Return a list for multiple independent actions.";
     } else {
       schema.properties.nextStep.description =
         "Issue next action from workReason: required if any reporter evidence or action remains, maintainer only for a verified manual review or product decision with nothing left for the reporter, otherwise none. Labels, reviewer requests and claims of waiting are not evidence.";

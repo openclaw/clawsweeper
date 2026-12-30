@@ -981,6 +981,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
+        "behaviorEvidence",
         "status",
         "summary",
         "evidenceKind",
@@ -988,6 +989,23 @@
         "dataModelCompatibility"
       ],
       "properties": {
+        "behaviorEvidence": {
+          "type": "array",
+          "description": "For insufficient proof, each behavior that needs evidence and the strongest contributor evidence that shows it. Empty for every other status.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["behavior", "evidence"],
+            "properties": {
+              "behavior": { "type": "string", "minLength": 1 },
+              "evidence": {
+                "type": "string",
+                "enum": ["live_run", "production_trace", "fixture_or_test", "none"],
+                "description": "production_trace: a recorded trace through the production owner and real transport client. fixture_or_test: mock clients, isolated units and handler fixtures."
+              }
+            }
+          }
+        },
         "status": {
           "type": "string",
           "enum": [

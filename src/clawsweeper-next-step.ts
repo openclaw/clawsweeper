@@ -4,6 +4,15 @@ export function nextStepAssessments(value: Decision["nextStep"]): NextStepAssess
   return value === undefined ? [] : Array.isArray(value) ? value : [value];
 }
 
+export function assignMaintainerProof(value: unknown, handedOff: boolean): unknown {
+  const steps = (Array.isArray(value) ? value : [value]).flatMap((step) =>
+    step?.kind !== "maintainer_proof" ? [step] : handedOff ? [] : [{ ...step, kind: "maintainer" }],
+  );
+  if (Array.isArray(value))
+    return value.length && !steps.length ? { kind: "none", text: "" } : steps;
+  return steps.length ? steps[0] : { kind: "none", text: "" };
+}
+
 export function parseNextStep(
   value: unknown,
   path = "nextStep",

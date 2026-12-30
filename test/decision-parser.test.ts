@@ -1552,3 +1552,38 @@ test("report prose neutralizer escapes renderer-owned list labels", () => {
     assert.equal(neutralizeOwnedSectionSpoofing(expected), expected, `idempotent: ${input}`);
   }
 });
+
+test("a maintainer proof handoff needs contributor evidence for every behavior and lists the run once", () => {
+  const subject = item({ kind: "pull_request" });
+  const run = { kind: "maintainer_proof", text: "Run the reserved proof." };
+  const approval = { kind: "maintainer", text: "Approve the dependency change." };
+  const answer = (evidence: string[], needsContributorAction: boolean, nextStep: unknown) => {
+    const decision = closeDecision({ nextStep });
+    return {
+      ...decision,
+      realBehaviorProof: {
+        behaviorEvidence: evidence.map((entry) => ({ behavior: "Send a reply.", evidence: entry })),
+        status: "insufficient",
+        summary: "Recorded assessment.",
+        evidenceKind: "live_output",
+        needsContributorAction,
+        dataModelCompatibility: "not_applicable",
+      },
+    };
+  };
+  for (const evidence of [[], ["live_run", "fixture_or_test"], ["none"]]) {
+    assert.throws(
+      () => parseDecision(answer(evidence, false, run), subject),
+      /needsContributorAction must be true/,
+    );
+  }
+  const handedOff = parseDecision(answer(["live_run", "production_trace"], false, run), subject);
+  assert.deepEqual(handedOff.nextStep, { kind: "none", text: "" });
+  assert.deepEqual(parseDecision(answer(["live_run"], false, [run, approval]), subject).nextStep, [
+    approval,
+  ]);
+  assert.deepEqual(parseDecision(answer(["fixture_or_test"], true, run), subject).nextStep, {
+    ...run,
+    kind: "maintainer",
+  });
+});

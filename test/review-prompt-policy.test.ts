@@ -78,7 +78,12 @@ test("review prompt and generation schema deliver explicit next-step presentatio
   }
   assert.deepEqual(none.properties.kind.enum, ["none"]);
   assert.deepEqual(none.properties.text.enum, [""]);
-  assert.deepEqual(required.properties.kind.enum, ["required", "maintainer", "author_hold"]);
+  assert.deepEqual(required.properties.kind.enum, [
+    "required",
+    "maintainer",
+    "author_hold",
+    "maintainer_proof",
+  ]);
   assert.deepEqual(list, { type: "array", minItems: 1, items: required });
   const issue = JSON.parse(reviewDecisionSchemaText("issue"));
   assert.ok(issue.required.includes("nextStep"));
