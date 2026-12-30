@@ -11,6 +11,7 @@ import {
   ExactReviewDirectPublicationStore,
   validateDirectPublicationPlan,
 } from "../../dashboard/exact-review-direct-publication.ts";
+import { ReviewCoverageCensusStore } from "../../dashboard/review-coverage-census.ts";
 import { COVERAGE_SUMMARY_READ } from "../../src/repair/coverage-summary.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -423,6 +424,35 @@ test("explicit legacy-v1 publication keeps one inventory publication and reads o
   }
 });
 
+test("weekly coverage waits for a concurrent fanout census instead of failing", async () => {
+  const f = await coverageCliFixture([{ name: "core", issues: 2, pulls: 1 }]),
+    store = new ReviewCoverageCensusStore(f.authority.storage),
+    peer = { version: 2, attempt: "concurrent-hot-intake" },
+    fixtureFetch = globalThis.fetch;
+  let prepares = 0;
+  store.prepare(peer, f.time);
+  globalThis.fetch = async (input, init) => {
+    const response = await fixtureFetch(input, init);
+    const url = input instanceof Request ? input.url : String(input);
+    // The peer finishes only after this command has lost the race once.
+    if (url.endsWith("/census/prepare") && ++prepares === 1) {
+      assert.equal(response.ok, false);
+      store.release(peer, f.time);
+    }
+    return response;
+  };
+  try {
+    const out = await stdoutOf(() => f.run("coverage", "v2", { windowDays: 7 }));
+    assert.equal(prepares, 2);
+    assert.match(lastDiagnostics, /"coverage_collection"/);
+    assert.ok(!lastDiagnostics.includes("coverage_collection_unavailable"));
+    assert.match(out, /Census status \| Complete/);
+  } finally {
+    globalThis.fetch = fixtureFetch;
+    f.close();
+  }
+});
+
 test("coverage publication failure still emits an independent public report and rejects", async () => {
   const f = await coverageCliFixture([{ name: "core", issues: 2, pulls: 1 }]),
     fault = installCoverageFailure(f, "start", "http503");
@@ -495,7 +525,7 @@ for (const [stage, kind] of [
         assert.ok(
           !/ID_core|ID_secret|ghp_never_echo|private\/secret-repo/.test(out + lastDiagnostics),
         );
-        assert.match(lastDiagnostics, /coverage_collection_unavailable/);
+        assert.match(lastDiagnostics, /coverage_collection_unavailable: .*census_failed /);
         assert.ok(
           !f.calls.some(
             (c) => c.path.endsWith("/review-coverage/inventory") && c.method === "POST",
