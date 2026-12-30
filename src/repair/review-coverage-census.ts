@@ -199,7 +199,7 @@ export async function prepareCensusObservation(
   const elapsed = options.waitForLease?.elapsed ?? (() => performance.now());
   const deadline = elapsed() + CENSUS_LEASE_WAIT_MS;
   for (;;) {
-    let remaining: number;
+    let conflict: unknown;
     try {
       const result = await control("/internal/review-coverage/census/prepare", {
         version: CENSUS.version,
@@ -210,11 +210,19 @@ export async function prepareCensusObservation(
       return { attempt, observationWindow: censusObservationWindow(result.observationWindow) };
     } catch (error) {
       if (unsupported) return null;
-      remaining = deadline - elapsed();
-      if (!options.waitForLease || remaining <= 0 || failureDiagnostic(error)?.category !== "lease")
+      if (
+        !options.waitForLease ||
+        elapsed() >= deadline ||
+        failureDiagnostic(error)?.category !== "lease"
+      )
         throw error;
+      conflict = error;
     }
-    await options.waitForLease.sleep(Math.min(CENSUS_LEASE_POLL_MS, remaining));
+    await options.waitForLease.sleep(
+      Math.max(0, Math.min(CENSUS_LEASE_POLL_MS, deadline - elapsed())),
+    );
+    // Timers can wake late; never start a poll past the deadline.
+    if (elapsed() > deadline) throw conflict;
   }
 }
 export async function runReviewCoverageCensus(

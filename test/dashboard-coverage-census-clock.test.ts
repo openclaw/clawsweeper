@@ -199,7 +199,13 @@ test("a publisher that must publish waits for a peer lease and keeps one attempt
 
 test("a lease wait outlasts one dead holder's lease and counts request latency", async () => {
   assert.ok(CENSUS_LEASE_WAIT_MS > CENSUS.leaseMs);
-  for (const latency of [0, 1_000, 19_000]) {
+  for (const [latency, timerLag] of [
+    [0, 0],
+    [1_000, 0],
+    [19_000, 0],
+    [0, 700],
+    [1_000, 1_100],
+  ] as const) {
     let clock = 1_000_000,
       lastRequestAt = 0;
     const started = clock;
@@ -213,14 +219,14 @@ test("a lease wait outlasts one dead holder's lease and counts request latency",
         return leaseBusy();
       },
       waitForLease: {
-        sleep: async (ms) => void (clock += ms),
+        sleep: async (ms) => void (clock += ms + timerLag),
         elapsed: () => clock,
       },
     }).catch((error) => (rejection = error));
     assert.equal(censusOperationalFailure(rejection), "census_failed phase=start category=lease");
     assert.ok(lastRequestAt - started > CENSUS.leaseMs, `latency ${latency} gave up early`);
     assert.ok(lastRequestAt - started <= CENSUS_LEASE_WAIT_MS, `latency ${latency} overran`);
-    assert.ok(clock - started <= CENSUS_LEASE_WAIT_MS + latency);
+    assert.ok(clock - started <= CENSUS_LEASE_WAIT_MS + latency + timerLag);
   }
 });
 
