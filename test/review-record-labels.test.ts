@@ -435,11 +435,11 @@ test("local PR actions and hosted guidance agree without treating completion as 
     )
       assert.match(comment, /Show runtime behavior and upgrade compatibility/);
     if ("realBehaviorProof" in changes && changes.realBehaviorProof === upgradeProof) {
-      assert.match(comment, /Resolve real behavior proof assessment/);
+      assert.match(comment, /Maintainer: supply the remaining proof or override it/);
       assert.match(comment, /Add data-model compatibility proof/);
     }
     if ("realBehaviorProof" in changes && changes.realBehaviorProof === heldProof)
-      assert.match(comment, /Resolve real behavior proof assessment/);
+      assert.match(comment, /Maintainer: supply the remaining proof or override it/);
     if (expected === "wait_for_author" && "realBehaviorProof" in changes)
       assert.match(comment, /Add real behavior proof/);
     if ("reviewFindings" in changes && changes.reviewFindings.length === 2)
