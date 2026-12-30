@@ -284,6 +284,9 @@ export function reviewAutomationMarkersFromReport(
   if (decision === "close") {
     const closeReason = reviewed.closeReason ?? "unknown";
     const actionTaken = frontMatterValue(markdown, "action_taken") ?? "unknown";
+    if (actionTaken === "skipped_low_signal_live_guard") {
+      return withReviewState(needsHumanVerdict("undecided"));
+    }
     const closeAttrs = `${baseAttrs} action_taken=${markerAttributeValue(actionTaken)} reason=${markerAttributeValue(closeReason)}`;
     return withReviewState(
       `<!-- clawsweeper-verdict:close ${closeAttrs} -->`,
