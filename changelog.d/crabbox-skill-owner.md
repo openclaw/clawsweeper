@@ -1,0 +1,1 @@
+- Source the pinned Crabbox skill and its license directly from the Crabbox repository.
