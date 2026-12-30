@@ -1,0 +1,1 @@
+- ClawSweeper now posts the finished PR review when a maintainer's activity keeps a low-signal pull request open, instead of leaving an older review in place.
