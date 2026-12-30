@@ -147,8 +147,11 @@ export function stalePullRequestReviewComment(options: {
   const { reportHeadSha, liveHeadSha } = options.stale;
   const kind = previous?.state === "ready" ? "ready_for_maintainer_look" : previous?.handoff;
   const prior =
-    previous?.headSha === reportHeadSha && previous.assignedToMaintainer && kind
-      ? { sha: reportHeadSha, reviewedAt: previous.reviewedAt, kind }
+    previous?.headSha &&
+    previous.assignedToMaintainer &&
+    kind &&
+    (previous.headSha === reportHeadSha || reportHeadSha === liveHeadSha)
+      ? { sha: previous.headSha, reviewedAt: previous.reviewedAt, kind }
       : (previous?.state === null || previous?.state === "needs-changes") &&
           previous.headSha === liveHeadSha
         ? previous.priorHead

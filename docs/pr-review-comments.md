@@ -1148,7 +1148,8 @@ kind and review date against the reviewed and current heads. It is not a
 verdict or a live hold. Only a later author verdict on that specific current
 head can carry the assignment forward. Older stale notices without those
 fields do not establish an assignment. Same-head interrupted publication preserves a
-verified carried assignment in these same fields: `reviewed_sha` remains the original
+verified assignment in these same fields, whether it is still published on the old
+head or already carried by the current head: `reviewed_sha` remains the original
 assigned head and `current_sha` remains the head returned to the author. The notice
 reader and replacement verdict retain that context without creating a new hold.
 
@@ -1204,12 +1205,14 @@ A description edit during publication withholds the verdict and uses the existin
 source-drift retry, even when the head is unchanged. The comparison uses the full
 body identity and the canonical preflight-annotation exclusion. If the interrupted
 publication confirms that this attempt changed labels owned by stale-review cleanup,
-the publisher uses
-guarded comment-only cleanup to retire them even when the head is unchanged.
+the publisher uses guarded comment-only cleanup to retire the stale verdict's
+managed label set, not just the changed labels, even when the head is unchanged.
+Unrelated labels and newer verified verdicts remain protected by the existing guards.
 Drift before a label write only requeues the attempt and preserves the prior
 verdict and labels. Intake-only label changes do not authorize that cleanup, and
-unconfirmed writes do not establish a publication receipt. The notice names a changed head or otherwise describes the
-interruption without assuming a content edit, retains prior review history, and
+unconfirmed writes do not establish a publication receipt. The notice names a
+changed head or otherwise describes the interruption without assuming a content
+edit, retains prior review history, and
 explains that automatic retry is conditional, with `@clawsweeper re-review` available
 when automatic retries stop and the head is ready. The existing queue owns retry
 limits and admission. A cleanup failure does not

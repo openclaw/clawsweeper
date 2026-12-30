@@ -277,6 +277,7 @@ for (const scenario of [
   "native activity",
   "intake-only native activity",
   "carried history",
+  "previous head assignment",
 ] as const) {
   test(`publisher retracts labels left by a PR head change during apply: ${scenario}`, (t) => {
     const root = mkdtempSync(join(tmpdir(), "publication-stale-labels-"));
@@ -284,7 +285,8 @@ for (const scenario of [
     const artifacts = join(root, "artifacts/event");
     mkdirSync(artifacts, { recursive: true });
     const number = 42;
-    const carriedHistory = scenario === "carried history";
+    const previousHeadAssignment = scenario === "previous head assignment";
+    const carriedHistory = scenario === "carried history" || previousHeadAssignment;
     const intakeOnly = scenario === "intake-only native activity";
     const head = (carriedHistory ? "b" : "a").repeat(40);
     const descriptionDrift = scenario.startsWith("description");
@@ -297,6 +299,9 @@ for (const scenario of [
       "human-label",
       "P2",
       ...(intakeOnly ? ["clawsweeper:intake:bug"] : []),
+      ...(previousHeadAssignment
+        ? ["status: ⏳ waiting on maintainer", "proof: sufficient", "rating: 🦞 diamond lobster"]
+        : []),
       ...(preLabelDrift || intakeOnly
         ? [
             "proof: sufficient",
@@ -446,24 +451,27 @@ for (const scenario of [
         ).comment
       : undefined;
     const origin = originBody ? { user: lease.user, body: originBody } : undefined;
-    const previousBody = markedReviewCommentForTest(
-      number,
-      renderReviewCommentFromReport(previousReport, "none", {
-        previousReviewIdentity: previousReviewForRender(origin, number),
-        previousReviewCommentBody:
-          originBody ??
-          reportWithSyncedReviewComment(
-            previousReport
-              .replace(head, "c".repeat(40))
-              .replace(
-                new Date(Date.parse(reviewedAt) - 120_000).toISOString(),
-                new Date(Date.parse(reviewedAt) - 240_000).toISOString(),
-              ),
+    const previousBody =
+      previousHeadAssignment && originBody
+        ? originBody
+        : markedReviewCommentForTest(
             number,
-          ).comment,
-        prStatusKind: carriedHistory ? "needs_proof" : "ready_for_maintainer_look",
-      }),
-    );
+            renderReviewCommentFromReport(previousReport, "none", {
+              previousReviewIdentity: previousReviewForRender(origin, number),
+              previousReviewCommentBody:
+                originBody ??
+                reportWithSyncedReviewComment(
+                  previousReport
+                    .replace(head, "c".repeat(40))
+                    .replace(
+                      new Date(Date.parse(reviewedAt) - 120_000).toISOString(),
+                      new Date(Date.parse(reviewedAt) - 240_000).toISOString(),
+                    ),
+                  number,
+                ).comment,
+              prStatusKind: carriedHistory ? "needs_proof" : "ready_for_maintainer_look",
+            }),
+          );
     const carriedHandoff = {
       sha: originHead,
       reviewedAt: originReviewedAt,
@@ -471,10 +479,17 @@ for (const scenario of [
     };
     if (carriedHistory) {
       assert.equal(durableReviewCausalIdentity(origin, number)?.assignedToMaintainer, true);
-      assert.deepEqual(
-        previousReviewForRender({ user: lease.user, body: previousBody }, number)?.priorHead,
-        carriedHandoff,
+      const previousIdentity = previousReviewForRender(
+        { user: lease.user, body: previousBody },
+        number,
       );
+      if (previousHeadAssignment) {
+        assert.equal(previousIdentity?.headSha, originHead);
+        assert.equal(previousIdentity?.assignedToMaintainer, true);
+        assert.equal(previousIdentity?.priorHead, undefined);
+      } else {
+        assert.deepEqual(previousIdentity?.priorHead, carriedHandoff);
+      }
     }
     writeFileSync(
       statePath,
@@ -738,7 +753,10 @@ else throw new Error("unexpected transport request: " + JSON.stringify(args));
       assert.ok(replacement.labels.includes("human-label"));
       if (carriedHistory) {
         const completed = replacement.comments.find((c) => c.id === 300);
-        assert.equal(parseReviewHistory(completed?.body ?? "").totalCompletedCycles, 2);
+        assert.equal(
+          parseReviewHistory(completed?.body ?? "").totalCompletedCycles,
+          previousHeadAssignment ? 1 : 2,
+        );
         assert.deepEqual(
           {
             afterCleanup: carriedAfterCleanup?.priorHead ?? null,
