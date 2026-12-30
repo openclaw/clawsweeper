@@ -8,7 +8,9 @@ import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 const source = process.cwd();
 const productHoldProof = process.env.PROOF_PRODUCT_DIRECTION_HOLD === "1";
-const holdProof = productHoldProof || process.env.PROOF_CLOSE_POLICY_HOLD === "1";
+const lowSignalHoldProof = process.env.PROOF_LOW_SIGNAL_HOLD === "1";
+const holdProof =
+  productHoldProof || lowSignalHoldProof || process.env.PROOF_CLOSE_POLICY_HOLD === "1";
 const targetRepo = holdProof ? "openclaw/openclaw" : "openclaw/clawsweeper";
 const staleProof = process.env.PROOF_STALE_REVIEW_PUBLICATION === "1";
 const publisherProof = staleProof || holdProof || process.env.PROOF_ACTIVE_LEASE_DEFERRAL === "1";
@@ -107,50 +109,58 @@ const results = [];
 const replayNow = Date.now();
 const candidateBoundaryReads = {};
 const deferralStepOutputs = {};
-for (const kind of productHoldProof ? ["pull_request"] : ["issue", "pull_request"]) {
-  for (const [variant, dist, newerLive] of holdProof
+for (const kind of productHoldProof || lowSignalHoldProof
+  ? ["pull_request"]
+  : ["issue", "pull_request"]) {
+  for (const [variant, dist, newerLive] of lowSignalHoldProof
     ? [
         ["baseline", baseline, false],
         ["candidate", candidate, false],
-        ["missing-evidence", candidate, false],
-        ["read-failure", candidate, false],
         ["changed-source", candidate, false],
-        ["incomplete-receipt", candidate, false],
-        ...(kind === "pull_request" ? [["changed-during-apply", candidate, false]] : []),
-        ...(productHoldProof
-          ? [
-              ["young-pr", candidate, false],
-              ["disabled-policy", candidate, false],
-            ]
-          : []),
       ]
-    : staleProof
+    : holdProof
       ? [
-          ["baseline", baseline, true],
-          ["candidate", candidate, true],
-          ["equal-time", candidate, true],
-          ["older-live", candidate, false],
-          ["unknown-owner", candidate, true],
-          ["missing-source", candidate, true],
-          ["different-source", candidate, true],
-          ["duplicate-version", candidate, true],
-          ...(kind === "pull_request" ? [["inconsistent-state", candidate, true]] : []),
-          ["read-failure", candidate, true],
-          ["changed-source", candidate, true],
+          ["baseline", baseline, false],
+          ["candidate", candidate, false],
+          ["missing-evidence", candidate, false],
+          ["read-failure", candidate, false],
+          ["changed-source", candidate, false],
+          ["incomplete-receipt", candidate, false],
+          ...(kind === "pull_request" ? [["changed-during-apply", candidate, false]] : []),
+          ...(productHoldProof
+            ? [
+                ["young-pr", candidate, false],
+                ["disabled-policy", candidate, false],
+              ]
+            : []),
         ]
-      : deferralProof
+      : staleProof
         ? [
-            ["baseline", baseline, false],
-            ["candidate", candidate, false],
+            ["baseline", baseline, true],
+            ["candidate", candidate, true],
+            ["equal-time", candidate, true],
+            ["older-live", candidate, false],
+            ["unknown-owner", candidate, true],
+            ["missing-source", candidate, true],
+            ["different-source", candidate, true],
+            ["duplicate-version", candidate, true],
+            ...(kind === "pull_request" ? [["inconsistent-state", candidate, true]] : []),
+            ["read-failure", candidate, true],
+            ["changed-source", candidate, true],
           ]
-        : [
-            ["baseline", baseline, false],
-            ["candidate", candidate, false],
-            ["newer-live-control", candidate, true],
-            ["no-original-lease", candidate, false],
-            ["expired-original-lease", candidate, false],
-            ["lease-replaced-at-boundary", candidate, false],
-          ]) {
+        : deferralProof
+          ? [
+              ["baseline", baseline, false],
+              ["candidate", candidate, false],
+            ]
+          : [
+              ["baseline", baseline, false],
+              ["candidate", candidate, false],
+              ["newer-live-control", candidate, true],
+              ["no-original-lease", candidate, false],
+              ["expired-original-lease", candidate, false],
+              ["lease-replaced-at-boundary", candidate, false],
+            ]) {
     const name = kind + "-" + variant;
     const root = join(out, name);
     mkdirSync(join(root, "items"), { recursive: true });
@@ -234,12 +244,16 @@ for (const kind of productHoldProof ? ["pull_request"] : ["issue", "pull_request
       user: { login: "reporter", type: "User" },
       body: "This remains relevant.",
     };
+    if (lowSignalHoldProof) {
+      humanComment.author_association = "MEMBER";
+      humanComment.user.login = "maintainer";
+    }
     if (holdProof && kind === "issue" && variant === "missing-evidence")
       humanComment.created_at = "invalid";
-    if (holdProof && kind === "issue") issue.comments = 3;
+    if (lowSignalHoldProof || (holdProof && kind === "issue")) issue.comments = 3;
     const revision = itemSourceRevisionSha256(
         issue,
-        holdProof && kind === "issue" ? [humanComment] : [],
+        lowSignalHoldProof || (holdProof && kind === "issue") ? [humanComment] : [],
       ),
       head = "a".repeat(40);
     const owner = "github-run-current-1",
@@ -264,9 +278,11 @@ for (const kind of productHoldProof ? ["pull_request"] : ["issue", "pull_request
             action_taken: "proposed_close",
             close_reason: productHoldProof
               ? "unconfirmed_product_direction"
-              : kind === "issue"
-                ? "stale_insufficient_info"
-                : "obsolete_fix_pr",
+              : lowSignalHoldProof
+                ? "low_signal_unmergeable_pr"
+                : kind === "issue"
+                  ? "stale_insufficient_info"
+                  : "obsolete_fix_pr",
             confidence: "high",
             item_created_at: issue.created_at,
             work_candidate: "none",
@@ -280,7 +296,7 @@ for (const kind of productHoldProof ? ["pull_request"] : ["issue", "pull_request
       proofReport({
         ...fields,
         reviewed_at: liveAt,
-        ...(productHoldProof ? { pull_head_sha: "c".repeat(40) } : {}),
+        ...(productHoldProof || lowSignalHoldProof ? { pull_head_sha: "c".repeat(40) } : {}),
         review_lease_owner: "github-run-previous-1",
       }),
       number,
@@ -328,7 +344,7 @@ for (const kind of productHoldProof ? ["pull_request"] : ["issue", "pull_request
       },
     ];
     if (staleProof) comments.splice(1, 1);
-    if (holdProof && kind === "issue") comments.push(humanComment);
+    if (lowSignalHoldProof || (holdProof && kind === "issue")) comments.push(humanComment);
     if ((holdProof || staleProof) && variant === "changed-source")
       issue.body = "Edited after the reviewed snapshot.";
     if (variant === "no-original-lease") comments.splice(1, 1);
@@ -560,7 +576,8 @@ for (const kind of productHoldProof ? ["pull_request"] : ["issue", "pull_request
             CLAWSWEEPER_OBSOLETE_FIX_PR_CLOSE_ENABLED: "true",
             CLAWSWEEPER_UNCONFIRMED_PRODUCT_DIRECTION_CLOSE_ENABLED:
               variant === "disabled-policy" ? "false" : "true",
-            CLOSE_REASONS: "stale_insufficient_info,obsolete_fix_pr,unconfirmed_product_direction",
+            CLOSE_REASONS:
+              "stale_insufficient_info,obsolete_fix_pr,unconfirmed_product_direction,low_signal_unmergeable_pr",
             EXACT_REVIEW_BATCH_ITEM_KEY: "proof-member",
             EXACT_REVIEW_BATCH_REVISION: "1",
             EXACT_REVIEW_BATCH_CLAIM_GENERATION: "1",
@@ -713,6 +730,21 @@ for (const kind of productHoldProof ? ["pull_request"] : ["issue", "pull_request
         assert.equal(actions[0]?.newerReviewTupleVerified, undefined);
         assert.equal(batchOutcome?.kind, "permanent_failure");
         assert.equal(batchOutcome?.reasonCode, "unknown_failure");
+      }
+    } else if (lowSignalHoldProof) {
+      assert.equal(code, 0, stderr + stdout);
+      assert.equal(actions[0]?.action, "skipped_low_signal_live_guard");
+      if (variant === "candidate") {
+        assert.equal(patches.length, 1, JSON.stringify(result));
+        assert.equal(batchOutcome?.disposition.guardedOpenAction, null);
+        assert.equal(batchOutcome?.disposition.routableSyncExpected, true);
+        assert.ok(
+          resultingBody.includes(`clawsweeper-verdict:needs-human item=${number} sha=${head}`),
+        );
+        assert.doesNotMatch(resultingBody, /closing this PR|clawsweeper-action:close-required/i);
+      } else {
+        assert.equal(patches.length, 0, JSON.stringify(result));
+        assert.equal(actions[0]?.guardedOpenStateVerified, true);
       }
     } else if (holdProof) {
       const publishReview = productHoldProof && (variant === "candidate" || variant === "young-pr");
