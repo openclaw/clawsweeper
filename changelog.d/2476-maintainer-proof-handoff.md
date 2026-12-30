@@ -1,0 +1,1 @@
+- Send a PR to a maintainer, not its author, when a maintainer-only proof run is all that is missing; refuse the handoff unless every changed behavior has live or trace evidence, and list the reserved run once.

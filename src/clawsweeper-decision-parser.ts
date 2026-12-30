@@ -36,6 +36,7 @@ import {
   PROVENANCE_VERDICTS,
   REAL_BEHAVIOR_PROOF_EVIDENCE_KINDS,
   REAL_BEHAVIOR_PROOF_SCHEMA_KEYS,
+  AUTHORITY_CHAIN_PROOF_MARKER,
   REAL_BEHAVIOR_PROOF_STATUSES,
   REGRESSION_ASSESSMENT_CONFIDENCES,
   REGRESSION_ASSESSMENT_SCHEMA_KEYS,
@@ -58,6 +59,7 @@ import {
   WORK_CANDIDATES,
   type MergeRiskLabelName,
 } from "./clawsweeper-policy.js";
+import { usesContributorProofPolicy } from "./clawsweeper-item-policy.js";
 import type {
   AgentsPolicyStatus,
   Decision,
@@ -489,29 +491,43 @@ export function createDecisionParser({
     };
   }
 
-  function parseRealBehaviorProof(
-    value: unknown,
-    path: string,
-    source: "model" | "stored",
-  ): RealBehaviorProof {
+  /** True when the contributor owes this PR runtime proof; unknown authors count as owing it. */
+  function owesContributorProof(
+    item: RootCauseNormalizationItem | undefined,
+    proofSummary: string,
+  ): boolean {
+    return (
+      item?.authorAssociation === undefined ||
+      proofSummary.startsWith(AUTHORITY_CHAIN_PROOF_MARKER) ||
+      usesContributorProofPolicy(item.author, item.authorAssociation)
+    );
+  }
+
+  /** Refuses a maintainer handoff that the decision's own evidence does not support. */
+  function assertSupportedProofHandoff(value: unknown, path: string): void {
     const record = requireRecord(value, path);
-    rejectUnexpectedKeys(record, REAL_BEHAVIOR_PROOF_SCHEMA_KEYS, path);
+    const evidence = record.behaviorEvidence;
     if (
-      source === "model" &&
-      record.status === "insufficient" &&
-      record.needsContributorAction === false &&
-      !(
-        Array.isArray(record.behaviorEvidence) &&
-        record.behaviorEvidence.length > 0 &&
-        record.behaviorEvidence.every((entry) =>
-          ["live_run", "production_trace"].includes(requireRecord(entry, path).evidence as string),
-        )
+      !Array.isArray(evidence) ||
+      evidence.length === 0 ||
+      !evidence.every((entry) =>
+        ["live_run", "production_trace"].includes(requireRecord(entry, path).evidence as string),
       )
     ) {
       throw new Error(
         `${path}.needsContributorAction must be true unless behaviorEvidence shows every behavior by live_run or production_trace; request the missing evidence in summary`,
       );
     }
+    if (record.dataModelCompatibility === "insufficient") {
+      throw new Error(
+        `${path}.needsContributorAction must be true while dataModelCompatibility is insufficient; upgrade proof stays with the contributor`,
+      );
+    }
+  }
+
+  function parseRealBehaviorProof(value: unknown, path: string): RealBehaviorProof {
+    const record = requireRecord(value, path);
+    rejectUnexpectedKeys(record, REAL_BEHAVIOR_PROOF_SCHEMA_KEYS, path);
     return {
       status: requireEnum(record.status, REAL_BEHAVIOR_PROOF_STATUSES, `${path}.status`),
       summary: requireReportText(record.summary, `${path}.summary`),
@@ -1031,18 +1047,24 @@ export function createDecisionParser({
     const realBehaviorProof = parseRealBehaviorProof(
       record.realBehaviorProof,
       "decision.realBehaviorProof",
-      source,
     );
+    // A close, a PR not worth its cost and an exempt author get no proof work, so no handoff.
+    const handedOff =
+      source === "model" &&
+      record.decision !== "close" &&
+      productReview?.worthIt !== "no" &&
+      owesContributorProof(item, realBehaviorProof.summary) &&
+      ["missing", "mock_only", "insufficient"].includes(realBehaviorProof.status) &&
+      !realBehaviorProof.needsContributorAction;
+    if (handedOff) {
+      assertSupportedProofHandoff(record.realBehaviorProof, "decision.realBehaviorProof");
+    }
     const nextStep =
       record.nextStep === undefined
         ? undefined
         : parseNextStep(
             modelKind === "pull_request"
-              ? assignMaintainerProof(
-                  record.nextStep,
-                  realBehaviorProof.status === "insufficient" &&
-                    !realBehaviorProof.needsContributorAction,
-                )
+              ? assignMaintainerProof(record.nextStep, handedOff)
               : record.nextStep,
             "decision.nextStep",
             source === "stored" || modelKind === "pull_request" ? "combined" : "legacy",

@@ -1063,7 +1063,13 @@ ${extra}
       outputLastMessageBytes: options.resultFileBytes,
       timeoutMs: remainingMs,
       decisionRepair: {
-        item: { repo: options.item.repo, number: options.item.number, kind: options.item.kind },
+        item: {
+          repo: options.item.repo,
+          number: options.item.number,
+          kind: options.item.kind,
+          author: options.item.author,
+          authorAssociation: options.item.authorAssociation,
+        },
       },
     });
     const processFinishedAt = Date.now();

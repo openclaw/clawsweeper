@@ -1558,7 +1558,7 @@ test("a maintainer proof handoff needs contributor evidence for every behavior a
   const run = { kind: "maintainer_proof", text: "Run the reserved proof." };
   const approval = { kind: "maintainer", text: "Approve the dependency change." };
   const answer = (evidence: string[], needsContributorAction: boolean, nextStep: unknown) => {
-    const decision = closeDecision({ nextStep });
+    const decision = closeDecision({ decision: "keep_open", closeReason: "none", nextStep });
     return {
       ...decision,
       realBehaviorProof: {
@@ -1586,4 +1586,15 @@ test("a maintainer proof handoff needs contributor evidence for every behavior a
     ...run,
     kind: "maintainer",
   });
+  // An exempt author gets no proof work, so the reserved run stays a maintainer step.
+  const member = item({ kind: "pull_request", authorAssociation: "MEMBER" });
+  assert.deepEqual(parseDecision(answer(["none"], false, run), member).nextStep, {
+    ...run,
+    kind: "maintainer",
+  });
+  for (const change of [{ status: "mock_only" }, { dataModelCompatibility: "insufficient" }]) {
+    const decision = answer(change.status ? ["none"] : ["live_run"], false, run);
+    Object.assign(decision.realBehaviorProof, change);
+    assert.throws(() => parseDecision(decision, subject), /needsContributorAction must be true/);
+  }
 });

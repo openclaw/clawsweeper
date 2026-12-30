@@ -1231,7 +1231,8 @@ export type GitHubDispatchOutcome =
   | "ambiguous_transport"
   | "accepted";
 
-export type RootCauseNormalizationItem = Pick<Item, "repo" | "number" | "kind">;
+export type RootCauseNormalizationItem = Pick<Item, "repo" | "number" | "kind"> &
+  Partial<Pick<Item, "author" | "authorAssociation">>;
 
 export interface ParsedGitHubItemRef {
   repo: string;
