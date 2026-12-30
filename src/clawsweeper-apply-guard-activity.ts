@@ -381,16 +381,20 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
         const paired = () => state.has(waiting) && routes.some((route) => state.has(route));
         const reporterWork = () => ISSUE_REPORTER_WORK_LABELS.some((name) => state.has(name));
         let held = paired() && !reporterWork();
+        let pendingPairAt: string | undefined;
         let release: (typeof changes)[number] | undefined;
         for (const change of changes) {
           const wasPaired = paired();
           if (change.added) state.add(change.name);
           else state.delete(change.name);
-          if (held && (!paired() || reporterWork())) {
+          if (!paired() || (change.added && ISSUE_REPORTER_WORK_LABELS.includes(change.name))) {
+            if (held) release = change;
             held = false;
-            release = change;
-          } else if (!wasPaired && paired() && !reporterWork()) {
-            held = true;
+            pendingPairAt = undefined;
+          } else if (!wasPaired || (pendingPairAt && pendingPairAt === change.at)) {
+            held = !reporterWork();
+            pendingPairAt =
+              !held && change.at && Number.isFinite(Date.parse(change.at)) ? change.at : undefined;
           }
         }
         if (held && labels.has(waiting) && routes.some((route) => labels.has(route)))
