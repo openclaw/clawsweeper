@@ -1220,7 +1220,10 @@ Their cleanup is comment-only, pins current activity and publishes the stale not
 before label removal. It does not execute the close proposal or relax normal close
 admission and freshness checks. Duplicate-result cleanup still verifies the live
 canonical PR; suppression of an obsolete duplicate verdict does not suppress the
-interrupted stale notice or its post-comment label removal.
+interrupted stale notice or its post-comment label removal. If a push resolves the
+conflict behind a low-signal proposal, interrupted cleanup can still retire its
+stale verdict and labels. Ordinary low-signal verdict publication and closure
+retain the live-conflict checks; cleanup retains fresh policy and activity guards.
 Drift before a label write only requeues the attempt and preserves the prior
 verdict and labels. Intake-only label changes do not authorize that cleanup, and
 unconfirmed writes do not establish a publication receipt. The notice names a

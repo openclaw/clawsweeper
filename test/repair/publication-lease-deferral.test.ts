@@ -283,6 +283,7 @@ for (const scenario of [
   "same head handback",
   "close proposal",
   "duplicate close proposal",
+  "resolved conflict close proposal",
 ] as const) {
   test(`publisher retracts labels left by a PR head change during apply: ${scenario}`, (t) => {
     const root = mkdtempSync(join(tmpdir(), "publication-stale-labels-"));
@@ -292,10 +293,15 @@ for (const scenario of [
     const number = 42;
     const sameHeadHandback = scenario === "same head handback";
     const duplicateClose = scenario === "duplicate close proposal";
-    const closeProposal = scenario === "close proposal" || duplicateClose;
+    const resolvedConflict = scenario === "resolved conflict close proposal";
+    const closeProposal = scenario === "close proposal" || duplicateClose || resolvedConflict;
     const repo = "openclaw/openclaw";
     const canonicalUrl = `https://github.com/${repo}/pull/${number + 1}`;
-    const closeReason = duplicateClose ? "duplicate_or_superseded" : "incoherent";
+    const closeReason = duplicateClose
+      ? "duplicate_or_superseded"
+      : resolvedConflict
+        ? "low_signal_unmergeable_pr"
+        : "incoherent";
     const previousHeadAssignment = scenario === "previous head assignment";
     const carriedHistory = scenario === "carried history" || previousHeadAssignment;
     const missingProof = scenario === "needs proof" || carriedHistory || sameHeadHandback;
@@ -332,6 +338,7 @@ for (const scenario of [
       "pull_request",
     );
     const reviewedAt = new Date(Date.now() - 120_000).toISOString();
+    const headActivityAt = new Date(Date.now() - 90 * 86_400_000).toISOString();
     const nativeReview = {
       id: 17,
       state: "COMMENTED",
@@ -380,7 +387,9 @@ for (const scenario of [
           ? {
               closeComment: duplicateClose
                 ? `The canonical change is maintained in ${canonicalUrl}.`
-                : "The reviewed change is too unclear to act on.",
+                : resolvedConflict
+                  ? "The useful docs note belongs in a narrow PR; this conflicted branch is mostly unrelated reference churn."
+                  : "The reviewed change is too unclear to act on.",
             }
           : {}),
         ...(duplicateClose
@@ -402,10 +411,10 @@ for (const scenario of [
               summary: "The real runtime transcript demonstrates the change.",
             },
         prRating: {
-          overallTier: "A",
+          overallTier: resolvedConflict ? "F" : "A",
           proofTier: "A",
-          patchTier: "A",
-          summary: "Verified behavior.",
+          patchTier: resolvedConflict ? "F" : "A",
+          summary: resolvedConflict ? "Low-signal conflicted branch." : "Verified behavior.",
           nextSteps: [],
         },
         overallCorrectness: "patch is correct",
@@ -552,7 +561,16 @@ for (const scenario of [
                   created_at: originReviewedAt,
                 },
               ]
-            : [],
+            : resolvedConflict
+              ? [
+                  {
+                    event: "head_ref_force_pushed",
+                    commit_id: head,
+                    actor: { login: "contributor" },
+                    created_at: headActivityAt,
+                  },
+                ]
+              : [],
         mutations: [],
         comments: [
           lease,
@@ -591,7 +609,8 @@ const item = { number: 42, title: "Review publication", body: state.body ?? "", 
   user: { login: "contributor" }, labels: state.labels, comments: comments.length, pull_request: {},
   html_url: ${JSON.stringify(`https://example.test/${repo}/pull/42`)}, head: { sha: state.head, ref: "branch", repo: { full_name: "fork/repo" } },
   base: { sha: "c".repeat(40), ref: "main", repo: { full_name: ${JSON.stringify(repo)} } }, changed_files: 1,
-  commits: 1, review_comments: 0, additions: 1, deletions: 1, draft: false, mergeable: true, mergeable_state: "clean" };
+  commits: 1, review_comments: 0, additions: 1, deletions: 1, draft: false, mergeable: !(${resolvedConflict} && state.head === ${JSON.stringify(head)}),
+  mergeable_state: ${resolvedConflict} && state.head === ${JSON.stringify(head)} ? "dirty" : "clean" };
 if (args.includes("close") || (method === "PATCH" && /\\/(issues|pulls)\\/42$/.test(endpoint))) {
   state.closeAttempts++; save(); throw new Error("unexpected close mutation");
 } else if (${duplicateClose} && /\\/pulls\\/43$/.test(endpoint)) {
@@ -610,6 +629,7 @@ if (args.includes("close") || (method === "PATCH" && /\\/(issues|pulls)\\/42$/.t
   state.mutations.push({ kind: "labels", add, remove, labels: state.labels });
   if (add.length || (${intakeOnly} && remove.includes("clawsweeper:intake:bug"))) {
     state.head = ${JSON.stringify(nextHead)};
+    if (${resolvedConflict}) state.timeline.push({ event: "head_ref_force_pushed", commit_id: state.head, actor: { login: "contributor" }, created_at: new Date().toISOString() });
     if (${scenario === "ready" || nativeActivityOnly}) state.reviews = [${JSON.stringify(nativeReview)}];
     if (${descriptionDrift}) state.body = ${JSON.stringify(nextDescription)};
     if (${newerVerdict}) {
@@ -645,6 +665,7 @@ else if (/\\/pulls\\/42\\/reviews(?:\\?|$)/.test(endpoint)) response(args.includ
 else if (/timeline/.test(endpoint) && args.includes("-i")) console.log("HTTP/2 200\\n\\n" + JSON.stringify(state.timeline ?? []));
 else if (/timeline/.test(endpoint)) response(args.includes("--slurp") || args.includes("--paginate") ? [state.timeline ?? []] : state.timeline ?? []);
 else if (/\\/(timeline|reviews|files|commits|comments)(?:\\?|$)/.test(endpoint)) response(args.includes("--slurp") || args.includes("--paginate") ? [[]] : []);
+else if (${resolvedConflict} && /actions\\/runs/.test(endpoint)) response({total_count:0,workflow_runs:[]});
 else if (/check-runs/.test(endpoint)) response({total_count:0,check_runs:[]});
 else if (/\\/status(?:\\?|$)/.test(endpoint)) response({state:"success",total_count:0,statuses:[]});
 else if (/labels\\?/.test(endpoint)) response([[]]);
@@ -757,6 +778,14 @@ else throw new Error("unexpected transport request: " + JSON.stringify(args));
       assert.equal(state.state, "open");
       assert.equal(state.closeAttempts, 0);
       if (duplicateClose) assert.ok(state.canonicalReads > 0);
+      if (resolvedConflict) {
+        assert.equal(state.head, nextHead);
+        assert.ok(
+          state.mutations.some(
+            (m) => m.kind === "labels" && m.add.some((label) => label.startsWith("rating: ")),
+          ),
+        );
+      }
     }
     assert.deepEqual(state.labels.sort(), ["P2", "human-label"]);
     assert.ok(state.comments.some((c) => /stale review; fresh review needed/.test(c.body)));

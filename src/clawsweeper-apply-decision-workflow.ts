@@ -838,6 +838,8 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         : reportReviewDecision(markdown);
       let closeReason = reviewedCloseReason;
       const action = frontMatterValue(markdown, "action_taken");
+      const interruptedPublication = syncCommentsOnly && !exactEventPublication && emitEventApplyProof &&
+        process.env.EXACT_EVENT_PUBLICATION === "true" && action === "skipped_changed_since_review";
       const changedSinceReviewDuplicateCommentRepair =
         action === "skipped_changed_since_review" &&
         decision === "close" &&
@@ -1821,7 +1823,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         if (!closeBlockedForCommentSync?.closePolicyHoldVerified) continue;
       }
       const publishHeldReview = closeBlockedForCommentSync?.closePolicyHoldVerified;
-      if (state === "open" && isCloseProposal && closeReason === "low_signal_unmergeable_pr") {
+      if (state === "open" && isCloseProposal && closeReason === "low_signal_unmergeable_pr" && !interruptedPublication) {
         // Reject stale low-signal verdicts before they can become durable public comments. The
         // final close gate repeats this live check to catch activity arriving after comment sync.
         const lowSignalBlockReason = lowSignalUnmergeablePrApplyBlockReasonSafe(
@@ -1913,8 +1915,6 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         setProcessedCount: (next) => { processedCount = next; },
         writeReportMarkdown: writeReportAfterDiscardingIssueLabelBatch,
       });
-      const interruptedPublication = syncCommentsOnly && !exactEventPublication && emitEventApplyProof &&
-        process.env.EXACT_EVENT_PUBLICATION === "true" && action === "skipped_changed_since_review";
       const stalePrReviewHead =
         state === "open" && item.kind === "pull_request"
           ? stalePullRequestReviewHead(markdown, currentItemContext(), interruptedPublication)
@@ -2606,7 +2606,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
                 if (recordClosePolicyBlock(freshPolicy.block, true)) break;
                 continue;
               }
-              const block = withGuardReadOptions({ bypassGenerationCache: true }, () =>
+              const block = interruptedPublication ? null : withGuardReadOptions({ bypassGenerationCache: true }, () =>
                 lowSignalUnmergeablePrApplyBlockReasonSafe(number, staleMinAgeDays),
               );
               if (block) {
