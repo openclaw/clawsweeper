@@ -84,6 +84,7 @@ import {
   isGitHubVerifiedFixedPullRequestSource,
 } from "./clawsweeper-policy.js";
 import { rawCommentBody } from "./clawsweeper-review-comments.js";
+import { isStalePullRequestReviewLabel } from "./clawsweeper-review-comment-identity.js";
 import {
   canPatchReviewComment,
   previousReviewForRender,
@@ -628,6 +629,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       let currentApplyMutationBoundaryBlockReason = (): string | null => null;
       let deferredSelfMutationReceipt = false;
       let publishedIssueLabelMutation = false;
+      let publishedReviewLabelMutation = false;
       let rememberSelfMutationUpdatedAt = (
         _options: {
           ownedWriteUpdatedAt?: string | undefined;
@@ -657,8 +659,9 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         mutationGuardBoundaryReason = null;
         resetGuardReadCache();
       };
-      const rememberLabelMutationResult = (confirmed: boolean): void => {
+      const rememberLabelMutationResult = (confirmed: boolean, labels: readonly string[]): void => {
         if (confirmed) rememberPublishedLabelSync();
+        publishedReviewLabelMutation ||= confirmed && labels.some(isStalePullRequestReviewLabel);
         rememberSelfMutationUpdatedAt();
         deferredSelfMutationReceipt = false;
         resetMutationGuardBoundary();
@@ -835,6 +838,8 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         : reportReviewDecision(markdown);
       let closeReason = reviewedCloseReason;
       const action = frontMatterValue(markdown, "action_taken");
+      const interruptedPublication = syncCommentsOnly && !exactEventPublication && emitEventApplyProof &&
+        process.env.EXACT_EVENT_PUBLICATION === "true" && action === "skipped_changed_since_review";
       const changedSinceReviewDuplicateCommentRepair =
         action === "skipped_changed_since_review" &&
         decision === "close" &&
@@ -1821,7 +1826,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           if (!closeBlockedForCommentSync?.closePolicyHoldVerified) continue;
         }
       }
-      if (!closeBlockedForCommentSync?.closePolicyHoldVerified && state === "open" && isCloseProposal && closeReason === "low_signal_unmergeable_pr") {
+      if (!closeBlockedForCommentSync?.closePolicyHoldVerified && state === "open" && isCloseProposal && closeReason === "low_signal_unmergeable_pr" && !interruptedPublication) {
         // Reject stale low-signal verdicts before they can become durable public comments. The
         // final close gate repeats this live check to catch activity arriving after comment sync.
         const lowSignalBlockReason = lowSignalUnmergeablePrApplyBlockReasonSafe(
@@ -1917,18 +1922,18 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       });
       const stalePrReviewHead =
         state === "open" && item.kind === "pull_request"
-          ? stalePullRequestReviewHead(markdown, currentItemContext())
+          ? stalePullRequestReviewHead(markdown, currentItemContext(), interruptedPublication)
           : null;
       if (
-        syncCommentsOnly && !exactEventPublication && !isCloseProposal &&
-        item.kind === "pull_request" && decision === "keep_open"
+        syncCommentsOnly && !exactEventPublication && item.kind === "pull_request" &&
+        (interruptedPublication || (!isCloseProposal && decision === "keep_open"))
       ) {
         if (action === "skipped_changed_since_review" && !stalePrReviewHead) continue;
         if (
           stalePrReviewHead &&
           frontMatterValue(markdown, "review_status") === "complete" &&
           isReviewedPrActivityCursor(expectedReviewActivityCursor) &&
-          canPatchReviewComment(existingReviewComment)
+          (interruptedPublication || canPatchReviewComment(existingReviewComment))
         ) {
           // Retraction describes the live head. Pin its activity through every write,
           // even when a review on that head superseded the original activity cursor.
@@ -2021,7 +2026,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           continue;
         }
       }
-      if (stalePrReviewHead && !isCloseProposal && decision === "keep_open" && !dryRun) {
+      if (stalePrReviewHead && (interruptedPublication || (!isCloseProposal && decision === "keep_open")) && !dryRun) {
         pendingStaleHead = stalePrReviewHead.liveHeadSha;
       }
       if (!restrictedPublication && !publishHeldReview && state === "open" && (exactEventPublication || pendingStaleHead) && !dryRun) {
@@ -2146,6 +2151,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           ? stalePullRequestReviewComment({
               number,
               stale: stalePrReviewHead,
+              retryExpected: interruptedPublication,
               previousReviewIdentity: suppressAutomationMarkers ? null : renderOptions.previousReviewIdentity,
               ...(!suppressAutomationMarkers && renderOptions.previousReviewCommentBody
                 ? { previousReviewCommentBody: renderOptions.previousReviewCommentBody }
@@ -2250,7 +2256,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         if (processedCount >= processedLimit) break;
         continue;
       }
-      if (isCloseProposal && stalePrReviewHead) {
+      if (isCloseProposal && stalePrReviewHead && !interruptedPublication) {
         if (
           markChangedSinceReview({
             reason: stalePrReviewHead.reason,
@@ -2260,7 +2266,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           break;
         continue;
       }
-      if (sameSecondCloseActivityIsAmbiguous) {
+      if (sameSecondCloseActivityIsAmbiguous && !interruptedPublication) {
         if (
           markChangedSinceReview({
             reason: "same-second activity requires a fresh review",
@@ -2505,7 +2511,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         const mutationBoundaryGuard = applyCanonicalCommentSyncGuard(true);
         if (mutationBoundaryGuard.stopApply) break;
         if (mutationBoundaryGuard.skipCurrentItem) continue;
-        if (changedSinceReviewDuplicateCommentRepair && !staleCanonicalCommentSyncPending) {
+        if (changedSinceReviewDuplicateCommentRepair && !staleCanonicalCommentSyncPending && !interruptedPublication) {
           needsReviewCommentSync = false;
         }
         if (!wasStaleCanonicalCommentSyncPending && staleCanonicalCommentSyncPending) {
@@ -2605,7 +2611,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
                 if (recordClosePolicyBlock(freshPolicy.block, true)) break;
                 continue;
               }
-              const block = withGuardReadOptions({ bypassGenerationCache: true }, () =>
+              const block = interruptedPublication ? null : withGuardReadOptions({ bypassGenerationCache: true }, () =>
                 lowSignalUnmergeablePrApplyBlockReasonSafe(number, staleMinAgeDays),
               );
               if (block) {
@@ -3246,6 +3252,13 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
               mutationOccurred: mutationByItem.get(`${repo}#${number}`) === true,
               dryRun,
             });
+          }
+          if (emitEventApplyProof && exactEventPublication && publishedReviewLabelMutation) {
+            for (const result of results.slice(applyItemResultStart)) {
+              if ((result.repo ?? targetRepo()) === repo && result.number === number && result.sourceDriftVerified) {
+                result.reviewLabelsPublished = true;
+              }
+            }
           }
           activeApplyItem = null;
         }

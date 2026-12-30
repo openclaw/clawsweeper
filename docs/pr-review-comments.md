@@ -1147,7 +1147,18 @@ If stale-head cleanup runs first, the stale status records the old assignment
 kind and review date against the reviewed and current heads. It is not a
 verdict or a live hold. Only a later author verdict on that specific current
 head can carry the assignment forward. Older stale notices without those
-fields do not establish an assignment.
+fields do not establish an assignment. Same-head interrupted publication preserves a
+verified assignment in these same fields, whether it is still published on the old
+head or already carried by the current head: `reviewed_sha` remains the original
+assigned head and `current_sha` remains the head returned to the author. The notice
+reader and replacement verdict retain that context without creating a new hold.
+When the assignment and interrupted review share a head, the same stale attributes
+carry a historical `handback` rather than `priorHead`. The replacement verdict
+retains `handback` and `handoff_reviewed_at`; inactivity checks still require the
+matching dated label removal to establish grace, including while the trusted stale
+notice is live before replacement publication. An untrusted notice or missing
+matching removal cannot establish that grace. The stale notice is not an active
+maintainer assignment or an independent release.
 
 When a required check also blocks a verified return to the author, the
 review state and history record `needs-changes` for the handback. The human
@@ -1199,7 +1210,30 @@ checks the current source identity before applying the result. Its existing live
 head reads also compare the PR description with the captured publication context.
 A description edit during publication withholds the verdict and uses the existing
 source-drift retry, even when the head is unchanged. The comparison uses the full
-body identity and the canonical preflight-annotation exclusion.
+body identity and the canonical preflight-annotation exclusion. If the interrupted
+publication confirms that this attempt changed labels owned by stale-review cleanup,
+the publisher uses guarded comment-only cleanup to retire the stale verdict's
+managed label set, not just the changed labels, even when the head is unchanged.
+Unrelated labels and newer verified verdicts remain protected by the existing guards.
+This also covers eligible close-result reviews that wrote labels before source drift.
+Their cleanup is comment-only, pins current activity and publishes the stale notice
+before label removal. It does not execute the close proposal or relax normal close
+admission and freshness checks. Duplicate-result cleanup still verifies the live
+canonical PR; suppression of an obsolete duplicate verdict does not suppress the
+interrupted stale notice or its post-comment label removal. If a push resolves the
+conflict behind a low-signal proposal, interrupted cleanup can still retire its
+stale verdict and labels. Ordinary low-signal verdict publication and closure
+retain the live-conflict checks; cleanup retains fresh policy and activity guards.
+Drift before a label write only requeues the attempt and preserves the prior
+verdict and labels. Intake-only label changes do not authorize that cleanup, and
+unconfirmed writes do not establish a publication receipt. The notice names a
+changed head or otherwise describes the interruption without assuming a content
+edit, retains prior review history, and
+explains that automatic retry is conditional, with `@clawsweeper re-review` available
+when automatic retries stop and the head is ready. The existing queue owns retry
+limits and admission. A cleanup failure does not
+replace the verified source-drift handoff or prevent the existing owned-lease
+release.
 
 When comment maintenance finds a keep-open verdict for an older PR head, it
 removes the review-derived labels and edits the durable comment to name the

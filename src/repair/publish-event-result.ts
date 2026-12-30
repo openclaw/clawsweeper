@@ -320,6 +320,24 @@ async function publishEventResult(options: EventOptions): Promise<void> {
     writePublicationCompletionOutputs("superseded", "remote_newer_tuple");
     return;
   }
+  if (
+    requeueLatestExpected &&
+    applyDisposition === "source_drift" &&
+    itemKind === "pull_request" &&
+    (reviewedDecision?.decision === "keep_open" || reviewedDecision?.decision === "close") &&
+    exactActions.some(
+      (action) => action.sourceDriftVerified && action.reviewLabelsPublished === true,
+    )
+  ) {
+    try {
+      runApplyDecisions(options, recordPaths, true);
+      captureEventSnapshot(recordStore);
+    } catch (error) {
+      console.error(
+        `Stale review cleanup failed for ${options.targetRepo}#${options.itemNumber}; preserving source-drift handoff (${errorFingerprint(error)})`,
+      );
+    }
+  }
   const rateLimitYield = exactActions.find(
     (action) =>
       action.action === "skipped_runtime_budget" &&
@@ -600,7 +618,12 @@ function prepareTupleMutationPlan(
   return plan;
 }
 
-function runApplyDecisions(options: EventOptions, paths: EventRecordPaths): void {
+function runApplyDecisions(
+  options: EventOptions,
+  paths: EventRecordPaths,
+  retractStaleReview = false,
+): void {
+  const reviewOnly = options.reviewOnly || retractStaleReview;
   const args = [
     "apply-decisions",
     "--target-repo",
@@ -611,11 +634,12 @@ function runApplyDecisions(options: EventOptions, paths: EventRecordPaths): void
     "all",
     "--apply-close-reasons",
     options.closeReasons,
-    ...(options.reviewOnly ? ["--sync-comments-only", "--suppress-automation-markers"] : []),
+    ...(reviewOnly ? ["--sync-comments-only"] : []),
+    ...(options.reviewOnly && !retractStaleReview ? ["--suppress-automation-markers"] : []),
     "--stale-min-age-days",
     "60",
     "--limit",
-    options.reviewOnly ? "0" : "1",
+    reviewOnly ? "0" : "1",
     "--processed-limit",
     "20",
     "--min-age-minutes",
@@ -627,10 +651,10 @@ function runApplyDecisions(options: EventOptions, paths: EventRecordPaths): void
     "--progress-every",
     "1",
     "--event-apply-proof",
-    "--exact-event-publication",
+    ...(retractStaleReview ? [] : ["--exact-event-publication"]),
     "--skip-dashboard",
     "--report-path",
-    options.reportPath,
+    retractStaleReview ? `${options.reportPath}.stale-cleanup.json` : options.reportPath,
     ...eventRecordDirectoryArgs(options, paths),
   ];
   runClawsweeper(options, args);
