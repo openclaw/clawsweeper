@@ -7,8 +7,9 @@ import {
   censusQuery,
   censusQueryPages,
   prepareCensusObservation,
+  censusOperationalFailure,
   CENSUS_LEASE_POLL_MS,
-  CENSUS_LEASE_POLLS,
+  CENSUS_LEASE_WAIT_MS,
 } from "../dist/repair/review-coverage-census.js";
 
 function prepared(f, attempt = "clock-test") {
@@ -196,18 +197,31 @@ test("a publisher that must publish waits for a peer lease and keeps one attempt
   assert.ok(observation && attempts.has(observation.attempt));
 });
 
-test("a lease wait outlasts one dead holder's lease, then reports the conflict", async () => {
-  let sleeps = 0;
-  await assert.rejects(
-    prepareCensusObservation({
+test("a lease wait outlasts one dead holder's lease and counts request latency", async () => {
+  assert.ok(CENSUS_LEASE_WAIT_MS > CENSUS.leaseMs);
+  for (const latency of [0, 1_000, 19_000]) {
+    let clock = 1_000_000,
+      lastRequestAt = 0;
+    const started = clock;
+    let rejection: unknown;
+    await prepareCensusObservation({
       baseUrl: "https://synthetic.invalid",
       secret: "synthetic",
-      fetchImpl: async () => leaseBusy(),
-      waitForLease: { sleep: async () => void sleeps++ },
-    }),
-  );
-  assert.equal(sleeps, CENSUS_LEASE_POLLS);
-  assert.ok(sleeps * CENSUS_LEASE_POLL_MS > CENSUS.leaseMs);
+      fetchImpl: async () => {
+        lastRequestAt = clock;
+        clock += latency;
+        return leaseBusy();
+      },
+      waitForLease: {
+        sleep: async (ms) => void (clock += ms),
+        elapsed: () => clock,
+      },
+    }).catch((error) => (rejection = error));
+    assert.equal(censusOperationalFailure(rejection), "census_failed phase=start category=lease");
+    assert.ok(lastRequestAt - started > CENSUS.leaseMs, `latency ${latency} gave up early`);
+    assert.ok(lastRequestAt - started <= CENSUS_LEASE_WAIT_MS, `latency ${latency} overran`);
+    assert.ok(clock - started <= CENSUS_LEASE_WAIT_MS + latency);
+  }
 });
 
 test("a lease wait never retries other failures, and is opt-in", async () => {

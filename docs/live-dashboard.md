@@ -1874,8 +1874,9 @@ Limits are centralized in CENSUS in src/review-coverage-census.ts:
   A five-minute producer
   lease can expire without losing accepted pages. Only one producer holds it at a
   time. The frequent fanouts skip publication when a peer holds the lease. The
-  six-hourly `coverage` command must publish, so it polls every five seconds for
-  up to one full lease plus 30 seconds, then fails with `category=lease`. An accepted progress timestamp,
+  six-hourly `coverage` command must publish, so it polls every five seconds. No
+  poll starts later than one full lease plus 30 seconds after the first; request
+  time counts toward that limit. It then fails with `category=lease`. An accepted progress timestamp,
   not a new counts-only attempt, extends the seven-day staging expiry.
 - Page admission charges each accepted replacement once and reclaims expendable
   older-pass payloads before enforcing count/byte pressure. Only the same

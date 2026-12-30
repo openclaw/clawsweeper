@@ -172,13 +172,17 @@ export type PreparedCensusObservation = {
 // A live peer finishes within a minute or two and releases its lease. A killed peer
 // never does, so the wait outlasts one full lease before the conflict is final.
 export const CENSUS_LEASE_POLL_MS = 5_000;
-export const CENSUS_LEASE_POLLS = Math.ceil((CENSUS.leaseMs + 30_000) / CENSUS_LEASE_POLL_MS);
+export const CENSUS_LEASE_WAIT_MS = CENSUS.leaseMs + 30_000;
 // MUST precede the source count read. A 404 alone negotiates safe legacy fallback;
 // an advertised/prepared window is never silently downgraded after an error.
 export async function prepareCensusObservation(
   options: Parameters<typeof censusHttpControl>[0] & {
     // Set only by a caller that must publish; the frequent fanouts skip a busy census.
-    waitForLease?: { sleep: (milliseconds: number) => Promise<unknown> };
+    waitForLease?: {
+      sleep: (milliseconds: number) => Promise<unknown>;
+      // Monotonic, so request latency counts toward the wait.
+      elapsed?: () => number;
+    };
   },
 ): Promise<PreparedCensusObservation | null> {
   let unsupported = false;
@@ -192,7 +196,10 @@ export async function prepareCensusObservation(
     },
   });
   const attempt = randomUUID();
-  for (let polls = 0; ; polls += 1) {
+  const elapsed = options.waitForLease?.elapsed ?? (() => performance.now());
+  const deadline = elapsed() + CENSUS_LEASE_WAIT_MS;
+  for (;;) {
+    let remaining: number;
     try {
       const result = await control("/internal/review-coverage/census/prepare", {
         version: CENSUS.version,
@@ -203,14 +210,11 @@ export async function prepareCensusObservation(
       return { attempt, observationWindow: censusObservationWindow(result.observationWindow) };
     } catch (error) {
       if (unsupported) return null;
-      if (
-        !options.waitForLease ||
-        polls >= CENSUS_LEASE_POLLS ||
-        failureDiagnostic(error)?.category !== "lease"
-      )
+      remaining = deadline - elapsed();
+      if (!options.waitForLease || remaining <= 0 || failureDiagnostic(error)?.category !== "lease")
         throw error;
     }
-    await options.waitForLease.sleep(CENSUS_LEASE_POLL_MS);
+    await options.waitForLease.sleep(Math.min(CENSUS_LEASE_POLL_MS, remaining));
   }
 }
 export async function runReviewCoverageCensus(
