@@ -349,16 +349,18 @@ test("per-item budgets stay within their aggregate pools", () => {
   for (const retention of ["none", "summary"] as const) {
     const transient = reviewOutputItemBudget(retention, 64);
     assert.deepEqual(transient, {
+      schemaFileBytes: 64 * 1024,
       promptFileBytes: 0,
       resultFileBytes: 4 * 1024 * 1024,
       streamFileBytes: 16 * 1024 * 1024,
       mediaDownloadBytes: 32 * 1024 * 1024,
       mediaDerivedBytes: 8 * 1024 * 1024,
-      metadataBytes: 4 * 1024 * 1024,
+      metadataBytes: 4 * 1024 * 1024 - 64 * 1024,
       reportsBytes: 16 * 1024 * 1024,
     });
     assert.equal(
-      transient.streamFileBytes * 2 +
+      transient.schemaFileBytes +
+        transient.streamFileBytes * 2 +
         transient.resultFileBytes +
         transient.reportsBytes +
         transient.mediaDownloadBytes +
@@ -472,7 +474,11 @@ test("sequential debug media shares remaining bytes and files before curl or ffm
     writeFileSync(existing, "");
     const item = reviewOutputItemBudget("debug", 3);
     const reserved =
-      3 * (item.promptFileBytes + item.resultFileBytes + item.streamFileBytes * 2) +
+      3 *
+        (item.schemaFileBytes +
+          item.promptFileBytes +
+          item.resultFileBytes +
+          item.streamFileBytes * 2) +
       item.metadataBytes +
       item.reportsBytes;
     truncateSync(existing, 1024 * 1024 * 1024 - reserved - 100);
@@ -652,7 +658,13 @@ test("64-item none, summary, and debug runs respect live file peaks and preserve
         const proofScratchDir = join(codexWorkDir, "proof-scratch", String(itemNumber));
         mkdirSync(proofScratchDir, { recursive: true });
         writeFileSync(reportPath, `report ${itemNumber}\n`);
-        for (const suffix of ["prompt.md", "json", "1.codex.stdout.log", "1.codex.stderr.log"]) {
+        for (const suffix of [
+          "prompt.md",
+          "schema.json",
+          "json",
+          "1.codex.stdout.log",
+          "1.codex.stderr.log",
+        ]) {
           writeFileSync(join(codexWorkDir, `${itemNumber}.${suffix}`), `${suffix}\n`);
         }
         for (let proof = 0; proof < 14; proof += 1) {
@@ -683,7 +695,7 @@ test("64-item none, summary, and debug runs respect live file peaks and preserve
       assert.ok(evidence.every((digest) => /^[0-9a-f]{64}$/.test(digest)));
       assert.equal(
         countFiles(root),
-        retention === "none" ? 7 : retention === "summary" ? 7 + 1 + 64 : 7 + 64 * 20,
+        retention === "none" ? 7 : retention === "summary" ? 7 + 1 + 64 : 7 + 64 * 21,
       );
       if (retention !== "debug") assert.equal(existsSync(join(root, "codex")), false);
     }
@@ -1056,7 +1068,13 @@ test("independent review output prunes both ordinary streams without removing an
     for (const reviewer of [1, 2]) {
       const work = join(codexWorkDir, `reviewer-${reviewer}`);
       mkdirSync(work);
-      for (const suffix of ["prompt.md", "json", "1.codex.stdout.log", "1.codex.stderr.log"]) {
+      for (const suffix of [
+        "prompt.md",
+        "schema.json",
+        "json",
+        "1.codex.stdout.log",
+        "1.codex.stderr.log",
+      ]) {
         writeFileSync(join(work, `42.${suffix}`), "bounded output");
       }
       writeFileSync(join(work, "43.json"), "other item");
@@ -1116,7 +1134,7 @@ test("two independent reviews reserve shared model pools before media admission"
       );
     }
     assert.equal(invocations, 2, "both complete output allowances fit beside all admitted media");
-    assert.equal(reviewOutputFilePeak("none", 1, 2), reviewOutputFilePeak("none", 1) + 4);
+    assert.equal(reviewOutputFilePeak("none", 1, 2), reviewOutputFilePeak("none", 1) + 5);
     mkdirSync(join(root, "debug"));
     const debug = createReviewOutputBudget(join(root, "debug"), "debug");
     const singleDebug = reviewOutputItemBudget("debug", 64);
@@ -1124,6 +1142,59 @@ test("two independent reviews reserve shared model pools before media admission"
     assert.equal(pairDebug.promptFileBytes * 2, singleDebug.promptFileBytes);
     assert.equal(pairDebug.resultFileBytes * 2, singleDebug.resultFileBytes);
     assert.equal(pairDebug.streamFileBytes * 2, singleDebug.streamFileBytes);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("128-item paired summary prunes schemas before the next item is admitted", () => {
+  const root = mkdtempSync(join(tmpdir(), "clawsweeper-pair-summary-"));
+  try {
+    const budget = createReviewOutputBudget(root, "summary", 128);
+    const item = configureReviewOutputItems(budget, 128, 2);
+    const codexWorkDir = join(root, "codex");
+    for (let number = 1; number <= 128; number++) {
+      const proofScratchDir = join(codexWorkDir, "proof-scratch", String(number));
+      mkdirSync(proofScratchDir, { recursive: true });
+      for (const reviewer of [1, 2]) {
+        const work = join(codexWorkDir, `reviewer-${reviewer}`);
+        mkdirSync(work, { recursive: true });
+        const paths = [
+          "prompt.md",
+          "schema.json",
+          "json",
+          "1.codex.stdout.log",
+          "1.codex.stderr.log",
+        ].map((suffix) => join(work, `${number}.${suffix}`));
+        produceReviewOutput(
+          budget,
+          {
+            paths,
+            maxFiles: 5,
+            maxBytes:
+              item.schemaFileBytes +
+              item.promptFileBytes +
+              item.resultFileBytes +
+              2 * item.streamFileBytes,
+          },
+          () => {
+            for (const path of paths) writeFileSync(path, "{}");
+          },
+        );
+      }
+      const reportPath = join(root, `${number}.md`);
+      writeReviewOutput(budget, reportPath, "report", "report");
+      pruneReviewOutputItem({
+        artifactDir: root,
+        codexWorkDir,
+        proofScratchDir,
+        reportPath,
+        itemNumber: number,
+        retention: "summary",
+      });
+      assert.equal(countFiles(root), number);
+    }
+    assert.equal(existsSync(codexWorkDir), false);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

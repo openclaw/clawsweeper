@@ -67,6 +67,7 @@ export async function runLocalRangeReview(
     stagedDestination,
     model,
     reviewModels,
+    reviewTreeOptions,
     openclawModel,
     sandboxMode,
     timeoutMs,
@@ -147,6 +148,7 @@ export async function runLocalRangeReview(
       reviewWorkspace,
       {
         ...selection,
+        ...reviewTreeOptions,
         baseSha: localRangeData.baseSha,
         setupPaths: openClawCodexSetupPaths(item.repo),
       },

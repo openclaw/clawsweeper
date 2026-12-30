@@ -24,7 +24,7 @@ import { pullRequestProvenanceEvidence, type CommitPullResolver } from "./pr-rev
 import { produceReviewOutput, type configureReviewOutputItems } from "./review-output-policy.js";
 import type { CreateReviewCommandWorkflowDependencies } from "./clawsweeper-review-command-dependencies.js";
 import type { CodexFailureLogKind } from "./clawsweeper-review-core.js";
-import type { ReviewTokenUsage } from "./review-usage.js";
+import { sumReviewTokenUsage, type ReviewTokenUsage } from "./review-usage.js";
 import type {
   Decision,
   GitInfo,
@@ -112,20 +112,27 @@ export async function runPreparedReviewItem(
       reviewDir: options.reviewOpenclawDir,
       reviewTreeRoot: options.reviewTreesDir,
     });
+    const usages: Array<ReviewTokenUsage | null> = [null, null];
     const results = await produceConcurrentReviewOutput(
       options.outputBudget,
       {
         paths: reviewModels.flatMap((_, index) =>
-          ["prompt.md", "json", "1.codex.stdout.log", "1.codex.stderr.log"].map((suffix) =>
-            join(options.codexWorkDir, `reviewer-${index + 1}`, `${options.item.number}.${suffix}`),
+          ["prompt.md", "schema.json", "json", "1.codex.stdout.log", "1.codex.stderr.log"].map(
+            (suffix) =>
+              join(
+                options.codexWorkDir,
+                `reviewer-${index + 1}`,
+                `${options.item.number}.${suffix}`,
+              ),
           ),
         ),
         maxBytes:
           2 *
-          (options.itemOutputBudget.promptFileBytes +
+          (options.itemOutputBudget.schemaFileBytes +
+            options.itemOutputBudget.promptFileBytes +
             options.itemOutputBudget.resultFileBytes +
             options.itemOutputBudget.streamFileBytes * 2),
-        maxFiles: 8,
+        maxFiles: 10,
       },
       async () => {
         const settled = await Promise.allSettled(
@@ -134,6 +141,9 @@ export async function runPreparedReviewItem(
               {
                 ...ordinary,
                 model,
+                onUsage: (usage) => {
+                  usages[index] = usage;
+                },
                 ...(options.localOnly ? { localModel: model } : {}),
                 ...(agentRunner() === "openclaw"
                   ? {
@@ -164,6 +174,7 @@ export async function runPreparedReviewItem(
             ),
           ),
         );
+        options.onUsage?.(sumReviewTokenUsage(usages));
         const rejected = settled.find((result) => result.status === "rejected");
         if (rejected?.status === "rejected") throw rejected.reason;
         return settled.map((result) => {
@@ -310,14 +321,15 @@ export async function runPreparedReviewItem(
     )(
       outputBudget,
       {
-        paths: ["prompt.md", "json", "1.codex.stdout.log", "1.codex.stderr.log"].map((suffix) =>
-          join(codexWorkDir, `${item.number}.${suffix}`),
+        paths: ["prompt.md", "schema.json", "json", "1.codex.stdout.log", "1.codex.stderr.log"].map(
+          (suffix) => join(codexWorkDir, `${item.number}.${suffix}`),
         ),
         maxBytes:
+          itemOutputBudget.schemaFileBytes +
           itemOutputBudget.promptFileBytes +
           itemOutputBudget.resultFileBytes +
           itemOutputBudget.streamFileBytes * 2,
-        maxFiles: 4,
+        maxFiles: 5,
       },
       () =>
         executeReviewCall(

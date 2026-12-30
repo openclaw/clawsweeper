@@ -45,6 +45,14 @@ export interface OpenClawProcessOptions {
 
 export function runOpenclawProcess(options: OpenClawProcessOptions): CodexProcessResult {
   const stateDir = mkdtempSync(join(tmpdir(), "clawsweeper-openclaw-process-"));
+  const sandboxed = options.model.trim().startsWith("github-copilot/");
+  const retainedSandboxWorkspace = sandboxed
+    ? options.env.CLAWSWEEPER_PROOF_SCRATCH_DIR
+    : undefined;
+  const sandboxRoot = sandboxed
+    ? retainedSandboxWorkspace || mkdtempSync(join(tmpdir(), "clawsweeper-tool-sandbox-"))
+    : undefined;
+  let sandboxEnv: NodeJS.ProcessEnv | undefined;
   const configPath = join(stateDir, "openclaw.json");
   const promptPath = join(stateDir, "prompt.md");
   const workerOptionsPath = join(stateDir, "worker-options.json");
@@ -52,105 +60,142 @@ export function runOpenclawProcess(options: OpenClawProcessOptions): CodexProces
   const stdoutPath = options.stdoutPath ?? join(stateDir, "stdout.log");
   const stderrPath = options.stderrPath ?? join(stateDir, "stderr.log");
   const receiptPath = join(stateDir, "read-receipt.jsonl");
-  try {
-    const timeoutSeconds = Math.max(1, Math.ceil(options.timeoutMs / 1_000));
-    writeFileSync(configPath, `${JSON.stringify(openclawConfig(options, timeoutSeconds))}\n`, {
-      encoding: "utf8",
-      mode: 0o600,
-    });
-    writeFileSync(promptPath, options.prompt, { encoding: "utf8", mode: 0o600 });
-    const sessionId = openclawSessionId(options.label);
-    const args = [
-      "agent",
-      "--local",
-      "--agent",
-      "main",
-      "--session-id",
-      sessionId,
-      "--model",
-      options.model,
-      "--message-file",
-      promptPath,
-      "--timeout",
-      String(timeoutSeconds),
-      "--json",
-    ];
-    const thinking = options.reasoningEffort?.trim();
-    if (thinking) args.splice(args.length - 1, 0, "--thinking", thinking);
-    // Deny-by-default: the embedded agent runs untrusted repository content
-    // with full exec, so it must never inherit workflow credentials (GitHub
-    // App tokens, state tokens, webhook secrets). Only the base OS surface,
-    // OpenClaw controls, and the provider API keys inference needs pass
-    // through — mirroring the codex lane, which keeps OPENAI_API_KEY out of
-    // subprocesses via its proxy auth mode.
-    const childEnv: NodeJS.ProcessEnv = {
-      ...pickEnv(options.env, OPENCLAW_CHILD_ENV_ALLOWLIST),
-      ...(options.detached ? offlineLfsEnvironment : {}),
-      OPENCLAW_STATE_DIR: stateDir,
-      OPENCLAW_CONFIG_PATH: configPath,
-      OPENCLAW_WORKSPACE_DIR: options.cwd,
-      ...(options.checkoutInspection ? { CLAWSWEEPER_OPENCLAW_RECEIPT_PATH: receiptPath } : {}),
-    };
-    if (options.model.trim().startsWith("github-copilot/")) {
-      for (const name of ["COPILOT_GITHUB_TOKEN", "COPILOT_GITHUB_DOMAIN"] as const) {
-        if (options.env[name] !== undefined) childEnv[name] = options.env[name];
-      }
-    }
-    if (!childEnv.OPENAI_API_KEY && options.env.CLAWSWEEPER_OPENCLAW_OPENAI_KEY) {
-      childEnv.OPENAI_API_KEY = options.env.CLAWSWEEPER_OPENCLAW_OPENAI_KEY;
-    }
-    writeFileSync(
-      workerOptionsPath,
-      JSON.stringify({
-        args,
-        command: options.env.CLAWSWEEPER_OPENCLAW_BIN?.trim() || "openclaw",
-        timeoutMs: options.timeoutMs,
-        resultPath,
-        stdoutPath,
-        stderrPath,
-        tailBytes: normalizedTailBytes(options.tailBytes),
-        maxOutputFileBytes: normalizedOutputFileBytes(options.outputFileBytes),
-      }),
-      { encoding: "utf8", mode: 0o600 },
-    );
-    const worker = spawnSync(process.execPath, [OPENCLAW_PROCESS_WORKER_PATH, workerOptionsPath], {
-      cwd: options.cwd,
-      env: childEnv,
-      stdio: "ignore",
-      timeout: options.timeoutMs + 10_000,
-    });
-    if (!existsSync(resultPath)) {
-      if (worker.error) return failedResult(worker.error, worker.status, worker.signal);
-      return failedResult(
-        new Error(
-          `OpenClaw process worker failed with exit ${worker.status ?? "unknown"} and did not write a result.`,
-        ),
-        worker.status,
-        worker.signal,
+  let cleanupError: Error | undefined;
+  const result = (() => {
+    try {
+      const timeoutSeconds = Math.max(1, Math.ceil(options.timeoutMs / 1_000));
+      writeFileSync(
+        configPath,
+        `${JSON.stringify(openclawConfig(options, timeoutSeconds, sandboxRoot))}\n`,
+        {
+          encoding: "utf8",
+          mode: 0o600,
+        },
       );
+      writeFileSync(
+        promptPath,
+        sandboxed
+          ? `${options.prompt}\n\nAll tools are sandboxed with no network or host access. The reviewed checkout is read-only at /review (host path ${options.cwd}); leave exec workdir unset to use the default private /workspace; address checkout files by /review/... or use git -C /review within commands. For the checkout inspection, read /review/<the requested relative path>. Proof scratch is the private writable /workspace directory; generated files are retained beneath the host proof-scratch directory. Use /workspace rather than the host proof-scratch path. Do not use host exec or elevated execution.${!options.checkoutInspection && options.prompt.includes("\n## Output schema\n") ? "\n\nReturn only the requested JSON object with no Markdown or surrounding commentary." : ""}`
+          : options.prompt,
+        { encoding: "utf8", mode: 0o600 },
+      );
+      const sessionId = openclawSessionId(options.label);
+      const args = [
+        "agent",
+        "--local",
+        "--agent",
+        "main",
+        "--session-id",
+        sessionId,
+        "--model",
+        options.model,
+        "--message-file",
+        promptPath,
+        "--timeout",
+        String(timeoutSeconds),
+        "--json",
+      ];
+      const thinking = options.reasoningEffort?.trim();
+      if (thinking) args.splice(args.length - 1, 0, "--thinking", thinking);
+      // Deny-by-default: the embedded agent runs untrusted repository content
+      // with full exec, so it must never inherit workflow credentials (GitHub
+      // App tokens, state tokens, webhook secrets). Only the base OS surface,
+      // OpenClaw controls, and the provider API keys inference needs pass
+      // through — mirroring the codex lane, which keeps OPENAI_API_KEY out of
+      // subprocesses via its proxy auth mode.
+      const childEnv: NodeJS.ProcessEnv = {
+        ...pickEnv(options.env, OPENCLAW_CHILD_ENV_ALLOWLIST),
+        ...(options.detached ? offlineLfsEnvironment : {}),
+        OPENCLAW_STATE_DIR: stateDir,
+        OPENCLAW_CONFIG_PATH: configPath,
+        OPENCLAW_WORKSPACE_DIR: options.cwd,
+        ...(options.checkoutInspection ? { CLAWSWEEPER_OPENCLAW_RECEIPT_PATH: receiptPath } : {}),
+      };
+      if (options.model.trim().startsWith("github-copilot/")) {
+        for (const name of ["COPILOT_GITHUB_TOKEN", "COPILOT_GITHUB_DOMAIN"] as const) {
+          if (options.env[name] !== undefined) childEnv[name] = options.env[name];
+        }
+      }
+      if (!childEnv.OPENAI_API_KEY && options.env.CLAWSWEEPER_OPENCLAW_OPENAI_KEY) {
+        childEnv.OPENAI_API_KEY = options.env.CLAWSWEEPER_OPENCLAW_OPENAI_KEY;
+      }
+      sandboxEnv = childEnv;
+      writeFileSync(
+        workerOptionsPath,
+        JSON.stringify({
+          args,
+          ...(sandboxed ? { cleanupSandbox: true } : {}),
+          command: options.env.CLAWSWEEPER_OPENCLAW_BIN?.trim() || "openclaw",
+          timeoutMs: options.timeoutMs,
+          resultPath,
+          stdoutPath,
+          stderrPath,
+          tailBytes: normalizedTailBytes(options.tailBytes),
+          maxOutputFileBytes: normalizedOutputFileBytes(options.outputFileBytes),
+        }),
+        { encoding: "utf8", mode: 0o600 },
+      );
+      const worker = spawnSync(
+        process.execPath,
+        [OPENCLAW_PROCESS_WORKER_PATH, workerOptionsPath],
+        {
+          cwd: options.cwd,
+          env: childEnv,
+          stdio: "ignore",
+          timeout: options.timeoutMs + (sandboxed ? 45_000 : 10_000),
+        },
+      );
+      if (!existsSync(resultPath)) {
+        if (worker.error) return failedResult(worker.error, worker.status, worker.signal);
+        return failedResult(
+          new Error(
+            `OpenClaw process worker failed with exit ${worker.status ?? "unknown"} and did not write a result.`,
+          ),
+          worker.status,
+          worker.signal,
+        );
+      }
+      const processResult = deserializeResult(JSON.parse(readFileSync(resultPath, "utf8")));
+      if (worker.error) return { ...processResult, error: worker.error };
+      return normalizeOpenclawResult(
+        processResult,
+        readFileSync(stdoutPath, "utf8"),
+        options.checkoutInspection,
+        {
+          cwd: options.cwd,
+          ...(sandboxed ? { sandboxCheckoutRoot: "/review" } : {}),
+          // Inspect these before the isolated state directory is removed. The
+          // receipt plugin writes the first; OpenClaw releases that store
+          // sessions as JSONL files also keep the explicit session at the second.
+          transcriptPaths: [
+            receiptPath,
+            join(stateDir, "agents", "main", "sessions", `${sessionId}.jsonl`),
+          ],
+        },
+      );
+    } catch (error) {
+      return failedResult(error instanceof Error ? error : new Error(String(error)));
+    } finally {
+      if (sandboxRoot && sandboxEnv) {
+        const cleanup = spawnSync(
+          options.env.CLAWSWEEPER_OPENCLAW_BIN?.trim() || "openclaw",
+          ["sandbox", "recreate", "--all", "--force"],
+          {
+            cwd: options.cwd,
+            env: sandboxEnv,
+            encoding: "utf8",
+            timeout: 30_000,
+          },
+        );
+        if (cleanup.error || cleanup.status !== 0)
+          cleanupError = new Error("OpenClaw sandbox cleanup failed; review result rejected.");
+      }
+      rmSync(stateDir, { recursive: true, force: true });
+      if (sandboxRoot && !retainedSandboxWorkspace)
+        rmSync(sandboxRoot, { recursive: true, force: true });
     }
-    const processResult = deserializeResult(JSON.parse(readFileSync(resultPath, "utf8")));
-    if (worker.error) return { ...processResult, error: worker.error };
-    return normalizeOpenclawResult(
-      processResult,
-      readFileSync(stdoutPath, "utf8"),
-      options.checkoutInspection,
-      {
-        cwd: options.cwd,
-        // Inspect these before the isolated state directory is removed. The
-        // receipt plugin writes the first; OpenClaw releases that store
-        // sessions as JSONL files also keep the explicit session at the second.
-        transcriptPaths: [
-          receiptPath,
-          join(stateDir, "agents", "main", "sessions", `${sessionId}.jsonl`),
-        ],
-      },
-    );
-  } catch (error) {
-    return failedResult(error instanceof Error ? error : new Error(String(error)));
-  } finally {
-    rmSync(stateDir, { recursive: true, force: true });
-  }
+  })();
+  return cleanupError ? failedResult(cleanupError, 1) : result;
 }
 
 export function parseOpenclawJsonEnvelope(
@@ -186,8 +231,9 @@ export function parseOpenclawJsonEnvelope(
 }
 
 function openclawConfig(
-  { env, localReview, checkoutInspection }: OpenClawProcessOptions,
+  { env, cwd, localReview, checkoutInspection }: OpenClawProcessOptions,
   timeoutSeconds: number,
+  sandboxRoot?: string,
 ): Record<string, unknown> {
   const config: Record<string, unknown> = {
     agents: {
@@ -196,7 +242,24 @@ function openclawConfig(
         // Local policy comes from pinned Git; challenges verify a specific read.
         // Hosted inference still needs its normal bootstrap in a detached PR checkout.
         ...(localReview || checkoutInspection ? { contextInjection: "never" } : {}),
-        sandbox: { mode: "off" },
+        sandbox: sandboxRoot
+          ? {
+              mode: "all",
+              backend: "docker",
+              scope: "session",
+              workspaceAccess: "none",
+              workspaceRoot: sandboxRoot,
+              docker: {
+                image: "openclaw-sandbox:trixie-slim",
+                network: "none",
+                readOnlyRoot: true,
+                capDrop: ["ALL"],
+                env: {},
+                binds: [`${resolve(cwd)}:/review:ro`],
+              },
+              browser: { enabled: false, allowHostControl: false },
+            }
+          : { mode: "off" },
         timeoutSeconds,
       },
     },
@@ -224,6 +287,18 @@ function openclawConfig(
           exec: { host: "gateway", mode: "full" },
         },
   };
+  if (sandboxRoot) {
+    const allow = checkoutInspection
+      ? ["read"]
+      : ["read", "exec", "process", "write", "edit", "apply_patch"];
+    config.tools = {
+      allow,
+      fs: { workspaceOnly: false },
+      exec: { host: "sandbox", mode: checkoutInspection ? "deny" : "full" },
+      elevated: { enabled: false },
+      sandbox: { tools: { allow } },
+    };
+  }
   const providersJson = env.CLAWSWEEPER_OPENCLAW_PROVIDERS_JSON?.trim();
   if (!providersJson) {
     const builtin = builtinProviderBlock(env.CLAWSWEEPER_OPENCLAW_MODEL?.trim() || "");
@@ -257,7 +332,7 @@ function normalizeOpenclawResult(
   processResult: CodexProcessResult,
   completeStdout: string,
   checkoutInspection?: { expectedText: string; expectedPath: string },
-  receipt?: { cwd: string; transcriptPaths: string[] },
+  receipt?: { cwd: string; transcriptPaths: string[]; sandboxCheckoutRoot?: string },
 ): CodexProcessResult {
   if (processResult.error || processResult.status !== 0) return processResult;
   const parsed = parseOpenclawJsonEnvelope(completeStdout, processResult.stderr);
@@ -295,6 +370,7 @@ function hasSuccessfulReadReceipt(options: {
   cwd: string;
   transcriptPaths: string[];
   expectedPath: string;
+  sandboxCheckoutRoot?: string;
 }): boolean {
   const transcriptPath = options.transcriptPaths.find((path) => existsSync(path));
   if (!transcriptPath) return false;
@@ -331,7 +407,10 @@ function hasSuccessfulReadReceipt(options: {
         readCalls.set(block.id, {
           matchesExpectedPath:
             resolve(options.cwd, block.arguments.path) ===
-            resolve(options.cwd, options.expectedPath),
+              resolve(options.cwd, options.expectedPath) ||
+            (options.sandboxCheckoutRoot !== undefined &&
+              resolve(block.arguments.path) ===
+                resolve(options.sandboxCheckoutRoot, options.expectedPath)),
           resolved: false,
         });
       }

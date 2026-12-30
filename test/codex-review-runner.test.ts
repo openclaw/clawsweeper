@@ -234,7 +234,8 @@ test("runCodex preserves native counts in the synchronous handoff and in-process
     codexPath,
     `#!/usr/bin/env node
 ${fakeCodexSandboxPass}
-require("node:fs").writeFileSync(${JSON.stringify(join(root, "codex-home", "sessions", "2026", "10", "13", "rollout-test.jsonl"))}, ${JSON.stringify(rollout)});
+require("node:fs").writeFileSync(${JSON.stringify(join(root, "codex-home", "sessions", "2026", "10", "13", "rollout-test-11111111-2222-4333-8444-555555555555.jsonl"))}, ${JSON.stringify(rollout)});
+process.stderr.write("OpenAI Codex v0.0.0\\n--------\\nsession id: 11111111-2222-4333-8444-555555555555\\n--------\\nuser\\n");
 ${fakeManagedDecision}
 process.stderr.write("wrote structured output before shutdown failure\\n");
 process.exit(1);

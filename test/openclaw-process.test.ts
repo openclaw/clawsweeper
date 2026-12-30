@@ -35,6 +35,10 @@ function fakeOpenclaw(root: string): string {
     `#!/usr/bin/env node
 const fs = require("node:fs");
 const path = require("node:path");
+if (process.argv[2] === "sandbox") {
+  fs.writeFileSync(process.env.OPENCLAW_TEST_RECORD + ".cleanup", JSON.stringify({ args: process.argv.slice(2), stateDir: process.env.OPENCLAW_STATE_DIR }));
+  process.exit(process.env.OPENCLAW_TEST_CLEANUP_FAIL === "1" ? 1 : 0);
+}
 const record = {
   args: process.argv.slice(2),
   stateDir: process.env.OPENCLAW_STATE_DIR,
@@ -1041,3 +1045,153 @@ setInterval(() => {}, 1000);
     }
   },
 );
+
+test("Copilot tools require a no-network Docker sandbox and isolated production teardown", () => {
+  const root = mkdtempSync(join(tmpdir(), "clawsweeper-copilot-sandbox-test-"));
+  try {
+    const recordPath = join(root, "record.json");
+    const result = runOpenclawProcess({
+      label: "sandbox",
+      prompt: "Review\n\n## Output schema\n{}",
+      model: "github-copilot/gpt-5.6-sol",
+      cwd: root,
+      timeoutMs: 10000,
+      env: {
+        ...process.env,
+        CLAWSWEEPER_OPENCLAW_BIN: fakeOpenclaw(root),
+        OPENCLAW_TEST_RECORD: recordPath,
+        COPILOT_GITHUB_TOKEN: "host-only",
+        CLAWSWEEPER_PROOF_SCRATCH_DIR: join(root, "proof"),
+      },
+    });
+    assert.equal(result.status, 0, result.error?.message);
+    const record = JSON.parse(readFileSync(recordPath, "utf8"));
+    assert.match(record.prompt, /leave exec workdir unset/);
+    assert.doesNotMatch(record.prompt, /use \/review as the exec working directory/);
+    assert.ok(
+      record.prompt.endsWith(
+        "Return only the requested JSON object with no Markdown or surrounding commentary.",
+      ),
+    );
+    const sandbox = record.config.agents.defaults.sandbox;
+    assert.equal(sandbox.mode, "all");
+    assert.equal(sandbox.backend, "docker");
+    assert.equal(sandbox.scope, "session");
+    assert.equal(sandbox.workspaceAccess, "none");
+    assert.equal(sandbox.docker.network, "none");
+    assert.equal(sandbox.docker.readOnlyRoot, true);
+    assert.deepEqual(sandbox.docker.capDrop, ["ALL"]);
+    assert.deepEqual(sandbox.docker.env, {});
+    assert.deepEqual(sandbox.docker.binds, [`${root}:/review:ro`]);
+    assert.deepEqual(record.config.tools.allow, [
+      "read",
+      "exec",
+      "process",
+      "write",
+      "edit",
+      "apply_patch",
+    ]);
+    assert.equal(record.config.tools.exec.host, "sandbox");
+    assert.equal(record.config.tools.elevated.enabled, false);
+    assert.equal(record.env.COPILOT_GITHUB_TOKEN, "host-only");
+    const cleanup = JSON.parse(readFileSync(recordPath + ".cleanup", "utf8"));
+    assert.deepEqual(cleanup.args, ["sandbox", "recreate", "--all", "--force"]);
+    assert.equal(cleanup.stateDir, record.stateDir);
+    assert.equal(existsSync(record.stateDir), false);
+    assert.equal(sandbox.workspaceRoot, join(root, "proof"));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("Copilot inspection accepts only the exact mapped checkout read and fails cleanup closed", () => {
+  const root = mkdtempSync(join(tmpdir(), "clawsweeper-copilot-receipt-test-"));
+  try {
+    const binary = fakeOpenclaw(root);
+    const recordPath = join(root, "record.json");
+    for (const path of ["/review/tracked.txt", "/review/other.txt"]) {
+      const result = runOpenclawProcess({
+        label: "inspection",
+        prompt: "Inspect",
+        model: "github-copilot/gpt-5.6-sol",
+        cwd: root,
+        timeoutMs: 10000,
+        checkoutInspection: { expectedText: "challenge", expectedPath: "tracked.txt" },
+        env: {
+          ...process.env,
+          CLAWSWEEPER_OPENCLAW_BIN: binary,
+          OPENCLAW_TEST_RECORD: recordPath,
+          OPENCLAW_TEST_READ_PATH: path,
+          OPENCLAW_TEST_STDOUT: JSON.stringify({ payloads: [{ text: "challenge" }] }),
+        },
+      });
+      assert.equal(result.status, path === "/review/tracked.txt" ? 0 : 1, result.error?.message);
+      const config = JSON.parse(readFileSync(recordPath, "utf8")).config;
+      assert.deepEqual(config.tools.allow, ["read"]);
+      assert.equal(config.tools.exec.mode, "deny");
+    }
+    const result = runOpenclawProcess({
+      label: "cleanup-fail",
+      prompt: "Review",
+      model: "github-copilot/gpt-5.6-sol",
+      cwd: root,
+      timeoutMs: 10000,
+      env: {
+        ...process.env,
+        CLAWSWEEPER_OPENCLAW_BIN: binary,
+        OPENCLAW_TEST_RECORD: recordPath,
+        OPENCLAW_TEST_CLEANUP_FAIL: "1",
+      },
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.error?.message ?? "", /cleanup failed/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("terminated OpenClaw worker invokes production sandbox teardown before exit", async () => {
+  const root = mkdtempSync(join(tmpdir(), "clawsweeper-sandbox-cancel-test-"));
+  try {
+    const binary = join(root, "cli.cjs"),
+      ready = join(root, "ready"),
+      cleanup = join(root, "cleanup");
+    writeFileSync(
+      binary,
+      `#!/usr/bin/env node\nconst fs=require('node:fs');if(process.argv[2]==='sandbox'){fs.writeFileSync(${JSON.stringify(cleanup)},JSON.stringify(process.argv.slice(2)));process.exit(0);}fs.writeFileSync(${JSON.stringify(ready)},'ready');setInterval(()=>{},1000);`,
+      { mode: 0o700 },
+    );
+    const options = join(root, "options.json");
+    writeFileSync(
+      options,
+      JSON.stringify({
+        command: binary,
+        args: ["agent"],
+        cleanupSandbox: true,
+        timeoutMs: 20000,
+        resultPath: join(root, "result.json"),
+        stdoutPath: join(root, "out"),
+        stderrPath: join(root, "err"),
+        tailBytes: 4096,
+        maxOutputFileBytes: 8192,
+      }),
+    );
+    const child = spawn(process.execPath, [OPENCLAW_PROCESS_WORKER_PATH, options], {
+      stdio: "ignore",
+    });
+    const exit = new Promise<number | null>((resolve) => child.once("exit", resolve));
+    for (let i = 0; i < 200 && !existsSync(ready); i++)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(existsSync(ready), true);
+    child.kill("SIGTERM");
+    assert.equal(await exit, 0);
+    assert.deepEqual(JSON.parse(readFileSync(cleanup, "utf8")), [
+      "sandbox",
+      "recreate",
+      "--all",
+      "--force",
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

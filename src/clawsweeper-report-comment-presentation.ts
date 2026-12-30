@@ -668,10 +668,14 @@ export function renderReviewCommentFromReport(
     const reviews = reviewDecision.independentReviews;
     const readiness =
       frontMatterValue(markdown, "type") === "pull_request"
-        ? pullRequestReviewReadinessFromReport(markdown)
+        ? pullRequestReviewReadinessFromReport(markdown, options.destination)
         : undefined;
     const conflicts = independentReviewConflicts(reviews);
-    const history = reviewHistoryForRender(markdown, options.previousReviewCommentBody);
+    const history = reviewHistoryForRender(
+      markdown,
+      options.previousReviewCommentBody,
+      options.destination,
+    );
     const body = [
       frontMatterValue(markdown, "review_status") === "complete"
         ? `Codex review: two independent reviews complete; readiness ${readiness?.state ?? "not applicable"}.`
@@ -706,17 +710,43 @@ export function renderReviewCommentFromReport(
         renderReviewCommentFromReport(
           reportForIndependentReview(markdown, review),
           review.decision.closeReason,
-          { suppressAutomationMarkers: true },
+          {
+            ...(options.destination ? { destination: options.destination } : {}),
+            suppressAutomationMarkers: true,
+          },
         ),
       ]),
-      renderReviewHistorySection(history),
+      collapsedDetailsBlock("Combined attributed findings", [
+        "Full review comments:",
+        "",
+        ...reviews.flatMap((review) =>
+          review.decision.reviewFindings.map((finding) =>
+            neutralizeReviewControlMarkers(
+              neutralizeOwnedSectionSpoofing(
+                reviewFindingSummaryLine({
+                  ...finding,
+                  title: `Reviewer ${review.reviewer}: ${finding.title}`,
+                }),
+              ),
+            ),
+          ),
+        ),
+        ...(reviews.every((review) => !review.decision.reviewFindings.length) ? ["None."] : []),
+      ]),
+      renderReviewHistorySection(history, options.destination),
       reviewFreshnessText(markdown, history.totalCompletedCycles + 1),
-      ...(options.suppressAutomationMarkers
+      ...(options.suppressAutomationMarkers || options.destination === "local-history"
         ? []
-        : [reviewAutomationMarkersFromReport(markdown, readiness)]),
-      reviewVersionMarkerFromReport(markdown),
+        : [reviewAutomationMarkersFromReport(markdown, readiness, options)]),
+      options.destination === "local-history" ? "" : reviewVersionMarkerFromReport(markdown),
     ];
-    return body.filter(Boolean).join("\n\n");
+    const publicBody = body.filter(Boolean).join("\n\n");
+    if (options.destination === "local-history" && !options.suppressAutomationMarkers) {
+      const sha = readiness ? readiness.headSha : frontMatterValue(markdown, "main_sha");
+      const reviewedAt = markerAttributeValue(frontMatterValue(markdown, "reviewed_at") ?? "");
+      return `${publicBody}\n\n<!-- clawsweeper-verdict:local sha=${markerAttributeValue(sha ?? "unknown")} reviewed_at=${reviewedAt} -->`;
+    }
+    return publicBody;
   }
   if (reason === "oversized_pull_request") {
     return [
@@ -769,6 +799,7 @@ export function renderReviewCommentFromReport(
         })
       : renderKeepOpenCommentFromReport(markdown, options, reviewReadiness);
   if (options.destination === "local-history") {
+    if (options.suppressAutomationMarkers) return body.trimEnd();
     // History needs the reviewed revision and time, without a hosted automation verdict.
     const sha = reviewReadiness ? reviewReadiness.headSha : frontMatterValue(markdown, "main_sha");
     const reviewedAt = markerAttributeValue(frontMatterValue(markdown, "reviewed_at") ?? "");

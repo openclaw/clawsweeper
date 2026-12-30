@@ -24,6 +24,7 @@ export interface CodexProcessResult {
   processError?: boolean;
   // Validator error of the first final message when the worker ran one decision repair turn.
   decisionRepairError?: string;
+  sessionId?: string;
   stdout: string;
   stderr: string;
 }
@@ -37,6 +38,7 @@ interface SerializedCodexProcessResult {
   };
   processError?: boolean;
   decisionRepairError?: string;
+  sessionId?: string;
   stdout: string;
   stderr: string;
 }
@@ -183,6 +185,10 @@ function failedProcessResult(
 
 function deserializeProcessResult(value: SerializedCodexProcessResult): CodexProcessResult {
   return {
+    ...(value.sessionId &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value.sessionId)
+      ? { sessionId: value.sessionId }
+      : {}),
     status: value.status,
     signal: value.signal,
     ...(value.error ? { error: deserializeError(value.error) } : {}),

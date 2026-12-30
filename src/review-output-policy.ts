@@ -151,10 +151,11 @@ const PRIVATE_REVIEW_RESULT_POOL_BYTES = 4 * 1024 * 1024;
 const PRIVATE_REVIEW_MEDIA_DOWNLOAD_BYTES = 32 * 1024 * 1024;
 const PRIVATE_REVIEW_MEDIA_DERIVED_BYTES = 8 * 1024 * 1024;
 const PRIVATE_REVIEW_METADATA_BYTES = 4 * 1024 * 1024;
+export const REVIEW_OUTPUT_SCHEMA_MAX_BYTES = 64 * 1024;
 const REVIEW_OUTPUT_GLOBAL_MAX_FILES = 7;
 const REVIEW_OUTPUT_SUMMARY_OWNER_FILES = 1;
-const REVIEW_OUTPUT_PRIVATE_ITEM_MAX_FILES = 19;
-const REVIEW_OUTPUT_DEBUG_ITEM_MAX_FILES = 20;
+const REVIEW_OUTPUT_PRIVATE_ITEM_MAX_FILES = 20;
+const REVIEW_OUTPUT_DEBUG_ITEM_MAX_FILES = 21;
 
 export function reviewOutputSelection(
   args: Args,
@@ -404,6 +405,7 @@ export function reviewOutputItemBudget(
   retention: ReviewOutputRetention,
   itemCount: number,
 ): {
+  schemaFileBytes: number;
   promptFileBytes: number;
   resultFileBytes: number;
   streamFileBytes: number;
@@ -419,6 +421,7 @@ export function reviewOutputItemBudget(
   }
   if (retention === "debug") {
     return {
+      schemaFileBytes: REVIEW_OUTPUT_SCHEMA_MAX_BYTES,
       promptFileBytes: Math.floor(DEBUG_REVIEW_PROMPT_POOL_BYTES / itemCount),
       resultFileBytes: Math.floor(DEBUG_REVIEW_RESULT_POOL_BYTES / itemCount),
       streamFileBytes: Math.min(
@@ -427,20 +430,22 @@ export function reviewOutputItemBudget(
       ),
       mediaDownloadBytes: 64 * 1024 * 1024,
       mediaDerivedBytes: 16 * 1024 * 1024,
-      metadataBytes: PRIVATE_REVIEW_METADATA_BYTES,
+      metadataBytes: PRIVATE_REVIEW_METADATA_BYTES - REVIEW_OUTPUT_SCHEMA_MAX_BYTES,
       reportsBytes: DEBUG_REVIEW_REPORTS_MAX_BYTES,
     };
   }
   const budget = {
+    schemaFileBytes: REVIEW_OUTPUT_SCHEMA_MAX_BYTES,
     promptFileBytes: 0,
     resultFileBytes: PRIVATE_REVIEW_RESULT_POOL_BYTES,
     streamFileBytes: PRIVATE_REVIEW_STREAM_POOL_BYTES / 2,
     mediaDownloadBytes: PRIVATE_REVIEW_MEDIA_DOWNLOAD_BYTES,
     mediaDerivedBytes: PRIVATE_REVIEW_MEDIA_DERIVED_BYTES,
-    metadataBytes: PRIVATE_REVIEW_METADATA_BYTES,
+    metadataBytes: PRIVATE_REVIEW_METADATA_BYTES - REVIEW_OUTPUT_SCHEMA_MAX_BYTES,
     reportsBytes: TRANSIENT_REVIEW_REPORTS_MAX_BYTES,
   };
   const allocatedBytes =
+    budget.schemaFileBytes +
     budget.streamFileBytes * 2 +
     budget.resultFileBytes +
     budget.reportsBytes +
@@ -510,13 +515,15 @@ export function configureReviewOutputItems(
   // and aggregate caps stay unchanged. Both outputs must fit before media starts.
   const item = {
     ...ordinary,
+    metadataBytes: ordinary.metadataBytes - (reviewsPerItem - 1) * ordinary.schemaFileBytes,
     promptFileBytes: Math.floor(ordinary.promptFileBytes / reviewsPerItem),
     resultFileBytes: Math.floor(ordinary.resultFileBytes / reviewsPerItem),
     streamFileBytes: Math.floor(ordinary.streamFileBytes / reviewsPerItem),
   };
   const liveItems = (budget.retention === "debug" ? itemCount : 1) * reviewsPerItem;
   const modelBytes =
-    liveItems * (item.promptFileBytes + item.resultFileBytes + item.streamFileBytes * 2);
+    liveItems *
+    (item.schemaFileBytes + item.promptFileBytes + item.resultFileBytes + item.streamFileBytes * 2);
   budget.item = item;
   budget.mediaMaxBytes = Math.max(
     0,
@@ -527,8 +534,8 @@ export function configureReviewOutputItems(
     budget.maxFiles -
       REVIEW_OUTPUT_GLOBAL_MAX_FILES -
       (budget.retention === "debug"
-        ? itemCount * (2 + 4 * reviewsPerItem)
-        : 4 * reviewsPerItem + itemCount),
+        ? itemCount * (2 + 5 * reviewsPerItem)
+        : 5 * reviewsPerItem + itemCount),
   );
   return item;
 }
@@ -721,7 +728,7 @@ export function reviewOutputFilePeak(
   if (retention === "debug") {
     return (
       REVIEW_OUTPUT_GLOBAL_MAX_FILES +
-      (REVIEW_OUTPUT_DEBUG_ITEM_MAX_FILES + 4 * (reviewsPerItem - 1)) * itemCount
+      (REVIEW_OUTPUT_DEBUG_ITEM_MAX_FILES + 5 * (reviewsPerItem - 1)) * itemCount
     );
   }
   if (retention === "summary") {
@@ -729,13 +736,13 @@ export function reviewOutputFilePeak(
       REVIEW_OUTPUT_GLOBAL_MAX_FILES +
       REVIEW_OUTPUT_SUMMARY_OWNER_FILES +
       REVIEW_OUTPUT_PRIVATE_ITEM_MAX_FILES +
-      4 * (reviewsPerItem - 1) +
+      5 * (reviewsPerItem - 1) +
       itemCount -
       1
     );
   }
   return (
-    REVIEW_OUTPUT_GLOBAL_MAX_FILES + REVIEW_OUTPUT_PRIVATE_ITEM_MAX_FILES + 4 * (reviewsPerItem - 1)
+    REVIEW_OUTPUT_GLOBAL_MAX_FILES + REVIEW_OUTPUT_PRIVATE_ITEM_MAX_FILES + 5 * (reviewsPerItem - 1)
   );
 }
 
@@ -775,6 +782,7 @@ export function pruneReviewOutputItem(options: {
     const itemPrefix = join(workDir, String(options.itemNumber));
     for (const path of [
       `${itemPrefix}.prompt.md`,
+      `${itemPrefix}.schema.json`,
       `${itemPrefix}.json`,
       `${itemPrefix}.1.codex.stdout.log`,
       `${itemPrefix}.1.codex.stderr.log`,

@@ -75,7 +75,7 @@ import {
   prepareOpenClawCodexSourceForReview,
 } from "./openclaw-codex-source.js";
 import { repositoryProfileFor, slugForRepo, normalizeRepo } from "./repository-profiles.js";
-import { readBoundedReviewResult } from "./review-output-policy.js";
+import { readBoundedReviewResult, REVIEW_OUTPUT_SCHEMA_MAX_BYTES } from "./review-output-policy.js";
 import { appendReviewUsage, type ReviewTokenUsage } from "./review-usage.js";
 import { asRecord, nonBlankStringOrUndefined } from "./value-coerce.js";
 import { evidenceEntry } from "./clawsweeper-report-helpers.js";
@@ -938,10 +938,13 @@ ${extra}
       });
     ensureDir(options.workDir);
     const schemaPath = join(options.workDir, `${options.item.number}.schema.json`);
-    writeFileSync(
-      schemaPath,
-      reviewDecisionSchemaText(options.item.kind, Boolean(options.context.linkedDocsPages?.length)),
+    const schemaText = reviewDecisionSchemaText(
+      options.item.kind,
+      Boolean(options.context.linkedDocsPages?.length),
     );
+    if (Buffer.byteLength(schemaText) > REVIEW_OUTPUT_SCHEMA_MAX_BYTES)
+      throw new UserFacingCommandError("Review schema exceeded its output budget.");
+    writeFileSync(schemaPath, schemaText, { encoding: "utf8", mode: 0o600 });
     const promptPath = join(options.workDir, `${options.item.number}.prompt.md`);
     rmSync(promptPath, { force: true });
     const proofScratchDir =
@@ -1105,6 +1108,7 @@ ${extra}
         duration_ms: processFinishedAt - processStartedAt,
       },
       codexHome: agentRunner(codexEnv) === "codex" ? codexEnv.CODEX_HOME : undefined,
+      sessionId: result.sessionId ?? null,
       startedAt: processStartedAt,
       finishedAt: processFinishedAt,
     });

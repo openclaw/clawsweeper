@@ -148,11 +148,23 @@ Activation is a separate operator action, not performed by this change:
    OpenClaw review step when its pair requests `github-copilot/`. An optional
    `COPILOT_GITHUB_DOMAIN` repository variable selects the admitted enterprise
    domain. Environment-only secrets are not read by this job.
-   If the qualified provider needs an unreleased OpenClaw change, set
-   `CLAWSWEEPER_WINDOWS_NODE_OPENCLAW_SOURCE_REF` to its full 40-character
-   upstream commit SHA. This uses setup-openclaw's existing source-build input
-   only for opted-in Windows Node jobs; otherwise the existing release pin stays.
-   Clear that variable on rollback as well.
+   Copilot tool execution requires Docker: inference retains the credential on
+   the host, while tools run in a session-scoped container without provider
+   environment variables, host state, host execution or network access. The
+   reviewed checkout is mounted read-only at `/review`; `/workspace` is private
+   writable scratch. Missing Docker or failed teardown rejects the review;
+   there is no unsandboxed fallback. The scoped setup step validates the selected
+   CLI's sandbox configuration and builds its maintained image before review.
+   A CLI pin without that sandbox/image contract fails setup, rather than silently
+   using the ordinary unsandboxed runner.
+   Windows Node Copilot selections default to qualified OpenClaw source
+   `549595ba6d2e089cf880d185e10a51cb3e64c987` because the ordinary `2026.9.4`
+   package lacks the maintained image builder. Other targets and model routes
+   retain the existing release pin. To override the Windows Node source build,
+   set `CLAWSWEEPER_WINDOWS_NODE_OPENCLAW_SOURCE_REF` to a separately qualified
+   full 40-character upstream commit SHA. Clear that variable on rollback too;
+   disabling the target pair, not merely clearing the override, restores the
+   ordinary single-review path.
 3. Set both variables to the qualified harness/pair. Request one explicit review
    on a Windows Node canary PR after checking no review is already queued/running.
    Confirm both attributed current-source reviews and publication succeed.

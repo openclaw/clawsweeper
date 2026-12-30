@@ -1,9 +1,59 @@
 # Independent review runtime proof
 
-Status: live macOS Copilot pair proof plus historical controlled-runtime evidence;
-not Windows or hosted rollout qualification.
+Status: current local macOS sandboxed Copilot pair qualification, with historical
+evidence preserved below. This is not Windows execution or hosted rollout
+qualification.
 
-## December 29 integrated live Copilot pair
+## December 29 sandboxed production pair (current runtime)
+
+The production compiled `dist/clawsweeper.js review --local-range` ran with
+`--review-models github-copilot/gpt-5.6-sol,github-copilot/claude-sonnet-5.5`
+and ambient `CLAWSWEEPER_OPENCLAW_MODEL` **unset**. The fresh committed arithmetic
+fixture passed the real input scanner and both runtime-owned read inspections.
+Both independent full reviews returned raw JSON accepted unchanged by production
+validation, verified checkout access, and found the deliberate P1 empty-input
+regression. No provider substitution, parser relaxation, mock inference, or
+proof-only ambient model binding was used.
+
+Exit status was **0** in **170.995 seconds**; the full-review native processes
+overlapped for at least **32.481 seconds**. Both retained containment probes passed
+all eight checks: credential environment, host state/root, Docker socket,
+checkout writes, network and PID1 credential isolation, plus actual Git metadata
+access. This exercises the explicit-selection portability fix rather than an
+ambient-model fallback. All four observed native inspection/review containers
+had no network, read-only roots, dropped capabilities and no-new-privileges;
+only the reviewed checkout (read-only), private scratch and public skill paths
+were mounted. Inference credentials remained outside the model-tool containers.
+
+The [portable redacted observer receipt](independent-reviews-sandbox-dec29.json)
+retains the exact reproducible command with private paths replaced by placeholders,
+explicit environment contract, fixture diff/runtime reproduction, both original
+findings and raw-output hashes, probe results, native process timing, observed
+container policy and all **341 source + 344 compiled-file pins**. The candidate
+is uncommitted: those file pins, not HEAD or index alone, identify the runtime.
+All pins remained unchanged through verification; later proof-document edits do
+not change the exercised code. The canonical source-pin-map SHA-256 is
+`d702a3f5bed7b0f0c853b17305fb694fe5dea259cb8c784ff383e5beddc00973`;
+the compiled-pin-map SHA-256 is
+`357bb4f7c33b0de1c124ffd307b8bceb43a24d5a46dc494f35ab6a287dd2b065`.
+
+The tested native runtime is OpenClaw `2026.12.15-beta.3`, source
+`549595ba6d2e089cf880d185e10a51cb3e64c987`, on macOS with Node `24.22.1`.
+Its maintained sandbox builder and Dockerfile were verified at that source;
+setup validation, image build and hardened no-network Git/Python smoke passed.
+The older npm `2026.9.4` archive lacks that maintained builder contract and is not
+qualified by this receipt. Other model/provider/default runtime selections were
+not changed by this proof.
+
+Temporary runtime state, all observed descendants and all four containers were
+removed through production cleanup; both full-review databases clean-closed.
+Credential-pattern scanning found no matches. No credentials were uploaded and
+no hosted configuration or activation was performed. Requested model identifiers
+remain requests: actual `executionModel` is `unverified`. This observer receipt
+is not provider-signed identity attestation, full-repository gate completion,
+Windows execution, hosted credential handoff, publication, or rollout approval.
+
+## December 29 integrated live Copilot pair (before boundary repairs)
 
 The production compiled `dist/clawsweeper.js review --local-range` ran on macOS
 with Node 24 against a fresh committed arithmetic fixture, using the real input
@@ -11,8 +61,9 @@ scanner, native checkout inspections and two independent full-review workers.
 The integrated candidate was staged tree
 `b1b8802a115139428a9cd0431e9a0e3d2e71ee7a` on main
 `1e12ee7b0f9d8f3845973f85bb366a8822029e6c`; all 685 source/build hash pins
-remained unchanged through the proof. Subsequent proof-document edits do not
-change the exercised runtime.
+remained unchanged through that proof. Later adapter, checkout, usage and
+output-budget repairs changed the candidate; this receipt covers only the earlier
+runtime and cannot substitute for a successful current-source rerun.
 
 Requested reviewers were `github-copilot/gpt-5.6-sol` and
 `github-copilot/claude-sonnet-5.5`. Both completed, verified checkout access,
@@ -22,16 +73,13 @@ in 182.654 seconds; full reviews overlapped for at least 32.274 seconds.
 No mocks, loopback inference, output normalization or validation bypass was used.
 Requested identifiers remain requests: actual `executionModel` is `unverified`.
 
-Private local evidence is retained under
-`/tmp/clawsweeper-copilot-pair-integrated-px6n_bju/`: `manifest.json` records the
-exact command, fixture commits and hash pins; `summary.json` records results,
-overlap and cleanup; `process-timeline.jsonl` records observed processes;
-`review/0.md` and reviewer-specific directories retain both full results;
-`reproduce.py` and fixture artifacts preserve reproduction inputs. These are
-machine-local artifacts, not public links or a portable hosted receipt.
-Temporary fixture/state cleanup and clean database closure were verified, with
-no observed proof processes or credential-pattern matches in retained artifacts.
-Existing authorized local authentication was used only in memory, not uploaded.
+The [portable redacted observer receipt](independent-reviews-dec29.json) records
+fixture diff/reproduction, both original findings, source pins, elapsed time,
+observed overlap and cleanup. It contains no credentials or private machine paths.
+It is an observer receipt, not provider-signed attestation. Full raw private logs
+remain local; the receipt makes the claimed outcome inspectable without them.
+Temporary fixture/state cleanup and clean database closure were verified.
+Existing authorized local authentication was not uploaded.
 
 This qualifies the local integrated execution path, not Windows, hosted
 credential handoff, live publication or provider-signed model identity. The

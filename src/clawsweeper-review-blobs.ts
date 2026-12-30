@@ -75,6 +75,7 @@ interface ReviewTreeMetadata {
 }
 
 export interface ReviewTreeMaterializationOptions {
+  reviewModels?: readonly string[];
   policyFallbacks?: readonly string[];
   onPolicySelection?: (paths: ReadonlySet<string>) => void;
   targetDir: string;
@@ -1412,6 +1413,7 @@ export function materializeLocalReviewTree(
   headSha: string,
   workspace: TransientReviewOutput,
   local: {
+    reviewModels?: readonly string[];
     baseSha?: string;
     policyFallbacks?: readonly string[];
     onPolicySelection?: (paths: ReadonlySet<string>) => void;
@@ -1433,6 +1435,7 @@ export function materializeLocalReviewTree(
         targetDir,
         worktreeDir,
         headSha,
+        ...(local.reviewModels ? { reviewModels: local.reviewModels } : {}),
         ...(local.policyFallbacks ? { policyFallbacks: local.policyFallbacks } : {}),
         ...(local.onPolicySelection ? { onPolicySelection: local.onPolicySelection } : {}),
         ...(local.setupPaths ? { setupPaths: local.setupPaths } : {}),
@@ -1455,23 +1458,29 @@ function initializePrivateCheckout(
   metadataRoom: bigint,
   attributes: Buffer,
   inactiveFilters: ReadonlySet<string> | undefined,
+  reviewModels: readonly string[] | undefined,
 ) {
   const admit = (bytes: number) => {
     metadataRoom -= BigInt(bytes);
     if (metadataRoom < 0n)
       throw reviewTreeBudgetError(head, "insufficient scratch space for private Git metadata");
   };
-  const git = (cwd: string, args: string[], input?: string) =>
-    checkedReviewGit(
+  const deadlineAt = Date.now() + REVIEW_TREE_METADATA_DEADLINE_MS;
+  const git = (cwd: string, args: string[], input?: string) => {
+    const remaining = deadlineAt - Date.now();
+    if (remaining <= 0) throw new AgentInputScanError("deadline");
+    return checkedReviewGit(
       spawnSync("git", args, {
         cwd,
         input,
         env: localReviewGitEnv({ GIT_NO_REPLACE_OBJECTS: "1" }),
         encoding: "utf8",
         maxBuffer: MAX_REVIEW_ATTRIBUTE_OUTPUT_BYTES,
+        timeout: remaining,
       }),
       "review_checkout_failed",
     );
+  };
   const admin = join(checkout, ".git");
   git(checkout, [
     "init",
@@ -1568,6 +1577,44 @@ function initializePrivateCheckout(
     "HEAD",
     head,
   ]);
+  if (
+    agentRunner() === "openclaw" &&
+    (reviewModels ?? [process.env.CLAWSWEEPER_OPENCLAW_MODEL ?? ""]).some((model) =>
+      model.trim().startsWith("github-copilot/"),
+    )
+  ) {
+    const sizes = git(checkout, ["cat-file", "--batch-all-objects", "--batch-check=%(objectsize)"]);
+    let packBudget = 4096n;
+    for (const size of sizes.trim().split("\n")) {
+      if (!/^\d+$/.test(size)) throw new AgentInputScanError("incomplete_source");
+      packBudget += 2n * BigInt(size) + 128n;
+      if (packBudget > metadataRoom)
+        throw reviewTreeBudgetError(head, "insufficient scratch space for portable Git history");
+    }
+    const tips = head + "\n" + git(checkout, ["for-each-ref", "--format=%(objectname)"]);
+    const residentTips = git(checkout, ["cat-file", "--batch-check"], tips + "\n")
+      .trim()
+      .split("\n")
+      .filter((row) => !row.endsWith(" missing"))
+      .map((row) => row.split(" ")[0]!)
+      .join("\n");
+    git(
+      checkout,
+      [
+        "-c",
+        "pack.threads=1",
+        "pack-objects",
+        "--revs",
+        "--missing=allow-any",
+        "--window=0",
+        join(admin, "objects", "pack", "pack"),
+      ],
+      residentTips + "\n",
+    );
+    for (const name of readdirSync(join(admin, "objects", "pack")))
+      admit(lstatSync(join(admin, "objects", "pack", name)).size);
+    rmSync(join(admin, "objects", "info", "alternates"));
+  }
   return metadataRoom;
 }
 
@@ -1646,6 +1693,7 @@ function materializeReviewTree(
     targetDir,
     worktreeDir,
     headSha,
+    reviewModels,
     resolveBlobSizes,
     setupPaths = [],
     policyFallbacks = [],
@@ -1915,6 +1963,7 @@ function materializeReviewTree(
           (capacities.sameFileSystem ? acquisitionBytes : 0n),
         reviewWorkspace.attributes!,
         metadata.inactiveFilters,
+        reviewModels,
       );
       if (metadata.inactiveFilters?.size) {
         const inactive = optionalFilterDriver(worktreeDir, localReviewGitEnv());

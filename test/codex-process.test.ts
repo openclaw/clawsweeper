@@ -754,3 +754,20 @@ setInterval(() => {}, 1000);
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+for (const valid of [false, true]) {
+  test(`human-mode session metadata is independent of bounded logs: valid=${valid}`, (t) => {
+    const id = "11111111-2222-4333-8444-555555555555";
+    const header = `OpenAI Codex v0.0.0\n--------\n${valid ? `session id: ${id}\n` : ""}--------\nuser\n`;
+    const { result } = runManagedOutputFixture(t, {
+      payload: "{}\n",
+      stderr:
+        header + `OpenAI Codex v0.0.0\n--------\nsession id: ${id}\n--------\n` + "x".repeat(70000),
+      cap: 2,
+      outputFileBytes: 0,
+      tailBytes: 1,
+    });
+    assert.equal(result.sessionId, valid ? id : undefined);
+    assert.equal(result.error, undefined);
+  });
+}

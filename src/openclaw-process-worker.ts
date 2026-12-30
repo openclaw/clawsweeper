@@ -11,6 +11,7 @@ import { signalProcessGroup } from "./process-group.js";
 
 interface WorkerOptions {
   args: string[];
+  cleanupSandbox?: boolean;
   command: string;
   timeoutMs: number;
   resultPath: string;
@@ -67,6 +68,21 @@ child.once("close", (status, signal) => {
   clearTimeout(timeout);
   closeCodexOutputCapture(stdout);
   closeCodexOutputCapture(stderr);
+  if (options.cleanupSandbox) {
+    const cleanupInvocation = resolveSpawnCommand(
+      options.command,
+      ["sandbox", "recreate", "--all", "--force"],
+      { cwd: process.cwd(), env: process.env },
+    );
+    const cleanup = spawnSync(cleanupInvocation.command, cleanupInvocation.args, {
+      cwd: process.cwd(),
+      env: process.env,
+      stdio: "ignore",
+      timeout: 30_000,
+    });
+    if (cleanup.error || cleanup.status !== 0)
+      spawnError = new Error("OpenClaw sandbox cleanup failed; review result rejected.");
+  }
   writeFileSync(
     options.resultPath,
     JSON.stringify({

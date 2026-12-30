@@ -1,3 +1,4 @@
+import { durableReviewCausalIdentityFromBody } from "../dist/clawsweeper-review-comment-state.js";
 import { prStatusLabelKindFromReport } from "../dist/clawsweeper-label-policy.js";
 import {
   parseReviewHistory,
@@ -20,7 +21,13 @@ import { pullRequestReviewReadinessFromReport } from "../dist/clawsweeper-report
 import { renderReviewCommentFromReport } from "../dist/clawsweeper-report-comment-presentation.js";
 import { reviewStatusForDecision } from "../dist/clawsweeper-report-document.js";
 import { replaceFrontMatterValue } from "../dist/report-front-matter.js";
-import { changelogReviewDecision, item, reviewFinding, git } from "./helpers.ts";
+import {
+  changelogReviewDecision,
+  item,
+  reviewFinding,
+  git,
+  markedReviewCommentForTest,
+} from "./helpers.ts";
 import type { Decision } from "../src/clawsweeper-types.ts";
 import type { IndependentReview } from "../src/independent-reviews.ts";
 
@@ -370,4 +377,99 @@ test("independent review readiness preserves every current next-step hold", () =
   assert.notEqual(readiness.state, "ready");
   assert.ok(readiness.items.some((entry) => entry.detail.includes("first runtime defect")));
   assert.ok(readiness.items.some((entry) => entry.detail.includes("second runtime proof")));
+});
+
+test("paired history round-trips both attributed findings for hosted and item-zero local reviews", () => {
+  const aggregate = reduceIndependentReviews(
+    [
+      review(
+        1,
+        decision({ reviewFindings: [reviewFinding({ title: "First defect", priority: 1 })] }),
+      ),
+      review(
+        2,
+        decision({ reviewFindings: [reviewFinding({ title: "Second defect", priority: 2 })] }),
+      ),
+    ],
+    snapshot,
+    neutral(),
+  );
+  for (const destination of ["publication", "local-history"] as const) {
+    let markdown = report(aggregate);
+    if (destination === "local-history") {
+      markdown = replaceFrontMatterValue(markdown, "number", "0");
+    }
+    const first = renderReviewCommentFromReport(
+      replaceFrontMatterValue(markdown, "reviewed_at", "2026-11-01T00:00:00Z"),
+      "none",
+      { destination },
+    );
+    const cycle = reviewHistoryCycleFromCommentBody(first);
+    assert.equal(cycle?.sha, "b".repeat(40));
+    assert.equal(Date.parse(cycle!.reviewedAt), Date.parse("2026-11-01T00:00:00Z"));
+    assert.match(cycle!.verdict, /two independent reviews complete/);
+    assert.deepEqual(cycle!.findings, [
+      "[P1] Reviewer 1: First defect",
+      "[P2] Reviewer 2: Second defect",
+    ]);
+    assert.match(first, /## Reviewer 1/);
+    assert.match(first, /## Reviewer 2/);
+    if (destination === "local-history") {
+      assert.equal((first.match(/<!-- clawsweeper-verdict:local /g) ?? []).length, 1);
+      assert.doesNotMatch(
+        first,
+        /<!-- clawsweeper-(?:review-state:|review-version |verdict:(?!local))/,
+      );
+    }
+    const second = renderReviewCommentFromReport(
+      replaceFrontMatterValue(markdown, "reviewed_at", "2026-11-02T00:00:00Z"),
+      "none",
+      { destination, previousReviewCommentBody: first },
+    );
+    const history = parseReviewHistory(second);
+    assert.equal(history.totalCompletedCycles, 1);
+    assert.deepEqual(history.cycles, [cycle]);
+  }
+});
+
+test("paired same-head contributor handback retains the prior maintainer assignment", () => {
+  const aggregate = reduceIndependentReviews(
+    [review(1, decision({ reviewFindings: [reviewFinding({ priority: 1 })] })), review(2)],
+    snapshot,
+    neutral(),
+  );
+  const markdown = replaceFrontMatterValue(
+    report(aggregate),
+    "reviewed_at",
+    "2026-11-02T00:00:00Z",
+  );
+  const body = renderReviewCommentFromReport(markdown, "none", {
+    previousReviewIdentity: {
+      headSha: "b".repeat(40),
+      reviewedAt: "2026-11-01T00:00:00.000Z",
+      state: "ready",
+      assignedToMaintainer: true,
+    },
+    prStatusKind: "waiting_on_author",
+  });
+  assert.match(
+    body,
+    /handback=ready_for_maintainer_look handoff_reviewed_at=2026-11-01T00:00:00.000Z/,
+  );
+  const subject = 42;
+  assert.deepEqual(
+    durableReviewCausalIdentityFromBody(markedReviewCommentForTest(subject, body), subject)
+      ?.handback,
+    { kind: "ready_for_maintainer_look", reviewedAt: "2026-11-01T00:00:00.000Z" },
+  );
+  const unchanged = renderReviewCommentFromReport(markdown, "none", {
+    previousReviewIdentity: {
+      headSha: "c".repeat(40),
+      reviewedAt: "2026-11-01T00:00:00.000Z",
+      state: "ready",
+      assignedToMaintainer: true,
+    },
+    prStatusKind: "waiting_on_author",
+  });
+  assert.doesNotMatch(unchanged, / handback=/);
 });

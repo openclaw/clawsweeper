@@ -280,6 +280,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
       maxPages,
       model,
       reviewModels,
+      reviewTreeOptions,
       openclawModel,
       sandboxMode,
       timeoutMs,
@@ -516,7 +517,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
           }
           issueWorkspace = createTransientReviewOutput("clawsweeper-issue-", reviewWorkspace);
           issueDir = materializeLocalReviewTree(openclawDir, git.mainSha, issueWorkspace, {
-            ...policySelection, evidencePaths: hints, setupPaths: openClawCodexSetupPaths(item.repo), resolveBlobSizes: dependencies.resolveReviewBlobSizes,
+            ...reviewTreeOptions, ...policySelection, evidencePaths: hints, setupPaths: openClawCodexSetupPaths(item.repo), resolveBlobSizes: dependencies.resolveReviewBlobSizes,
           });
           if (readonlyOpenclaw) makeTreeReadOnly(issueDir, itemReadonlyModeSnapshots);
           issueScope = scope;
@@ -592,7 +593,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
               targetDir: openclawDir,
               worktreeDir: pullRequestReviewTreeDir,
               itemNumber: item.number,
-              headSha, localOnly, ...(localOnly ? { ...policySelection, setupPaths: openClawCodexSetupPaths(item.repo) } : {}), ...(baseSha ? { baseSha } : {}),
+              ...reviewTreeOptions, headSha, localOnly, ...(localOnly ? { ...policySelection, setupPaths: openClawCodexSetupPaths(item.repo) } : {}), ...(baseSha ? { baseSha } : {}),
             })
           ) {
             return false;

@@ -64,10 +64,16 @@ if (
   if (runner || models) {
     if (
       !["codex", "openclaw"].includes(runner) ||
-      !/^[A-Za-z0-9][A-Za-z0-9_./:-]*,[A-Za-z0-9][A-Za-z0-9_./:-]*$/.test(models)
+      !/^[A-Za-z0-9][A-Za-z0-9_./:-]*,[A-Za-z0-9][A-Za-z0-9_./:-]*$/.test(models) ||
+      (runner === "openclaw" &&
+        models
+          .split(",")
+          .some(
+            (model) => !/^[A-Za-z0-9][A-Za-z0-9_.:-]*\/[A-Za-z0-9][A-Za-z0-9_./:-]*$/.test(model),
+          ))
     ) {
       throw new Error(
-        "Windows Node review override requires a codex/openclaw runner and exactly two model identifiers.",
+        "Windows Node review override requires a codex/openclaw runner and exactly two model identifiers (provider/model for openclaw).",
       );
     }
     reviewModels = models;

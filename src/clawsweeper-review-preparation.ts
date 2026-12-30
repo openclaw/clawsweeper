@@ -424,6 +424,7 @@ export function prepareReviewCommand(args: Args, dependencies: PrepareReviewDepe
       maxPages,
       model,
       reviewModels,
+      reviewTreeOptions: requestedModels ? { reviewModels: requestedModels } : {},
       openclawModel,
       sandboxMode,
       timeoutMs,

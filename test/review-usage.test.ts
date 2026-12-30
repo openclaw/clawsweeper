@@ -14,7 +14,11 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { appendReviewUsage, readReviewRolloutUsage } from "../dist/review-usage.js";
+import {
+  appendReviewUsage,
+  readReviewRolloutUsage,
+  sumReviewTokenUsage,
+} from "../dist/review-usage.js";
 
 const usage = {
   input_tokens: 100,
@@ -271,4 +275,65 @@ process.exit(1);`,
   const record: Record<string, unknown> = JSON.parse(lines[0]!);
   assert.equal(record.outcome, "failed");
   assert.deepEqual(record.usage, usage);
+});
+
+test("overlapping workers attribute only their emitted session and missing identity stays unknown", (t) => {
+  const options = fixture(t);
+  const ids = ["11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"];
+  for (const [index, id] of ids.entries()) {
+    writeFileSync(
+      join(options.directory, `rollout-same-time-${id}.jsonl`),
+      tokenEvent(100 * (index + 1)) + "\n",
+    );
+    assert.deepEqual(readReviewRolloutUsage({ ...options, sessionId: id }), {
+      ...usage,
+      input_tokens: 100 * (index + 1),
+    });
+  }
+  assert.equal(readReviewRolloutUsage({ ...options, sessionId: null }), null);
+  const record = {
+    target_repo: "openclaw/openclaw",
+    item_number: 1,
+    item_kind: "issue" as const,
+    service_tier: "",
+    reasoning_effort: "high",
+    outcome: "ok" as const,
+    duration_ms: 1,
+  };
+  assert.equal(appendReviewUsage({ ...options, sessionId: null, record, env: {} }), null);
+});
+
+test("ledger usage is collected without an optional file handoff", (t) => {
+  const options = fixture(t);
+  writeFileSync(join(options.directory, "rollout-one.jsonl"), tokenEvent() + "\n");
+  assert.deepEqual(
+    appendReviewUsage({
+      ...options,
+      env: {},
+      record: {
+        target_repo: "openclaw/openclaw",
+        item_number: 1,
+        item_kind: "issue",
+        service_tier: "",
+        reasoning_effort: "high",
+        outcome: "ok",
+        duration_ms: 1,
+      },
+    }),
+    usage,
+  );
+});
+
+test("pair usage sums each worker once and never invents zero for unknown totals", () => {
+  assert.deepEqual(
+    sumReviewTokenUsage([usage, usage]),
+    Object.fromEntries(Object.entries(usage).map(([key, value]) => [key, value * 2])),
+  );
+  assert.equal(sumReviewTokenUsage([usage, null]), null);
+  assert.equal(sumReviewTokenUsage([null, usage]), null);
+  assert.equal(sumReviewTokenUsage([]), null);
+  assert.equal(
+    sumReviewTokenUsage([{ ...usage, input_tokens: Number.MAX_SAFE_INTEGER }, usage]),
+    null,
+  );
 });
