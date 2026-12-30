@@ -31,13 +31,20 @@ scope authorizes sanitized direct AWS and its
 qualifies the full head SHA before execution.
 
 For trusted source, run the installed `crabbox` from the worktree being tested.
-Preserve its resolved provider. The repository's `.crabbox.yaml` selects the
-ClawSweeper hydration workflow for the full check. There is no dependency on a
-sibling checkout or OpenClaw-specific environment variables.
+Preserve its resolved provider and omit `--class` for routine warmups. The
+ClawSweeper profile selects AWS `small`, which passed the full check during
+[the sizing change](https://github.com/openclaw/clawsweeper/pull/2443).
+The repository's `.crabbox.yaml` selects the ClawSweeper hydration workflow
+for the full check. There is no dependency on a sibling checkout or
+OpenClaw-specific environment variables.
 
-If a task-owned request queues, stop that request and use approved PR CI or
-qualified local proof for trusted source. Report unmet requirements and keep
-the selected provider and profile.
+If a task-owned request queues, stop that request. For Testbox, confirm
+[terminal settlement](https://github.com/openclaw/crabbox/blob/6b3bbea1b6b999e440c5f945280e2a58841602f9/docs/providers/blacksmith-testbox.md#read-only-remote-settlement)
+of the exact Testbox and its associated GitHub run before starting replacement
+proof. If settlement is unresolved, retain the recovery claim and report the
+block. After cleanup is confirmed, use approved PR CI or qualified local proof
+for trusted source. Report unmet requirements and keep the selected provider
+and profile.
 
 ## Verify, update, and roll back
 
