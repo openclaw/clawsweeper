@@ -769,6 +769,12 @@ test("maintainer and bot proof exemptions keep readiness, ratings, and security 
     assert.deepEqual(published.realBehaviorProof, recorded.realBehaviorProof);
     assert.deepEqual(published.prRating, recorded.prRating);
     assert.doesNotMatch(comment, /Runtime proof is still required/, scenario.author);
+    assert.doesNotMatch(comment, /\*\*Next action:\*\*[^\n]*proof/i, scenario.author);
+    assert.match(
+      comment,
+      /Once checks are current and passing, hand off for maintainer review, not merge\./,
+      scenario.author,
+    );
     assert.doesNotMatch(comment, /Provide terminal output|Required behavior proof is incomplete/i);
     const proofRow = comment
       .split("\n")
@@ -898,6 +904,10 @@ test("maintainer and bot proof exemptions keep readiness, ratings, and security 
     "none",
   );
   assert.match(suppliedComment, /maintainer supplied terminal output/);
+  assert.match(
+    suppliedComment,
+    /Once proof and checks are current and passing, hand off for maintainer review, not merge\./,
+  );
   assert.match(suppliedComment, /\| \*\*Proof confidence\*\* \| 🦞 diamond lobster/);
 
   for (const scenario of [

@@ -353,7 +353,8 @@ merge, and why not yet" in this order:
    pending choice waits, but a separate upgrade request still needs evidence.
    Handoff means stop iterating, not approval.
    When author policy waives a proof gap, the comment omits the reviewer's
-   bottom line because it can still ask for that proof. A PR
+   bottom line because it can still ask for that proof. The handoff's next action
+   requires current passing checks without asking for the waived proof. A PR
    whose only open hold is that decision reads
    `⏳ Ready, awaiting maintainer decision` with no remaining items: the
    decision is the owner's work, not a defect in the PR.
