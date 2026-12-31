@@ -41,17 +41,36 @@ import {
   mediaFixtureUrls,
 } from "./primary-body-fixture.ts";
 
-test("PR review enforces zero-breakage upgrades and forward migration continuity", () => {
+test("PR review enforces zero-breakage upgrades, min_reader floor stability, and UX-first handling", () => {
   const prompt = reviewPrompt("pull_request");
-  assert.match(prompt, /prioritize zero-breakage upgrades and upgrade continuity/);
+  assert.match(prompt, /UX is paramount \(beats technical correctness\)/);
+  assert.match(prompt, /Solve silently first \(when safe\)/);
+  assert.match(prompt, /preserves data and existing authorization/);
+  assert.match(prompt, /No bureaucratic friction/);
   assert.match(
     prompt,
-    /introduces, changes, removes, narrows or reinterprets defaults, routing, schemas or persisted config, session, database, CLI or model options or values/,
+    /Never raise `min_reader` or break reader\/rollback compatibility unnecessarily/,
+  );
+  assert.match(prompt, /safe additive schema version increment/);
+  assert.match(prompt, /even on maintainer-authored PRs whose body defends the bump/);
+  assert.match(prompt, /prioritize zero-breakage upgrades and upgrade continuity/i);
+  assert.match(
+    prompt,
+    /introduces, changes, removes, narrows, or reinterprets defaults, routing, schemas, or persisted config, session, database, CLI, or model options or values/,
   );
   assert.match(prompt, /automatic forward migration of existing config or database state/);
   assert.match(
     prompt,
-    /avoiding crashes or falling back to a different default does not prove upgrade continuity/,
+    /Verified no-migration can be `sufficient`; missing evidence is `insufficient`, PR-owner work/,
+  );
+  assert.match(prompt, /retired at `fetchedMainSha` and not reintroduced/);
+  assert.match(
+    prompt,
+    /Avoiding crashes or falling back to a different default does not prove upgrade continuity/,
+  );
+  assert.match(
+    prompt,
+    /reject closed-unmerged, draft, unproven, F-rated, proposed-close, or conflicted replacements/,
   );
 });
 

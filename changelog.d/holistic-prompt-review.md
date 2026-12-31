@@ -1,0 +1,1 @@
+- Streamline PR, issue, and commit review prompts while flagging reader-breaking `min_reader` or format-version raises, avoidable UX friction, and over-engineered subsystems.
