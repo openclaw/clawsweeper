@@ -1,0 +1,1 @@
+- Stop re-review progress comments from piling up: a new `@clawsweeper re-review` removes up to 20 older finished ones, and the progress comment links to the latest published review.

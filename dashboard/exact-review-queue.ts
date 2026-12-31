@@ -78,7 +78,10 @@ import {
   reviewCommandAccess,
 } from "../src/repair/comment-router/admission.ts";
 import { commandAckMarker } from "../src/repair/markers.ts";
-import { planCommandAckConvergence } from "../src/repair/command-ack-convergence.ts";
+import {
+  finishedReReviewComments,
+  planCommandAckConvergence,
+} from "../src/repair/command-ack-convergence.ts";
 import type { DirectReReviewDecision } from "../src/repair/direct-re-review-admission.ts";
 import {
   normalizeStateWriterOperation,
@@ -19633,6 +19636,7 @@ export async function convergeCommandAcknowledgement(options: {
         .trim()
         .toLowerCase(),
     );
+  const own = new Map<number, Record<string, unknown>>();
   const list = async () => {
     const matching: Record<string, unknown>[] = [];
     for (let page = 1; page <= 5; page += 1) {
@@ -19646,12 +19650,9 @@ export async function convergeCommandAcknowledgement(options: {
       });
       if (!Array.isArray(comments)) break;
       const records = comments.map((comment) => objectValue(comment));
-      matching.push(
-        ...records.filter(
-          (comment) =>
-            trustedAcknowledgement(comment) && String(comment.body || "").includes(ackMarker),
-        ),
-      );
+      const trusted = records.filter(trustedAcknowledgement);
+      for (const comment of trusted) own.set(Number(comment.id), comment);
+      matching.push(...trusted.filter((comment) => String(comment.body || "").includes(ackMarker)));
       if (records.length < 100) break;
     }
     return matching;
@@ -19711,21 +19712,37 @@ export async function convergeCommandAcknowledgement(options: {
     ];
   }
   const convergence = planCommandAckConvergence(comments, statusMarker);
-  for (const duplicate of convergence.prunable.slice(0, 20)) {
-    const id = Number(duplicate.id);
-    if (!Number.isSafeInteger(id) || id <= 0) continue;
-    await githubTokenJson({
+  const remove = (id: number, errorLabel: string) =>
+    githubTokenJson({
       env: options.env,
       token,
       path: `/repos/${options.decision.targetRepo}/issues/comments/${id}`,
       method: "DELETE",
       body: undefined,
-      errorLabel: "duplicate command acknowledgement cleanup",
+      errorLabel,
     }).catch((error) => {
       if (!(error instanceof GitHubRequestError && error.status === 404)) throw error;
     });
+  for (const duplicate of convergence.prunable.slice(0, 20)) {
+    const id = Number(duplicate.id);
+    if (!Number.isSafeInteger(id) || id <= 0) continue;
+    await remove(id, "duplicate command acknowledgement cleanup");
   }
-  return Number(convergence.keep?.id || exact.id) || null;
+  const currentId = Number(convergence.keep?.id || exact.id) || null;
+  if (!currentId) return null;
+  const finished = finishedReReviewComments(
+    [...own.values()],
+    options.decision.itemNumber,
+    currentId,
+  );
+  try {
+    for (const comment of finished.slice(0, 20)) {
+      await remove(Number(comment.id), "finished re-review comment cleanup");
+    }
+  } catch {
+    console.warn("finished re-review comment cleanup failed");
+  }
+  return currentId;
 }
 
 function exactReviewCommandBotLogins(env: Record<string, unknown>) {

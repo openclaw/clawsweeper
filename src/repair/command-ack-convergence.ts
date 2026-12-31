@@ -81,6 +81,25 @@ export function planCommandAckConvergence(
   };
 }
 
+export function finishedReReviewComments(
+  comments: LooseRecord[],
+  itemNumber: number,
+  currentId: number,
+): LooseRecord[] {
+  return comments.filter((comment) => {
+    const markers = commandStatusMarkersInBody(comment.body);
+    const status = markers.length === 1 ? parseCommandStatusMarker(markers[0]) : null;
+    const progress = String(comment.body ?? "").split(COMMAND_PROGRESS_START)[1] ?? "";
+    return (
+      Number(comment.id) < currentId &&
+      status?.intent === "re_review" &&
+      Number(status.issueNumber) === itemNumber &&
+      hasCommandAckMarker(comment.body) &&
+      /^- State: (?:Complete|Superseded)$/m.test(progress)
+    );
+  });
+}
+
 export function compareCommentsByCreatedAt(left: LooseRecord, right: LooseRecord): number {
   const leftCreated = String(left.created_at ?? "");
   const rightCreated = String(right.created_at ?? "");

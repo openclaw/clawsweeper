@@ -1015,6 +1015,46 @@ test("command acknowledgement ignores forged markers and paginates to the truste
   );
 });
 
+test("a new re-review removes only the bot's finished re-review comments", async (t) => {
+  const fixture = await startGithubLoopback();
+  t.after(() => fixture.close());
+  const intake = intakeFixture({ updatedAt: COMMAND_UPDATED_AT, body: COMMAND_BODY });
+  const bot = "clawsweeper[bot]";
+  const progress = (command: number, state: string, item = ITEM_NUMBER) =>
+    [
+      `<!-- clawsweeper-command-ack:${command} -->`,
+      `<!-- clawsweeper-command-status:${item}:re_review:command-${command} -->`,
+      "<!-- clawsweeper-command-progress:start -->",
+      "Re-review progress:",
+      `- State: ${state}`,
+      "<!-- clawsweeper-command-progress:end -->",
+    ].join("\n");
+  const review = `Codex review: passed.\n\n<!-- clawsweeper-review item=${ITEM_NUMBER} -->`;
+  for (const [id, body, login] of [
+    [101, review, bot],
+    [102, progress(1, "Complete"), bot],
+    [103, progress(2, "Superseded"), bot],
+    [104, progress(3, "Review in progress"), bot],
+    [105, progress(4, "Failed"), bot],
+    [106, progress(5, "Complete"), "contributor"],
+    [107, progress(6, "Complete", ITEM_NUMBER + 1), bot],
+  ] as const) {
+    fixture.seedAcknowledgement({ id, body, login });
+  }
+
+  const current = await convergeCommandAcknowledgement({
+    env: { GITHUB_API_URL: fixture.origin },
+    token: Promise.resolve("loopback-token"),
+    decision: intake.decision,
+    sourceCommentId: COMMAND_COMMENT_ID,
+  });
+
+  assert.deepEqual(
+    fixture.acknowledgements.map((comment) => comment.id),
+    [101, 104, 105, 106, 107, current],
+  );
+});
+
 async function mainEquivalentOldCommandPath(origin: string) {
   const acknowledgement = await fetch(
     `${origin}/repos/openclaw/openclaw/issues/${ITEM_NUMBER}/comments`,

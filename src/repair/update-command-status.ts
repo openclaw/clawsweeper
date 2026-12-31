@@ -8,7 +8,10 @@ import type { JsonValue, LooseRecord } from "./json-types.js";
 import { repoRoot } from "./paths.js";
 import { terminalCommandStatusFence } from "./terminal-command-status-fence.js";
 import { DEFAULT_TRUSTED_BOTS } from "./config.js";
-import { durableReviewVersion } from "../clawsweeper-review-comment-state.js";
+import {
+  durableReviewVersion,
+  selectIssueReviewComment,
+} from "../clawsweeper-review-comment-state.js";
 import { REPLACED_REVIEW_DETAIL } from "./comment-command-text.js";
 import { isAllowedMutationActor } from "./comment-router/admission.js";
 import {
@@ -225,6 +228,7 @@ async function updateCommandStatus(options: Options): Promise<CommandStatusUpdat
   const body = mergeCommandProgressSection(comment.body, {
     ...options,
     newerReviewUrl: comment.newerReviewUrl,
+    reviewLink: comment.reviewLink,
     ...(queueLease ? { queueLease } : {}),
   });
   if (body === comment.body) {
@@ -421,13 +425,23 @@ async function findCommandStatusComment(options: Options): Promise<LooseRecord |
       }
       return replaced
         ? { ...match, newerReviewUrl: newerReviewUrl(comments, match, options) }
-        : match;
+        : { ...match, reviewLink: latestReviewLink(comments, options) };
     }
     if (exact && !statusMarkerDiffersFromRequested(exact.body, options.marker)) return exact;
     if (Date.now() >= deadline) break;
     await sleep(5000);
   }
   return null;
+}
+
+function latestReviewLink(comments: LooseRecord[], options: Options) {
+  const itemNumber = Number(options.itemNumber);
+  const review = selectIssueReviewComment(
+    itemNumber,
+    comments.filter((comment) => isTrustedStatusComment(comment, options.trustedBots)),
+  ) as LooseRecord | undefined;
+  if (!review?.html_url || !durableReviewVersion(review, itemNumber)) return undefined;
+  return `- [Latest review](${review.html_url})`;
 }
 
 function newerReviewUrl(comments: LooseRecord[], current: LooseRecord, options: Options) {
@@ -570,6 +584,7 @@ export function mergeCommandProgressSection(
   body: string,
   options: Pick<Options, "state" | "detail" | "runUrl"> & {
     newerReviewUrl?: string;
+    reviewLink?: string;
     verifyTerminalStatusReceipt?: boolean;
     queueLease?: {
       itemNumber: number;
@@ -705,7 +720,10 @@ function syntheticLegacyCommandCommentId(
 }
 
 function renderCommandProgressSection(
-  options: Pick<Options, "state" | "detail" | "runUrl"> & { newerReviewUrl?: string },
+  options: Pick<Options, "state" | "detail" | "runUrl"> & {
+    newerReviewUrl?: string;
+    reviewLink?: string;
+  },
 ) {
   const lines = [
     PROGRESS_START,
@@ -713,6 +731,7 @@ function renderCommandProgressSection(
     `- State: ${options.state === "Waiting for publication" ? "Waiting" : options.state}`,
     `- Detail: ${options.detail}`,
   ];
+  if (options.reviewLink) lines.push(options.reviewLink);
   if (options.newerReviewUrl) lines.push(`- [View the newer review](${options.newerReviewUrl})`);
   if (options.runUrl) lines.push(`- Run: ${options.runUrl}`);
   lines.push(`- Updated: ${new Date().toISOString()}`, PROGRESS_END);
