@@ -1,1 +1,1 @@
-- Keep one re-review progress comment per pull request: a new `@clawsweeper re-review` removes the finished ones, and the comment links to the previous review while it runs and to the new review when it is done.
+- Stop re-review progress comments from piling up: a new `@clawsweeper re-review` removes up to 20 older finished ones, and the progress comment links to the latest published review.

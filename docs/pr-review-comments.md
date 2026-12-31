@@ -224,9 +224,10 @@ editing its acknowledgement, then converges on one status comment containing
 both `clawsweeper-command-ack:<source-comment-id>` and a version-specific
 `clawsweeper-command-status` marker. Retries may repeat GitHub reads and writes,
 but they must reuse the command receipt and must not enqueue the same comment
-version twice. A new re-review also removes the item's older finished re-review
-status comments; running and failed ones stay. The status comment links to the
-previous review while the run is active and to its own review once published.
+version twice. A new re-review also removes up to 20
+of the item's older finished re-review status comments, found among its first
+500 comments; running and failed ones stay. This cleanup is best effort. The
+status comment links to the latest published review.
 Editing an accepted command keeps the original review and status
 marker when the reviewer gets the same focus. Text before the command and notes
 from authors without write access do not supply focus. Changing the authorized

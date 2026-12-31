@@ -19739,8 +19739,8 @@ export async function convergeCommandAcknowledgement(options: {
     for (const comment of finished.slice(0, 20)) {
       await remove(Number(comment.id), "finished re-review comment cleanup");
     }
-  } catch (error) {
-    console.warn(`finished re-review comment cleanup failed: ${sanitizedServerError(error)}`);
+  } catch {
+    console.warn("finished re-review comment cleanup failed");
   }
   return currentId;
 }

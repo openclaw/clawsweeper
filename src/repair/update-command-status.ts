@@ -426,7 +426,7 @@ async function findCommandStatusComment(options: Options): Promise<LooseRecord |
       }
       return replaced
         ? { ...match, newerReviewUrl: newerReviewUrl(comments, match, options) }
-        : { ...match, reviewLink: reviewLink(comments, match, options) };
+        : { ...match, reviewLink: latestReviewLink(comments, options) };
     }
     if (exact && !statusMarkerDiffersFromRequested(exact.body, options.marker)) return exact;
     if (Date.now() >= deadline) break;
@@ -435,18 +435,15 @@ async function findCommandStatusComment(options: Options): Promise<LooseRecord |
   return null;
 }
 
-function reviewLink(comments: LooseRecord[], current: LooseRecord, options: Options) {
+function latestReviewLink(comments: LooseRecord[], options: Options) {
   const itemNumber = Number(options.itemNumber);
   const review = selectIssueReviewComment(
     itemNumber,
     comments.filter((comment) => isTrustedStatusComment(comment, options.trustedBots)),
   ) as LooseRecord | undefined;
-  const version = durableReviewVersion(review, itemNumber);
-  if (!review?.html_url || !version) return undefined;
-  const label =
-    Number(version.leaseCommentId) === Number(current.id) ? "Review" : "Previous review";
+  if (!review?.html_url || !durableReviewVersion(review, itemNumber)) return undefined;
   const verdict = previousReviewStatus(review.body).replace(/\.$/, "") || "open";
-  return `- ${label}: [${verdict}](${review.html_url})`;
+  return `- Latest review: [${verdict}](${review.html_url})`;
 }
 
 function newerReviewUrl(comments: LooseRecord[], current: LooseRecord, options: Options) {

@@ -639,7 +639,7 @@ test("a replaced re-review links to newer progress or its published result", (t)
   }
 });
 
-test("re-review progress links to the previous review, then to its own result", (t) => {
+test("re-review progress links to the latest published review", (t) => {
   const user = { login: "clawsweeper[bot]" };
   const marker = "<!-- clawsweeper-command-status:42:re_review:new -->";
   const current = { id: 30, user, body: renderClawSweeperQueuedAcknowledgement(29, marker) };
@@ -656,13 +656,17 @@ test("re-review progress links to the previous review, then to its own result", 
     [
       "Review in progress",
       [review("Codex review: needs changes before merge.", 20)],
-      "Previous review: [needs changes before merge](https://example.org/#issuecomment-10)",
+      "Latest review: [needs changes before merge](https://example.org/#issuecomment-10)",
     ],
-    ["Complete", [review(redChecks, 30)], "Review: [passed](https://example.org/#issuecomment-10)"],
+    [
+      "Complete",
+      [review(redChecks, 30)],
+      "Latest review: [passed](https://example.org/#issuecomment-10)",
+    ],
     [
       "Complete",
       [review("Codex review: needs changes before merge.", 20), review(passed, 30, user, 20)],
-      "Review: [passed](https://example.org/#issuecomment-20)",
+      "Latest review: [passed](https://example.org/#issuecomment-20)",
     ],
     ["Complete", [review(passed, 30, { login: "reader" })], undefined],
   ] as const) {
