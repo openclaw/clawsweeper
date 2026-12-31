@@ -200,7 +200,10 @@ test("saved reviews preserve raw source eligibility and complete docs exemptions
     assert.deepEqual(Object.keys(sources), requiredDocs ? [requiredPage] : prefix ? pages : []);
     if (requiredDocs) {
       assert.equal(sources[requiredPage], sourceFile);
-      assert.equal(links.includes(requiredPage), false);
+      assert.equal(
+        links.some((link) => link === requiredPage),
+        false,
+      );
     }
   }
 });
