@@ -56,14 +56,10 @@ test("the apply validates the close from the review record", () => {
     decision?.closeComment,
     "Closing this because the requested behavior is already on main.",
   );
-  const rejected = withReviewRecord(report, {
+  const unknownOwnership = withReviewRecord(report, {
     evidence: [{ ...closeDecision().evidence[0], repo: null }],
   });
-  assert.deepEqual(validate(rejected).result, {
-    ok: false,
-    actionTaken: "skipped_invalid_decision",
-    reason: "implemented_on_main requires source evidence with file and sha",
-  });
+  assert.deepEqual(validate(unknownOwnership).result, { ok: true });
   const canonical = {
     ...closeDecision().evidence[0],
     repo: null,
@@ -91,7 +87,7 @@ test("the record decides the close when the report text disagrees", () => {
   });
 });
 
-test("only complete issue text can exempt background docs from the proposal and apply record", (t) => {
+test("saved reviews preserve raw source eligibility and complete docs exemptions", (t) => {
   const output = mkdtempSync(join(tmpdir(), "source-record-"));
   t.after(() => rmSync(output, { recursive: true, force: true }));
   const sourceSha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
@@ -101,18 +97,25 @@ test("only complete issue text can exempt background docs from the proposal and 
   ];
   const body =
     "## Evidence\n**http://DOCS.openclaw.ai/concepts/memory-provenance#x** https://docs.openclaw.ai/llms.txt |https://docs.openclaw.ai/reference/AGENTS.default|";
-  for (const [prefix, canonical] of [
-    ["", false],
-    ["diagnostic message\n".repeat(1100), false],
-    ["", true],
+  for (const [prefix, citation, hasSha] of [
+    ["", "relative", true],
+    ["diagnostic message\n".repeat(1100), "relative", true],
+    ["", "canonical", false],
+    ["", "unavailable", false],
+    ["", "unavailable", true],
   ] as const) {
     const { target, context } = hydratePrimaryBody(prefix + body, "issue");
     assert.deepEqual(context.linkedDocsPages, pages);
     const sourceUrl = `https://github.com/${target.repo}/blob/${sourceSha}/src/clawsweeper-close-decision.ts`;
     const evidence = {
       ...closeDecision().evidence[0],
-      file: canonical ? sourceUrl : "src/clawsweeper-close-decision.ts",
-      sha: canonical ? null : sourceSha,
+      file:
+        citation === "relative"
+          ? "src/clawsweeper-close-decision.ts"
+          : citation === "canonical"
+            ? sourceUrl
+            : `https://github.com/${target.repo}/blob/${sourceSha}/src/missing.ts`,
+      sha: hasSha ? sourceSha : null,
     };
     const { action, reportPath, reportMarkdown } = writePreparedReviewReport(
       {
@@ -153,23 +156,27 @@ test("only complete issue text can exempt background docs from the proposal and 
     const saved = readFileSync(reportPath, "utf8");
     assert.equal(saved, reportMarkdown);
     const record = JSON.parse(frontMatterValue(saved, "review_record")!).decision;
-    assert.deepEqual(record.evidence[0], evidence);
+    assert.deepEqual(
+      record.evidence[0],
+      citation === "unavailable" ? { ...evidence, repo: null, file: "src/missing.ts" } : evidence,
+    );
     assert.equal(
       action.actionTaken,
-      canonical ? "skipped_invalid_decision" : prefix ? "kept_open" : "proposed_close",
+      !hasSha ? "skipped_invalid_decision" : prefix ? "kept_open" : "proposed_close",
     );
     assert.equal(
       validateReportClose({ validateCloseDecision }, target, saved, "implemented_on_main", {
         requireCloseComment: false,
       }).ok,
-      !canonical && !prefix,
+      hasSha && !prefix,
     );
     const links = new MarkdownIt()
       .parse(renderReviewCommentFromReport(saved, "implemented_on_main"), {})
       .flatMap((token) => token.children ?? [])
       .filter((token) => token.type === "link_open")
       .map((token) => token.attrGet("href"));
-    assert.ok(links.includes(`${sourceUrl}#L12`));
+    assert.equal(links.includes(`${sourceUrl}#L12`), citation !== "unavailable");
+    assert.equal(links.some((link) => link?.includes("/src/missing.ts")), false);
     assert.ok(
       !Object.hasOwn(
         JSON.parse(frontMatterValue(reportMarkdown, "review_record")!).decision,
@@ -217,10 +224,7 @@ test("main-only closes need current evidence for the reported procedure, not bac
     { sha: "a".repeat(40) },
     { file: "docs/install.md" },
   ]) {
-    assert.equal(
-      check(change).actionTaken,
-      change.repo === null ? "skipped_invalid_decision" : "kept_open",
-    );
+    assert.equal(check(change).actionTaken, "kept_open");
   }
   for (const repo of [item.repo, "openclaw/clawsweeper", "openclaw/clawhub"]) {
     const legacy = withReviewRecord(implementedCloseReport({ repository: repo })).replace(

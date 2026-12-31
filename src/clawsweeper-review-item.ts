@@ -338,14 +338,20 @@ export function writePreparedReviewReport(
   }
   const decision = {
     ...rawDecision,
-    evidence: normalizedEvidence.map((entry, index) =>
-      !entry.repo ||
-      (entry.repo === item.repo &&
-        entry.file &&
-        !filesBySha.get(entry.sha ?? git.mainSha)?.has(entry.file))
-        ? { ...entry, repo: null }
-        : rawDecision.evidence[index]!,
-    ),
+    evidence: normalizedEvidence.map((entry, index) => {
+      const raw = rawDecision.evidence[index]!;
+      return !entry.repo ||
+        (entry.repo === item.repo &&
+          entry.file &&
+          !filesBySha.get(entry.sha ?? git.mainSha)?.has(entry.file))
+        ? {
+            ...entry,
+            repo: null,
+            file: raw.file?.trim() && entry.file?.trim() ? entry.file : raw.file,
+            sha: raw.sha?.trim() && entry.sha?.trim() ? entry.sha : raw.sha,
+          }
+        : raw;
+    }),
   };
   const sources = requiredDocsSources(context, decision, item.repo, git.mainSha, options.targetDir);
   const docs = sources ? { requiredDocsSources: sources } : {};
