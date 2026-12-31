@@ -1,1 +1,1 @@
-- Keep review evidence with an unverified commit/path pairing unlinked, and leave unrelated example filenames as text. Thanks @daniel-lxs.
+- Keep unverified review citations and unrelated examples unlinked, without letting rejected citations qualify an implementation close. Thanks @daniel-lxs.

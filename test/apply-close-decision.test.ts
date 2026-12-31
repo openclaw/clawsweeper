@@ -54,6 +54,14 @@ test("the apply validates the close from the review record", () => {
     decision?.closeComment,
     "Closing this because the requested behavior is already on main.",
   );
+  const rejected = withReviewRecord(report, {
+    evidence: [{ ...closeDecision().evidence[0], repo: null }],
+  });
+  assert.deepEqual(validate(rejected).result, {
+    ok: false,
+    actionTaken: "skipped_invalid_decision",
+    reason: "implemented_on_main requires evidence with repository, file and sha",
+  });
 });
 
 test("the record decides the close when the report text disagrees", () => {
@@ -67,6 +75,7 @@ test("the record decides the close when the report text disagrees", () => {
 });
 
 test("only complete issue text can exempt background docs from the proposal and apply record", () => {
+  const sourceSha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   const pages = [
     "https://docs.openclaw.ai/concepts/memory-provenance",
     "https://docs.openclaw.ai/reference/AGENTS.default",
@@ -80,8 +89,21 @@ test("only complete issue text can exempt background docs from the proposal and 
       {
         item: target,
         context,
-        decision: parseDecision(closeDecision({ incidentalDocsPages: pages }), target),
-        git,
+        decision: parseDecision(
+          closeDecision({
+            incidentalDocsPages: pages,
+            fixedSha: sourceSha,
+            evidence: [
+              {
+                ...closeDecision().evidence[0],
+                file: "src/clawsweeper-close-decision.ts",
+                sha: sourceSha,
+              },
+            ],
+          }),
+          target,
+        ),
+        git: { ...git, mainSha: sourceSha },
         artifactDir: ".",
         targetDir: ".",
         runtime: { model: "test", reasoningEffort: "none" },
@@ -151,7 +173,10 @@ test("main-only closes need current evidence for the reported procedure, not bac
     { sha: "a".repeat(40) },
     { file: "docs/install.md" },
   ]) {
-    assert.equal(check(change).actionTaken, "kept_open");
+    assert.equal(
+      check(change).actionTaken,
+      change.repo === null ? "skipped_invalid_decision" : "kept_open",
+    );
   }
   for (const repo of [item.repo, "openclaw/clawsweeper", "openclaw/clawhub"]) {
     const legacy = withReviewRecord(implementedCloseReport({ repository: repo })).replace(

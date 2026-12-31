@@ -39,7 +39,7 @@ export function hasUsableCloseComment(closeComment: string): boolean {
 
 function hasImplementationSourceEvidence(decision: Decision): boolean {
   return decision.evidence.some(
-    (entry) => Boolean(entry.file?.trim()) && Boolean(entry.sha?.trim()),
+    (entry) => Boolean(entry.repo && entry.file?.trim() && entry.sha?.trim()),
   );
 }
 
@@ -424,7 +424,7 @@ export function validateCloseDecision(
     return {
       ok: false,
       actionTaken: "skipped_invalid_decision",
-      reason: `${decision.closeReason} requires evidence with file and sha`,
+      reason: `${decision.closeReason} requires evidence with repository, file and sha`,
     };
   }
   if (item.kind === "pull_request" && isImplementationCloseReason(decision.closeReason)) {
