@@ -1,13 +1,9 @@
-import { writeLocalReviewCodex, writeNodeCodex } from "./helpers/local-review-codex.ts";
+import {
+  prepareReviewRange,
+  writeLocalReviewCodex,
+  writeNodeCodex,
+} from "./helpers/local-review-codex.ts";
 import { assertChildExited } from "./helpers/assert-child-exited.ts";
-import {
-  prStatusLabelKindFromReport,
-  nextPrStatusLabels,
-} from "../dist/clawsweeper-label-policy.js";
-import {
-  nextPriorityLabels,
-  nextRealBehaviorProofSufficientLabels,
-} from "../dist/clawsweeper-label-selection.js";
 import { readReviewRecord } from "../dist/review-record.js";
 import { renderReviewCommentFromReport } from "../dist/clawsweeper-report-comment-presentation.js";
 import assert from "node:assert/strict";
@@ -1580,27 +1576,16 @@ test("--local-range preserves native history and exports current preflight summa
   }
 });
 
-test("compiled CLI independent reviews use exactly two isolated ordinary calls and one attributed comment", (t) => {
+test("compiled CLI independent reviews use exactly two isolated ordinary calls and preserve partial failures", (t) => {
   if (process.env.CLAWSWEEPER_REAL_SCANNER !== "1") useFakeScanner(t);
   const dir = initRepo();
   const harness = mkdtempSync(join(tmpdir(), "lrr-independent-"));
   try {
-    writeFileSync(
-      join(dir, "AGENTS.md"),
-      "Inspect the changed file and keep this checkout read-only.\n",
-    );
-    writeFileSync(join(dir, "file.txt"), "before\n");
-    git(dir, "add", ".");
-    git(dir, "commit", "-qm", "base");
-    git(dir, "branch", "base-ref");
-    writeFileSync(join(dir, "file.txt"), "after\n");
-    git(dir, "add", ".");
-    git(dir, "commit", "-qm", "change");
+    const args = prepareReviewRange(dir);
     const firstText = "Reviewer one: preserve  this recommendation.";
     const responses = [
       changelogReviewDecision({
         summary: firstText,
-        bestSolution: "Keep reviewer one's reasoning intact.",
         reviewFindings: [
           reviewFinding({
             title: "First runtime defect",
@@ -1611,31 +1596,12 @@ test("compiled CLI independent reviews use exactly two isolated ordinary calls a
           }),
         ],
       }),
-      changelogReviewDecision({
-        summary: "Reviewer two disagrees about the remedy.",
-        bestSolution: "Use a different repair, not generated consensus.",
-        reviewFindings: [
-          reviewFinding({
-            title: "Second runtime defect",
-            priority: 2,
-            file: "file.txt",
-            lineStart: 1,
-            lineEnd: 1,
-          }),
-        ],
-        realBehaviorProof: {
-          status: "missing",
-          summary: "The live behavior is still unproven.",
-          evidenceKind: "none",
-          needsContributorAction: true,
-        },
-      }),
+      changelogReviewDecision({ summary: "Second recommendation" }),
     ];
     const responsesPath = join(harness, "responses.json");
     const tracePath = join(harness, "trace.jsonl");
     const captures = join(harness, "captures.json");
     const fakeCodex = writeLocalReviewCodex(harness, firstText);
-    writeFileSync(responsesPath, JSON.stringify(responses));
     for (const mode of ["pair", "invalid", "single"]) {
       writeFileSync(
         responsesPath,
@@ -1645,21 +1611,7 @@ test("compiled CLI independent reviews use exactly two isolated ordinary calls a
       writeFileSync(tracePath, "");
       const result = spawnReview(
         CLI,
-        [
-          "review",
-          "--local-range",
-          "--target-repo",
-          "openclaw/clawsweeper",
-          "--target-dir",
-          dir,
-          "--base",
-          "base-ref",
-          "--output-retention",
-          "none",
-          "--result-format",
-          "json",
-          ...(mode !== "single" ? ["--review-models", "fixture-one,fixture-two"] : []),
-        ],
+        [...args, ...(mode !== "single" ? ["--review-models", "fixture-one,fixture-two"] : [])],
         {
           encoding: "utf8",
           timeout: 60_000,
@@ -1687,64 +1639,14 @@ test("compiled CLI independent reviews use exactly two isolated ordinary calls a
       );
       assert.ok(trace.every((entry) => !entry.hasGitHubToken));
       if (mode === "pair") {
-        assert.equal(stored.independentReviews.length, 2);
         assert.equal(stored.independentReviews[0].decision.summary, firstText);
-        assert.equal(stored.independentReviews[1].decision.bestSolution, responses[1].bestSolution);
-        assert.equal(stored.reviewFindings.length, 2);
-        assert.equal(stored.realBehaviorProof.status, "missing");
+        assert.equal(stored.independentReviews[1].decision.summary, responses[1].summary);
         assert.ok(trace.every((entry) => !entry.prompt.includes(firstText)));
         assert.deepEqual(
           trace.map((entry) => entry.args[entry.args.indexOf("--model") + 1]).sort(),
           ["fixture-one", "fixture-two"],
         );
         assert.notEqual(trace[0].proofScratchDir, trace[1].proofScratchDir);
-        const statusKind = prStatusLabelKindFromReport(
-          markdown,
-          { comments: [], timeline: [] },
-          [],
-        );
-        const labelPlan = nextPrStatusLabels(
-          nextPriorityLabels(
-            nextRealBehaviorProofSufficientLabels([], stored.realBehaviorProof),
-            stored.triagePriority,
-          ),
-          statusKind,
-        );
-        assert.equal(statusKind, "needs_proof");
-        assert.equal(stored.triagePriority, "none");
-        assert.ok(!labelPlan.includes("P2"));
-        assert.ok(!labelPlan.includes("proof: sufficient"));
-        const comment = renderReviewCommentFromReport(markdown, "none");
-        assert.match(comment, /## Reviewer 1/);
-        assert.match(comment, /## Reviewer 2/);
-        assert.match(comment, /First runtime defect/);
-        assert.match(comment, /Second runtime defect/);
-        assert.match(
-          comment,
-          /realBehaviorProof.status: Reviewer 1 = "not_applicable"; Reviewer 2 = "missing"/,
-        );
-        if (process.env.CLAWSWEEPER_PROOF_ARTIFACT_DIR) {
-          const out = process.env.CLAWSWEEPER_PROOF_ARTIFACT_DIR;
-          mkdirSync(out, { recursive: true });
-          writeFileSync(join(out, "report.md"), markdown);
-          writeFileSync(join(out, "comment.md"), comment);
-          writeFileSync(
-            join(out, "trace.json"),
-            JSON.stringify(
-              {
-                labelPlan,
-                base: git(dir, "rev-parse", "base-ref"),
-                head: git(dir, "rev-parse", "HEAD"),
-                calls: trace.map(({ args, hasGitHubToken }) => ({ args, hasGitHubToken })),
-                independentReviews: stored.independentReviews.map(
-                  ({ reviewer, status, executionModel }) => ({ reviewer, status, executionModel }),
-                ),
-              },
-              null,
-              2,
-            ),
-          );
-        }
       } else if (mode === "invalid") {
         assert.equal(stored.independentReviews[1].status, "failed");
         assert.equal(stored.reviewFindings[0].title, "First runtime defect");

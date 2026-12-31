@@ -10,75 +10,30 @@ import {
 import type { ReviewCall } from "../src/review-execution.ts";
 import type { Decision } from "../src/clawsweeper-types.ts";
 
-test("singleton executes exactly once in process and preserves its full result", async () => {
+test("singleton stays in process and executes once", async (t) => {
   const input = {} as ReviewCall;
   const result = { summary: "singleton" } as Decision;
-  let calls = 0;
-  assert.equal(
-    await executeReviewCall(
-      input,
-      (options) => {
-        calls++;
-        assert.equal(options, input);
-        return result;
-      },
-      false,
-    ),
-    result,
-  );
-  assert.equal(calls, 1);
+  const run = t.mock.fn(() => result);
+  assert.equal(await executeReviewCall(input, run, false), result);
+  assert.equal(run.mock.callCount(), 1);
+  assert.equal(run.mock.calls[0].arguments[0], input);
 });
 
-test("joint output allowance is admitted before either producer starts", async () => {
-  const output = createTransientReviewOutput("review-joint-admission-");
-  try {
-    const budget = createReviewOutputBudget(output.path, "none");
-    let started = false;
-    await assert.rejects(
-      produceConcurrentReviewOutput(
-        budget,
-        {
-          paths: [join(output.path, "one"), join(output.path, "two")],
-          maxBytes: budget.maxBytes + 1,
-          maxFiles: 2,
-        },
-        async () => {
-          started = true;
-        },
-      ),
-      /Review output exceeded/,
-    );
-    assert.equal(started, false);
-  } finally {
-    output.cleanup();
-  }
-});
-
-test("async output tracking waits for all producers before inventory and propagates failure", async () => {
-  const output = createTransientReviewOutput("review-joint-inventory-");
-  try {
-    const budget = createReviewOutputBudget(output.path, "none");
-    const paths = [join(output.path, "one"), join(output.path, "two")];
-    const failure = new Error("second failed");
-    await assert.rejects(
-      produceConcurrentReviewOutput(
-        budget,
-        {
-          paths,
-          maxBytes: 10,
-          maxFiles: 2,
-        },
-        async () => {
-          await Promise.resolve();
-          writeFileSync(paths[0]!, "one");
-          writeFileSync(paths[1]!, "two");
-          throw failure;
-        },
-      ),
-      (error) => error === failure,
-    );
-    assert.ok(paths.every((path) => budget.modelFiles.has(path)));
-  } finally {
-    output.cleanup();
-  }
+test("paired output checks admission before launch and inventories failed producers", async (t) => {
+  const output = createTransientReviewOutput("review-joint-");
+  t.after(() => output.cleanup());
+  const budget = createReviewOutputBudget(output.path, "none");
+  const paths = ["one", "two"].map((name) => join(output.path, name));
+  const failure = new Error("second failed");
+  const run = t.mock.fn(async () => {
+    await Promise.resolve();
+    for (const path of paths) writeFileSync(path, "data");
+    throw failure;
+  });
+  const produce = (maxBytes: number) =>
+    produceConcurrentReviewOutput(budget, { paths, maxBytes, maxFiles: 2 }, run);
+  await assert.rejects(produce(budget.maxBytes + 1), /Review output exceeded/);
+  assert.equal(run.mock.callCount(), 0);
+  await assert.rejects(produce(10), failure);
+  assert.ok(paths.every((path) => budget.modelFiles.has(path)));
 });

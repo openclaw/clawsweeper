@@ -291,37 +291,24 @@ test("overlapping workers attribute only their emitted session and missing ident
     });
   }
   assert.equal(readReviewRolloutUsage({ ...options, sessionId: null }), null);
-  const record = {
-    target_repo: "openclaw/openclaw",
-    item_number: 1,
-    item_kind: "issue" as const,
-    service_tier: "",
-    reasoning_effort: "high",
-    outcome: "ok" as const,
-    duration_ms: 1,
-  };
-  assert.equal(appendReviewUsage({ ...options, sessionId: null, record, env: {} }), null);
 });
-
+const usageRecord = {
+  target_repo: "openclaw/openclaw",
+  item_number: 1,
+  item_kind: "issue" as const,
+  service_tier: "",
+  reasoning_effort: "high",
+  outcome: "ok" as const,
+  duration_ms: 1,
+};
 test("ledger usage is collected without an optional file handoff", (t) => {
   const options = fixture(t);
   writeFileSync(join(options.directory, "rollout-one.jsonl"), tokenEvent() + "\n");
-  assert.deepEqual(
-    appendReviewUsage({
-      ...options,
-      env: {},
-      record: {
-        target_repo: "openclaw/openclaw",
-        item_number: 1,
-        item_kind: "issue",
-        service_tier: "",
-        reasoning_effort: "high",
-        outcome: "ok",
-        duration_ms: 1,
-      },
-    }),
-    usage,
+  assert.equal(
+    appendReviewUsage({ ...options, sessionId: null, record: usageRecord, env: {} }),
+    null,
   );
+  assert.deepEqual(appendReviewUsage({ ...options, record: usageRecord, env: {} }), usage);
 });
 
 test("pair usage sums each worker once and never invents zero for unknown totals", () => {

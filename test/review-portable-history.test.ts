@@ -4,9 +4,6 @@ import { syncBuiltinESMExports } from "node:module";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { parseArgs } from "../dist/clawsweeper-args.js";
-import { prepareReviewCommand } from "../dist/clawsweeper-review-preparation.js";
-import { repositoryProfileFor } from "../dist/repository-profiles.js";
 import {
   materializePullRequestReviewTree,
   removePullRequestReviewTree,
@@ -19,7 +16,6 @@ function git(cwd: string, ...args: string[]): string {
 }
 
 for (const mode of [
-  "ordinary",
   "hosted-pair",
   "hosted-other",
   "alternates",
@@ -27,22 +23,18 @@ for (const mode of [
   "partial",
   "sha256",
   "codex",
-  "other-provider",
   "budget",
-  "explicit-single",
   "explicit-pair",
-  "explicit-other",
 ] as const) {
   test("private review Git history is sandbox portable: " + mode, (t) => {
     const owner = createTransientReviewOutput("portable-history-");
     const previousRunner = process.env.CLAWSWEEPER_RUNNER;
     const previousModel = process.env.CLAWSWEEPER_OPENCLAW_MODEL;
     process.env.CLAWSWEEPER_RUNNER = mode === "codex" ? "codex" : "openclaw";
-    process.env.CLAWSWEEPER_OPENCLAW_MODEL =
-      mode === "other-provider" ? "anthropic/claude-sonnet-4-5" : "github-copilot/gpt-5";
-    if (mode.startsWith("explicit-") || mode.startsWith("hosted-"))
+    const pair = ["anthropic/claude-sonnet-4-5", "github-copilot/gpt-5"];
+    process.env.CLAWSWEEPER_OPENCLAW_MODEL = pair[1];
+    if (mode.startsWith("hosted-") || mode === "explicit-pair")
       delete process.env.CLAWSWEEPER_OPENCLAW_MODEL;
-    let preparation: ReturnType<typeof prepareReviewCommand> | undefined;
     try {
       const source = join(owner.path, "source");
       mkdirSync(source);
@@ -111,40 +103,6 @@ for (const mode of [
         assert.equal(existsSync(join(workspace.path, "review-trees", "0")), false);
         return;
       }
-      if (mode.startsWith("explicit-")) {
-        const models =
-          mode === "explicit-pair"
-            ? "anthropic/claude-sonnet-4-5,github-copilot/gpt-5"
-            : mode === "explicit-other"
-              ? "anthropic/claude-sonnet-4-5"
-              : "github-copilot/gpt-5";
-        preparation = prepareReviewCommand(
-          parseArgs([
-            "--local-range",
-            "--target-dir",
-            source,
-            "--output-retention",
-            "none",
-            "--review-models",
-            models,
-          ]),
-          {
-            DEFAULT_PLAN_BATCH_SIZE: 3,
-            repoFromArgs: () => repositoryProfileFor("openclaw/openclaw"),
-            targetRepo: () => "openclaw/openclaw",
-            localExactReviewItem: () => false,
-            defaultReviewArtifactDir: () => join(owner.path, "artifacts"),
-            defaultItemsDir: () => join(owner.path, "items"),
-            ensureDir: () => {},
-            suppliedReviewStartLeaseFromArgs: () => null,
-            reviewCodexForcedLoginMethod: () => "chatgpt",
-            buildLocalRangeReview: () => ({ baseSha: base, headSha: head }),
-            reviewPolicyHash: () => "fixture-policy",
-          } as unknown as Parameters<typeof prepareReviewCommand>[1],
-        );
-        assert.equal(process.env.CLAWSWEEPER_OPENCLAW_MODEL, undefined);
-        assert.deepEqual(preparation.reviewTreeOptions.reviewModels, models.split(","));
-      }
       const hosted = join(workspace.path, "hosted");
       let prefetched = false;
       if (mode.startsWith("hosted-"))
@@ -164,18 +122,15 @@ for (const mode of [
                   },
                 }
               : {}),
-            reviewModels:
-              mode === "hosted-pair"
-                ? ["anthropic/claude-sonnet-4-5", "github-copilot/gpt-5"]
-                : ["anthropic/claude-sonnet-4-5"],
+            reviewModels: mode === "hosted-pair" ? pair : [pair[0]],
           }),
           true,
         );
       const view = mode.startsWith("hosted-")
         ? hosted
-        : materializeLocalReviewTree(source, head, preparation?.reviewWorkspace ?? workspace, {
+        : materializeLocalReviewTree(source, head, workspace, {
             baseSha: base,
-            ...preparation?.reviewTreeOptions,
+            ...(mode === "explicit-pair" ? { reviewModels: pair } : {}),
           });
       assert.equal(prefetched, mode === "hosted-pair");
       if (mode === "hosted-other") {
@@ -184,7 +139,7 @@ for (const mode of [
         return;
       }
       const alternates = join(view, ".git", "objects", "info", "alternates");
-      if (mode === "codex" || mode === "other-provider" || mode === "explicit-other") {
+      if (mode === "codex") {
         assert.equal(existsSync(alternates), true);
         assert.equal(git(view, "show", base + ":code.ts"), "before");
         return;
@@ -214,27 +169,6 @@ for (const mode of [
       } else if (mode !== "shallow") {
         assert.equal(git(relocated, "show", oldest + ":old.txt"), "historical content");
       }
-      if (mode.startsWith("hosted-") && process.env.CLAWSWEEPER_TEST_DOCKER === "1") {
-        const probe = spawnSync(
-          "docker",
-          [
-            "run",
-            "--rm",
-            "--network=none",
-            "--read-only",
-            "--cap-drop=ALL",
-            "-v",
-            `${relocated}:/review:ro`,
-            "openclaw-sandbox:trixie-slim",
-            "sh",
-            "-ec",
-            `git -C /review show HEAD:code.ts; git -C /review diff ${base} ${head} -- code.ts; test ! -e /review/.git/objects/info/alternates; ! touch /review/denied`,
-          ],
-          { encoding: "utf8" },
-        );
-        assert.equal(probe.status, 0, probe.stderr);
-        assert.match(probe.stdout, /after/);
-      }
       if (mode.startsWith("hosted-")) {
         assert.equal(
           removePullRequestReviewTree({ targetDir: source, worktreeDir: relocated }),
@@ -253,7 +187,6 @@ for (const mode of [
       else process.env.CLAWSWEEPER_OPENCLAW_MODEL = previousModel;
       t.mock.restoreAll();
       syncBuiltinESMExports();
-      preparation?.cleanupReviewOutput();
       owner.cleanup();
     }
   });

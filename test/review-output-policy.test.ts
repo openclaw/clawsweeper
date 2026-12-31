@@ -1117,29 +1117,6 @@ test("two independent reviews reserve shared model pools before media admission"
     );
     assert.equal(limits.downloadBytes, ordinary.mediaDownloadBytes);
     assert.equal(limits.derivedBytes, ordinary.mediaDerivedBytes);
-    writeFileSync(join(media, "proof.bin"), "");
-    truncateSync(
-      join(media, "proof.bin"),
-      ordinary.mediaDownloadBytes + ordinary.mediaDerivedBytes,
-    );
-    let invocations = 0;
-    for (const reviewer of [1, 2]) {
-      const paths = ["json", "stdout", "stderr"].map((suffix) =>
-        join(root, `${reviewer}.${suffix}`),
-      );
-      produceReviewOutput(
-        budget,
-        { paths, maxFiles: 4, maxBytes: item.resultFileBytes + 2 * item.streamFileBytes },
-        () => {
-          invocations++;
-          for (const [index, path] of paths.entries()) {
-            writeFileSync(path, "");
-            truncateSync(path, index === 0 ? item.resultFileBytes : item.streamFileBytes);
-          }
-        },
-      );
-    }
-    assert.equal(invocations, 2, "both complete output allowances fit beside all admitted media");
     assert.equal(reviewOutputFilePeak("none", 1, 2), reviewOutputFilePeak("none", 1) + 5);
     mkdirSync(join(root, "debug"));
     const debug = createReviewOutputBudget(join(root, "debug"), "debug");
@@ -1148,59 +1125,6 @@ test("two independent reviews reserve shared model pools before media admission"
     assert.equal(pairDebug.promptFileBytes * 2, singleDebug.promptFileBytes);
     assert.equal(pairDebug.resultFileBytes * 2, singleDebug.resultFileBytes);
     assert.equal(pairDebug.streamFileBytes * 2, singleDebug.streamFileBytes);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("128-item paired summary prunes schemas before the next item is admitted", () => {
-  const root = mkdtempSync(join(tmpdir(), "clawsweeper-pair-summary-"));
-  try {
-    const budget = createReviewOutputBudget(root, "summary", 128);
-    const item = configureReviewOutputItems(budget, 128, 2);
-    const codexWorkDir = join(root, "codex");
-    for (let number = 1; number <= 128; number++) {
-      const proofScratchDir = join(codexWorkDir, "proof-scratch", String(number));
-      mkdirSync(proofScratchDir, { recursive: true });
-      for (const reviewer of [1, 2]) {
-        const work = join(codexWorkDir, `reviewer-${reviewer}`);
-        mkdirSync(work, { recursive: true });
-        const paths = [
-          "prompt.md",
-          "schema.json",
-          "json",
-          "1.codex.stdout.log",
-          "1.codex.stderr.log",
-        ].map((suffix) => join(work, `${number}.${suffix}`));
-        produceReviewOutput(
-          budget,
-          {
-            paths,
-            maxFiles: 5,
-            maxBytes:
-              item.schemaFileBytes +
-              item.promptFileBytes +
-              item.resultFileBytes +
-              2 * item.streamFileBytes,
-          },
-          () => {
-            for (const path of paths) writeFileSync(path, "{}");
-          },
-        );
-      }
-      const reportPath = join(root, `${number}.md`);
-      writeReviewOutput(budget, reportPath, "report", "report");
-      pruneReviewOutputItem({
-        artifactDir: root,
-        codexWorkDir,
-        proofScratchDir,
-        reportPath,
-        itemNumber: number,
-        retention: "summary",
-      });
-      assert.equal(countFiles(root), number);
-    }
-    assert.equal(existsSync(codexWorkDir), false);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

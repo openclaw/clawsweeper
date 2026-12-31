@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -84,4 +85,32 @@ const selected = Array.isArray(responses)
 process.stdout.write(JSON.stringify(selected) + "\\n");
 `,
   );
+}
+
+export function prepareReviewRange(dir: string) {
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: dir });
+  writeFileSync(join(dir, "AGENTS.md"), "Keep this checkout read-only.\n");
+  for (const revision of ["base", "change"]) {
+    writeFileSync(
+      join(dir, "file.txt"),
+      "Review fixture content for the " + revision + " revision.\n",
+    );
+    git("add", ".");
+    git("commit", "-qm", revision);
+    if (revision === "base") git("branch", "base-ref");
+  }
+  return [
+    "review",
+    "--local-range",
+    "--target-repo",
+    "openclaw/clawsweeper",
+    "--target-dir",
+    dir,
+    "--base",
+    "base-ref",
+    "--output-retention",
+    "none",
+    "--result-format",
+    "json",
+  ];
 }
