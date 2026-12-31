@@ -746,7 +746,9 @@ test("saved reviews link only evidence files present at their pinned revision", 
       );
       assert.ok(output.includes("A tree object is not a pinned commit."));
       assert.ok(
-        destinations.has(`https://github.com/${reviewed.repo}/blob/${shortHeadSha}/src/pr-only.ts#L1`),
+        destinations.has(
+          `https://github.com/${reviewed.repo}/blob/${shortHeadSha}/src/pr-only.ts#L1`,
+        ),
       );
       assert.ok(
         destinations.has(
