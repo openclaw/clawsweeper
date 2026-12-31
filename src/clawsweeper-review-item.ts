@@ -190,7 +190,12 @@ export async function runPreparedReviewItem(
     onUsage?: (usage: ReviewTokenUsage | null) => void;
   },
   dependencies: PreparedReviewDependencies,
-  execution: { worker?: boolean; outputReserved?: boolean; deadline?: number } = {},
+  execution: {
+    sharedProof?: ReturnType<typeof prepareSandboxProofInput>;
+    worker?: boolean;
+    outputReserved?: boolean;
+    deadline?: number;
+  } = {},
 ): Promise<{
   decision: Decision;
   runtime: import("./clawsweeper-types.js").ReviewRuntime & { codexElapsedMs: number };
@@ -230,53 +235,67 @@ export async function runPreparedReviewItem(
         maxFiles: 10,
       },
       async () => {
-        const settled = await Promise.allSettled(
-          reviewModels.map((model, index) =>
-            runPreparedReviewItem(
-              {
-                ...ordinary,
-                model,
-                onUsage: (usage) => {
-                  usages[index] = usage;
-                },
-                ...(options.localOnly ? { localModel: model } : {}),
-                ...(agentRunner() === "openclaw"
-                  ? {
-                      openclawModel: model,
-                      sandboxOpenClaw: !options.localOnly,
-                      itemCodexProfile: { ...options.itemCodexProfile, reasoningEffort: "high" },
-                    }
-                  : {}),
-                disableDecisionRepair: true,
-                context: {
-                  ...structuredClone(options.context),
-                  ...(options.context[completeActivityContextSymbol]
+        const sharedProof =
+          agentRunner() === "openclaw" &&
+          (!options.localOnly || reviewModels.some((model) => model.startsWith("github-copilot/")))
+            ? prepareSandboxProofInput(
+                options.preparedMediaProof,
+                options.proofScratchDir,
+                options.outputBudget,
+              )
+            : undefined;
+        try {
+          const settled = await Promise.allSettled(
+            reviewModels.map((model, index) =>
+              runPreparedReviewItem(
+                {
+                  ...ordinary,
+                  model,
+                  onUsage: (usage) => {
+                    usages[index] = usage;
+                  },
+                  ...(options.localOnly ? { localModel: model } : {}),
+                  ...(agentRunner() === "openclaw"
                     ? {
-                        [completeActivityContextSymbol]: structuredClone(
-                          options.context[completeActivityContextSymbol],
-                        ),
+                        openclawModel: model,
+                        sandboxOpenClaw: !options.localOnly,
+                        itemCodexProfile: { ...options.itemCodexProfile, reasoningEffort: "high" },
                       }
                     : {}),
+                  disableDecisionRepair: true,
+                  context: {
+                    ...structuredClone(options.context),
+                    ...(options.context[completeActivityContextSymbol]
+                      ? {
+                          [completeActivityContextSymbol]: structuredClone(
+                            options.context[completeActivityContextSymbol],
+                          ),
+                        }
+                      : {}),
+                  },
+                  codexWorkDir: join(options.codexWorkDir, `reviewer-${index + 1}`),
+                  proofScratchDir: join(options.proofScratchDir, `reviewer-${index + 1}`),
                 },
-                codexWorkDir: join(options.codexWorkDir, `reviewer-${index + 1}`),
-                proofScratchDir: join(options.proofScratchDir, `reviewer-${index + 1}`),
-              },
-              dependencies,
-              {
-                worker: true,
-                outputReserved: true,
-                ...(deadline === undefined ? {} : { deadline }),
-              },
+                dependencies,
+                {
+                  ...(sharedProof ? { sharedProof } : {}),
+                  worker: true,
+                  outputReserved: true,
+                  ...(deadline === undefined ? {} : { deadline }),
+                },
+              ),
             ),
-          ),
-        );
-        options.onUsage?.(sumReviewTokenUsage(usages));
-        const rejected = settled.find((result) => result.status === "rejected");
-        if (rejected?.status === "rejected") throw rejected.reason;
-        return settled.map((result) => {
-          if (result.status === "rejected") throw result.reason;
-          return result.value;
-        });
+          );
+          options.onUsage?.(sumReviewTokenUsage(usages));
+          const rejected = settled.find((result) => result.status === "rejected");
+          if (rejected?.status === "rejected") throw rejected.reason;
+          return settled.map((result) => {
+            if (result.status === "rejected") throw result.reason;
+            return result.value;
+          });
+        } finally {
+          if (sharedProof?.inputDir) rmSync(sharedProof.inputDir, { recursive: true, force: true });
+        }
       },
     );
     const reviews: IndependentReview[] = results.map((result, index) => ({
@@ -374,8 +393,16 @@ export async function runPreparedReviewItem(
   const proofInput =
     agentRunner() === "openclaw" &&
     (options.sandboxOpenClaw ||
-      (options.openclawModel ?? options.localModel ?? model).startsWith("github-copilot/"))
-      ? prepareSandboxProofInput(preparedMediaProof, proofScratchDir, outputBudget)
+      (
+        options.openclawModel ??
+        reviewEnv.CLAWSWEEPER_OPENCLAW_MODEL ??
+        process.env.CLAWSWEEPER_OPENCLAW_MODEL ??
+        ""
+      )
+        .trim()
+        .startsWith("github-copilot/"))
+      ? (execution.sharedProof ??
+        prepareSandboxProofInput(preparedMediaProof, proofScratchDir, outputBudget))
       : { prepared: preparedMediaProof };
   let mountedProofDir: string | undefined;
   try {
@@ -522,7 +549,8 @@ export async function runPreparedReviewItem(
     return { decision, runtime, codexFailure, codexFailureRetryable, snapshotHash };
   } finally {
     if (mountedProofDir) rmSync(mountedProofDir, { recursive: true, force: true });
-    if (proofInput.inputDir) rmSync(proofInput.inputDir, { recursive: true, force: true });
+    if (!execution.sharedProof && proofInput.inputDir)
+      rmSync(proofInput.inputDir, { recursive: true, force: true });
   }
 }
 

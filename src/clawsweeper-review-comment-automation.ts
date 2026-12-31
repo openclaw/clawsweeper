@@ -239,6 +239,9 @@ export function reviewAutomationMarkersFromReport(
   }
   if (reviewed.independentReviews) {
     return withReviewState(
+      reviewed.securityReview.status === "needs_attention"
+        ? `<!-- clawsweeper-security:security-sensitive ${baseAttrs} -->`
+        : "",
       `<!-- clawsweeper-verdict:advisory ${baseAttrs}${handoffAttr}${sinceAttr} hold=${awaitingMaintainer ? "maintainer_decision" : "blocked"} -->`,
     );
   }

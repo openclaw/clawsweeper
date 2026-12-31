@@ -759,20 +759,12 @@ export function renderReviewCommentFromReport(
         "No model consolidation or consensus. Close and work automation are disabled for this mode.",
         readiness ? `## Merge readiness\n\n${readiness.state}` : "",
         "Publication excerpts follow; full original decisions remain in the stored review record.",
-        ...reviews.map(
-          (review) =>
-            `## Reviewer ${review.reviewer}\n\n` +
-            boundedPairSection(
-              renderReviewCommentFromReport(
-                reportForIndependentReview(markdown, review),
-                review.decision.closeReason,
-                {
-                  ...(options.destination ? { destination: options.destination } : {}),
-                  suppressAutomationMarkers: true,
-                },
-              ),
-              14 * 1024,
-            ),
+        ...reviews.map((review) =>
+          [
+            `## Reviewer ${review.reviewer}`,
+            `Requested model: ${review.requestedModel}. Executed model: unverified. Status: ${review.status}.`,
+            "Publication excerpt; full original retained in the stored review record.",
+          ].join("\n\n"),
         ),
         combinedFindings,
         historyBlock,

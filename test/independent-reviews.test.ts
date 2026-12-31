@@ -491,6 +491,35 @@ test("paired publication preserves handback without routing trusted automation",
     /handback=ready_for_maintainer_look handoff_reviewed_at=2026-11-01T00:00:00.000Z/,
   );
   const subject = 42;
+  const protectedPair = reduceIndependentReviews(
+    [
+      review(
+        1,
+        decision({
+          securityReview: {
+            status: "needs_attention",
+            summary: "Ownership requires review.",
+            concerns: [
+              {
+                title: "Ownership boundary",
+                body: "Restore the authorization guard.",
+                severity: "high",
+                confidenceScore: 0.9,
+                file: "src/retry.ts",
+                line: 12,
+              },
+            ],
+          },
+        }),
+      ),
+      review(2),
+    ],
+    snapshot,
+    neutral(),
+  );
+  const protectedBody = renderReviewCommentFromReport(report(protectedPair), "none");
+  assert.match(protectedBody, /<!-- clawsweeper-security:security-sensitive /);
+  assert.match(protectedBody, /<!-- clawsweeper-verdict:advisory /);
   const markedBody = markedReviewCommentForTest(subject, body);
   assert.match(markedBody, /<!-- clawsweeper-verdict:advisory /);
   assert.equal(
@@ -540,6 +569,12 @@ test("oversized paired publication retains attributed findings below 60 KiB and 
     assert.ok(Buffer.byteLength(markedReviewCommentForTest(42, comment), "utf8") < 60 * 1024);
     assert.match(comment, /## Reviewer 1/);
     assert.match(comment, /## Reviewer 2/);
+    for (const review of reviews)
+      assert.ok(
+        comment.includes(
+          `Requested model: ${review.requestedModel}. Executed model: unverified. Status: ${review.status}.`,
+        ),
+      );
     assert.match(comment, /Distinct reviewer 1 defect/);
     assert.match(comment, /Distinct reviewer 2 defect/);
     assert.match(comment, /full original retained in the stored review record/);
