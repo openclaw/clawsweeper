@@ -60,7 +60,7 @@ test("the apply validates the close from the review record", () => {
   assert.deepEqual(validate(rejected).result, {
     ok: false,
     actionTaken: "skipped_invalid_decision",
-    reason: "implemented_on_main requires evidence with repository, file and sha",
+    reason: "implemented_on_main requires source evidence with file and sha",
   });
 });
 

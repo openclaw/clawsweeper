@@ -802,9 +802,9 @@ mapping.
 
 Before saving a review, target-repository file citations are checked against their
 pinned Git commits. Unavailable commit/path pairs and non-commit object IDs remain
-plain text rather than acquiring a source link. Evidence without a repository
-identity cannot qualify an implementation close. Inline filenames only inherit an
-entry's source identity when they name that entry's file; unrelated example
+plain text rather than acquiring a source link. Evidence explicitly marked
+`repo: null` cannot qualify an implementation close. Inline filenames only inherit
+an entry's source identity when they name that entry's file; unrelated example
 filenames stay plain text.
 
 Older reports without an explicit repository retain same-repository behavior,
