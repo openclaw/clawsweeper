@@ -390,7 +390,7 @@ export async function runPreparedReviewItem(
           resolvePull: resolveProvenancePull,
         })
       : undefined;
-  const proofInput =
+  const sandboxedOpenClaw =
     agentRunner() === "openclaw" &&
     (options.sandboxOpenClaw ||
       (
@@ -400,10 +400,11 @@ export async function runPreparedReviewItem(
         ""
       )
         .trim()
-        .startsWith("github-copilot/"))
-      ? (execution.sharedProof ??
-        prepareSandboxProofInput(preparedMediaProof, proofScratchDir, outputBudget))
-      : { prepared: preparedMediaProof };
+        .startsWith("github-copilot/"));
+  const proofInput = sandboxedOpenClaw
+    ? (execution.sharedProof ??
+      prepareSandboxProofInput(preparedMediaProof, proofScratchDir, outputBudget))
+    : { prepared: preparedMediaProof };
   let mountedProofDir: string | undefined;
   try {
     if (proofInput.inputDir) {
@@ -427,7 +428,9 @@ export async function runPreparedReviewItem(
         localRange,
         ...mediaProofRuntimeHints(proofScratchDir, proofInput.prepared),
         targetDir: reviewOpenclawDir,
-        ...reviewNetworkCapability(sandboxMode, reviewEnv),
+        ...(sandboxedOpenClaw
+          ? { networkCapability: "none" as const, hasGitHubToken: false }
+          : reviewNetworkCapability(sandboxMode, reviewEnv)),
         ...(provenanceEvidence ? { provenanceEvidence } : {}),
         ...(historyCoverage ? { historyCoverage } : {}),
       },

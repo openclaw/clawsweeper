@@ -1308,37 +1308,40 @@ test("configured routes retain only their own provider block and API key referen
   const root = mkdtempSync(join(tmpdir(), "clawsweeper-configured-route-"));
   try {
     const recordPath = join(root, "record.json");
-    const result = runOpenclawProcess({
-      label: "custom-route",
-      prompt: "Review",
-      model: "custom/test",
-      cwd: root,
-      timeoutMs: 10000,
-      env: {
-        ...process.env,
-        CLAWSWEEPER_OPENCLAW_BIN: fakeOpenclaw(root),
-        OPENCLAW_TEST_RECORD: recordPath,
-        OPENAI_API_KEY: "synthetic-custom",
-        KIMI_API_KEY: "synthetic-unrelated",
-        CLAWSWEEPER_OPENCLAW_PROVIDERS_JSON: JSON.stringify({
-          custom: {
-            apiKey: "${OPENAI_API_KEY}",
-            baseUrl: "https://example.invalid",
-            models: [{ id: "test" }],
-          },
-          kimi: {
-            apiKey: "${KIMI_API_KEY}",
-            baseUrl: "https://example.invalid",
-            models: [{ id: "k3" }],
-          },
-        }),
-      },
-    });
-    assert.equal(result.status, 0, result.error?.message);
-    const record = JSON.parse(readFileSync(recordPath, "utf8"));
-    assert.deepEqual(Object.keys(record.config.models.providers), ["custom"]);
-    assert.equal(record.env.OPENAI_API_KEY, "synthetic-custom");
-    assert.equal(record.env.KIMI_API_KEY, null);
+    for (const direct of ["synthetic-custom", undefined]) {
+      const result = runOpenclawProcess({
+        label: "custom-route",
+        prompt: "Review",
+        model: "custom/test",
+        cwd: root,
+        timeoutMs: 10000,
+        env: {
+          ...process.env,
+          CLAWSWEEPER_OPENCLAW_BIN: fakeOpenclaw(root),
+          OPENCLAW_TEST_RECORD: recordPath,
+          OPENAI_API_KEY: direct,
+          CLAWSWEEPER_OPENCLAW_OPENAI_KEY: "synthetic-custom",
+          KIMI_API_KEY: "synthetic-unrelated",
+          CLAWSWEEPER_OPENCLAW_PROVIDERS_JSON: JSON.stringify({
+            custom: {
+              apiKey: "${OPENAI_API_KEY}",
+              baseUrl: "https://example.invalid",
+              models: [{ id: "test" }],
+            },
+            kimi: {
+              apiKey: "${KIMI_API_KEY}",
+              baseUrl: "https://example.invalid",
+              models: [{ id: "k3" }],
+            },
+          }),
+        },
+      });
+      assert.equal(result.status, 0, result.error?.message);
+      const record = JSON.parse(readFileSync(recordPath, "utf8"));
+      assert.deepEqual(Object.keys(record.config.models.providers), ["custom"]);
+      assert.equal(record.env.OPENAI_API_KEY, "synthetic-custom");
+      assert.equal(record.env.KIMI_API_KEY, null);
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

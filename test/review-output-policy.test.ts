@@ -1111,7 +1111,10 @@ test("two independent reviews reserve shared model pools before media admission"
     const limits = reviewOutputMediaLimits(budget, media);
     const staged = reviewOutputMediaLimits(budget, media, true);
     assert.equal(staged.files, Math.floor(limits.files / 2));
-    assert.ok((staged.downloadBytes + staged.derivedBytes) * 2 <= budget.mediaMaxBytes);
+    assert.ok(
+      (staged.downloadBytes + staged.derivedBytes) * 2 + staged.metadataBytes <=
+        budget.mediaMaxBytes,
+    );
     assert.equal(limits.downloadBytes, ordinary.mediaDownloadBytes);
     assert.equal(limits.derivedBytes, ordinary.mediaDerivedBytes);
     writeFileSync(join(media, "proof.bin"), "");

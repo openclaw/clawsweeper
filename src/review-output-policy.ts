@@ -606,22 +606,24 @@ export function reviewOutputMediaLimits(
   // Preserve the non-media pools before admitting another download/transcode.
   // Limits describe retained managed output, not a disk quota for child processes.
   // Sandbox workers share one additional read-only staging copy.
+  const metadataBytes = Math.max(
+    0,
+    budget.item.metadataBytes -
+      [...budget.metadata.keys()].reduce((sum, path) => sum + (inventory.get(path) ?? 0), 0),
+  );
   const copies = reserveStaging ? 2 : 1;
   const remaining = Math.floor(
     Math.max(
       0,
-      Math.min(budget.mediaMaxBytes - existingBytes - mediaBytes, budget.maxBytes - totals.bytes),
+      Math.min(budget.mediaMaxBytes - existingBytes - mediaBytes, budget.maxBytes - totals.bytes) -
+        (reserveStaging ? metadataBytes : 0),
     ) / copies,
   );
   const downloadBytes = Math.min(budget.item.mediaDownloadBytes, Math.floor(remaining * 0.8));
   return {
     downloadBytes,
     derivedBytes: Math.min(budget.item.mediaDerivedBytes, remaining - downloadBytes),
-    metadataBytes: Math.max(
-      0,
-      budget.item.metadataBytes -
-        [...budget.metadata.keys()].reduce((sum, path) => sum + (inventory.get(path) ?? 0), 0),
-    ),
+    metadataBytes,
     files: Math.floor(
       Math.max(
         0,

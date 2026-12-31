@@ -754,33 +754,43 @@ export function renderReviewCommentFromReport(
     ];
     let publicBody = body.filter(Boolean).join("\n\n");
     if (Buffer.byteLength(publicBody, "utf8") > 56 * 1024) {
+      const checklist: string[] = [];
+      let remaining = 6144;
+      for (const item of readiness?.items ?? []) {
+        let line = publicBeforeMergeBlock([item]);
+        if (Buffer.byteLength(line) > 768)
+          line = publicBeforeMergeBlock([
+            {
+              state: item.state,
+              label: item.label,
+              detail: Array.from(item.detail).slice(0, 120).join("") + "… See stored review.",
+            },
+          ]);
+        if (Buffer.byteLength(line) > remaining) continue;
+        checklist.push(line);
+        remaining -= Buffer.byteLength(line) + 1;
+      }
+      if (readiness && checklist.length < readiness.items.length)
+        checklist.push(
+          "Resolve additional requirements in the stored review record before merging.",
+        );
       publicBody = [
         body[0],
         "No model consolidation or consensus. Close and work automation are disabled for this mode.",
         readiness ? `## Merge readiness\n\n${readiness.state}` : "",
+        ...(checklist.length ? ["## Before merge", checklist.join("\n")] : []),
         "Publication excerpts follow; full original decisions remain in the stored review record.",
         ...reviews.map((review) => {
-          const items = readiness
-            ? pullRequestReviewReadinessFromReport(
-                reportForIndependentReview(markdown, review),
-                options.destination,
-              ).items
-            : [];
-          const checklist: string[] = [];
-          let remaining = 3072;
-          for (const item of items) {
-            const line = publicBeforeMergeBlock([item]);
-            if (Buffer.byteLength(line) > remaining) continue;
-            checklist.push(line);
-            remaining -= Buffer.byteLength(line) + 1;
-          }
-          if (checklist.length < items.length)
-            checklist.push("Additional requirements in the stored review record.");
+          const decision = review.decision.maintainerDecision;
           return [
             `## Reviewer ${review.reviewer}`,
             `Requested model: ${review.requestedModel}. Executed model: unverified. Status: ${review.status}.`,
             "Publication excerpt; full original retained in the stored review record.",
-            ...(items.length ? ["### Before merge", checklist.join("\n")] : []),
+            ...(decision?.required
+              ? [
+                  `Maintainer decision: ${publicInlineText(Array.from(decision.question).slice(0, 240).join(""))}`,
+                ]
+              : []),
           ].join("\n\n");
         }),
         combinedFindings,

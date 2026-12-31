@@ -1,4 +1,5 @@
 import type { Args } from "./clawsweeper-args.js";
+import { AUTHORITY_CHAIN_PROOF_MARKER } from "./clawsweeper-policy.js";
 import type { Decision } from "./clawsweeper-types.js";
 import { UserFacingCommandError } from "./command.js";
 import { stableJson, compareCodeUnits } from "./stable-json.js";
@@ -224,7 +225,11 @@ export function reduceIndependentReviews(
     },
     realBehaviorProof: {
       status: proofStatus,
-      summary: "See attributed independent proof assessments.",
+      summary: decisions.some((d) =>
+        d.realBehaviorProof.summary.trim().startsWith(AUTHORITY_CHAIN_PROOF_MARKER),
+      )
+        ? `${AUTHORITY_CHAIN_PROOF_MARKER} See attributed independent proof assessments.`
+        : "See attributed independent proof assessments.",
       evidenceKind:
         complete &&
         decisions.every(

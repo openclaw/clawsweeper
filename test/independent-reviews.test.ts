@@ -598,3 +598,10 @@ test("oversized paired publication retains attributed findings below 60 KiB and 
   assert.equal(JSON.stringify(readReviewRecord(markdown)!.decision), original);
   assert.deepEqual(readReviewRecord(markdown)!.decision.independentReviews, reviews);
 });
+
+test("either reviewer can require authority proof on the aggregate", () => {
+  const second = review(2);
+  second.decision.realBehaviorProof.summary = "Authority-chain proof required: verify delivery.";
+  const result = reduceIndependentReviews([review(1), second], snapshot, neutral());
+  assert.match(result.realBehaviorProof.summary, /^Authority-chain proof required:/);
+});

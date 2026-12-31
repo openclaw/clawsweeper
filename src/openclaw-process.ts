@@ -573,7 +573,7 @@ function providerEnvironment({ model, env }: OpenClawProcessOptions): NodeJS.Pro
   }
   const picked: NodeJS.ProcessEnv = {};
   for (const name of names) if (env[name] !== undefined) picked[name] = env[name];
-  if (provider === "openai" && !picked.OPENAI_API_KEY && env.CLAWSWEEPER_OPENCLAW_OPENAI_KEY)
+  if (names.has("OPENAI_API_KEY") && !picked.OPENAI_API_KEY && env.CLAWSWEEPER_OPENCLAW_OPENAI_KEY)
     picked.OPENAI_API_KEY = env.CLAWSWEEPER_OPENCLAW_OPENAI_KEY;
   return picked;
 }
