@@ -642,6 +642,7 @@ test("saved reviews link only evidence files present at their pinned revision", 
     runGit("add", ".");
     runGit("commit", "-qm", "proposed source");
     const headSha = runGit("rev-parse", "HEAD");
+    const shortHeadSha = headSha.slice(0, 12);
     const reviewed = item({ kind: "pull_request" });
     const primary = {
       repo: reviewed.repo,
@@ -685,7 +686,7 @@ test("saved reviews link only evidence files present at their pinned revision", 
                   ...primary,
                   label: "PR source",
                   file: "src/pr-only.ts",
-                  sha: headSha,
+                  sha: shortHeadSha,
                   detail: "The proposed source.",
                 },
                 dependencyEvidence,
@@ -745,7 +746,7 @@ test("saved reviews link only evidence files present at their pinned revision", 
       );
       assert.ok(output.includes("A tree object is not a pinned commit."));
       assert.ok(
-        destinations.has(`https://github.com/${reviewed.repo}/blob/${headSha}/src/pr-only.ts#L1`),
+        destinations.has(`https://github.com/${reviewed.repo}/blob/${shortHeadSha}/src/pr-only.ts#L1`),
       );
       assert.ok(
         destinations.has(

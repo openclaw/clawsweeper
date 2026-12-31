@@ -191,7 +191,7 @@ export function readPinnedReviewFiles(
   const files = new Map<string, string>();
   const requested = new Set(paths);
   if (
-    !objectId(sha) ||
+    (!objectId(sha) && !/^[0-9a-f]{7,40}$/i.test(sha)) ||
     !requested.size ||
     readReviewGit(targetDir, ["cat-file", "-t", sha])?.toString("utf8").trim() !== "commit"
   )
