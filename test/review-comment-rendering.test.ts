@@ -721,13 +721,16 @@ test("saved reviews link only evidence files present at their pinned revision", 
     );
     assert.equal(saved, reportMarkdown);
     const comment = renderReviewCommentFromReport(saved, "none");
+    assert.ok(saved.includes(primary.detail));
+    assert.ok(
+      markdownLinkDestinations(comment).has(
+        `https://github.com/${reviewed.repo}/blob/${mainSha}/src/current.ts#L2`,
+      ),
+    );
     for (const output of [saved, comment]) {
       const destinations = markdownLinkDestinations(output);
       assert.ok(
         destinations.has(`https://github.com/${reviewed.repo}/blob/${mainSha}/src/current.ts#L1`),
-      );
-      assert.ok(
-        destinations.has(`https://github.com/${reviewed.repo}/blob/${mainSha}/src/current.ts#L2`),
       );
       assert.equal(
         [...destinations].some((url) => url.includes(`/blob/${treeSha}/`)),
