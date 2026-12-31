@@ -140,7 +140,7 @@ test("Copilot credentials and unreleased CLI selection stay Windows Node opt-in 
   );
   assert.equal(
     sandboxSetup.with["copilot-sandbox"],
-    "${{ env.CLAWSWEEPER_RUNNER == 'openclaw' && 'true' || 'false' }}",
+    "${{ env.CLAWSWEEPER_RUNNER == 'openclaw' && steps.target.outputs.target_repo == 'openclaw/openclaw-windows-node' && steps.target.outputs.review_models != '' && 'true' || 'false' }}",
   );
   assert.match(review.env.COPILOT_GITHUB_TOKEN, /secrets\.COPILOT_GITHUB_TOKEN/);
   assert.doesNotMatch(review.env.COPILOT_GITHUB_TOKEN, /secrets\.GITHUB_TOKEN|target-read-token/);
@@ -149,7 +149,7 @@ test("Copilot credentials and unreleased CLI selection stay Windows Node opt-in 
   );
   assert.equal(
     setup.with["openclaw-source-ref"],
-    "${{ env.CLAWSWEEPER_RUNNER == 'openclaw' && steps.target.outputs.review_models != '' && steps.target.outputs.target_repo == 'openclaw/openclaw-windows-node' && (vars.CLAWSWEEPER_WINDOWS_NODE_OPENCLAW_SOURCE_REF || contains(steps.target.outputs.review_models, 'github-copilot/') && '549595ba6d2e089cf880d185e10a51cb3e64c987') || '' }}",
+    "${{ env.CLAWSWEEPER_RUNNER == 'openclaw' && steps.target.outputs.review_models != '' && steps.target.outputs.target_repo == 'openclaw/openclaw-windows-node' && (vars.CLAWSWEEPER_WINDOWS_NODE_OPENCLAW_SOURCE_REF || '549595ba6d2e089cf880d185e10a51cb3e64c987') || '' }}",
   );
   assert.match(setup.with["openclaw-source-ref"], /steps\.target\.outputs\.review_models != ''/);
   assert.match(

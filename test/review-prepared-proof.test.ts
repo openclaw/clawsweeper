@@ -185,6 +185,8 @@ for (const retention of ["none", "summary", "debug"] as const) {
       process.env.CLAWSWEEPER_RUNNER = "openclaw";
       try {
         const summaryPath = join(owner.path, "summary.md");
+        const checkout = join(owner.path, "checkout");
+        mkdirSync(join(checkout, ".git"), { recursive: true });
         writeFileSync(summaryPath, "proof");
         const budget = createReviewOutputBudget(owner.path, retention);
         const failure = new Error("controlled fixture failure");
@@ -213,7 +215,9 @@ for (const retention of ["none", "summary", "debug"] as const) {
             itemSnapshotHash: () => "fixture",
             runCodex: (options) => {
               observed = true;
-              assert.ok(existsSync(options.reviewEnv!.CLAWSWEEPER_PROOF_INPUT_DIR!));
+              const bound = options.reviewEnv!.CLAWSWEEPER_PROOF_INPUT_DIR!;
+              assert.ok(bound.startsWith(join(checkout, ".git", "clawsweeper-proof-")));
+              assert.equal(readFileSync(join(bound, "0-summary.md"), "utf8"), "proof");
               if (outcome === "run-failure") throw failure;
               return decision;
             },
@@ -245,7 +249,8 @@ for (const retention of ["none", "summary", "debug"] as const) {
             localOnly: false,
             localRange: false,
             sourceCheckout: owner.path,
-            reviewOpenclawDir: owner.path,
+            reviewOpenclawDir: checkout,
+            sandboxOpenClaw: true,
             reviewTreesDir: owner.path,
             additionalPrompt: "",
             proofScratchDir: join(owner.path, "scratch"),
@@ -270,7 +275,8 @@ for (const retention of ["none", "summary", "debug"] as const) {
         if (outcome === "prompt-failure") await assert.rejects(result, failure);
         else await result;
         assert.equal(observed, outcome !== "prompt-failure");
-        assert.deepEqual(readdirSync(owner.path), ["summary.md"]);
+        assert.deepEqual(readdirSync(owner.path).sort(), ["checkout", "summary.md"]);
+        assert.deepEqual(readdirSync(join(checkout, ".git")), []);
       } finally {
         if (previous === undefined) delete process.env.CLAWSWEEPER_RUNNER;
         else process.env.CLAWSWEEPER_RUNNER = previous;

@@ -20,6 +20,7 @@ const OPENCLAW_READ_RECEIPT_PLUGIN_PATH = fileURLToPath(
 const STDERR_FAILURE_TAIL_BYTES = 8 * 1024;
 
 interface SerializedProcessResult {
+  sandboxCleanupComplete?: boolean;
   status: number | null;
   signal: NodeJS.Signals | null;
   error?: { message: string; code?: string };
@@ -41,12 +42,14 @@ export interface OpenClawProcessOptions {
   stderrPath?: string;
   detached?: boolean;
   localReview?: boolean;
+  sandboxOpenClaw?: boolean;
   checkoutInspection?: { expectedText: string; expectedPath: string };
 }
 
 export function runOpenclawProcess(options: OpenClawProcessOptions): CodexProcessResult {
   const stateDir = mkdtempSync(join(tmpdir(), "clawsweeper-openclaw-process-"));
-  const sandboxed = !options.localReview || options.model.trim().startsWith("github-copilot/");
+  const sandboxed =
+    options.sandboxOpenClaw === true || options.model.trim().startsWith("github-copilot/");
   const retainedSandboxWorkspace = sandboxed
     ? options.env.CLAWSWEEPER_PROOF_SCRATCH_DIR
     : undefined;
@@ -54,6 +57,7 @@ export function runOpenclawProcess(options: OpenClawProcessOptions): CodexProces
     ? retainedSandboxWorkspace || mkdtempSync(join(tmpdir(), "clawsweeper-tool-sandbox-"))
     : undefined;
   let sandboxEnv: NodeJS.ProcessEnv | undefined;
+  let sandboxCleanupComplete = false;
   const configPath = join(stateDir, "openclaw.json");
   const promptPath = join(stateDir, "prompt.md");
   const workerOptionsPath = join(stateDir, "worker-options.json");
@@ -143,7 +147,9 @@ export function runOpenclawProcess(options: OpenClawProcessOptions): CodexProces
           worker.signal,
         );
       }
-      const processResult = deserializeResult(JSON.parse(readFileSync(resultPath, "utf8")));
+      const serialized: SerializedProcessResult = JSON.parse(readFileSync(resultPath, "utf8"));
+      sandboxCleanupComplete = serialized.sandboxCleanupComplete === true;
+      const processResult = deserializeResult(serialized);
       if (worker.error) return { ...processResult, error: worker.error };
       return normalizeOpenclawResult(
         processResult,
@@ -164,7 +170,7 @@ export function runOpenclawProcess(options: OpenClawProcessOptions): CodexProces
     } catch (error) {
       return failedResult(error instanceof Error ? error : new Error(String(error)));
     } finally {
-      if (sandboxRoot && sandboxEnv) {
+      if (sandboxRoot && sandboxEnv && !sandboxCleanupComplete) {
         try {
           const invocation = resolveSpawnCommand(
             options.env.CLAWSWEEPER_OPENCLAW_BIN?.trim() || "openclaw",
@@ -179,15 +185,31 @@ export function runOpenclawProcess(options: OpenClawProcessOptions): CodexProces
             encoding: "utf8",
             timeout: 30_000,
           });
-          if (cleanup.error || cleanup.status !== 0)
-            cleanupError = new Error("OpenClaw sandbox cleanup failed; review result rejected.");
+          sandboxCleanupComplete = !cleanup.error && cleanup.status === 0;
         } catch {
+          sandboxCleanupComplete = false;
+        }
+        if (!sandboxCleanupComplete) {
           cleanupError = new Error("OpenClaw sandbox cleanup failed; review result rejected.");
+          console.error(`[review] OpenClaw sandbox cleanup state retained locally at ${stateDir}`);
         }
       }
-      rmSync(stateDir, { recursive: true, force: true });
-      if (sandboxRoot && !retainedSandboxWorkspace)
-        rmSync(sandboxRoot, { recursive: true, force: true });
+      if (cleanupError) {
+        for (const path of [
+          configPath,
+          promptPath,
+          workerOptionsPath,
+          resultPath,
+          receiptPath,
+          join(stateDir, "stdout.log"),
+          join(stateDir, "stderr.log"),
+        ])
+          rmSync(path, { force: true });
+      } else {
+        rmSync(stateDir, { recursive: true, force: true });
+        if (sandboxRoot && !retainedSandboxWorkspace)
+          rmSync(sandboxRoot, { recursive: true, force: true });
+      }
     }
   })();
   return cleanupError ? failedResult(cleanupError, 1) : result;

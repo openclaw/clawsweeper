@@ -1,3 +1,4 @@
+import { parseTrustedAutomation } from "../dist/repair/comment-router/admission.js";
 import { durableReviewCausalIdentityFromBody } from "../dist/clawsweeper-review-comment-state.js";
 import { prStatusLabelKindFromReport } from "../dist/clawsweeper-label-policy.js";
 import {
@@ -465,7 +466,7 @@ test("paired history round-trips both attributed findings for hosted and item-ze
   }
 });
 
-test("paired same-head contributor handback retains the prior maintainer assignment", () => {
+test("paired publication preserves handback without routing trusted automation", () => {
   const aggregate = reduceIndependentReviews(
     [review(1, decision({ reviewFindings: [reviewFinding({ priority: 1 })] })), review(2)],
     snapshot,
@@ -490,6 +491,15 @@ test("paired same-head contributor handback retains the prior maintainer assignm
     /handback=ready_for_maintainer_look handoff_reviewed_at=2026-11-01T00:00:00.000Z/,
   );
   const subject = 42;
+  const markedBody = markedReviewCommentForTest(subject, body);
+  assert.match(markedBody, /<!-- clawsweeper-verdict:advisory /);
+  assert.equal(
+    parseTrustedAutomation(
+      { user: { login: "clawsweeper" }, body: markedBody },
+      { trustedAuthors: new Set(["clawsweeper"]) },
+    ),
+    null,
+  );
   assert.deepEqual(
     durableReviewCausalIdentityFromBody(markedReviewCommentForTest(subject, body), subject)
       ?.handback,
@@ -534,6 +544,18 @@ test("oversized paired publication retains attributed findings below 60 KiB and 
     assert.match(comment, /Distinct reviewer 2 defect/);
     assert.match(comment, /full original retained in the stored review record/);
     assert.doesNotMatch(comment, /\uFFFD/);
+    const previousBody =
+      destination === "publication" ? markedReviewCommentForTest(42, comment) : comment;
+    const cycle = reviewHistoryCycleFromCommentBody(previousBody);
+    assert.ok(cycle?.findings.some((title) => title.includes("Distinct reviewer 1 defect")));
+    assert.ok(cycle?.findings.some((title) => title.includes("Distinct reviewer 2 defect")));
+    const next = renderReviewCommentFromReport(
+      replaceFrontMatterValue(markdown, "reviewed_at", "2026-12-30T12:00:00.000Z"),
+      "none",
+      { destination, previousReviewCommentBody: previousBody },
+    );
+    assert.equal(parseReviewHistory(next).totalCompletedCycles, 1);
+    assert.ok(Buffer.byteLength(markedReviewCommentForTest(42, next), "utf8") < 60 * 1024);
   }
   assert.equal(JSON.stringify(readReviewRecord(markdown)!.decision), original);
   assert.deepEqual(readReviewRecord(markdown)!.decision.independentReviews, reviews);

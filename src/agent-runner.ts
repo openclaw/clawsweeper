@@ -27,6 +27,7 @@ export interface RunAgentProcessOptions {
   model: string;
   localModel?: string | null;
   localReview?: boolean;
+  sandboxOpenClaw?: boolean;
   reasoningEffort?: string;
   cwd: string;
   env: NodeJS.ProcessEnv;
@@ -147,6 +148,7 @@ export function runAgentProcess(options: RunAgentProcessOptions): CodexProcessRe
   const rawResult = runOpenclawProcess({
     detached,
     localReview: options.localReview === true,
+    sandboxOpenClaw: options.sandboxOpenClaw === true,
     label: options.label,
     prompt,
     model,
@@ -190,6 +192,8 @@ export function runAgentCheckoutInspection(options: {
   scanSource: AgentScanSource;
   initialPrompt: string;
   schemaPath?: string;
+  localReview?: boolean;
+  sandboxOpenClaw?: boolean;
 }): CodexProcessResult {
   const deadlineAt = Date.now() + options.timeoutMs;
   const remainingMs = () => {
@@ -245,6 +249,8 @@ export function runAgentCheckoutInspection(options: {
       cwd: options.cwd,
       env,
       timeoutMs: Math.min(remainingMs(), OPENCLAW_CHECKOUT_INSPECTION_TIMEOUT_MS),
+      localReview: options.localReview === true,
+      sandboxOpenClaw: options.sandboxOpenClaw === true,
       checkoutInspection: { expectedText: challenge.text, expectedPath: challenge.path },
     });
   }

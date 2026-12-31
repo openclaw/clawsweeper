@@ -146,6 +146,7 @@ for (const mode of [
         assert.deepEqual(preparation.reviewTreeOptions.reviewModels, models.split(","));
       }
       const hosted = join(workspace.path, "hosted");
+      let prefetched = false;
       if (mode.startsWith("hosted-"))
         assert.equal(
           materializePullRequestReviewTree({
@@ -154,6 +155,15 @@ for (const mode of [
             itemNumber: 123,
             headSha: head,
             baseSha: base,
+            ...(mode === "hosted-pair"
+              ? {
+                  beforeMaterialize: () => {
+                    assert.equal(existsSync(hosted), false);
+                    assert.equal(git(source, "show", oldest + ":old.txt"), "historical content");
+                    prefetched = true;
+                  },
+                }
+              : {}),
             reviewModels:
               mode === "hosted-pair"
                 ? ["anthropic/claude-sonnet-4-5", "github-copilot/gpt-5"]
@@ -167,6 +177,12 @@ for (const mode of [
             baseSha: base,
             ...preparation?.reviewTreeOptions,
           });
+      assert.equal(prefetched, mode === "hosted-pair");
+      if (mode === "hosted-other") {
+        assert.match(readFileSync(join(view, ".git"), "utf8"), /^gitdir:/);
+        assert.equal(git(view, "show", base + ":code.ts"), "before");
+        return;
+      }
       const alternates = join(view, ".git", "objects", "info", "alternates");
       if (mode === "codex" || mode === "other-provider" || mode === "explicit-other") {
         assert.equal(existsSync(alternates), true);

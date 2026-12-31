@@ -68,6 +68,7 @@ child.once("close", (status, signal) => {
   clearTimeout(timeout);
   closeCodexOutputCapture(stdout);
   closeCodexOutputCapture(stderr);
+  let sandboxCleanupComplete = false;
   if (options.cleanupSandbox) {
     const cleanupInvocation = resolveSpawnCommand(
       options.command,
@@ -82,14 +83,14 @@ child.once("close", (status, signal) => {
       ...(cleanupInvocation.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       timeout: 30_000,
     });
-    if (cleanup.error || cleanup.status !== 0)
-      spawnError = new Error("OpenClaw sandbox cleanup failed; review result rejected.");
+    sandboxCleanupComplete = !cleanup.error && cleanup.status === 0;
   }
   writeFileSync(
     options.resultPath,
     JSON.stringify({
       status,
       signal,
+      sandboxCleanupComplete,
       ...(timeoutError || spawnError
         ? { error: serializedError(timeoutError ?? spawnError!) }
         : {}),

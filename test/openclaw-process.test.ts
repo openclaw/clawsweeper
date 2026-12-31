@@ -248,6 +248,7 @@ test("OpenClaw checkout inspection requires structured read evidence", () => {
   try {
     const result = runOpenclawProcess({
       label: "checkout-inspection",
+      sandboxOpenClaw: true,
       prompt: "Read the challenged line.",
       model: "openai/test",
       cwd: root,
@@ -1106,7 +1107,7 @@ test("Copilot tools require a no-network Docker sandbox and isolated production 
     const cleanup = JSON.parse(readFileSync(recordPath + ".cleanup", "utf8"));
     assert.deepEqual(cleanup.args, ["sandbox", "recreate", "--all", "--force"]);
     assert.equal(cleanup.stateDir, record.stateDir);
-    assert.equal(cleanup.count, 2);
+    assert.equal(cleanup.count, 1);
     assert.equal(existsSync(record.stateDir), false);
     assert.equal(sandbox.workspaceRoot, join(root, "proof"));
   } finally {
@@ -1155,6 +1156,15 @@ test("Copilot inspection accepts only the exact mapped checkout read and fails c
     });
     assert.equal(result.status, 1);
     assert.match(result.error?.message ?? "", /cleanup failed/);
+    const record = JSON.parse(readFileSync(recordPath, "utf8"));
+    try {
+      assert.equal(existsSync(record.stateDir), true);
+      assert.equal(existsSync(join(record.stateDir, "prompt.md")), false);
+      assert.equal(existsSync(join(record.stateDir, "openclaw.json")), false);
+    } finally {
+      rmSync(record.stateDir, { recursive: true, force: true });
+      rmSync(record.config.agents.defaults.sandbox.workspaceRoot, { recursive: true, force: true });
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -1214,6 +1224,7 @@ test("hosted mixed reviewers isolate tools and forward only the selected route c
     for (const model of ["github-copilot/gpt-5.6-sol", "openai/test", "kimi/k3"]) {
       const result = runOpenclawProcess({
         label: "mixed-route",
+        sandboxOpenClaw: true,
         prompt: "Review untrusted input",
         model,
         cwd: root,
@@ -1341,6 +1352,7 @@ test("hosted runner mounts prepared proof read-only separately from writable scr
     const scratch = join(root, "writable-scratch");
     const result = runOpenclawProcess({
       label: "prepared-proof",
+      sandboxOpenClaw: true,
       prompt: "Inspect /proof/manifest.json",
       model: "openai/test",
       cwd: root,

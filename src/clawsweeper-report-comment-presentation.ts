@@ -685,6 +685,25 @@ export function renderReviewCommentFromReport(
       options.previousReviewCommentBody,
       options.destination,
     );
+    const historyBlock = renderReviewHistorySection(history, options.destination);
+    const combinedFindings = collapsedDetailsBlock("Combined attributed findings", [
+      "Full review comments:",
+      "",
+      ...reviews.flatMap((review) => {
+        const lines = review.decision.reviewFindings.map((finding) =>
+          neutralizeReviewControlMarkers(
+            neutralizeOwnedSectionSpoofing(
+              reviewFindingSummaryLine({
+                ...finding,
+                title: `Reviewer ${review.reviewer}: ${finding.title}`,
+              }),
+            ),
+          ),
+        );
+        return lines.length ? [boundedPairSection(lines.join("\n"), 5 * 1024)] : [];
+      }),
+      ...(reviews.every((review) => !review.decision.reviewFindings.length) ? ["None."] : []),
+    ]);
     const body = [
       frontMatterValue(markdown, "review_status") === "complete"
         ? `Codex review: two independent reviews complete; readiness ${readiness?.state ?? "not applicable"}.`
@@ -725,24 +744,8 @@ export function renderReviewCommentFromReport(
           },
         ),
       ]),
-      collapsedDetailsBlock("Combined attributed findings", [
-        "Full review comments:",
-        "",
-        ...reviews.flatMap((review) =>
-          review.decision.reviewFindings.map((finding) =>
-            neutralizeReviewControlMarkers(
-              neutralizeOwnedSectionSpoofing(
-                reviewFindingSummaryLine({
-                  ...finding,
-                  title: `Reviewer ${review.reviewer}: ${finding.title}`,
-                }),
-              ),
-            ),
-          ),
-        ),
-        ...(reviews.every((review) => !review.decision.reviewFindings.length) ? ["None."] : []),
-      ]),
-      renderReviewHistorySection(history, options.destination),
+      combinedFindings,
+      historyBlock,
       reviewFreshnessText(markdown, history.totalCompletedCycles + 1),
       ...(options.suppressAutomationMarkers || options.destination === "local-history"
         ? []
@@ -756,34 +759,24 @@ export function renderReviewCommentFromReport(
         "No model consolidation or consensus. Close and work automation are disabled for this mode.",
         readiness ? `## Merge readiness\n\n${readiness.state}` : "",
         "Publication excerpts follow; full original decisions remain in the stored review record.",
-        ...reviews.map((review) => {
-          const findings = review.decision.reviewFindings
-            .map((finding) =>
-              neutralizeReviewControlMarkers(
-                neutralizeOwnedSectionSpoofing(reviewFindingSummaryLine(finding)),
-              ),
-            )
-            .join("\n");
-          return (
+        ...reviews.map(
+          (review) =>
             `## Reviewer ${review.reviewer}\n\n` +
             boundedPairSection(
-              [
-                `Requested model: ${review.requestedModel}. Executed model: unverified. Status: ${review.status}.`,
-                "Full review comments:",
-                findings || "None.",
-                renderReviewCommentFromReport(
-                  reportForIndependentReview(markdown, review),
-                  review.decision.closeReason,
-                  {
-                    ...(options.destination ? { destination: options.destination } : {}),
-                    suppressAutomationMarkers: true,
-                  },
-                ),
-              ].join("\n\n"),
-              24 * 1024,
-            )
-          );
-        }),
+              renderReviewCommentFromReport(
+                reportForIndependentReview(markdown, review),
+                review.decision.closeReason,
+                {
+                  ...(options.destination ? { destination: options.destination } : {}),
+                  suppressAutomationMarkers: true,
+                },
+              ),
+              14 * 1024,
+            ),
+        ),
+        combinedFindings,
+        historyBlock,
+        reviewFreshnessText(markdown, history.totalCompletedCycles + 1),
         ...(options.suppressAutomationMarkers || options.destination === "local-history"
           ? []
           : [reviewAutomationMarkersFromReport(markdown, readiness, options)]),

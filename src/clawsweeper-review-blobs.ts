@@ -76,6 +76,7 @@ interface ReviewTreeMetadata {
 
 export interface ReviewTreeMaterializationOptions {
   reviewModels?: readonly string[];
+  beforeMaterialize?: () => void;
   policyFallbacks?: readonly string[];
   onPolicySelection?: (paths: ReadonlySet<string>) => void;
   targetDir: string;
@@ -1400,6 +1401,7 @@ export function materializePullRequestReviewTree(
   options: ReviewTreeMaterializationOptions,
 ): boolean {
   if (!ensurePullRequestReviewHead(options)) return false;
+  options.beforeMaterialize?.();
   if (!options.localOnly) return materializeReviewTree(options);
   const baseSha = options.baseSha
     ? reviewMergeBase(options.targetDir, options.baseSha, options.headSha).sha
@@ -1706,7 +1708,14 @@ function materializeReviewTree(
   evidencePaths?: readonly string[],
 ): boolean {
   if (existsSync(worktreeDir)) return false;
-  const privateCheckout = local || agentRunner() === "openclaw";
+  const hostedSandbox =
+    !local &&
+    agentRunner() === "openclaw" &&
+    (reviewModels?.length === 2 ||
+      (reviewModels?.[0] ?? process.env.CLAWSWEEPER_OPENCLAW_MODEL ?? "")
+        .trim()
+        .startsWith("github-copilot/"));
+  const privateCheckout = local || hostedSandbox;
   const lfsPaths: string[] = [];
   const policyNames = [...standardPolicyNames, ...policyFallbacks];
   const scope = local
@@ -1967,7 +1976,7 @@ function materializeReviewTree(
         reviewWorkspace.attributes ?? localReviewAttributes(targetDir),
         metadata.inactiveFilters,
         reviewModels,
-        !local,
+        hostedSandbox,
       );
       if (metadata.inactiveFilters?.size) {
         const inactive = optionalFilterDriver(worktreeDir, localReviewGitEnv());

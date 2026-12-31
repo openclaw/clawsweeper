@@ -36,7 +36,18 @@ disposition. Hosted rollout remains **OFF**. Before activation, operators must
 qualify an exact pair-capable rollback SHA and recovery artifacts; a pre-pair
 binary requires a separately reviewed reader backport or state-restoration plan.
 
-## December 29 repaired sandboxed production pair (current runtime)
+## December 30 native prepared-proof bind
+
+The pinned OpenClaw CLI (`2026.12.15-beta.3`, `549595b`) ran through
+ClawSweeper's compiled native process runner against an isolated checkout,
+Docker sandbox, and loopback model fixture with a synthetic credential. The
+tool read `/proof/manifest.txt` from the private checkout's read-only proof
+bind; the loopback server observed the expected bytes in the tool response
+on the second request, and the native runner returned exit zero. This proves
+the pinned CLI accepts the bind and can read it. It does not test paid inference,
+all routes, lease loss, a Windows runner, or deployed publication.
+
+## December 29 repaired sandboxed production pair (historical candidate)
 
 The repaired production compiled `dist/clawsweeper.js review --local-range` ran
 with `--review-models github-copilot/gpt-5.6-sol,github-copilot/claude-sonnet-5.5`

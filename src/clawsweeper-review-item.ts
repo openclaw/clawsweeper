@@ -11,8 +11,10 @@ import { applyHiddenPayloadSecurityReview } from "./repair/security-signals.js";
 import {
   copyFileSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -159,6 +161,7 @@ export async function runPreparedReviewItem(
     localCodexEnv?: LocalCodexEnvironment | undefined;
     reviewModels?: [string, string];
     openclawModel?: string;
+    sandboxOpenClaw?: boolean;
     disableDecisionRepair?: boolean;
     sandboxMode: string;
     localOnly: boolean;
@@ -169,6 +172,7 @@ export async function runPreparedReviewItem(
     additionalPrompt: string;
     proofScratchDir: string;
     preparedMediaProof: PreparedMediaProof;
+    preparedHistory?: ReturnType<typeof pullRequestHistoryCoverage>;
     resolveProvenancePull: CommitPullResolver;
     shardIndex: number;
     shardCount: number;
@@ -239,6 +243,7 @@ export async function runPreparedReviewItem(
                 ...(agentRunner() === "openclaw"
                   ? {
                       openclawModel: model,
+                      sandboxOpenClaw: !options.localOnly,
                       itemCodexProfile: { ...options.itemCodexProfile, reasoningEffort: "high" },
                     }
                   : {}),
@@ -344,11 +349,12 @@ export async function runPreparedReviewItem(
   // history local first, so host blame and the reviewer both read it.
   const historyCoverage =
     item.kind === "pull_request"
-      ? pullRequestHistoryCoverage({
+      ? (options.preparedHistory ??
+        pullRequestHistoryCoverage({
           targetDir: localOnly ? options.sourceCheckout : reviewOpenclawDir,
           context,
           mainSha: git.mainSha,
-        })
+        }))
       : undefined;
   if (historyCoverage) {
     console.error(
@@ -367,12 +373,22 @@ export async function runPreparedReviewItem(
       : undefined;
   const proofInput =
     agentRunner() === "openclaw" &&
-    (!localOnly ||
+    (options.sandboxOpenClaw ||
       (options.openclawModel ?? options.localModel ?? model).startsWith("github-copilot/"))
       ? prepareSandboxProofInput(preparedMediaProof, proofScratchDir, outputBudget)
       : { prepared: preparedMediaProof };
+  let mountedProofDir: string | undefined;
   try {
-    if (proofInput.inputDir) reviewEnv.CLAWSWEEPER_PROOF_INPUT_DIR = proofInput.inputDir;
+    if (proofInput.inputDir) {
+      if (options.sourceCheckout === reviewOpenclawDir)
+        throw new Error("Sandboxed prepared proof requires a private review checkout.");
+      // The native CLI only accepts binds inside its workspace. Link already
+      // budgeted, isolated copies under Git admin (which is not writable in the container).
+      mountedProofDir = mkdtempSync(join(reviewOpenclawDir, ".git", "clawsweeper-proof-"));
+      for (const name of readdirSync(proofInput.inputDir))
+        linkSync(join(proofInput.inputDir, name), join(mountedProofDir, name));
+      reviewEnv.CLAWSWEEPER_PROOF_INPUT_DIR = mountedProofDir;
+    }
     const prompt = buildReviewPrompt(
       item,
       context,
@@ -454,6 +470,7 @@ export async function runPreparedReviewItem(
               forcedLoginMethod,
               preserveCodexAuth: localOnly,
               localReview: localOnly,
+              sandboxOpenClaw: options.sandboxOpenClaw === true,
               timeoutMs:
                 localOnly && timeoutMs === 0
                   ? null
@@ -504,6 +521,7 @@ export async function runPreparedReviewItem(
 
     return { decision, runtime, codexFailure, codexFailureRetryable, snapshotHash };
   } finally {
+    if (mountedProofDir) rmSync(mountedProofDir, { recursive: true, force: true });
     if (proofInput.inputDir) rmSync(proofInput.inputDir, { recursive: true, force: true });
   }
 }

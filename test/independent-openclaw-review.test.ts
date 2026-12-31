@@ -34,7 +34,7 @@ if(JSON.stringify(args)==='["sandbox","recreate","--all","--force"]'){
 const config=JSON.parse(fs.readFileSync(process.env.OPENCLAW_CONFIG_PATH,'utf8'));
 const model=args[args.indexOf('--model')+1], prompt=fs.readFileSync(args[args.indexOf('--message-file')+1],'utf8');
 const inspection=config.plugins?.entries?.['clawsweeper-read-receipt']?.enabled===true;
-fs.appendFileSync(process.env.OPENCLAW_TEST_TRACE,JSON.stringify({model,inspection,timeout:Number(args[args.indexOf('--timeout')+1]),thinking:args.includes('--thinking')?args[args.indexOf('--thinking')+1]:null,providers:config.models?.providers,hasPeerAnswer:prompt.includes('Claude original recommendation'),hasWorkflowToken:Boolean(process.env.GH_TOKEN||process.env.GITHUB_TOKEN)})+'\n');
+fs.appendFileSync(process.env.OPENCLAW_TEST_TRACE,JSON.stringify({model,inspection,sandboxMode:config.agents?.defaults?.sandbox?.mode,timeout:Number(args[args.indexOf('--timeout')+1]),thinking:args.includes('--thinking')?args[args.indexOf('--thinking')+1]:null,providers:config.models?.providers,hasPeerAnswer:prompt.includes('Claude original recommendation'),hasWorkflowToken:Boolean(process.env.GH_TOKEN||process.env.GITHUB_TOKEN)})+'\n');
 if(process.env.OPENCLAW_TEST_NATIVE_BIN){const r=spawnSync(process.env.OPENCLAW_TEST_NATIVE_BIN,args,{stdio:'inherit',env:process.env});process.exit(r.status??1);}
 if(!inspection&&process.env.OPENCLAW_TEST_BARRIER){
  const index=model===${JSON.stringify(models[0])}?0:1, root=process.env.OPENCLAW_TEST_BARRIER;
@@ -285,6 +285,7 @@ test(
         const reviews = calls.filter((c) => !c.inspection);
         assert.equal(reviews.length, isSingle ? 1 : 2);
         assert.equal(calls.length, isSingle ? 2 : 4);
+        assert.ok(calls.every((call) => call.sandboxMode === "off"));
         assert.ok(calls.every((call) => call.timeout > 0 && call.timeout <= 120));
         if (!isSingle) {
           for (const index of [0, 1])

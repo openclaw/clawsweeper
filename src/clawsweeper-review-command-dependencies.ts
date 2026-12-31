@@ -321,6 +321,8 @@ export interface CreateReviewCommandWorkflowDependencies {
   reviewStructuralPullStateFromContext: (context: ItemContext) => ReviewStructuralPullState | null;
   runReviewCheckoutInspection: (options: {
     localCodexEnv?: LocalCodexEnvironment | undefined;
+    localReview?: boolean;
+    sandboxOpenClaw?: boolean;
     scanSource: AgentScanSource;
     initialPrompt: string;
     itemNumber: number;
@@ -331,6 +333,7 @@ export interface CreateReviewCommandWorkflowDependencies {
   runCodex: (options: {
     localCodexEnv?: LocalCodexEnvironment | undefined;
     localReview?: boolean;
+    sandboxOpenClaw?: boolean;
     item: Item;
     context: ItemContext;
     git: GitInfo;

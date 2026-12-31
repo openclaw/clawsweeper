@@ -840,6 +840,8 @@ ${extra}
 
   function runReviewCheckoutInspection(options: {
     localCodexEnv?: LocalCodexEnvironment | undefined;
+    localReview?: boolean;
+    sandboxOpenClaw?: boolean;
     schemaPath?: string;
     itemNumber: number;
     openclawDir: string;
@@ -867,6 +869,8 @@ ${extra}
     });
     Object.assign(env, options.localCodexEnv);
     return runAgentCheckoutInspection({
+      localReview: options.localReview === true,
+      sandboxOpenClaw: options.sandboxOpenClaw === true,
       schemaPath: options.schemaPath ?? CLAWSWEEPER_DECISION_SCHEMA_PATH,
       scanSource: options.scanSource,
       initialPrompt: options.initialPrompt,
@@ -900,6 +904,7 @@ ${extra}
     model: string;
     localModel?: string | null;
     localReview?: boolean;
+    sandboxOpenClaw?: boolean;
     disableDecisionRepair?: boolean;
     sourcePrepared?: boolean;
     openclawModel?: string;
@@ -993,6 +998,8 @@ ${extra}
           }
         : { kind: "prompt", sourceCheckout: options.sourceCheckout };
     const checkoutInspection = runReviewCheckoutInspection({
+      localReview: options.localReview === true,
+      sandboxOpenClaw: options.sandboxOpenClaw === true,
       localCodexEnv: options.preserveCodexAuth ? options.localCodexEnv : undefined,
       schemaPath,
       scanSource,
@@ -1049,6 +1056,7 @@ ${extra}
     const result = runAgentProcess({
       scanSource,
       localReview: options.localReview === true,
+      sandboxOpenClaw: options.sandboxOpenClaw === true,
       ...(options.promptFileBytes === 0 ? {} : { diagnosticPromptPath: promptPath }),
       label: `review-${options.item.number}-attempt-1`,
       prompt,

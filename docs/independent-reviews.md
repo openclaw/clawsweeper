@@ -207,11 +207,13 @@ Activation is a separate operator action, not performed by this change:
    there is no unsandboxed fallback. The scoped setup step validates the selected
    CLI's sandbox configuration and builds its maintained image before review.
    A CLI pin without that sandbox/image contract fails setup, rather than silently
-   using the ordinary unsandboxed runner.
-   Windows Node Copilot selections default to qualified OpenClaw source
+   using the ordinary unsandboxed runner. Prepared proof is read-only at
+   `/proof` and staged inside the private checkout. Staging fails closed if
+   the checkout and budgeted artifacts are on different filesystems.
+   Windows Node native OpenClaw pairs default to the sandbox-capable OpenClaw source
    `549595ba6d2e089cf880d185e10a51cb3e64c987` because the ordinary `2026.9.4`
-   package lacks the maintained image builder. Other targets and model routes
-   retain the existing release pin. To override the Windows Node source build,
+   package lacks the maintained image builder. The ordinary hosted OpenClaw
+   path keeps its existing release pin and does not acquire the pair’s sandbox setup. To override the Windows Node source build,
    set `CLAWSWEEPER_WINDOWS_NODE_OPENCLAW_SOURCE_REF` to a separately qualified
    full 40-character upstream commit SHA. Clear that variable on rollback too;
    disabling the target pair, not merely clearing the override, restores the

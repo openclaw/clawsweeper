@@ -72,6 +72,8 @@ import type { CreateReviewCommandWorkflowDependencies } from "./clawsweeper-revi
 import { prepareReviewCommand } from "./clawsweeper-review-preparation.js";
 import { reportWithoutHydrationCache } from "./report-hydration-cache.js";
 import { withHostedPreflightSource, withLocalPreflightSource } from "./review-preflight-display.js";
+import { agentRunner } from "./agent-runner.js";
+import { pullRequestHistoryCoverage } from "./pr-review-history.js";
 import { createCommitPullResolver } from "./pr-review-provenance.js";
 
 import { ReviewSourcePreparationError } from "./review-source-preparation.js";
@@ -566,6 +568,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
         let cachePreflightState: "not_run" | "passed" | "failed" = "not_run";
         let structuralScanIdentity: { baseSha: string; headSha: string } | null = null;
         let preparedBase: string | undefined;
+        let preparedHistory: ReturnType<typeof pullRequestHistoryCoverage> | undefined;
         const preparePullRequestReviewTree = (headSha: string, context?: ItemContext): boolean => {
           const base = asRecord(asRecord(context?.pullRequest).base).sha ?? (structuralScanIdentity?.headSha === headSha ? structuralScanIdentity.baseSha : undefined);
           const baseSha = localOnly && typeof base === "string" && base ? base : undefined;
@@ -588,11 +591,25 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
           pullRequestReviewTreeDir = join(reviewTreesDir, String(item.number));
           pullRequestReviewTreeSha = null;
           reviewOpenclawDir = openclawDir;
+          preparedHistory = undefined;
           if (
             !materializePullRequestReviewTree({
               targetDir: openclawDir,
               worktreeDir: pullRequestReviewTreeDir,
               itemNumber: item.number,
+              ...(context && !localOnly && agentRunner() === "openclaw" &&
+                  (reviewModels || openclawModel?.startsWith("github-copilot/") ||
+                    process.env.CLAWSWEEPER_OPENCLAW_MODEL?.trim().startsWith("github-copilot/"))
+                ? {
+                    beforeMaterialize: () => {
+                      preparedHistory = pullRequestHistoryCoverage({
+                        targetDir: openclawDir,
+                        context,
+                        mainSha: git.mainSha,
+                      });
+                    },
+                  }
+                : {}),
               ...reviewTreeOptions, headSha, localOnly, ...(localOnly ? { ...policySelection, setupPaths: openClawCodexSetupPaths(item.repo) } : {}), ...(baseSha ? { baseSha } : {}),
             })
           ) {
@@ -634,6 +651,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
               itemNumber: item.number,
               openclawDir: issueOrPreparedTree(context),
               preserveCodexAuth: localOnly,
+              localReview: localOnly,
               localCodexEnv,
               timeoutMs: timeoutMs === 0 ? DEFAULT_REVIEW_CODEX_TIMEOUT_MS : timeoutMs,
             });
@@ -1486,7 +1504,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
           ...(openclawModel ? { openclawModel } : {}), sandboxMode, localOnly, localRange: false,
           sourceCheckout: openclawDir,
           reviewOpenclawDir, reviewTreesDir: issueWorkspace ? join(realpathSync(issueWorkspace.path), "review-trees") : reviewTreesDir, additionalPrompt: policySelection.prompt(additionalPrompt), proofScratchDir,
-          preparedMediaProof, resolveProvenancePull, shardIndex, shardCount, timeoutMs,
+          preparedMediaProof, ...(preparedHistory ? { preparedHistory } : {}), resolveProvenancePull, shardIndex, shardCount, timeoutMs,
           humanLocalReview, outputSelection, outputBudget, itemOutputBudget, codexWorkDir,
           forcedLoginMethod, itemCodexProfile, existingPriorReview, contextElapsedMs,
           onPrompt: (prompt) => { diagnosticPrompt = prompt; },
