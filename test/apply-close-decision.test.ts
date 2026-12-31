@@ -103,15 +103,25 @@ test("saved reviews preserve raw source eligibility and complete docs exemptions
     ["", "canonical", false],
     ["", "unavailable", false],
     ["", "unavailable", true],
+    ["", "required-docs", true],
   ] as const) {
-    const { target, context } = hydratePrimaryBody(prefix + body, "issue");
-    assert.deepEqual(context.linkedDocsPages, pages);
-    const sourceUrl = `https://github.com/${target.repo}/blob/${sourceSha}/src/clawsweeper-close-decision.ts`;
+    const requiredDocs = citation === "required-docs";
+    const requiredPage = "https://docs.openclaw.ai/pr-review-comments";
+    const sourceFile = requiredDocs
+      ? "docs/pr-review-comments.md"
+      : "src/clawsweeper-close-decision.ts";
+    const { target, context } = hydratePrimaryBody(
+      prefix + (requiredDocs ? requiredPage : body),
+      "issue",
+    );
+    assert.deepEqual(context.linkedDocsPages, requiredDocs ? [requiredPage] : pages);
+    const sourceUrl = `https://github.com/${target.repo}/blob/${sourceSha}/${sourceFile}`;
     const evidence = {
       ...closeDecision().evidence[0],
+      ...(requiredDocs ? { line: 0 } : {}),
       file:
-        citation === "relative"
-          ? "src/clawsweeper-close-decision.ts"
+        citation === "relative" || requiredDocs
+          ? sourceFile
           : citation === "canonical"
             ? sourceUrl
             : `https://github.com/${target.repo}/blob/${sourceSha}/src/missing.ts`,
@@ -123,7 +133,7 @@ test("saved reviews preserve raw source eligibility and complete docs exemptions
         context,
         decision: parseDecision(
           closeDecision({
-            incidentalDocsPages: pages,
+            incidentalDocsPages: requiredDocs ? [] : pages,
             fixedSha: sourceSha,
             evidence: [evidence],
           }),
@@ -175,7 +185,10 @@ test("saved reviews preserve raw source eligibility and complete docs exemptions
       .flatMap((token) => token.children ?? [])
       .filter((token) => token.type === "link_open")
       .map((token) => token.attrGet("href"));
-    assert.equal(links.includes(`${sourceUrl}#L12`), citation !== "unavailable");
+    assert.equal(
+      links.includes(`${sourceUrl}#L12`),
+      citation !== "unavailable" && !requiredDocs,
+    );
     assert.equal(
       links.some((link) => link?.includes("/src/missing.ts")),
       false,
@@ -186,10 +199,15 @@ test("saved reviews preserve raw source eligibility and complete docs exemptions
         "incidentalDocsPages",
       ),
     );
+    const sources = JSON.parse(frontMatterValue(saved, "required_docs_sources")!);
     assert.deepEqual(
-      Object.keys(JSON.parse(frontMatterValue(reportMarkdown, "required_docs_sources")!)),
-      prefix ? pages : [],
+      Object.keys(sources),
+      requiredDocs ? [requiredPage] : prefix ? pages : [],
     );
+    if (requiredDocs) {
+      assert.equal(sources[requiredPage], sourceFile);
+      assert.equal(links.includes(requiredPage), false);
+    }
   }
 });
 

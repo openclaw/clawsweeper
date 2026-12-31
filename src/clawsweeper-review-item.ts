@@ -340,10 +340,9 @@ export function writePreparedReviewReport(
     ...rawDecision,
     evidence: normalizedEvidence.map((entry, index) => {
       const raw = rawDecision.evidence[index]!;
-      return !entry.repo ||
-        (entry.repo === item.repo &&
-          entry.file &&
-          !filesBySha.get(entry.sha ?? git.mainSha)?.has(entry.file))
+      return entry.repo === item.repo &&
+        entry.file &&
+        !filesBySha.get(entry.sha ?? git.mainSha)?.has(entry.file)
         ? {
             ...entry,
             repo: null,

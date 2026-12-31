@@ -801,8 +801,9 @@ comments; dependency files never inherit the target's main SHA or public docs
 mapping.
 
 Before saving a review, target-repository file citations are checked against their
-pinned Git commits using a normalized lookup view. Valid entries keep their original
-stored fields; only rejected entries use a normalized, unlinked fallback.
+pinned Git commits using a normalized lookup view. Valid and already-unlinkable
+entries keep their original stored fields. Only linkable target-repository entries
+rejected by Git use a normalized, unlinked fallback.
 Unavailable commit/path pairs and non-commit object IDs remain
 plain text rather than acquiring a source link. The fallback preserves whether the
 original file and SHA fields were supplied; link availability does not change
