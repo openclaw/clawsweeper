@@ -68,7 +68,8 @@ export function normalizeEvidence(entry: Evidence, legacyReportRepo?: string): E
       try {
         const sourcePath = decodeURIComponent(match[4]!);
         if (link && location.file !== sourcePath) conflict = true;
-        file = sourcePath;
+        if (/[\r\n\u2028\u2029]/.test(sourcePath)) conflict = true;
+        else file = sourcePath;
       } catch {
         conflict = true;
       }

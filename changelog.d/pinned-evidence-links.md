@@ -1,0 +1,1 @@
+- Keep unverified review citations and unrelated examples unlinked while preserving source fields and existing close eligibility. Thanks @daniel-lxs.

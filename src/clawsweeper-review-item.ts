@@ -3,6 +3,8 @@ import { localLfsEvidencePrompt } from "./clawsweeper-review-lfs.js";
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { requiredDocsSources } from "./issue-docs-close-evidence.js";
+import { normalizeEvidence } from "./clawsweeper-links.js";
+import { readPinnedReviewFiles } from "./pr-review-evidence.js";
 import { applyHiddenPayloadSecurityReview } from "./repair/security-signals.js";
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { UserFacingCommandError } from "./command.js";
@@ -302,7 +304,7 @@ export function writePreparedReviewReport(
   const {
     item,
     context,
-    decision,
+    decision: rawDecision,
     git,
     runtime,
     artifactDir,
@@ -322,6 +324,34 @@ export function writePreparedReviewReport(
   } = options;
   const { reviewActionForDecision, reportFileName, markdownFor, renderReviewCommentFromReport } =
     dependencies;
+  const normalizedEvidence = rawDecision.evidence.map((entry) => normalizeEvidence(entry));
+  const filesBySha = new Map<string, Set<string>>();
+  for (const entry of normalizedEvidence) {
+    if (entry.repo !== item.repo || !entry.file) continue;
+    const sha = entry.sha ?? git.mainSha;
+    const files = filesBySha.get(sha) ?? new Set<string>();
+    files.add(entry.file);
+    filesBySha.set(sha, files);
+  }
+  for (const [sha, files] of filesBySha) {
+    filesBySha.set(sha, new Set(readPinnedReviewFiles(options.targetDir, sha, files).keys()));
+  }
+  const decision = {
+    ...rawDecision,
+    evidence: normalizedEvidence.map((entry, index) => {
+      const raw = rawDecision.evidence[index]!;
+      return entry.repo === item.repo &&
+        entry.file &&
+        !filesBySha.get(entry.sha ?? git.mainSha)?.has(entry.file)
+        ? {
+            ...entry,
+            repo: null,
+            file: raw.file?.trim() && entry.file?.trim() ? entry.file : raw.file,
+            sha: raw.sha?.trim() && entry.sha?.trim() ? entry.sha : raw.sha,
+          }
+        : raw;
+    }),
+  };
   const sources = requiredDocsSources(context, decision, item.repo, git.mainSha, options.targetDir);
   const docs = sources ? { requiredDocsSources: sources } : {};
   const action = reviewActionForDecision({ item, decision, git, runtime, ...docs });

@@ -9,7 +9,11 @@ import {
 } from "../dist/clawsweeper-markdown.js";
 import { renderReviewCommentFromReport } from "../dist/clawsweeper-report-comment-presentation.js";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { writePreparedReviewReport } from "../dist/clawsweeper-review-item.js";
+import { reviewActionForDecision } from "../dist/clawsweeper-review-action.js";
+import { reportFileName } from "../dist/clawsweeper-repository-paths.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -613,6 +617,160 @@ test("repository evidence survives structured decisions, records and both commen
         false,
       );
     }
+  }
+});
+
+test("saved reviews link only evidence files present at their pinned revision", () => {
+  const targetDir = mkdtempSync(join(tmpdir(), "evidence-links-"));
+  const runGit = (...args: string[]) =>
+    execFileSync("git", args, { cwd: targetDir, encoding: "utf8" }).trim();
+  try {
+    runGit("init", "-q");
+    runGit("config", "user.name", "Test");
+    runGit("config", "user.email", "test@example.test");
+    runGit("config", "commit.gpgSign", "false");
+    mkdirSync(join(targetDir, "src"));
+    writeFileSync(
+      join(targetDir, "src/current.ts"),
+      "export const value = 1;\nexport const current = true;\n",
+    );
+    runGit("add", ".");
+    runGit("commit", "-qm", "main source");
+    const mainSha = runGit("rev-parse", "HEAD");
+    const treeSha = runGit("rev-parse", "HEAD^{tree}");
+    writeFileSync(join(targetDir, "src/pr-only.ts"), "export const proposed = 2;\n");
+    runGit("add", ".");
+    runGit("commit", "-qm", "proposed source");
+    const headSha = runGit("rev-parse", "HEAD");
+    const shortHeadSha = headSha.slice(0, 12);
+    const reviewed = item({ kind: "pull_request" });
+    const primary = {
+      repo: reviewed.repo,
+      label: "source",
+      detail: "See `src/current.ts:2`; `notes/example.md` is a sample filename.",
+      file: "src/current.ts",
+      line: 1,
+      sha: mainSha,
+      command: null,
+    };
+    const encodedLineBreak = {
+      ...primary,
+      label: "Unstoreable source",
+      file: `https://github.com/${reviewed.repo}/blob/${mainSha}/src/line%0Abreak.ts`,
+      detail: "An encoded line break must not prevent publication.",
+    };
+    const { reportMarkdown } = writePreparedReviewReport(
+      {
+        item: reviewed,
+        context: { issue: {}, comments: [], timeline: [], pullRequest: { head: { sha: headSha } } },
+        decision: {
+          ...parseDecision(
+            closeDecision({
+              decision: "keep_open",
+              closeReason: "none",
+              evidence: [
+                primary,
+                {
+                  ...primary,
+                  label: "tree object",
+                  sha: treeSha,
+                  detail: "A tree object is not a pinned commit.",
+                },
+                {
+                  ...primary,
+                  label: "wrong revision",
+                  file: "src/pr-only.ts",
+                  detail: "A PR-only file.",
+                },
+                {
+                  ...primary,
+                  label: "PR source",
+                  file: "src/pr-only.ts",
+                  sha: shortHeadSha,
+                  detail: "The proposed source.",
+                },
+                dependencyEvidence,
+                encodedLineBreak,
+              ],
+            }),
+            reviewed,
+          ),
+          localCheckoutAccess: "verified",
+        },
+        git: { mainSha, latestRelease: null, releaseStateComplete: true },
+        runtime: { model: "test", reasoningEffort: "none" },
+        artifactDir: targetDir,
+        targetDir,
+        snapshotHash: "test",
+        contentDigest: "test",
+        reviewPolicy: "test",
+        structuralRecord: null,
+        localRange: false,
+        itemLocalReviewHistoryPath: null,
+        previousLocalReviewCommentBody: "",
+        metadataBytes: 0,
+        writeOutputReport(_item, path, markdown) {
+          writeFileSync(path, markdown);
+        },
+        writeOutputMetadata(path, markdown) {
+          writeFileSync(path, markdown);
+        },
+      },
+      {
+        reviewActionForDecision,
+        markdownFor: document.markdownFor,
+        reportFileName,
+        renderReviewCommentFromReport,
+      },
+    );
+    const saved = readFileSync(
+      join(targetDir, reportFileName(reviewed.repo, reviewed.number)),
+      "utf8",
+    );
+    assert.equal(saved, reportMarkdown);
+    const comment = renderReviewCommentFromReport(saved, "none");
+    assert.ok(saved.includes(primary.detail));
+    assert.ok(
+      markdownLinkDestinations(comment).has(
+        `https://github.com/${reviewed.repo}/blob/${mainSha}/src/current.ts#L2`,
+      ),
+    );
+    for (const output of [saved, comment]) {
+      const destinations = markdownLinkDestinations(output);
+      assert.ok(
+        destinations.has(`https://github.com/${reviewed.repo}/blob/${mainSha}/src/current.ts#L1`),
+      );
+      assert.equal(
+        [...destinations].some((url) => url.includes(`/blob/${treeSha}/`)),
+        false,
+      );
+      assert.ok(output.includes("A tree object is not a pinned commit."));
+      assert.ok(
+        destinations.has(
+          `https://github.com/${reviewed.repo}/blob/${shortHeadSha}/src/pr-only.ts#L1`,
+        ),
+      );
+      assert.ok(
+        destinations.has(
+          `https://github.com/openai/codex/blob/${dependencyEvidence.sha}/${dependencyEvidence.file}#L5668`,
+        ),
+      );
+      assert.equal(
+        destinations.has(`https://github.com/${reviewed.repo}/blob/${mainSha}/src/pr-only.ts#L1`),
+        false,
+      );
+      assert.equal(
+        [...destinations].some((url) => url.includes("/notes/example.md")),
+        false,
+      );
+      assert.ok(output.includes("notes/example.md"));
+      assert.ok(output.includes("A PR-only file."));
+      assert.ok(output.includes(encodedLineBreak.detail));
+      assert.ok(output.includes(encodedLineBreak.file));
+      assert.equal(destinations.has(encodedLineBreak.file), false);
+    }
+  } finally {
+    rmSync(targetDir, { recursive: true, force: true });
   }
 });
 

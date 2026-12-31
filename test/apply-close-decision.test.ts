@@ -1,15 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import MarkdownIt from "markdown-it";
 import { requiredDocsSources } from "../dist/issue-docs-close-evidence.js";
 
 import { parseDecision, validateCloseDecision } from "../dist/clawsweeper.js";
 import { validateReportClose } from "../dist/clawsweeper-apply-close-decision.js";
 import { writePreparedReviewReport } from "../dist/clawsweeper-review-item.js";
 import { reviewActionForDecision } from "../dist/clawsweeper-review-action.js";
+import { renderReviewCommentFromReport } from "../dist/clawsweeper-report-comment-presentation.js";
 import { markdownFor } from "../dist/clawsweeper-report-document.js";
 import { reportFileName } from "../dist/clawsweeper-repository-paths.js";
 import { frontMatterValue } from "../dist/report-front-matter.js";
@@ -54,6 +56,25 @@ test("the apply validates the close from the review record", () => {
     decision?.closeComment,
     "Closing this because the requested behavior is already on main.",
   );
+  const unknownOwnership = withReviewRecord(report, {
+    evidence: [{ ...closeDecision().evidence[0], repo: null }],
+  });
+  assert.deepEqual(validate(unknownOwnership).result, { ok: true });
+  const canonical = {
+    ...closeDecision().evidence[0],
+    repo: null,
+    file: "https://github.com/openclaw/openclaw/blob/abcdef1234567890/src/example.ts",
+    sha: "https://github.com/openclaw/openclaw/commit/abcdef1234567890",
+  };
+  assert.deepEqual(validate(withReviewRecord(report, { evidence: [canonical] })).result, {
+    ok: true,
+  });
+  for (const missing of [{ file: null }, { sha: null }]) {
+    const missingSource = withReviewRecord(report, {
+      evidence: [{ ...canonical, ...missing }],
+    });
+    assert.equal(validate(missingSource).result.ok, false);
+  }
 });
 
 test("the record decides the close when the report text disagrees", () => {
@@ -66,23 +87,60 @@ test("the record decides the close when the report text disagrees", () => {
   });
 });
 
-test("only complete issue text can exempt background docs from the proposal and apply record", () => {
+test("saved reviews preserve raw source eligibility and complete docs exemptions", (t) => {
+  const output = mkdtempSync(join(tmpdir(), "source-record-"));
+  t.after(() => rmSync(output, { recursive: true, force: true }));
+  const sourceSha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   const pages = [
     "https://docs.openclaw.ai/concepts/memory-provenance",
     "https://docs.openclaw.ai/reference/AGENTS.default",
   ];
   const body =
     "## Evidence\n**http://DOCS.openclaw.ai/concepts/memory-provenance#x** https://docs.openclaw.ai/llms.txt |https://docs.openclaw.ai/reference/AGENTS.default|";
-  for (const prefix of ["", "diagnostic message\n".repeat(1100)]) {
-    const { target, context } = hydratePrimaryBody(prefix + body, "issue");
-    assert.deepEqual(context.linkedDocsPages, pages);
-    const { action, reportMarkdown } = writePreparedReviewReport(
+  for (const [prefix, citation, hasSha] of [
+    ["", "relative", true],
+    ["diagnostic message\n".repeat(1100), "relative", true],
+    ["", "canonical", false],
+    ["", "unavailable", false],
+    ["", "unavailable", true],
+    ["", "required-docs", true],
+  ] as const) {
+    const requiredDocs = citation === "required-docs";
+    const requiredPage = "https://docs.openclaw.ai/pr-review-comments";
+    const sourceFile = requiredDocs
+      ? "docs/pr-review-comments.md"
+      : "src/clawsweeper-close-decision.ts";
+    const { target, context } = hydratePrimaryBody(
+      prefix + (requiredDocs ? requiredPage : body),
+      "issue",
+    );
+    assert.deepEqual(context.linkedDocsPages, requiredDocs ? [requiredPage] : pages);
+    const sourceUrl = `https://github.com/${target.repo}/blob/${sourceSha}/${sourceFile}`;
+    const evidence = {
+      ...closeDecision().evidence[0],
+      ...(requiredDocs ? { line: 0 } : {}),
+      file:
+        citation === "relative" || requiredDocs
+          ? sourceFile
+          : citation === "canonical"
+            ? sourceUrl
+            : `https://github.com/${target.repo}/blob/${sourceSha}/src/missing.ts`,
+      sha: hasSha ? sourceSha : null,
+    };
+    const { action, reportPath, reportMarkdown } = writePreparedReviewReport(
       {
         item: target,
         context,
-        decision: parseDecision(closeDecision({ incidentalDocsPages: pages }), target),
-        git,
-        artifactDir: ".",
+        decision: parseDecision(
+          closeDecision({
+            incidentalDocsPages: requiredDocs ? [] : pages,
+            fixedSha: sourceSha,
+            evidence: [evidence],
+          }),
+          target,
+        ),
+        git: { ...git, mainSha: sourceSha },
+        artifactDir: output,
         targetDir: ".",
         runtime: { model: "test", reasoningEffort: "none" },
         snapshotHash: "sample",
@@ -93,27 +151,60 @@ test("only complete issue text can exempt background docs from the proposal and 
         itemLocalReviewHistoryPath: null,
         previousLocalReviewCommentBody: "",
         metadataBytes: 0,
-        writeOutputReport() {},
+        writeOutputReport(_item, path, markdown) {
+          writeFileSync(path, markdown);
+        },
         writeOutputMetadata() {},
       },
       {
         reviewActionForDecision,
         markdownFor,
         reportFileName,
-        renderReviewCommentFromReport: () => "",
+        renderReviewCommentFromReport,
       },
     );
-    assert.equal(action.actionTaken, prefix ? "kept_open" : "proposed_close");
+    const saved = readFileSync(reportPath, "utf8");
+    assert.equal(saved, reportMarkdown);
+    const record = JSON.parse(frontMatterValue(saved, "review_record")!).decision;
+    assert.deepEqual(
+      record.evidence[0],
+      citation === "unavailable" ? { ...evidence, repo: null, file: "src/missing.ts" } : evidence,
+    );
+    assert.equal(
+      action.actionTaken,
+      !hasSha ? "skipped_invalid_decision" : prefix ? "kept_open" : "proposed_close",
+    );
+    assert.equal(
+      validateReportClose({ validateCloseDecision }, target, saved, "implemented_on_main", {
+        requireCloseComment: false,
+      }).ok,
+      hasSha && !prefix,
+    );
+    const links = new MarkdownIt()
+      .parse(renderReviewCommentFromReport(saved, "implemented_on_main"), {})
+      .flatMap((token) => token.children ?? [])
+      .filter((token) => token.type === "link_open")
+      .map((token) => token.attrGet("href"));
+    assert.equal(links.includes(`${sourceUrl}#L12`), citation !== "unavailable" && !requiredDocs);
+    assert.equal(
+      links.some((link) => link?.includes("/src/missing.ts")),
+      false,
+    );
     assert.ok(
       !Object.hasOwn(
         JSON.parse(frontMatterValue(reportMarkdown, "review_record")!).decision,
         "incidentalDocsPages",
       ),
     );
-    assert.deepEqual(
-      Object.keys(JSON.parse(frontMatterValue(reportMarkdown, "required_docs_sources")!)),
-      prefix ? pages : [],
-    );
+    const sources = JSON.parse(frontMatterValue(saved, "required_docs_sources")!);
+    assert.deepEqual(Object.keys(sources), requiredDocs ? [requiredPage] : prefix ? pages : []);
+    if (requiredDocs) {
+      assert.equal(sources[requiredPage], sourceFile);
+      assert.equal(
+        links.some((link) => link === requiredPage),
+        false,
+      );
+    }
   }
 });
 
@@ -178,11 +269,14 @@ test("only a tracked regular docs file at the pinned commit satisfies a page cit
   const git = (...args: string[]) =>
     execFileSync("git", ["-C", root, ...args], { encoding: "utf8" }).trim();
   git("init", "-q");
+  git("config", "commit.gpgSign", "false");
   mkdirSync(join(root, "docs"));
   writeFileSync(join(root, "docs", "guide.md"), "Follow these steps.");
   git("add", "docs/guide.md");
   git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-qm", "guide");
   const sha = git("rev-parse", "HEAD"),
+    treeSha = git("rev-parse", "HEAD^{tree}"),
+    blobSha = git("rev-parse", "HEAD:docs/guide.md"),
     page = "https://docs.openclaw.ai/guide",
     repo = "openclaw/openclaw";
   const context = { issue: { body: page }, linkedDocsPages: [page], comments: [], timeline: [] };
@@ -196,6 +290,25 @@ test("only a tracked regular docs file at the pinned commit satisfies a page cit
       [page]: file.endsWith(".md") ? file : null,
     });
   }
+  for (const mode of ["100755", "120000"]) {
+    git("update-index", "--cacheinfo", `${mode},${blobSha},docs/guide.md`);
+    git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-qm", mode);
+    const commit = git("rev-parse", "HEAD");
+    const decision = parseDecision(
+      closeDecision({
+        evidence: [{ ...closeDecision().evidence[0], repo, sha: commit, file: "docs/guide.md" }],
+      }),
+    );
+    assert.deepEqual(requiredDocsSources(context, decision, repo, commit, root), {
+      [page]: mode === "100755" ? "docs/guide.md" : null,
+    });
+  }
+  const decision = parseDecision(
+    closeDecision({
+      evidence: [{ ...closeDecision().evidence[0], repo, sha: treeSha, file: "docs/guide.md" }],
+    }),
+  );
+  assert.deepEqual(requiredDocsSources(context, decision, repo, treeSha, root), { [page]: null });
 });
 
 test("apply execution honors a recorded unresolved-security veto", () => {

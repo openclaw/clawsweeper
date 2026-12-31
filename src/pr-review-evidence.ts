@@ -183,6 +183,34 @@ export function readReviewGit(
   return result.stdout.length > maxBytes ? null : result.stdout;
 }
 
+export function readPinnedReviewFiles(
+  targetDir: string,
+  sha: string,
+  paths: Iterable<string>,
+): Map<string, string> {
+  const files = new Map<string, string>();
+  const requested = new Set(paths);
+  if (
+    (!objectId(sha) && !/^[0-9a-f]{7,40}$/i.test(sha)) ||
+    !requested.size ||
+    readReviewGit(targetDir, ["cat-file", "-t", sha])?.toString("utf8").trim() !== "commit"
+  )
+    return files;
+  const tree = readReviewGit(targetDir, [
+    "--literal-pathspecs",
+    "ls-tree",
+    "-z",
+    sha,
+    "--",
+    ...requested,
+  ]);
+  for (const record of tree?.toString("utf8").split("\0") ?? []) {
+    const match = /^([0-7]{6}) blob [0-9a-f]{40}(?:[0-9a-f]{24})?\t([^\0]+)$/u.exec(record);
+    if (match && requested.has(match[2]!)) files.set(match[2]!, match[1]!);
+  }
+  return files;
+}
+
 // Git consumes LF-delimited parent records only immediately after the tree.
 // CRs in identities and later parent-looking headers are not ancestry.
 export function reviewCommitParents(raw: string): string[] | null {

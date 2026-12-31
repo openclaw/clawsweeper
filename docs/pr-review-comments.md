@@ -800,11 +800,22 @@ that repository through report serialization and both close and keep-open
 comments; dependency files never inherit the target's main SHA or public docs
 mapping.
 
+Before saving a review, target-repository file citations are checked against their
+pinned Git commits using a normalized lookup view. Valid and already-unlinkable
+entries keep their original stored fields. Only linkable target-repository entries
+rejected by Git use a normalized, unlinked fallback.
+Unavailable commit/path pairs and non-commit object IDs remain
+plain text rather than acquiring a source link. The fallback preserves whether the
+original file and SHA fields were supplied; link availability does not change
+close eligibility for new or existing records. Inline filenames only inherit an
+entry's source identity when they name that entry's file;
+unrelated example filenames stay plain text.
+
 Older reports without an explicit repository retain same-repository behavior,
 but canonical GitHub blob and commit destinations preserve their own repository
 and full SHA instead of being reconstructed from display labels. Conflicting
 identities and unresolved sibling, absolute, or traversal paths remain unlinked.
-This changes evidence rendering only, not the observer API or OpenClaw Bay.
+This does not change the observer API or OpenClaw Bay.
 
 ## PR Introduction Evidence
 
