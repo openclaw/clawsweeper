@@ -652,6 +652,12 @@ test("saved reviews link only evidence files present at their pinned revision", 
       sha: mainSha,
       command: null,
     };
+    const encodedLineBreak = {
+      ...primary,
+      label: "Unstoreable source",
+      file: `https://github.com/${reviewed.repo}/blob/${mainSha}/src/line%0Abreak.ts`,
+      detail: "An encoded line break must not prevent publication.",
+    };
     const { reportMarkdown } = writePreparedReviewReport(
       {
         item: reviewed,
@@ -683,6 +689,7 @@ test("saved reviews link only evidence files present at their pinned revision", 
                   detail: "The proposed source.",
                 },
                 dependencyEvidence,
+                encodedLineBreak,
               ],
             }),
             reviewed,
@@ -755,6 +762,9 @@ test("saved reviews link only evidence files present at their pinned revision", 
       );
       assert.ok(output.includes("notes/example.md"));
       assert.ok(output.includes("A PR-only file."));
+      assert.ok(output.includes(encodedLineBreak.detail));
+      assert.ok(output.includes(encodedLineBreak.file));
+      assert.equal(destinations.has(encodedLineBreak.file), false);
     }
   } finally {
     rmSync(targetDir, { recursive: true, force: true });
