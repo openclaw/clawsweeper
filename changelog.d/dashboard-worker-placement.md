@@ -1,0 +1,1 @@
+- Keep the live dashboard current for viewers far from US East by running its Worker beside its stored data.
