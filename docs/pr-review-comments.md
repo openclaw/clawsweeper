@@ -800,6 +800,11 @@ that repository through report serialization and both close and keep-open
 comments; dependency files never inherit the target's main SHA or public docs
 mapping.
 
+Before saving a review, target-repository file citations are checked against their
+pinned Git trees. Unavailable commit/path pairs remain plain text rather than
+acquiring a source link. Inline filenames only inherit an entry's source identity
+when they name that entry's file; unrelated example filenames stay plain text.
+
 Older reports without an explicit repository retain same-repository behavior,
 but canonical GitHub blob and commit destinations preserve their own repository
 and full SHA instead of being reconstructed from display labels. Conflicting

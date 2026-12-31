@@ -3,6 +3,8 @@ import { localLfsEvidencePrompt } from "./clawsweeper-review-lfs.js";
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { requiredDocsSources } from "./issue-docs-close-evidence.js";
+import { normalizeEvidence } from "./clawsweeper-links.js";
+import { readReviewGit } from "./pr-review-evidence.js";
 import { applyHiddenPayloadSecurityReview } from "./repair/security-signals.js";
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { UserFacingCommandError } from "./command.js";
@@ -302,7 +304,7 @@ export function writePreparedReviewReport(
   const {
     item,
     context,
-    decision,
+    decision: rawDecision,
     git,
     runtime,
     artifactDir,
@@ -322,6 +324,40 @@ export function writePreparedReviewReport(
   } = options;
   const { reviewActionForDecision, reportFileName, markdownFor, renderReviewCommentFromReport } =
     dependencies;
+  const evidence = rawDecision.evidence.map((entry) => normalizeEvidence(entry));
+  const filesBySha = new Map<string, Set<string>>();
+  for (const entry of evidence) {
+    if (entry.repo !== item.repo || !entry.file) continue;
+    const sha = entry.sha ?? git.mainSha;
+    const files = filesBySha.get(sha) ?? new Set<string>();
+    files.add(entry.file);
+    filesBySha.set(sha, files);
+  }
+  for (const [sha, files] of filesBySha) {
+    const tree = readReviewGit(options.targetDir, [
+      "--literal-pathspecs",
+      "ls-tree",
+      "-z",
+      sha,
+      "--",
+      ...files,
+    ]);
+    files.clear();
+    for (const record of tree?.toString("utf8").split("\0") ?? []) {
+      const match = /^[0-7]{6} blob [0-9a-f]{40}\t([^\0]+)$/u.exec(record);
+      if (match?.[1]) files.add(match[1]);
+    }
+  }
+  const decision = {
+    ...rawDecision,
+    evidence: evidence.map((entry) =>
+      entry.repo === item.repo &&
+      entry.file &&
+      !filesBySha.get(entry.sha ?? git.mainSha)?.has(entry.file)
+        ? { ...entry, repo: null }
+        : entry,
+    ),
+  };
   const sources = requiredDocsSources(context, decision, item.repo, git.mainSha, options.targetDir);
   const docs = sources ? { requiredDocsSources: sources } : {};
   const action = reviewActionForDecision({ item, decision, git, runtime, ...docs });

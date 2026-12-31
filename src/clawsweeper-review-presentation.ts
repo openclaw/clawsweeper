@@ -175,7 +175,8 @@ function linkInlineSourceRefs(
       if (!ref) return match;
       const { file, line } = splitFileAndLine(ref);
       const source = normalizeEvidence({ ...evidence, file, line: line ?? null });
-      if (!isLinkableSourceRef(file) || !source.repo || !source.sha) return match;
+      if (file !== evidence.file || !isLinkableSourceRef(file) || !source.repo || !source.sha)
+        return match;
       const docsUrl = docsPageUrl(file, source.repo, profile);
       const url =
         docsUrl ??

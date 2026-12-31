@@ -1,0 +1,1 @@
+- Keep review evidence with an unverified commit/path pairing unlinked, and leave unrelated example filenames as text. Thanks @daniel-lxs.
