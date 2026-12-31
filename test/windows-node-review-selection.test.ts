@@ -16,6 +16,7 @@ function select(
   runner = "",
   models = "",
   itemKind: string | undefined = "pull_request",
+  ambient = "",
 ) {
   const root = mkdtempSync(join(tmpdir(), "windows-node-selection-"));
   try {
@@ -25,6 +26,7 @@ function select(
       encoding: "utf8",
       env: {
         PATH: process.env.PATH,
+        CLAWSWEEPER_OPENCLAW_MODEL: ambient,
         CLAIM_DECISION: JSON.stringify({ targetRepo, itemNumber: 71, itemKind }),
         WINDOWS_NODE_REVIEW_RUNNER: runner,
         WINDOWS_NODE_REVIEW_MODELS: models,
@@ -140,7 +142,7 @@ test("Copilot credentials and unreleased CLI selection stay Windows Node opt-in 
   );
   assert.equal(
     sandboxSetup.with["copilot-sandbox"],
-    "${{ env.CLAWSWEEPER_RUNNER == 'openclaw' && ((steps.target.outputs.target_repo == 'openclaw/openclaw-windows-node' && steps.target.outputs.review_models != '') || (steps.target.outputs.review_models == '' && startsWith(env.CLAWSWEEPER_OPENCLAW_MODEL, 'github-copilot/'))) && 'true' || 'false' }}",
+    "${{ env.CLAWSWEEPER_RUNNER == 'openclaw' && ((steps.target.outputs.target_repo == 'openclaw/openclaw-windows-node' && steps.target.outputs.review_models != '') || (steps.target.outputs.review_models == '' && steps.target.outputs.ambient_copilot == 'true')) && 'true' || 'false' }}",
   );
   assert.match(review.env.COPILOT_GITHUB_TOKEN, /secrets\.COPILOT_GITHUB_TOKEN/);
   assert.doesNotMatch(review.env.COPILOT_GITHUB_TOKEN, /secrets\.GITHUB_TOKEN|target-read-token/);
@@ -149,7 +151,7 @@ test("Copilot credentials and unreleased CLI selection stay Windows Node opt-in 
   );
   assert.equal(
     setup.with["openclaw-source-ref"],
-    "${{ env.CLAWSWEEPER_RUNNER == 'openclaw' && ((steps.target.outputs.target_repo == 'openclaw/openclaw-windows-node' && steps.target.outputs.review_models != '' && (vars.CLAWSWEEPER_WINDOWS_NODE_OPENCLAW_SOURCE_REF || '549595ba6d2e089cf880d185e10a51cb3e64c987')) || ((steps.target.outputs.review_models == '' && startsWith(env.CLAWSWEEPER_OPENCLAW_MODEL, 'github-copilot/')) && '549595ba6d2e089cf880d185e10a51cb3e64c987')) || '' }}",
+    "${{ env.CLAWSWEEPER_RUNNER == 'openclaw' && ((steps.target.outputs.target_repo == 'openclaw/openclaw-windows-node' && steps.target.outputs.review_models != '' && (vars.CLAWSWEEPER_WINDOWS_NODE_OPENCLAW_SOURCE_REF || '549595ba6d2e089cf880d185e10a51cb3e64c987')) || ((steps.target.outputs.review_models == '' && steps.target.outputs.ambient_copilot == 'true') && '549595ba6d2e089cf880d185e10a51cb3e64c987')) || '' }}",
   );
   assert.match(setup.with["openclaw-source-ref"], /steps\.target\.outputs\.review_models != ''/);
   assert.match(
@@ -182,4 +184,10 @@ test("Codex model names need no provider qualifier while native OpenClaw accepts
     ).status,
     0,
   );
+});
+
+test("ambient Copilot setup matches trimmed runner selection without exposing the model", () => {
+  const result = select("openclaw/openclaw", "", "", "issue", "  github-copilot/example  ");
+  assert.match(result.output, /^ambient_copilot=true$/m);
+  assert.doesNotMatch(result.output, /example/);
 });

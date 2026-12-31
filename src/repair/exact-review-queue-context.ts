@@ -81,6 +81,9 @@ if (
   }
 }
 const output = {
+  ambient_copilot: (process.env.CLAWSWEEPER_OPENCLAW_MODEL ?? "")
+    .trim()
+    .startsWith("github-copilot/"),
   review_models: reviewModels,
   target_repo: targetRepo,
   target_repo_owner: owner,

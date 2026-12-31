@@ -258,7 +258,7 @@ export async function runPreparedReviewItem(
                   ...(agentRunner() === "openclaw"
                     ? {
                         openclawModel: model,
-                        sandboxOpenClaw: !options.localOnly,
+                        sandboxOpenClaw: sharedProof !== undefined,
                         itemCodexProfile: { ...options.itemCodexProfile, reasoningEffort: "high" },
                       }
                     : {}),

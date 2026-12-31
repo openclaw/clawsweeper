@@ -571,6 +571,7 @@ export function writeReviewOutput(
 export function reviewOutputMediaLimits(
   budget: ReviewOutputBudget,
   root: string,
+  reserveStaging = false,
 ): {
   downloadBytes: number;
   derivedBytes: number;
@@ -604,9 +605,13 @@ export function reviewOutputMediaLimits(
   }
   // Preserve the non-media pools before admitting another download/transcode.
   // Limits describe retained managed output, not a disk quota for child processes.
-  const remaining = Math.max(
-    0,
-    Math.min(budget.mediaMaxBytes - existingBytes - mediaBytes, budget.maxBytes - totals.bytes),
+  // Sandbox workers share one additional read-only staging copy.
+  const copies = reserveStaging ? 2 : 1;
+  const remaining = Math.floor(
+    Math.max(
+      0,
+      Math.min(budget.mediaMaxBytes - existingBytes - mediaBytes, budget.maxBytes - totals.bytes),
+    ) / copies,
   );
   const downloadBytes = Math.min(budget.item.mediaDownloadBytes, Math.floor(remaining * 0.8));
   return {
@@ -617,9 +622,11 @@ export function reviewOutputMediaLimits(
       budget.item.metadataBytes -
         [...budget.metadata.keys()].reduce((sum, path) => sum + (inventory.get(path) ?? 0), 0),
     ),
-    files: Math.max(
-      0,
-      Math.min(budget.mediaMaxFiles - existingFiles - mediaFiles, budget.maxFiles - totals.files),
+    files: Math.floor(
+      Math.max(
+        0,
+        Math.min(budget.mediaMaxFiles - existingFiles - mediaFiles, budget.maxFiles - totals.files),
+      ) / copies,
     ),
   };
 }

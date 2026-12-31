@@ -759,13 +759,30 @@ export function renderReviewCommentFromReport(
         "No model consolidation or consensus. Close and work automation are disabled for this mode.",
         readiness ? `## Merge readiness\n\n${readiness.state}` : "",
         "Publication excerpts follow; full original decisions remain in the stored review record.",
-        ...reviews.map((review) =>
-          [
+        ...reviews.map((review) => {
+          const items = readiness
+            ? pullRequestReviewReadinessFromReport(
+                reportForIndependentReview(markdown, review),
+                options.destination,
+              ).items
+            : [];
+          const checklist: string[] = [];
+          let remaining = 3072;
+          for (const item of items) {
+            const line = publicBeforeMergeBlock([item]);
+            if (Buffer.byteLength(line) > remaining) continue;
+            checklist.push(line);
+            remaining -= Buffer.byteLength(line) + 1;
+          }
+          if (checklist.length < items.length)
+            checklist.push("Additional requirements in the stored review record.");
+          return [
             `## Reviewer ${review.reviewer}`,
             `Requested model: ${review.requestedModel}. Executed model: unverified. Status: ${review.status}.`,
             "Publication excerpt; full original retained in the stored review record.",
-          ].join("\n\n"),
-        ),
+            ...(items.length ? ["### Before merge", checklist.join("\n")] : []),
+          ].join("\n\n");
+        }),
         combinedFindings,
         historyBlock,
         reviewFreshnessText(markdown, history.totalCompletedCycles + 1),

@@ -5,6 +5,11 @@ const port = parentPort;
 if (!port) throw new Error("Review worker requires a parent port.");
 const send = (message: ReviewWorkerMessage) => port.postMessage(message);
 try {
+  // Windows worker environment copies are case-sensitive, unlike the parent.
+  // Preserve scanner and Git discovery when Windows supplies "Path".
+  if (process.platform === "win32" && process.env.PATH === undefined && process.env.Path) {
+    process.env.PATH = process.env.Path;
+  }
   const { createReviewModelRuntime } = await import("./clawsweeper-review-core-composition.js");
   const { runCodex: runReviewModel } = createReviewModelRuntime();
   const { options, deadline } = workerData as { options: ReviewCall; deadline?: number };

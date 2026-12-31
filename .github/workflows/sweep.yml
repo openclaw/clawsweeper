@@ -703,8 +703,8 @@ jobs:
       - uses: ./.github/actions/setup-openclaw
         if: ${{ steps.claim-exact-review-queue.outputs.claimed == 'true' && steps.live-item.outputs.proceed == 'true' && steps.live-item.outputs.oversized != 'true' && steps.reserve-exact-review-lease.outputs.status == 'posted' }}
         with:
-          openclaw-source-ref: ${{ env.CLAWSWEEPER_RUNNER == 'openclaw' && ((steps.target.outputs.target_repo == 'openclaw/openclaw-windows-node' && steps.target.outputs.review_models != '' && (vars.CLAWSWEEPER_WINDOWS_NODE_OPENCLAW_SOURCE_REF || '549595ba6d2e089cf880d185e10a51cb3e64c987')) || ((steps.target.outputs.review_models == '' && startsWith(env.CLAWSWEEPER_OPENCLAW_MODEL, 'github-copilot/')) && '549595ba6d2e089cf880d185e10a51cb3e64c987')) || '' }}
-          copilot-sandbox: ${{ env.CLAWSWEEPER_RUNNER == 'openclaw' && ((steps.target.outputs.target_repo == 'openclaw/openclaw-windows-node' && steps.target.outputs.review_models != '') || (steps.target.outputs.review_models == '' && startsWith(env.CLAWSWEEPER_OPENCLAW_MODEL, 'github-copilot/'))) && 'true' || 'false' }}
+          openclaw-source-ref: ${{ env.CLAWSWEEPER_RUNNER == 'openclaw' && ((steps.target.outputs.target_repo == 'openclaw/openclaw-windows-node' && steps.target.outputs.review_models != '' && (vars.CLAWSWEEPER_WINDOWS_NODE_OPENCLAW_SOURCE_REF || '549595ba6d2e089cf880d185e10a51cb3e64c987')) || ((steps.target.outputs.review_models == '' && steps.target.outputs.ambient_copilot == 'true') && '549595ba6d2e089cf880d185e10a51cb3e64c987')) || '' }}
+          copilot-sandbox: ${{ env.CLAWSWEEPER_RUNNER == 'openclaw' && ((steps.target.outputs.target_repo == 'openclaw/openclaw-windows-node' && steps.target.outputs.review_models != '') || (steps.target.outputs.review_models == '' && steps.target.outputs.ambient_copilot == 'true')) && 'true' || 'false' }}
 
       # Preliminary labels stay visible while the source review runs. This short
       # phase joins before hydration; no label writer races the final publisher.

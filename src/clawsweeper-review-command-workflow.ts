@@ -507,8 +507,13 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
         const policySelection = reviewPolicySelection(fallbacks);
         let issueScope = "";
         let issueDir = "";
+        const sandboxedOpenClaw = agentRunner() === "openclaw" && (
+          (!localOnly && Boolean(reviewModels)) ||
+          (reviewModels ?? [openclawModel ?? process.env.CLAWSWEEPER_OPENCLAW_MODEL ?? ""])
+            .some((model) => model.trim().startsWith("github-copilot/"))
+        );
         const issueOrPreparedTree = (context?: ItemContext): string => {
-          if (!localOnly || item.kind !== "issue") return reviewOpenclawDir;
+          if (item.kind !== "issue" || (!localOnly && !sandboxedOpenClaw)) return reviewOpenclawDir;
           const hints = issueReviewPaths(item.title, asRecord(context?.issue).body);
           const scope = JSON.stringify(hints);
           if (issueWorkspace && scope === issueScope) return issueDir;
@@ -597,9 +602,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
               targetDir: openclawDir,
               worktreeDir: pullRequestReviewTreeDir,
               itemNumber: item.number,
-              ...(context && !localOnly && agentRunner() === "openclaw" &&
-                  (reviewModels || openclawModel?.startsWith("github-copilot/") ||
-                    process.env.CLAWSWEEPER_OPENCLAW_MODEL?.trim().startsWith("github-copilot/"))
+              ...(context && !localOnly && sandboxedOpenClaw
                 ? {
                     beforeMaterialize: () => {
                       preparedHistory = pullRequestHistoryCoverage({
@@ -1494,7 +1497,7 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
         }
         const preparedMediaProof = prepareMediaProofArtifacts(
           context, proofScratchDir, undefined,
-          reviewOutputMediaLimits(outputBudget, proofScratchDir), writeOutputMetadata,
+          reviewOutputMediaLimits(outputBudget, proofScratchDir, sandboxedOpenClaw), writeOutputMetadata,
         );
         const usageLedger = reviewLedger;
         reviewOpenclawDir = issueOrPreparedTree(context);

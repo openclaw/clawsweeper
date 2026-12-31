@@ -551,6 +551,7 @@ test("oversized paired publication retains attributed findings below 60 KiB and 
     review(
       reviewer,
       decision({
+        nextStep: { kind: "required", text: `Verify reviewer ${reviewer} evidence.` },
         summary: `Original reviewer ${reviewer}: ` + "🦞".repeat(18_000),
         reviewFindings: [
           reviewFinding({
@@ -575,6 +576,8 @@ test("oversized paired publication retains attributed findings below 60 KiB and 
           `Requested model: ${review.requestedModel}. Executed model: unverified. Status: ${review.status}.`,
         ),
       );
+    assert.match(comment, /Verify reviewer 1 evidence/);
+    assert.match(comment, /Verify reviewer 2 evidence/);
     assert.match(comment, /Distinct reviewer 1 defect/);
     assert.match(comment, /Distinct reviewer 2 defect/);
     assert.match(comment, /full original retained in the stored review record/);
