@@ -802,10 +802,11 @@ mapping.
 
 Before saving a review, target-repository file citations are checked against their
 pinned Git commits. Unavailable commit/path pairs and non-commit object IDs remain
-plain text rather than acquiring a source link. Evidence explicitly marked
-`repo: null` cannot qualify an implementation close. Inline filenames only inherit
-an entry's source identity when they name that entry's file; unrelated example
-filenames stay plain text.
+plain text rather than acquiring a source link. Evidence marked `repo: null`
+cannot qualify an implementation close unless a canonical citation resolves its
+identity; the original file and SHA fields are still required. Inline filenames
+only inherit an entry's source identity when they name that entry's file;
+unrelated example filenames stay plain text.
 
 Older reports without an explicit repository retain same-repository behavior,
 but canonical GitHub blob and commit destinations preserve their own repository

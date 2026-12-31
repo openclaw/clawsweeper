@@ -19,7 +19,7 @@ import { closeReasonItemKindError } from "./clawsweeper-close-reasons.js";
 import type { ActionTaken, CloseReason, Decision, Item } from "./clawsweeper-types.js";
 import { NEEDS_SECURITY_REVIEW_LABEL } from "./repair/exact-review-guard-labels.js";
 import { isIsoTimestamp } from "./iso-time.js";
-import { citedDocsPage } from "./clawsweeper-links.js";
+import { citedDocsPage, normalizeEvidence } from "./clawsweeper-links.js";
 import {
   applyBlockingProtectedLabels,
   applyProtectedLabelReason,
@@ -38,9 +38,10 @@ export function hasUsableCloseComment(closeComment: string): boolean {
 }
 
 function hasImplementationSourceEvidence(decision: Decision): boolean {
-  return decision.evidence.some((entry) =>
-    Boolean(entry.repo !== null && entry.file?.trim() && entry.sha?.trim()),
-  );
+  return decision.evidence.some((entry) => {
+    if (!entry.file?.trim() || !entry.sha?.trim()) return false;
+    return entry.repo !== null || normalizeEvidence(entry).repo !== null;
+  });
 }
 
 function hasValidFixedAt(decision: Decision): boolean {

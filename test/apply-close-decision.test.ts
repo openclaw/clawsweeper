@@ -62,6 +62,21 @@ test("the apply validates the close from the review record", () => {
     actionTaken: "skipped_invalid_decision",
     reason: "implemented_on_main requires source evidence with file and sha",
   });
+  const canonical = {
+    ...closeDecision().evidence[0],
+    repo: null,
+    file: "https://github.com/openclaw/openclaw/blob/abcdef1234567890/src/example.ts",
+    sha: "https://github.com/openclaw/openclaw/commit/abcdef1234567890",
+  };
+  assert.deepEqual(validate(withReviewRecord(report, { evidence: [canonical] })).result, {
+    ok: true,
+  });
+  for (const missing of [{ file: null }, { sha: null }]) {
+    const missingSource = withReviewRecord(report, {
+      evidence: [{ ...canonical, ...missing }],
+    });
+    assert.equal(validate(missingSource).result.ok, false);
+  }
 });
 
 test("the record decides the close when the report text disagrees", () => {
