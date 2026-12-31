@@ -1,1 +1,1 @@
-- Streamline PR and issue review prompts while explicitly blocking breaking `min_reader` or format-version raises, bureaucratic UX friction, over-engineered subsystems, and silent data-loss error masking.
+- Streamline PR, issue, and commit review prompts while explicitly blocking breaking `min_reader` or format-version raises, bureaucratic UX friction, over-engineered subsystems, and silent data-loss error masking.
