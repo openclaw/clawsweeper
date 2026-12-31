@@ -110,6 +110,55 @@ selection below remains opt-in and inactive until separately qualified.
 This is an independent alternative to
 https://github.com/openclaw/clawsweeper/pull/2079, not a replacement or closure.
 
+## Stored-record upgrade and rollback contract
+
+This is an **upgrade-only reader capability**, not backward-compatible data.
+The existing `review_record` envelope remains version 1 for both ordinary and
+paired records; a pair adds `decision.independentReviews`, containing both full
+original parsed decisions. Version 1 alone therefore does not identify a
+pair-capable reader. Ordinary historical records remain readable without a
+migration. The strict reader at pinned main
+`1e12ee7b0f9d8f3845973f85bb366a8822029e6c` rejects a pair with
+`review_record: decision has unexpected keys: independentReviews`.
+An older reader must not be used to update, backfill, apply, or republish these
+reports: invalid-record cleanup can remove the typed record rather than preserve
+the pair. Disabling selection is not a stored-data downgrade.
+
+Before the first durable pair write, record and qualify a reviewed pair-capable
+source SHA as the **reader rollback floor**, including every job that reads or
+updates those reports, not only the review producer. Preserve a recoverable,
+access-controlled pre-activation state snapshot through the existing state
+owner, and retain subsequent pair reports and publication receipts unchanged.
+This follows the reader-floor approach in [State storage](state-storage.md).
+Do not infer compatibility from a version number or a successful ordinary review.
+
+The supported non-destructive rollback is to disable future pair selection,
+let already-selected producers finish or settle under their existing ownership
+protocol, and retain a qualified pair-capable reader at or above that floor.
+This needs neither record rewriting nor migration; both originals remain
+available for rendering and audit. Stored pairs bypass review-cache reuse and
+must receive fresh reviews rather than have nested source identities rewritten.
+For local CLI use, retain the pair-capable build for reading existing pair output
+even if subsequent commands omit `--review-models`.
+
+A rollback below that floor is **not supported against pair-bearing state**.
+There is no automatic lossless old-reader encoding or restore command in this
+change. If an older binary is required, stop before deploying it and obtain
+separate operator approval for one of these consequential alternatives:
+
+- Backport and qualify the pair reader on the desired rollback binary, preserving
+  the complete typed originals and all ordinary validation.
+- Design and rehearse an owner-controlled restoration of pre-pair state, retaining
+  the newer reports and receipts in a recoverable archive. Reconcile intervening
+  writes, queue ownership, and already-published comments before resuming. A report
+  file copy alone is not a canonical-store or publication rollback.
+
+Never strip `independentReviews`, keep only an aggregate, or silently replace a
+pair with an older report to satisfy an old parser. No such restoration,
+backport, canonical migration, or hosted activation is performed by this change.
+Hosted rollout remains **OFF** until the reader floor and recovery artifacts are
+qualified alongside the hosted canary.
+
 ## Hosted Windows Node opt-in
 
 Hosted exact PR reviews can select the pair only for
@@ -123,8 +172,10 @@ Settings → Secrets and variables → Actions → Variables, set both:
   identifiers admitted by that harness, with no spaces.
 
 Leave both unset to retain existing single-review behavior. Remove both to
-roll back future jobs; already-running jobs retain their selection. A partial
-or invalid pair fails the Windows Node payload-resolution step before model
+roll back future jobs; already-running jobs retain their selection. This does
+not roll back stored records or permit a pre-pair reader; follow the
+[stored-record rollback contract](#stored-record-upgrade-and-rollback-contract).
+A partial or invalid pair fails the Windows Node payload-resolution step before model
 setup. Selection uses the authoritative queue claim, not dispatch-supplied
 model options or inferred item numbers. Other repositories ignore these variables entirely, including
 `openclaw/openclaw`; their model count, runner and timeouts do not change.

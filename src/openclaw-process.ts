@@ -1,3 +1,4 @@
+import { resolveSpawnCommand } from "./command.js";
 import { offlineLfsEnvironment } from "./clawsweeper-review-lfs.js";
 import { isRecord } from "./value-coerce.js";
 import { randomUUID } from "node:crypto";
@@ -45,7 +46,7 @@ export interface OpenClawProcessOptions {
 
 export function runOpenclawProcess(options: OpenClawProcessOptions): CodexProcessResult {
   const stateDir = mkdtempSync(join(tmpdir(), "clawsweeper-openclaw-process-"));
-  const sandboxed = options.model.trim().startsWith("github-copilot/");
+  const sandboxed = !options.localReview || options.model.trim().startsWith("github-copilot/");
   const retainedSandboxWorkspace = sandboxed
     ? options.env.CLAWSWEEPER_PROOF_SCRATCH_DIR
     : undefined;
@@ -75,7 +76,7 @@ export function runOpenclawProcess(options: OpenClawProcessOptions): CodexProces
       writeFileSync(
         promptPath,
         sandboxed
-          ? `${options.prompt}\n\nAll tools are sandboxed with no network or host access. The reviewed checkout is read-only at /review (host path ${options.cwd}); leave exec workdir unset to use the default private /workspace; address checkout files by /review/... or use git -C /review within commands. For the checkout inspection, read /review/<the requested relative path>. Proof scratch is the private writable /workspace directory; generated files are retained beneath the host proof-scratch directory. Use /workspace rather than the host proof-scratch path. Do not use host exec or elevated execution.${!options.checkoutInspection && options.prompt.includes("\n## Output schema\n") ? "\n\nReturn only the requested JSON object with no Markdown or surrounding commentary." : ""}`
+          ? `${options.prompt}\n\nAll tools are sandboxed with no network or host access. The reviewed checkout is read-only at /review (host path ${options.cwd}); leave exec workdir unset to use the default private /workspace; address checkout files by /review/... or use git -C /review within commands. For the checkout inspection, read /review/<the requested relative path>. Proof scratch is the private writable /workspace directory; generated files are retained beneath the host proof-scratch directory. Use /workspace rather than the host proof-scratch path. Prepared proof inputs, when provided, are read-only at /proof; use their /proof paths rather than host paths. Do not use host exec or elevated execution.${!options.checkoutInspection && options.prompt.includes("\n## Output schema\n") ? "\n\nReturn only the requested JSON object with no Markdown or surrounding commentary." : ""}`
           : options.prompt,
         { encoding: "utf8", mode: 0o600 },
       );
@@ -97,28 +98,15 @@ export function runOpenclawProcess(options: OpenClawProcessOptions): CodexProces
       ];
       const thinking = options.reasoningEffort?.trim();
       if (thinking) args.splice(args.length - 1, 0, "--thinking", thinking);
-      // Deny-by-default: the embedded agent runs untrusted repository content
-      // with full exec, so it must never inherit workflow credentials (GitHub
-      // App tokens, state tokens, webhook secrets). Only the base OS surface,
-      // OpenClaw controls, and the provider API keys inference needs pass
-      // through — mirroring the codex lane, which keeps OPENAI_API_KEY out of
-      // subprocesses via its proxy auth mode.
       const childEnv: NodeJS.ProcessEnv = {
         ...pickEnv(options.env, OPENCLAW_CHILD_ENV_ALLOWLIST),
+        ...providerEnvironment(options),
         ...(options.detached ? offlineLfsEnvironment : {}),
         OPENCLAW_STATE_DIR: stateDir,
         OPENCLAW_CONFIG_PATH: configPath,
         OPENCLAW_WORKSPACE_DIR: options.cwd,
         ...(options.checkoutInspection ? { CLAWSWEEPER_OPENCLAW_RECEIPT_PATH: receiptPath } : {}),
       };
-      if (options.model.trim().startsWith("github-copilot/")) {
-        for (const name of ["COPILOT_GITHUB_TOKEN", "COPILOT_GITHUB_DOMAIN"] as const) {
-          if (options.env[name] !== undefined) childEnv[name] = options.env[name];
-        }
-      }
-      if (!childEnv.OPENAI_API_KEY && options.env.CLAWSWEEPER_OPENCLAW_OPENAI_KEY) {
-        childEnv.OPENAI_API_KEY = options.env.CLAWSWEEPER_OPENCLAW_OPENAI_KEY;
-      }
       sandboxEnv = childEnv;
       writeFileSync(
         workerOptionsPath,
@@ -177,18 +165,25 @@ export function runOpenclawProcess(options: OpenClawProcessOptions): CodexProces
       return failedResult(error instanceof Error ? error : new Error(String(error)));
     } finally {
       if (sandboxRoot && sandboxEnv) {
-        const cleanup = spawnSync(
-          options.env.CLAWSWEEPER_OPENCLAW_BIN?.trim() || "openclaw",
-          ["sandbox", "recreate", "--all", "--force"],
-          {
+        try {
+          const invocation = resolveSpawnCommand(
+            options.env.CLAWSWEEPER_OPENCLAW_BIN?.trim() || "openclaw",
+            ["sandbox", "recreate", "--all", "--force"],
+            { cwd: options.cwd, env: sandboxEnv },
+          );
+          const cleanup = spawnSync(invocation.command, invocation.args, {
+            windowsHide: true,
+            ...(invocation.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
             cwd: options.cwd,
             env: sandboxEnv,
             encoding: "utf8",
             timeout: 30_000,
-          },
-        );
-        if (cleanup.error || cleanup.status !== 0)
+          });
+          if (cleanup.error || cleanup.status !== 0)
+            cleanupError = new Error("OpenClaw sandbox cleanup failed; review result rejected.");
+        } catch {
           cleanupError = new Error("OpenClaw sandbox cleanup failed; review result rejected.");
+        }
       }
       rmSync(stateDir, { recursive: true, force: true });
       if (sandboxRoot && !retainedSandboxWorkspace)
@@ -231,7 +226,7 @@ export function parseOpenclawJsonEnvelope(
 }
 
 function openclawConfig(
-  { env, cwd, localReview, checkoutInspection }: OpenClawProcessOptions,
+  { env, cwd, model: selectedModel, localReview, checkoutInspection }: OpenClawProcessOptions,
   timeoutSeconds: number,
   sandboxRoot?: string,
 ): Record<string, unknown> {
@@ -255,7 +250,12 @@ function openclawConfig(
                 readOnlyRoot: true,
                 capDrop: ["ALL"],
                 env: {},
-                binds: [`${resolve(cwd)}:/review:ro`],
+                binds: [
+                  `${resolve(cwd)}:/review:ro`,
+                  ...(env.CLAWSWEEPER_PROOF_INPUT_DIR
+                    ? [`${resolve(env.CLAWSWEEPER_PROOF_INPUT_DIR)}:/proof:ro`]
+                    : []),
+                ],
               },
               browser: { enabled: false, allowHostControl: false },
             }
@@ -301,7 +301,7 @@ function openclawConfig(
   }
   const providersJson = env.CLAWSWEEPER_OPENCLAW_PROVIDERS_JSON?.trim();
   if (!providersJson) {
-    const builtin = builtinProviderBlock(env.CLAWSWEEPER_OPENCLAW_MODEL?.trim() || "");
+    const builtin = builtinProviderBlock(selectedModel.trim());
     if (builtin) config.models = { mode: "merge", providers: builtin };
     return config;
   }
@@ -316,7 +316,11 @@ function openclawConfig(
   }
   // OpenClaw config validation requires models[].name; default it to the id so
   // provider blocks stay minimal.
-  for (const provider of Object.values(providers)) {
+  const selectedProvider = selectedModel.trim().split("/", 1)[0]!;
+  providers = Object.fromEntries(
+    Object.entries(providers).filter(([name]) => name === selectedProvider),
+  );
+  for (const provider of Object.values(providers as Record<string, unknown>)) {
     if (!isRecord(provider) || !Array.isArray(provider.models)) continue;
     for (const model of provider.models) {
       if (isRecord(model) && typeof model.id === "string" && model.name === undefined) {
@@ -498,6 +502,12 @@ const OPENCLAW_CHILD_ENV_ALLOWLIST = [
   "LANG",
   "LC_ALL",
   "TMPDIR",
+  "TEMP",
+  "TMP",
+  "SystemRoot",
+  "windir",
+  "ComSpec",
+  "PATHEXT",
   "TERM",
   "NODE_OPTIONS",
   "HTTP_PROXY",
@@ -506,25 +516,45 @@ const OPENCLAW_CHILD_ENV_ALLOWLIST = [
   "http_proxy",
   "https_proxy",
   "no_proxy",
-  // Provider API keys the embedded agent needs for direct inference. These
-  // are the credentials this lane intentionally trades for provider choice;
-  // everything else in the step environment stays out.
-  "OPENAI_API_KEY",
-  "ANTHROPIC_API_KEY",
-  "GEMINI_API_KEY",
-  "GOOGLE_API_KEY",
-  "OPENROUTER_API_KEY",
-  "XAI_API_KEY",
-  "GROQ_API_KEY",
-  "MINIMAX_API_KEY",
-  "KIMI_API_KEY",
-  "KIMICODE_API_KEY",
-  "MOONSHOT_API_KEY",
-  "CEREBRAS_API_KEY",
-  "ZAI_API_KEY",
-  "DEEPSEEK_API_KEY",
-  "MISTRAL_API_KEY",
 ] as const;
+
+const PROVIDER_CREDENTIALS: Record<string, readonly string[]> = {
+  "github-copilot": ["COPILOT_GITHUB_TOKEN", "COPILOT_GITHUB_DOMAIN"],
+  openai: ["OPENAI_API_KEY"],
+  anthropic: ["ANTHROPIC_API_KEY"],
+  google: ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+  openrouter: ["OPENROUTER_API_KEY"],
+  xai: ["XAI_API_KEY"],
+  groq: ["GROQ_API_KEY"],
+  minimax: ["MINIMAX_API_KEY"],
+  kimi: ["KIMI_API_KEY"],
+  "kimi-coding": ["KIMI_API_KEY", "KIMICODE_API_KEY"],
+  moonshot: ["MOONSHOT_API_KEY"],
+  cerebras: ["CEREBRAS_API_KEY"],
+  zai: ["ZAI_API_KEY"],
+  deepseek: ["DEEPSEEK_API_KEY"],
+  mistral: ["MISTRAL_API_KEY"],
+};
+
+function providerEnvironment({ model, env }: OpenClawProcessOptions): NodeJS.ProcessEnv {
+  const provider = model.trim().split("/", 1)[0]!;
+  const names = new Set(PROVIDER_CREDENTIALS[provider] ?? []);
+  const providersJson = env.CLAWSWEEPER_OPENCLAW_PROVIDERS_JSON?.trim();
+  if (providersJson) {
+    const providers: unknown = JSON.parse(providersJson);
+    const selected = isRecord(providers) ? providers[provider] : undefined;
+    if (isRecord(selected) && typeof selected.apiKey === "string") {
+      const reference = /^\$\{([A-Z][A-Z0-9_]*_API_KEY)\}$/.exec(selected.apiKey);
+      names.clear();
+      if (reference?.[1]) names.add(reference[1]);
+    }
+  }
+  const picked: NodeJS.ProcessEnv = {};
+  for (const name of names) if (env[name] !== undefined) picked[name] = env[name];
+  if (provider === "openai" && !picked.OPENAI_API_KEY && env.CLAWSWEEPER_OPENCLAW_OPENAI_KEY)
+    picked.OPENAI_API_KEY = env.CLAWSWEEPER_OPENCLAW_OPENAI_KEY;
+  return picked;
+}
 
 // OpenClaw's own secrets share its prefix, for example OPENCLAW_GATEWAY_TOKEN and
 // OPENCLAW_GATEWAY_PASSWORD on a host that also runs a Gateway.
@@ -536,7 +566,10 @@ function pickEnv(env: NodeJS.ProcessEnv, names: readonly string[]): NodeJS.Proce
     // OPENCLAW_* carries operational controls (log level, test hooks), never
     // workflow or OpenClaw credentials; everything else must be explicitly allowlisted.
     const openclawControl = name.startsWith("OPENCLAW_") && !OPENCLAW_CREDENTIAL_NAME.test(name);
-    if (value !== undefined && (names.includes(name) || openclawControl)) {
+    if (
+      value !== undefined &&
+      (names.some((allowed) => allowed.toLowerCase() === name.toLowerCase()) || openclawControl)
+    ) {
       picked[name] = value;
     }
   }

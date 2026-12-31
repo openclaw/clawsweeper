@@ -78,6 +78,8 @@ child.once("close", (status, signal) => {
       cwd: process.cwd(),
       env: process.env,
       stdio: "ignore",
+      windowsHide: true,
+      ...(cleanupInvocation.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       timeout: 30_000,
     });
     if (cleanup.error || cleanup.status !== 0)

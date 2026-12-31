@@ -16,11 +16,15 @@ import {
 import { reviewDecisionParser } from "../dist/clawsweeper-decision-parser.js";
 import { codexFailureDecisionForTest } from "../dist/clawsweeper.js";
 import { markdownFor } from "../dist/clawsweeper-report-document.js";
-import { readReviewRecord, reviewRecordProblem } from "../dist/review-record.js";
+import {
+  readReviewRecord,
+  reviewRecordProblem,
+  updateReviewRecordDecision,
+} from "../dist/review-record.js";
 import { pullRequestReviewReadinessFromReport } from "../dist/clawsweeper-report-comment-helpers.js";
 import { renderReviewCommentFromReport } from "../dist/clawsweeper-report-comment-presentation.js";
 import { reviewStatusForDecision } from "../dist/clawsweeper-report-document.js";
-import { replaceFrontMatterValue } from "../dist/report-front-matter.js";
+import { frontMatterValue, replaceFrontMatterValue } from "../dist/report-front-matter.js";
 import {
   changelogReviewDecision,
   item,
@@ -117,6 +121,35 @@ test("reducer is deterministic by reviewer identity and never synthesizes prose 
   assert.match(comment, /## Reviewer 2/);
   assert.match(comment, /decision: Reviewer 1 = "close"; Reviewer 2 = "keep_open"/);
   assert.match(comment, /Executed model: unverified/);
+});
+
+test("upgrade-only paired records retain both originals across ordinary record updates", () => {
+  const ordinary = decision({ summary: "Pre-pair ordinary review" });
+  const previousReport = report(ordinary);
+  const reviews = [
+    review(1, decision({ summary: "First original.\nKeep exact spacing." })),
+    review(2, decision({ summary: "Different second original." })),
+  ];
+  const aggregate = reduceIndependentReviews(reviews, snapshot, neutral());
+  const pairedReport = report(aggregate);
+  for (const markdown of [previousReport, pairedReport]) {
+    assert.equal(JSON.parse(frontMatterValue(markdown, "review_record")!).version, 1);
+  }
+  assert.deepEqual(readReviewRecord(previousReport)!.decision, ordinary);
+  assert.equal(Object.hasOwn(ordinary, "independentReviews"), false);
+  const updated = updateReviewRecordDecision(pairedReport, () => ({
+    summary: "Updated aggregate only",
+  }));
+  assert.equal(readReviewRecord(updated)!.decision.summary, "Updated aggregate only");
+  assert.deepEqual(readReviewRecord(updated)!.decision.independentReviews, reviews);
+  assert.deepEqual(readReviewRecord(pairedReport)!.decision, aggregate);
+  const unsupportedVersion = replaceFrontMatterValue(
+    pairedReport,
+    "review_record",
+    JSON.stringify({ version: 2, decision: aggregate }),
+  );
+  assert.throws(() => readReviewRecord(unsupportedVersion), /unknown version/);
+  assert.deepEqual(readReviewRecord(previousReport)!.decision, ordinary);
 });
 
 test("all independent blockers, holds and duplicate findings survive record and ordinary policies", () => {
@@ -472,4 +505,36 @@ test("paired same-head contributor handback retains the prior maintainer assignm
     prStatusKind: "waiting_on_author",
   });
   assert.doesNotMatch(unchanged, / handback=/);
+});
+
+test("oversized paired publication retains attributed findings below 60 KiB and full stored originals", () => {
+  const reviews = ([1, 2] as const).map((reviewer) =>
+    review(
+      reviewer,
+      decision({
+        summary: `Original reviewer ${reviewer}: ` + "🦞".repeat(18_000),
+        reviewFindings: [
+          reviewFinding({
+            title: `Distinct reviewer ${reviewer} defect`,
+            body: "Actionable finding.",
+          }),
+        ],
+      }),
+    ),
+  );
+  const aggregate = reduceIndependentReviews(reviews, snapshot, neutral());
+  const markdown = report(aggregate);
+  const original = JSON.stringify(readReviewRecord(markdown)!.decision);
+  for (const destination of ["publication", "local-history"] as const) {
+    const comment = renderReviewCommentFromReport(markdown, "none", { destination });
+    assert.ok(Buffer.byteLength(markedReviewCommentForTest(42, comment), "utf8") < 60 * 1024);
+    assert.match(comment, /## Reviewer 1/);
+    assert.match(comment, /## Reviewer 2/);
+    assert.match(comment, /Distinct reviewer 1 defect/);
+    assert.match(comment, /Distinct reviewer 2 defect/);
+    assert.match(comment, /full original retained in the stored review record/);
+    assert.doesNotMatch(comment, /\uFFFD/);
+  }
+  assert.equal(JSON.stringify(readReviewRecord(markdown)!.decision), original);
+  assert.deepEqual(readReviewRecord(markdown)!.decision.independentReviews, reviews);
 });

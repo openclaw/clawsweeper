@@ -36,7 +36,7 @@ function fakeOpenclaw(root: string): string {
 const fs = require("node:fs");
 const path = require("node:path");
 if (process.argv[2] === "sandbox") {
-  fs.writeFileSync(process.env.OPENCLAW_TEST_RECORD + ".cleanup", JSON.stringify({ args: process.argv.slice(2), stateDir: process.env.OPENCLAW_STATE_DIR }));
+  fs.writeFileSync(process.env.OPENCLAW_TEST_RECORD + ".cleanup", JSON.stringify({ args: process.argv.slice(2), stateDir: process.env.OPENCLAW_STATE_DIR, count: fs.existsSync(process.env.OPENCLAW_TEST_RECORD + ".cleanup") ? JSON.parse(fs.readFileSync(process.env.OPENCLAW_TEST_RECORD + ".cleanup", "utf8")).count + 1 : 1 }));
   process.exit(process.env.OPENCLAW_TEST_CLEANUP_FAIL === "1" ? 1 : 0);
 }
 const record = {
@@ -158,6 +158,7 @@ test("OpenClaw process emits isolated config and invocation, joins payloads, and
   const binary = fakeOpenclaw(root);
   try {
     const result = runOpenclawProcess({
+      localReview: true,
       label: "Review #42",
       prompt: "Inspect this patch.",
       model: "kimi/kimi-for-coding",
@@ -190,7 +191,12 @@ test("OpenClaw process emits isolated config and invocation, joins payloads, and
     assert.equal(record.prompt, "Inspect this patch.");
     assert.deepEqual(record.config, {
       agents: {
-        defaults: { skipBootstrap: true, sandbox: { mode: "off" }, timeoutSeconds: 13 },
+        defaults: {
+          skipBootstrap: true,
+          contextInjection: "never",
+          sandbox: { mode: "off" },
+          timeoutSeconds: 13,
+        },
       },
       plugins: { slots: { memory: "none" } },
       tools: {
@@ -264,8 +270,10 @@ test("OpenClaw checkout inspection requires structured read evidence", () => {
     assert.equal(record.config.agents.defaults.contextInjection, "never");
     assert.deepEqual(record.config.tools, {
       allow: ["read"],
-      fs: { workspaceOnly: true },
-      exec: { host: "gateway", mode: "deny" },
+      fs: { workspaceOnly: false },
+      exec: { host: "sandbox", mode: "deny" },
+      elevated: { enabled: false },
+      sandbox: { tools: { allow: ["read"] } },
     });
 
     const wrongText = runOpenclawProcess({
@@ -719,6 +727,7 @@ test("OpenClaw subprocess env strips workflow credentials and keeps provider key
       CLAWSWEEPER_RUNNER: "openclaw",
     });
     const result = runOpenclawProcess({
+      localReview: true,
       label: "env-allowlist",
       prompt: JSON.stringify(capability),
       model: "kimi/k3",
@@ -1097,6 +1106,7 @@ test("Copilot tools require a no-network Docker sandbox and isolated production 
     const cleanup = JSON.parse(readFileSync(recordPath + ".cleanup", "utf8"));
     assert.deepEqual(cleanup.args, ["sandbox", "recreate", "--all", "--force"]);
     assert.equal(cleanup.stateDir, record.stateDir);
+    assert.equal(cleanup.count, 2);
     assert.equal(existsSync(record.stateDir), false);
     assert.equal(sandbox.workspaceRoot, join(root, "proof"));
   } finally {
@@ -1191,6 +1201,166 @@ test("terminated OpenClaw worker invokes production sandbox teardown before exit
       "--all",
       "--force",
     ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("hosted mixed reviewers isolate tools and forward only the selected route credential", () => {
+  const root = mkdtempSync(join(tmpdir(), "clawsweeper-mixed-route-"));
+  try {
+    const binary = fakeOpenclaw(root);
+    const recordPath = join(root, "record.json");
+    for (const model of ["github-copilot/gpt-5.6-sol", "openai/test", "kimi/k3"]) {
+      const result = runOpenclawProcess({
+        label: "mixed-route",
+        prompt: "Review untrusted input",
+        model,
+        cwd: root,
+        timeoutMs: 10000,
+        env: {
+          ...process.env,
+          CLAWSWEEPER_OPENCLAW_BIN: binary,
+          OPENCLAW_TEST_RECORD: recordPath,
+          COPILOT_GITHUB_TOKEN: "synthetic-copilot",
+          KIMI_API_KEY: "synthetic-kimi",
+          CLAWSWEEPER_OPENCLAW_OPENAI_KEY: "synthetic-openai",
+          OPENAI_API_KEY: "synthetic-openai",
+          GH_TOKEN: "synthetic-workflow",
+        },
+      });
+      assert.equal(result.status, 0, result.error?.message);
+      const record = JSON.parse(readFileSync(recordPath, "utf8"));
+      assert.equal(
+        record.env.COPILOT_GITHUB_TOKEN,
+        model.startsWith("github-copilot/") ? "synthetic-copilot" : null,
+      );
+      assert.equal(
+        record.env.OPENAI_API_KEY,
+        model.startsWith("openai/") ? "synthetic-openai" : null,
+      );
+      assert.equal(record.env.KIMI_API_KEY, model.startsWith("kimi/") ? "synthetic-kimi" : null);
+      assert.equal(record.env.GH_TOKEN, null);
+      const sandbox = record.config.agents.defaults.sandbox;
+      assert.equal(sandbox.mode, "all");
+      assert.equal(sandbox.docker.network, "none");
+      assert.deepEqual(sandbox.docker.env, {});
+      assert.deepEqual(sandbox.docker.binds, [`${root}:/review:ro`]);
+      assert.equal(record.config.tools.exec.host, "sandbox");
+      assert.equal(record.config.tools.elevated.enabled, false);
+      assert.doesNotMatch(JSON.stringify(record.config), /synthetic-/);
+      assert.equal(existsSync(record.stateDir), false);
+      assert.equal(existsSync(sandbox.workspaceRoot), false);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test(
+  "Windows batch launcher supports both worker and fallback sandbox cleanup",
+  { skip: process.platform !== "win32" },
+  () => {
+    const root = mkdtempSync(join(tmpdir(), "clawsweeper launcher space-"));
+    try {
+      const script = fakeOpenclaw(root);
+      const launcher = join(root, "openclaw.cmd");
+      writeFileSync(launcher, `@echo off\r\n"${process.execPath}" "${script}" %*\r\n`);
+      const recordPath = join(root, "record.json");
+      const result = runOpenclawProcess({
+        label: "windows-cleanup",
+        prompt: "Review",
+        model: "github-copilot/test",
+        cwd: root,
+        timeoutMs: 10000,
+        env: {
+          ...process.env,
+          CLAWSWEEPER_OPENCLAW_BIN: launcher,
+          OPENCLAW_TEST_RECORD: recordPath,
+        },
+      });
+      assert.equal(result.status, 0, result.error?.message);
+      assert.deepEqual(JSON.parse(readFileSync(recordPath + ".cleanup", "utf8")).args, [
+        "sandbox",
+        "recreate",
+        "--all",
+        "--force",
+      ]);
+      assert.equal(existsSync(JSON.parse(readFileSync(recordPath, "utf8")).stateDir), false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test("configured routes retain only their own provider block and API key reference", () => {
+  const root = mkdtempSync(join(tmpdir(), "clawsweeper-configured-route-"));
+  try {
+    const recordPath = join(root, "record.json");
+    const result = runOpenclawProcess({
+      label: "custom-route",
+      prompt: "Review",
+      model: "custom/test",
+      cwd: root,
+      timeoutMs: 10000,
+      env: {
+        ...process.env,
+        CLAWSWEEPER_OPENCLAW_BIN: fakeOpenclaw(root),
+        OPENCLAW_TEST_RECORD: recordPath,
+        OPENAI_API_KEY: "synthetic-custom",
+        KIMI_API_KEY: "synthetic-unrelated",
+        CLAWSWEEPER_OPENCLAW_PROVIDERS_JSON: JSON.stringify({
+          custom: {
+            apiKey: "${OPENAI_API_KEY}",
+            baseUrl: "https://example.invalid",
+            models: [{ id: "test" }],
+          },
+          kimi: {
+            apiKey: "${KIMI_API_KEY}",
+            baseUrl: "https://example.invalid",
+            models: [{ id: "k3" }],
+          },
+        }),
+      },
+    });
+    assert.equal(result.status, 0, result.error?.message);
+    const record = JSON.parse(readFileSync(recordPath, "utf8"));
+    assert.deepEqual(Object.keys(record.config.models.providers), ["custom"]);
+    assert.equal(record.env.OPENAI_API_KEY, "synthetic-custom");
+    assert.equal(record.env.KIMI_API_KEY, null);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("hosted runner mounts prepared proof read-only separately from writable scratch", () => {
+  const root = mkdtempSync(join(tmpdir(), "clawsweeper-proof-binding-"));
+  try {
+    const recordPath = join(root, "record.json");
+    const input = join(root, "prepared-input");
+    const scratch = join(root, "writable-scratch");
+    const result = runOpenclawProcess({
+      label: "prepared-proof",
+      prompt: "Inspect /proof/manifest.json",
+      model: "openai/test",
+      cwd: root,
+      timeoutMs: 10000,
+      env: {
+        ...process.env,
+        CLAWSWEEPER_OPENCLAW_BIN: fakeOpenclaw(root),
+        OPENCLAW_TEST_RECORD: recordPath,
+        CLAWSWEEPER_PROOF_INPUT_DIR: input,
+        CLAWSWEEPER_PROOF_SCRATCH_DIR: scratch,
+      },
+    });
+    assert.equal(result.status, 0, result.error?.message);
+    const record = JSON.parse(readFileSync(recordPath, "utf8"));
+    assert.deepEqual(record.config.agents.defaults.sandbox.docker.binds, [
+      `${root}:/review:ro`,
+      `${input}:/proof:ro`,
+    ]);
+    assert.equal(record.config.agents.defaults.sandbox.workspaceRoot, scratch);
+    assert.match(record.prompt, /read-only at \/proof/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

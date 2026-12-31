@@ -785,7 +785,9 @@ export function createReviewCommandWorkflow(dependencies: CreateReviewCommandWor
         // Policy changes require fresh review bytes, not restamped cached provenance.
         // Keep the prior report and history available to the normal review path.
         const cacheEligibleReview =
-          priorReview && reportMatchesPublicationPolicy(priorReview.markdown, publicationPolicy)
+          priorReview &&
+          !reportReviewDecision(priorReview.markdown).independentReviews &&
+          reportMatchesPublicationPolicy(priorReview.markdown, publicationPolicy)
             ? priorReview
             : null;
         const expectedPreviousReviewDigest = priorReview

@@ -7,7 +7,11 @@ import test from "node:test";
 import { parseArgs } from "../dist/clawsweeper-args.js";
 import { prepareReviewCommand } from "../dist/clawsweeper-review-preparation.js";
 import { repositoryProfileFor } from "../dist/repository-profiles.js";
-import { materializeLocalReviewTree } from "../dist/clawsweeper-review-blobs.js";
+import {
+  materializePullRequestReviewTree,
+  removePullRequestReviewTree,
+  materializeLocalReviewTree,
+} from "../dist/clawsweeper-review-blobs.js";
 import { createTransientReviewOutput } from "../dist/review-output-policy.js";
 
 function git(cwd: string, ...args: string[]): string {
@@ -16,6 +20,8 @@ function git(cwd: string, ...args: string[]): string {
 
 for (const mode of [
   "ordinary",
+  "hosted-pair",
+  "hosted-other",
   "alternates",
   "shallow",
   "partial",
@@ -34,7 +40,8 @@ for (const mode of [
     process.env.CLAWSWEEPER_RUNNER = mode === "codex" ? "codex" : "openclaw";
     process.env.CLAWSWEEPER_OPENCLAW_MODEL =
       mode === "other-provider" ? "anthropic/claude-sonnet-4-5" : "github-copilot/gpt-5";
-    if (mode.startsWith("explicit-")) delete process.env.CLAWSWEEPER_OPENCLAW_MODEL;
+    if (mode.startsWith("explicit-") || mode.startsWith("hosted-"))
+      delete process.env.CLAWSWEEPER_OPENCLAW_MODEL;
     let preparation: ReturnType<typeof prepareReviewCommand> | undefined;
     try {
       const source = join(owner.path, "source");
@@ -138,12 +145,28 @@ for (const mode of [
         assert.equal(process.env.CLAWSWEEPER_OPENCLAW_MODEL, undefined);
         assert.deepEqual(preparation.reviewTreeOptions.reviewModels, models.split(","));
       }
-      const view = materializeLocalReviewTree(
-        source,
-        head,
-        preparation?.reviewWorkspace ?? workspace,
-        { baseSha: base, ...preparation?.reviewTreeOptions },
-      );
+      const hosted = join(workspace.path, "hosted");
+      if (mode.startsWith("hosted-"))
+        assert.equal(
+          materializePullRequestReviewTree({
+            targetDir: source,
+            worktreeDir: hosted,
+            itemNumber: 123,
+            headSha: head,
+            baseSha: base,
+            reviewModels:
+              mode === "hosted-pair"
+                ? ["anthropic/claude-sonnet-4-5", "github-copilot/gpt-5"]
+                : ["anthropic/claude-sonnet-4-5"],
+          }),
+          true,
+        );
+      const view = mode.startsWith("hosted-")
+        ? hosted
+        : materializeLocalReviewTree(source, head, preparation?.reviewWorkspace ?? workspace, {
+            baseSha: base,
+            ...preparation?.reviewTreeOptions,
+          });
       const alternates = join(view, ".git", "objects", "info", "alternates");
       if (mode === "codex" || mode === "other-provider" || mode === "explicit-other") {
         assert.equal(existsSync(alternates), true);
@@ -174,6 +197,34 @@ for (const mode of [
         assert.equal(git(relocated, "cat-file", "-t", oldest), "commit");
       } else if (mode !== "shallow") {
         assert.equal(git(relocated, "show", oldest + ":old.txt"), "historical content");
+      }
+      if (mode.startsWith("hosted-") && process.env.CLAWSWEEPER_TEST_DOCKER === "1") {
+        const probe = spawnSync(
+          "docker",
+          [
+            "run",
+            "--rm",
+            "--network=none",
+            "--read-only",
+            "--cap-drop=ALL",
+            "-v",
+            `${relocated}:/review:ro`,
+            "openclaw-sandbox:trixie-slim",
+            "sh",
+            "-ec",
+            `git -C /review show HEAD:code.ts; git -C /review diff ${base} ${head} -- code.ts; test ! -e /review/.git/objects/info/alternates; ! touch /review/denied`,
+          ],
+          { encoding: "utf8" },
+        );
+        assert.equal(probe.status, 0, probe.stderr);
+        assert.match(probe.stdout, /after/);
+      }
+      if (mode.startsWith("hosted-")) {
+        assert.equal(
+          removePullRequestReviewTree({ targetDir: source, worktreeDir: relocated }),
+          true,
+        );
+        return;
       }
       assert.equal(
         git(relocated, "rev-parse", "--is-shallow-repository"),

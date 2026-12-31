@@ -1,10 +1,126 @@
 # Independent review runtime proof
 
-Status: current local macOS sandboxed Copilot pair qualification, with historical
-evidence preserved below. This is not Windows execution or hosted rollout
-qualification.
+Status: repaired local macOS sandboxed Copilot pair qualification, with historical
+evidence preserved below and separate controlled offline hosted-transport evidence.
+Neither qualifies Windows execution or hosted rollout; hosted rollout remains OFF.
 
-## December 29 sandboxed production pair (current runtime)
+## Stored-record compatibility disposition (controlled, no inference)
+
+The offline review's rollback concern was: “Rollback to a reader from pinned
+main also needs consideration because that reader rejects the new stored
+decision field.” This is addressed by the
+[upgrade-only reader-floor contract](../independent-reviews.md#stored-record-upgrade-and-rollback-contract),
+not a claim of backward compatibility or approval to restore canonical state.
+
+A Node 24.22.1 controlled trace used the production record reader/writer and the
+reader source from pinned main `1e12ee7b0f9d8f3845973f85bb366a8822029e6c`.
+The pinned reader used the current imported field parser; its own strict
+fixed-point validation was unchanged. Results:
+
+- Ordinary version-1 records read successfully before and after pair support.
+- The pinned reader rejected the pair:
+  `review_record: decision has unexpected keys: independentReviews`.
+- Its update helper logged `record removed` and removed the typed record.
+  Thus even an unrelated old-reader update is unsafe for pair-bearing state.
+- The current update helper preserved both full original decisions unchanged.
+- An isolated filesystem copy restored an ordinary pre-pair report byte-for-byte,
+  while a separate pair archive remained unchanged. This demonstrates only file
+  preservation, **not** canonical Worker restoration, publication rollback, queue
+  reconciliation, or permission to discard newer state.
+
+The focused `test/independent-reviews.test.ts` regression fixes the existing
+version-1 envelope contract, ordinary upgrade readability, full pair preservation
+during an aggregate-only update, and rejection of unsupported envelope versions.
+No parser, stored originals, envelope version, or live state was changed for this
+disposition. Hosted rollout remains **OFF**. Before activation, operators must
+qualify an exact pair-capable rollback SHA and recovery artifacts; a pre-pair
+binary requires a separately reviewed reader backport or state-restoration plan.
+
+## December 29 repaired sandboxed production pair (current runtime)
+
+The repaired production compiled `dist/clawsweeper.js review --local-range` ran
+with `--review-models github-copilot/gpt-5.6-sol,github-copilot/claude-sonnet-5.5`
+and ambient `CLAWSWEEPER_OPENCLAW_MODEL` **unset**. The real scanner, both native
+checkout inspections and both full-review workers completed. Both unchanged raw
+JSON objects passed production validation, verified checkout access, and found
+the deliberate P1 `average([])` NaN regression. Both retained reviewer probes
+passed all eight containment/Git-metadata checks. No mock inference, parser
+relaxation, provider substitution or ambient-model workaround was used.
+
+Exit status was **0**, elapsed **158.773 seconds**, from
+`2026-12-30T04:27:19.705456+00:00` to `2026-12-30T04:29:58.482033+00:00`
+(December 29 Pacific). The two full-review native processes overlapped for at
+least **36.981438 seconds**. Phase attribution uses production call order and
+observer process sampling, not provider-signed identity.
+
+The [new sanitized repaired receipt](independent-reviews-sandbox-repaired-dec29.json)
+contains the command/environment contract, fixture diff and reproduction, both
+findings and raw-output hashes, reviewer probes, timing and **341 source + 344
+compiled-file pins**. Every pinned file matched the working runtime at receipt
+verification. Source HEAD was `8b9b439d5e5fd1871a2c6fc9e788637f53d61b71`, but
+this is an uncommitted candidate: file pins, not HEAD/index alone, identify it.
+Canonical sorted compact JSON pin-map SHA-256 values are:
+
+- Source: `ae6cd9e5d8a8775ef41720ea8984f46900dc0e7d62738b2f603b0feaa3aa637b`.
+- Compiled: `44dba24b6ddfa84fa1f8ce2a9302e269515a4d3a6161a02f7333011c71ab5382`.
+
+**Inspection coverage is limited to one directly inspected container**, not all
+four inspection/review containers. That container had network `none`, read-only
+root and checkout, no privilege, all capabilities dropped, and
+`no-new-privileges`; its mounts were confined to the fresh runtime/private scratch
+roots, with no host state/auth/socket mount. Both reviewer probes passed, but
+that does not establish direct Docker inspection coverage for the other three.
+Temporary runtime state was absent, all **97 observed process IDs** were absent,
+and the **one directly inspected container** was absent at verification. Two
+full-review database clean-close receipts were retained; common GitHub credential
+pattern scanning found no matches. No all-four cleanup claim is made.
+
+Explicit host-selector denial was not demonstrated: reviewer 2 reported that an
+`exec` request using `host=auto` returned empty output rather than denial. This
+does not establish host execution or its absence. The eight passing probe checks
+are narrower containment evidence, not proof of that separate denial condition.
+
+This is a local macOS/Node `24.22.1` real-provider execution receipt, not Windows,
+hosted credential acceptance/tool dispatch, deployed authority-chain, publication,
+full-repository gate completion or rollout approval. Requested model identifiers
+remain requests; actual `executionModel` remains `unverified`. Later proof-doc
+edits do not change the exercised runtime pins. The previous sandbox receipt
+below is preserved unchanged as historical evidence, not current-source proof.
+
+## Controlled hosted transport and publication preservation (offline)
+
+The [sanitized controlled-transport receipt](independent-reviews-hosted-transport-dec29.json)
+records the final build, repair-build, transport, publication and exact-bundle
+commands, all exit **0**, using Node `26.12.1`, Docker `29.7.2` and the preexisting
+sandbox image. The original source-pins receipt covers **810 source/test files**
+with no before/after changes, at HEAD
+`8b9b439d5e5fd1871a2c6fc9e788637f53d61b71`; its SHA-256 is
+`fc12fd1e41f2676af05a7d6dd0483013c4027e3b84c34b2b00a7360ee5eca1bf`.
+Those historical controlled-run pins are separate from the live repaired pair's
+source/build pin maps above.
+
+The production Windows-Node hosted route context, checkout materialization,
+prepared-proof input and `runOpenclawProcess`/worker emitted configuration into
+an **offline CLI stub**, followed by real Docker execution of emitted restrictions
+and binds with separate writable scratch. Four explicit routes (`openai/offline`,
+`github-copilot/offline`, `anthropic/offline`, `custom/offline`) passed **17 checks
+per route**. This is not exhaustive provider coverage or Windows execution.
+The production report writer/reader/renderer and exact-review bundle
+creation/validation preserved **164,654-byte full originals byte-for-byte**;
+the attributed marked comment was **50,064 UTF-8 bytes**, below **61,440**.
+The pinned-main reader accepted ordinary records and rejected pair-bearing ones;
+rollback compatibility is not implied.
+
+The controlled receipt records production checkout removal, fixture-source removal
+before containers, and removal/absence checks for all four **named controlled
+probe containers**. These are not the live pair's containers. Its synthetic
+prepared-proof fixture and decisions do not establish downloaded-media handling,
+real model inference/credential acceptance, real OpenClaw tool dispatch, cache
+lifecycle, hosted queue lease acquisition, Actions artifact transfer, Worker/R2
+writes, GitHub API publication or the deployed end-to-end authority chain.
+No live configuration/state was changed. **Hosted rollout remains OFF.**
+
+## December 29 sandboxed production pair (historical, before final repairs)
 
 The production compiled `dist/clawsweeper.js review --local-range` ran with
 `--review-models github-copilot/gpt-5.6-sol,github-copilot/claude-sonnet-5.5`

@@ -26,9 +26,14 @@ function launcher(root: string): string {
   writeFileSync(
     script,
     String.raw`import fs from 'node:fs'; import {spawnSync} from 'node:child_process';
-const args=process.argv.slice(2), config=JSON.parse(fs.readFileSync(process.env.OPENCLAW_CONFIG_PATH,'utf8'));
+const args=process.argv.slice(2);
+if(JSON.stringify(args)==='["sandbox","recreate","--all","--force"]'){
+ if(process.env.OPENCLAW_TEST_NATIVE_BIN){const r=spawnSync(process.env.OPENCLAW_TEST_NATIVE_BIN,args,{stdio:'inherit',env:process.env});process.exit(r.status??1);}
+ process.exit(0);
+}
+const config=JSON.parse(fs.readFileSync(process.env.OPENCLAW_CONFIG_PATH,'utf8'));
 const model=args[args.indexOf('--model')+1], prompt=fs.readFileSync(args[args.indexOf('--message-file')+1],'utf8');
-const inspection=Array.isArray(config.tools?.allow);
+const inspection=config.plugins?.entries?.['clawsweeper-read-receipt']?.enabled===true;
 fs.appendFileSync(process.env.OPENCLAW_TEST_TRACE,JSON.stringify({model,inspection,timeout:Number(args[args.indexOf('--timeout')+1]),thinking:args.includes('--thinking')?args[args.indexOf('--thinking')+1]:null,providers:config.models?.providers,hasPeerAnswer:prompt.includes('Claude original recommendation'),hasWorkflowToken:Boolean(process.env.GH_TOKEN||process.env.GITHUB_TOKEN)})+'\n');
 if(process.env.OPENCLAW_TEST_NATIVE_BIN){const r=spawnSync(process.env.OPENCLAW_TEST_NATIVE_BIN,args,{stdio:'inherit',env:process.env});process.exit(r.status??1);}
 if(!inspection&&process.env.OPENCLAW_TEST_BARRIER){

@@ -644,6 +644,15 @@ function renderKeepOpenCommentFromReport(
   );
 }
 
+function boundedPairSection(value: string, maxBytes: number): string {
+  const suffix = "\n\n[Publication excerpt; full original retained in the stored review record.]";
+  if (Buffer.byteLength(value, "utf8") <= maxBytes) return value;
+  const bytes = Buffer.from(value);
+  let end = maxBytes - Buffer.byteLength(suffix);
+  while (end > 0 && (bytes[end]! & 0xc0) === 0x80) end -= 1;
+  return bytes.subarray(0, end).toString("utf8") + suffix;
+}
+
 export function renderReviewCommentFromReport(
   markdown: string,
   reason: CloseReason,
@@ -740,7 +749,49 @@ export function renderReviewCommentFromReport(
         : [reviewAutomationMarkersFromReport(markdown, readiness, options)]),
       options.destination === "local-history" ? "" : reviewVersionMarkerFromReport(markdown),
     ];
-    const publicBody = body.filter(Boolean).join("\n\n");
+    let publicBody = body.filter(Boolean).join("\n\n");
+    if (Buffer.byteLength(publicBody, "utf8") > 56 * 1024) {
+      publicBody = [
+        body[0],
+        "No model consolidation or consensus. Close and work automation are disabled for this mode.",
+        readiness ? `## Merge readiness\n\n${readiness.state}` : "",
+        "Publication excerpts follow; full original decisions remain in the stored review record.",
+        ...reviews.map((review) => {
+          const findings = review.decision.reviewFindings
+            .map((finding) =>
+              neutralizeReviewControlMarkers(
+                neutralizeOwnedSectionSpoofing(reviewFindingSummaryLine(finding)),
+              ),
+            )
+            .join("\n");
+          return (
+            `## Reviewer ${review.reviewer}\n\n` +
+            boundedPairSection(
+              [
+                `Requested model: ${review.requestedModel}. Executed model: unverified. Status: ${review.status}.`,
+                "Full review comments:",
+                findings || "None.",
+                renderReviewCommentFromReport(
+                  reportForIndependentReview(markdown, review),
+                  review.decision.closeReason,
+                  {
+                    ...(options.destination ? { destination: options.destination } : {}),
+                    suppressAutomationMarkers: true,
+                  },
+                ),
+              ].join("\n\n"),
+              24 * 1024,
+            )
+          );
+        }),
+        ...(options.suppressAutomationMarkers || options.destination === "local-history"
+          ? []
+          : [reviewAutomationMarkersFromReport(markdown, readiness, options)]),
+        options.destination === "local-history" ? "" : reviewVersionMarkerFromReport(markdown),
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+    }
     if (options.destination === "local-history" && !options.suppressAutomationMarkers) {
       const sha = readiness ? readiness.headSha : frontMatterValue(markdown, "main_sha");
       const reviewedAt = markerAttributeValue(frontMatterValue(markdown, "reviewed_at") ?? "");

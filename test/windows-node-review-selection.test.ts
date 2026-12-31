@@ -140,7 +140,7 @@ test("Copilot credentials and unreleased CLI selection stay Windows Node opt-in 
   );
   assert.equal(
     sandboxSetup.with["copilot-sandbox"],
-    "${{ env.CLAWSWEEPER_RUNNER == 'openclaw' && steps.target.outputs.target_repo == 'openclaw/openclaw-windows-node' && contains(steps.target.outputs.review_models, 'github-copilot/') && 'true' || 'false' }}",
+    "${{ env.CLAWSWEEPER_RUNNER == 'openclaw' && 'true' || 'false' }}",
   );
   assert.match(review.env.COPILOT_GITHUB_TOKEN, /secrets\.COPILOT_GITHUB_TOKEN/);
   assert.doesNotMatch(review.env.COPILOT_GITHUB_TOKEN, /secrets\.GITHUB_TOKEN|target-read-token/);

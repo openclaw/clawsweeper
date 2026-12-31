@@ -1,3 +1,4 @@
+import { readReviewRecord, updateReviewRecordDecision } from "../dist/review-record.js";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -203,6 +204,7 @@ interface PublicationCacheCase {
   cachedPolicy: string;
   currentPolicy: "record_comment_only" | undefined;
   compatible: boolean;
+  paired?: boolean;
 }
 
 const scheduledScenarios = [
@@ -547,6 +549,26 @@ else {
         summary: "Cached review",
       },
     );
+    if (publicationCase?.paired) {
+      const ambientModel = process.env.CLAWSWEEPER_OPENCLAW_MODEL;
+      delete process.env.CLAWSWEEPER_OPENCLAW_MODEL;
+      t.after(() => {
+        if (ambientModel === undefined) delete process.env.CLAWSWEEPER_OPENCLAW_MODEL;
+        else process.env.CLAWSWEEPER_OPENCLAW_MODEL = ambientModel;
+      });
+      const original = readReviewRecord(priorMarkdown)!.decision;
+      priorMarkdown = updateReviewRecordDecision(priorMarkdown, () => ({
+        independentReviews: ([1, 2] as const).map((reviewer) => ({
+          reviewer,
+          requestedModel: "openclaw/github-copilot/fixture",
+          executionModel: "unverified",
+          snapshotHash: "a".repeat(64),
+          status: "complete",
+          decision: original,
+        })),
+      }));
+      assert.equal(readReviewRecord(priorMarkdown)!.decision.independentReviews?.length, 2);
+    }
     if (preflightCase)
       priorMarkdown = (
         preflightCase.hostedPrior ? withHostedPreflightSource : withLocalPreflightSource
@@ -1765,4 +1787,14 @@ for (const path of ["structural-clean", "content-clean"]) {
       });
     }
   }
+}
+
+for (const path of ["structural-clean", "content-clean"]) {
+  testScheduledCacheScenario(path, {
+    name: "stored explicit OpenClaw pair bypasses cache with ambient model unset",
+    cachedPolicy: "",
+    currentPolicy: undefined,
+    compatible: false,
+    paired: true,
+  });
 }

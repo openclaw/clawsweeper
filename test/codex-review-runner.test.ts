@@ -697,6 +697,7 @@ test("runCodex rejects OpenClaw checkout text without structured read evidence",
   writeFileSync(
     openclawPath,
     `#!/usr/bin/env node
+if (JSON.stringify(process.argv.slice(2)) === '["sandbox","recreate","--all","--force"]') process.exit(0);
 const fs = require("node:fs");
 const path = require("node:path");
 const count = fs.existsSync(process.env.OPENCLAW_TEST_INVOCATIONS_PATH)
@@ -765,6 +766,7 @@ test("runCodex reports the OpenClaw checkout inspection reason ahead of stderr w
   writeFileSync(
     openclawPath,
     `#!/usr/bin/env node
+if (JSON.stringify(process.argv.slice(2)) === '["sandbox","recreate","--all","--force"]') process.exit(0);
 const fs = require("node:fs");
 const path = require("node:path");
 process.stderr.write(${JSON.stringify(warning)} + "\\n");
@@ -902,6 +904,7 @@ test("runCodex reviews after an attested OpenClaw checkout challenge", () => {
   writeFileSync(
     openclawPath,
     `#!/usr/bin/env node
+if (JSON.stringify(process.argv.slice(2)) === '["sandbox","recreate","--all","--force"]') process.exit(0);
 const fs = require("node:fs");
 const path = require("node:path");
 const count = fs.existsSync(process.env.OPENCLAW_TEST_INVOCATIONS_PATH)

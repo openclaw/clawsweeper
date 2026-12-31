@@ -1459,6 +1459,7 @@ function initializePrivateCheckout(
   attributes: Buffer,
   inactiveFilters: ReadonlySet<string> | undefined,
   reviewModels: readonly string[] | undefined,
+  portable = false,
 ) {
   const admit = (bytes: number) => {
     metadataRoom -= BigInt(bytes);
@@ -1578,10 +1579,11 @@ function initializePrivateCheckout(
     head,
   ]);
   if (
-    agentRunner() === "openclaw" &&
-    (reviewModels ?? [process.env.CLAWSWEEPER_OPENCLAW_MODEL ?? ""]).some((model) =>
-      model.trim().startsWith("github-copilot/"),
-    )
+    portable ||
+    (agentRunner() === "openclaw" &&
+      (reviewModels ?? [process.env.CLAWSWEEPER_OPENCLAW_MODEL ?? ""]).some((model) =>
+        model.trim().startsWith("github-copilot/"),
+      ))
   ) {
     const sizes = git(checkout, ["cat-file", "--batch-all-objects", "--batch-check=%(objectsize)"]);
     let packBudget = 4096n;
@@ -1704,6 +1706,7 @@ function materializeReviewTree(
   evidencePaths?: readonly string[],
 ): boolean {
   if (existsSync(worktreeDir)) return false;
+  const privateCheckout = local || agentRunner() === "openclaw";
   const lfsPaths: string[] = [];
   const policyNames = [...standardPolicyNames, ...policyFallbacks];
   const scope = local
@@ -1911,7 +1914,7 @@ function materializeReviewTree(
     projected || metadata.policyLinks.length
       ? metadata.paths.reduce((bytes, path) => bytes + 2 * Buffer.byteLength(path) + 4, 0)
       : 0;
-  const adminBytes = local
+  const adminBytes = privateCheckout
     ? BigInt(
         2 * (metadata.indexBytes ?? 0) +
           patternBytes +
@@ -1919,7 +1922,7 @@ function materializeReviewTree(
       )
     : 0n;
   if (
-    local &&
+    privateCheckout &&
     workspace.availableFiles !== null &&
     workspace.availableFiles < BigInt(16 + policyDirectories.size)
   )
@@ -1948,11 +1951,11 @@ function materializeReviewTree(
     ? localPolicyExclusions(targetDir, headSha, metadata.policyLinks, scope, projected)
     : [];
   const lfsConfig = lfsPaths.length ? offlineLfsConfig : [];
-  if (local) {
+  if (privateCheckout) {
     mkdirSync(worktreeDir, { mode: 0o700 });
   }
   try {
-    if (scope) {
+    if (privateCheckout) {
       const checkoutRoom = initializePrivateCheckout(
         targetDir,
         worktreeDir,
@@ -1961,9 +1964,10 @@ function materializeReviewTree(
           projectedBytes -
           BigInt(REVIEW_TREE_DISK_RESERVE_BYTES) -
           (capacities.sameFileSystem ? acquisitionBytes : 0n),
-        reviewWorkspace.attributes!,
+        reviewWorkspace.attributes ?? localReviewAttributes(targetDir),
         metadata.inactiveFilters,
         reviewModels,
+        !local,
       );
       if (metadata.inactiveFilters?.size) {
         const inactive = optionalFilterDriver(worktreeDir, localReviewGitEnv());
@@ -1988,7 +1992,7 @@ function materializeReviewTree(
           let remaining = MAX_SCAN_BYTES;
           let excess = 0n;
           for (const entry of checkedBlobs) {
-            const changed = scope.changed.has(entry.path);
+            const changed = scope?.changed.has(entry.path) ?? true;
             if (changed && entry.bytes > remaining)
               throw reviewTreeBudgetError(
                 headSha,
@@ -2072,7 +2076,7 @@ function materializeReviewTree(
         projected ? [] : excludedPolicies,
       );
     }
-    if (local) {
+    if (privateCheckout) {
       checkedReviewGit(
         spawnSync(
           "git",
@@ -2128,17 +2132,17 @@ function materializeReviewTree(
     }
     const totals = reviewTreeTotals(worktreeDir, REVIEW_TREE_MAX_FILES, REVIEW_TREE_MAX_BYTES);
     if (totals.files > REVIEW_TREE_MAX_FILES || totals.bytes > REVIEW_TREE_MAX_BYTES) {
-      if (!local) removePullRequestReviewTree({ targetDir, worktreeDir });
+      if (!privateCheckout) removePullRequestReviewTree({ targetDir, worktreeDir });
       throw reviewTreeBudgetError(
         headSha,
         `${totals.files} files and ${totals.bytes} bytes exceed the ${REVIEW_TREE_MAX_FILES}-file or ${REVIEW_TREE_MAX_BYTES}-byte limit`,
       );
     }
     const matched = reviewTreeMatchesCommit({ targetDir: worktreeDir, sha: headSha }, lfsConfig);
-    if (!matched && local) rmSync(worktreeDir, { recursive: true, force: true });
+    if (!matched && privateCheckout) rmSync(worktreeDir, { recursive: true, force: true });
     return matched;
   } catch (error) {
-    if (local) rmSync(worktreeDir, { recursive: true, force: true });
+    if (privateCheckout) rmSync(worktreeDir, { recursive: true, force: true });
     throw error;
   }
 }
@@ -2153,7 +2157,7 @@ export function removePullRequestReviewTree({
   localOnly?: boolean;
 }): boolean {
   if (!existsSync(worktreeDir)) return true;
-  if (localOnly) {
+  if (localOnly || lstatSync(join(worktreeDir, ".git")).isDirectory()) {
     rmSync(worktreeDir, { recursive: true, force: true });
     return !existsSync(worktreeDir);
   }
