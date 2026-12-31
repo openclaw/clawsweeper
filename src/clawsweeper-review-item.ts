@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { requiredDocsSources } from "./issue-docs-close-evidence.js";
 import { normalizeEvidence } from "./clawsweeper-links.js";
-import { readReviewGit } from "./pr-review-evidence.js";
+import { readPinnedReviewFiles } from "./pr-review-evidence.js";
 import { applyHiddenPayloadSecurityReview } from "./repair/security-signals.js";
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { UserFacingCommandError } from "./command.js";
@@ -334,19 +334,7 @@ export function writePreparedReviewReport(
     filesBySha.set(sha, files);
   }
   for (const [sha, files] of filesBySha) {
-    const tree = readReviewGit(options.targetDir, [
-      "--literal-pathspecs",
-      "ls-tree",
-      "-z",
-      sha,
-      "--",
-      ...files,
-    ]);
-    files.clear();
-    for (const record of tree?.toString("utf8").split("\0") ?? []) {
-      const match = /^[0-7]{6} blob [0-9a-f]{40}\t([^\0]+)$/u.exec(record);
-      if (match?.[1]) files.add(match[1]);
-    }
+    filesBySha.set(sha, new Set(readPinnedReviewFiles(options.targetDir, sha, files).keys()));
   }
   const decision = {
     ...rawDecision,

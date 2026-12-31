@@ -1,6 +1,6 @@
 import type { Decision, ItemContext } from "./clawsweeper-types.js";
 import { citedDocsPage } from "./clawsweeper-links.js";
-import { readReviewGit } from "./pr-review-evidence.js";
+import { readPinnedReviewFiles } from "./pr-review-evidence.js";
 import { targetProfile } from "./repository-profiles.js";
 import { asRecord } from "./value-coerce.js";
 
@@ -32,19 +32,9 @@ export function requiredDocsSources(
     if (page && entry.file && Object.hasOwn(sources, page)) files.set(entry.file, page);
   }
   if (!files.size) return sources;
-  const tree = readReviewGit(targetDir, [
-    "--literal-pathspecs",
-    "ls-tree",
-    "-z",
-    mainSha,
-    "--",
-    ...files.keys(),
-  ]);
-  for (const record of tree?.toString("utf8").split("\0") ?? []) {
-    const match = /^100(?:644|755) blob [0-9a-f]{40}\t([^\0]+)$/u.exec(record);
-    const file = match?.[1];
-    const page = file && files.get(file);
-    if (file && page) sources[page] = file;
+  for (const [file, mode] of readPinnedReviewFiles(targetDir, mainSha, files.keys())) {
+    const page = files.get(file);
+    if (page && (mode === "100644" || mode === "100755")) sources[page] = file;
   }
   return sources;
 }

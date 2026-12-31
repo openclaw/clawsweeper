@@ -628,11 +628,16 @@ test("saved reviews link only evidence files present at their pinned revision", 
     runGit("init", "-q");
     runGit("config", "user.name", "Test");
     runGit("config", "user.email", "test@example.test");
+    runGit("config", "commit.gpgSign", "false");
     mkdirSync(join(targetDir, "src"));
-    writeFileSync(join(targetDir, "src/current.ts"), "export const value = 1;\n");
+    writeFileSync(
+      join(targetDir, "src/current.ts"),
+      "export const value = 1;\nexport const current = true;\n",
+    );
     runGit("add", ".");
     runGit("commit", "-qm", "main source");
     const mainSha = runGit("rev-parse", "HEAD");
+    const treeSha = runGit("rev-parse", "HEAD^{tree}");
     writeFileSync(join(targetDir, "src/pr-only.ts"), "export const proposed = 2;\n");
     runGit("add", ".");
     runGit("commit", "-qm", "proposed source");
@@ -641,7 +646,7 @@ test("saved reviews link only evidence files present at their pinned revision", 
     const primary = {
       repo: reviewed.repo,
       label: "source",
-      detail: "See `src/current.ts:1`; `notes/example.md` is a sample filename.",
+      detail: "See `src/current.ts:2`; `notes/example.md` is a sample filename.",
       file: "src/current.ts",
       line: 1,
       sha: mainSha,
@@ -658,6 +663,12 @@ test("saved reviews link only evidence files present at their pinned revision", 
               closeReason: "none",
               evidence: [
                 primary,
+                {
+                  ...primary,
+                  label: "tree object",
+                  sha: treeSha,
+                  detail: "A tree object is not a pinned commit.",
+                },
                 {
                   ...primary,
                   label: "wrong revision",
@@ -715,6 +726,14 @@ test("saved reviews link only evidence files present at their pinned revision", 
       assert.ok(
         destinations.has(`https://github.com/${reviewed.repo}/blob/${mainSha}/src/current.ts#L1`),
       );
+      assert.ok(
+        destinations.has(`https://github.com/${reviewed.repo}/blob/${mainSha}/src/current.ts#L2`),
+      );
+      assert.equal(
+        [...destinations].some((url) => url.includes(`/blob/${treeSha}/`)),
+        false,
+      );
+      assert.ok(output.includes("A tree object is not a pinned commit."));
       assert.ok(
         destinations.has(`https://github.com/${reviewed.repo}/blob/${headSha}/src/pr-only.ts#L1`),
       );

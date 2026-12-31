@@ -178,11 +178,14 @@ test("only a tracked regular docs file at the pinned commit satisfies a page cit
   const git = (...args: string[]) =>
     execFileSync("git", ["-C", root, ...args], { encoding: "utf8" }).trim();
   git("init", "-q");
+  git("config", "commit.gpgSign", "false");
   mkdirSync(join(root, "docs"));
   writeFileSync(join(root, "docs", "guide.md"), "Follow these steps.");
   git("add", "docs/guide.md");
   git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-qm", "guide");
   const sha = git("rev-parse", "HEAD"),
+    treeSha = git("rev-parse", "HEAD^{tree}"),
+    blobSha = git("rev-parse", "HEAD:docs/guide.md"),
     page = "https://docs.openclaw.ai/guide",
     repo = "openclaw/openclaw";
   const context = { issue: { body: page }, linkedDocsPages: [page], comments: [], timeline: [] };
@@ -196,6 +199,25 @@ test("only a tracked regular docs file at the pinned commit satisfies a page cit
       [page]: file.endsWith(".md") ? file : null,
     });
   }
+  for (const mode of ["100755", "120000"]) {
+    git("update-index", "--cacheinfo", `${mode},${blobSha},docs/guide.md`);
+    git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-qm", mode);
+    const commit = git("rev-parse", "HEAD");
+    const decision = parseDecision(
+      closeDecision({
+        evidence: [{ ...closeDecision().evidence[0], repo, sha: commit, file: "docs/guide.md" }],
+      }),
+    );
+    assert.deepEqual(requiredDocsSources(context, decision, repo, commit, root), {
+      [page]: mode === "100755" ? "docs/guide.md" : null,
+    });
+  }
+  const decision = parseDecision(
+    closeDecision({
+      evidence: [{ ...closeDecision().evidence[0], repo, sha: treeSha, file: "docs/guide.md" }],
+    }),
+  );
+  assert.deepEqual(requiredDocsSources(context, decision, repo, treeSha, root), { [page]: null });
 });
 
 test("apply execution honors a recorded unresolved-security veto", () => {
