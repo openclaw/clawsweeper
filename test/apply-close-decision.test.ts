@@ -185,10 +185,7 @@ test("saved reviews preserve raw source eligibility and complete docs exemptions
       .flatMap((token) => token.children ?? [])
       .filter((token) => token.type === "link_open")
       .map((token) => token.attrGet("href"));
-    assert.equal(
-      links.includes(`${sourceUrl}#L12`),
-      citation !== "unavailable" && !requiredDocs,
-    );
+    assert.equal(links.includes(`${sourceUrl}#L12`), citation !== "unavailable" && !requiredDocs);
     assert.equal(
       links.some((link) => link?.includes("/src/missing.ts")),
       false,
@@ -200,10 +197,7 @@ test("saved reviews preserve raw source eligibility and complete docs exemptions
       ),
     );
     const sources = JSON.parse(frontMatterValue(saved, "required_docs_sources")!);
-    assert.deepEqual(
-      Object.keys(sources),
-      requiredDocs ? [requiredPage] : prefix ? pages : [],
-    );
+    assert.deepEqual(Object.keys(sources), requiredDocs ? [requiredPage] : prefix ? pages : []);
     if (requiredDocs) {
       assert.equal(sources[requiredPage], sourceFile);
       assert.equal(links.includes(requiredPage), false);
