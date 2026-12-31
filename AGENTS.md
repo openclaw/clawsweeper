@@ -49,14 +49,15 @@ not split reports into issue/PR subtrees.
 ## Operating Model
 
 - Review lane is proposal-only. It never closes GitHub items.
-- Ordinary PRs receive one automatic completed review after ten quiet minutes.
+- PRs receive one automatic completed review after one quiet minute for
+  verified repository maintainers or ten quiet minutes by default.
   Later pushes, edits, reopen events, and scheduled passes require a new explicit
   review request. Failed or stale-source attempts can finish the first review.
   `clawsweeper:autofix` and `clawsweeper:automerge` no longer change review
   admission; they only keep their close protection.
 - Maintainer-authored items and items labeled `maintainer` created from
-  2026-10-15 03:50 UTC are reviewed like everyone else's: a PR gets its one
-  automatic review. Older maintainer items need an explicit `@clawsweeper review`
+  2026-10-15 03:50 UTC are eligible for automatic review. Older maintainer
+  items need an explicit `@clawsweeper review`
   request for their first review. Once an older issue has a verified completed
   review, it can return on the ordinary issue schedule for record/comment-only
   publication. Older maintainer PRs remain request-only.

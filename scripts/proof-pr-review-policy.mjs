@@ -23,6 +23,7 @@ const root = process.cwd();
 const minute = 60_000;
 const t0 = Date.parse("2030-01-01T00:00:00Z");
 const key = "openclaw/gogcli#42";
+const healthyRepo = "steipete/gogcli";
 const live = {
   state: "open",
   title: "Fixture PR",
@@ -35,6 +36,9 @@ const live = {
   updated_at: new Date(t0).toISOString(),
 };
 const dispatches = [];
+let authorPermission;
+let authorPermissionThrottleStatus;
+let healthyLive;
 const server = http.createServer(async (req, res) => {
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
@@ -43,8 +47,23 @@ const server = http.createServer(async (req, res) => {
   if (url.endsWith("/installation")) result = { id: 999 };
   else if (url === "/app/installations/999/access_tokens") result = { token: "fixture-token" };
   else if (url.endsWith("/actions/workflows/sweep.yml")) result = { state: "active" };
+  else if (url === `/repos/${healthyRepo}/pulls/42`) result = healthyLive;
   else if (url.endsWith("/pulls/42") || url.endsWith("/issues/42")) result = live;
-  else if (url.endsWith("/dispatches")) {
+  else if (url === "/repos/openclaw/gogcli/collaborators/fixture-author/permission") {
+    assert.equal(req.method, "GET");
+    if (authorPermissionThrottleStatus) {
+      res.writeHead(authorPermissionThrottleStatus, { "retry-after": "120" }).end();
+      return;
+    }
+    if (!authorPermission) {
+      res.writeHead(404).end();
+      return;
+    }
+    result = authorPermission;
+  } else if (url === `/repos/${healthyRepo}/collaborators/fixture-author/permission`) {
+    assert.equal(req.method, "GET");
+    result = authorPermission;
+  } else if (url.endsWith("/dispatches")) {
     dispatches.push(JSON.parse(Buffer.concat(chunks).toString()));
     res.writeHead(204).end();
     return;
@@ -102,8 +121,11 @@ export class ProofQueue extends ExactReviewQueue {
     }
     else if (input.op !== 'inspect') response = await super.fetch(new Request(
       'https://queue/' + input.op, {method:'POST',body:JSON.stringify(input.data)}));
+    const state = this.readStateSync();
     return Response.json({status:response.status, body:await response.json(),
-      items:this.readStateSync().items, alarm:await this.storage.getAlarm()});
+      items:state.items, alarm:await this.storage.getAlarm(),
+      dispatcherRetryAt:state.dispatcher?.retryAt,
+      targetThrottleRetryAt:state.dispatcher?.githubCredentialCircuits?.['target_app:openclaw']?.retryAt});
   }
 }
 export default {fetch(request, env) { return env.QUEUE.get(
@@ -178,7 +200,10 @@ const call = async (name, op, now, data) => {
     status: result.status,
     dispatches: dispatches.length,
     state: result.items[key]?.state,
+    healthyOwnerState: result.items[`${healthyRepo}#42`]?.state,
     nextAttemptAt: result.items[key]?.nextAttemptAt,
+    dispatcherRetryAt: result.dispatcherRetryAt,
+    targetThrottleRetryAt: result.targetThrottleRetryAt,
     reason: result.body.dedupe_reason,
   });
   return result;
@@ -329,6 +354,93 @@ try {
   await call("optin", "tick", t0);
   assert.equal(dispatches.length, 2);
   live.labels = [];
+
+  live.user = { login: "fixture-author" };
+  live.created_at = new Date(t0).toISOString();
+  const maintainerPermission = {
+    permission: "write",
+    role_name: "maintain",
+    user: live.user,
+  };
+  for (const [name, permission, window] of [
+    ["repository-maintainer", maintainerPermission, minute],
+    ["repository-writer", { ...maintainerPermission, role_name: "write" }, 10 * minute],
+    ["permission-unavailable", undefined, 10 * minute],
+  ]) {
+    authorPermission = permission;
+    const before = dispatches.length;
+    await call(name, "enqueue", t0, enqueue(name));
+    result = await call(name, "tick", t0);
+    assert.equal(result.items[key].nextAttemptAt, t0 + window);
+    await call(name, "tick", t0 + window - 1);
+    assert.equal(dispatches.length, before);
+    await call(name, "tick", t0 + window);
+    assert.equal(dispatches.length, before + 1);
+  }
+
+  authorPermission = maintainerPermission;
+  const before = dispatches.length;
+  await call("maintainer-source-change", "enqueue", t0, enqueue("maintainer-source-change"));
+  await call("maintainer-source-change", "tick", t0);
+  live.body = "The verified maintainer revised the body during the hold";
+  result = await call("maintainer-source-change", "tick", t0 + minute);
+  assert.equal(dispatches.length, before);
+  assert.equal(result.items[key].nextAttemptAt, t0 + 2 * minute);
+  authorPermission = undefined;
+  result = await call("maintainer-source-change", "tick", t0 + 2 * minute);
+  assert.equal(dispatches.length, before);
+  assert.equal(result.items[key].nextAttemptAt, t0 + 11 * minute);
+  await call("maintainer-source-change", "tick", t0 + 11 * minute);
+  assert.equal(dispatches.length, before + 1);
+
+  authorPermission = maintainerPermission;
+  live.created_at = "2026-10-15T03:49:59.999Z";
+  live.author_association = "MEMBER";
+  await call("legacy-maintainer", "enqueue", t0, enqueue("legacy-maintainer"));
+  result = await call("legacy-maintainer", "tick", t0);
+  assert.equal(result.items[key].parkedReason, "maintainer_request_required");
+  live.author_association = "CONTRIBUTOR";
+  await call("legacy-contributor", "enqueue", t0, enqueue("legacy-contributor"));
+  result = await call("legacy-contributor", "tick", t0);
+  assert.equal(result.items[key].nextAttemptAt, t0 + 10 * minute);
+  await call("legacy-contributor", "tick", t0 + minute);
+  assert.equal(dispatches.length, before + 1);
+  delete live.author_association;
+  live.created_at = new Date(t0).toISOString();
+
+  for (const status of [429, 404]) {
+    const name = `maintainer-throttle-${status}`;
+    const priorDispatches = dispatches.length;
+    live.updated_at = new Date(t0).toISOString();
+    healthyLive = { ...live };
+    await call(name, "enqueue", t0, enqueue(name));
+    await call(
+      name,
+      "enqueue",
+      t0,
+      enqueue("healthy-owner", "opened", { targetRepo: healthyRepo }),
+    );
+    await call(name, "tick", t0);
+    live.body = `The source changed while the author permission lookup returned ${status}`;
+    live.updated_at = new Date(t0 + minute).toISOString();
+    authorPermissionThrottleStatus = status;
+    result = await call(name, "tick", t0 + minute);
+    assert.equal(dispatches.length, priorDispatches + 1);
+    assert.equal(result.items[key].state, "pending");
+    assert.equal(result.items[key].attempts, 0);
+    assert.equal(result.items[key].prReviewObservation.observedAt, t0 + minute);
+    assert.equal(result.items[key].decision.sourceUpdatedAt, live.updated_at);
+    assert.equal(result.items[`${healthyRepo}#42`].state, "dispatching");
+    assert.equal(result.targetThrottleRetryAt, t0 + 3 * minute);
+    assert.equal(result.dispatcherRetryAt, undefined);
+    const retryAt = result.targetThrottleRetryAt;
+    authorPermissionThrottleStatus = undefined;
+    await call(name, "tick", retryAt - 1);
+    assert.equal(dispatches.length, priorDispatches + 1);
+    await call(name, "tick", retryAt);
+    assert.equal(dispatches.length, priorDispatches + 2);
+  }
+
   const sources = [
     "dashboard/exact-review-queue.ts",
     "dashboard/exact-review-decision.ts",
@@ -337,6 +449,8 @@ try {
     "src/review-completion.ts",
     "src/clawsweeper-record-metadata.ts",
     "src/maintainer-review-policy.ts",
+    "src/review-authority-acquisition.ts",
+    "src/review-authority.ts",
     "src/clawsweeper-review-planning-inventory.ts",
     "src/clawsweeper-review-presentation.ts",
   ];

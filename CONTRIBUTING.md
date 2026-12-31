@@ -117,8 +117,9 @@ report. Review does not authorize landing.
 
 ## Review Conversations Are Author-Owned
 
-The first automatic PR review waits for ten quiet minutes after observing the
-current head, title, body, and draft state. Further changes restart that window.
+The first automatic PR review waits for one quiet minute for verified repository
+maintainers and ten quiet minutes by default after observing the current head,
+title, body, and draft state. Further changes restart that window.
 After a completed review, pushes and edits do not start another review.
 Request a re-review only when the hosted route needs a fresh result.
 Failed or stale-source attempts continue through the queue. This includes maintainer-authored PRs opened from 2026-10-15 03:50

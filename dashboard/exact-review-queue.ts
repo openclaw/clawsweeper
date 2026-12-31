@@ -23,17 +23,21 @@ import { hasOversizedPullRequestExemption } from "../src/repair/exact-review-gua
 import { exactReviewSourceRevisionMaterial } from "./exact-review-source-revision.ts";
 import { requiresVerifiedMaintainerReviewRequest } from "./maintainer-author.ts";
 import {
+  authorReviewCohort,
   completedIssueReviewAt,
   legacyIssueMayRepeat,
   isExplicitReviewRequest,
+  predatesMaintainerAutomaticFirstReview,
   requiresMaintainerReviewRequest,
 } from "../src/maintainer-review-policy.ts";
 import {
+  INITIAL_MAINTAINER_PR_REVIEW_QUIET_MS,
   INITIAL_PR_REVIEW_QUIET_MS,
   isPendingCommentSync,
   publishedKeepOpenPullHead,
   type PendingCommentSync,
 } from "../src/pr-review-policy.ts";
+import { acquireReviewAuthority } from "../src/review-authority-acquisition.ts";
 import { frontMatterValue } from "../src/report-front-matter.ts";
 import {
   normalizePublicReviewFailure,
@@ -415,7 +419,7 @@ export type ExactReviewQueueItem = {
   createdAt: number;
   updatedAt: number;
   nextAttemptAt: number;
-  prReviewObservation?: { signature: string; quietUntil: number };
+  prReviewObservation?: { signature: string; quietUntil: number; observedAt?: number };
   backoffReason?: ExactReviewBackoffReason;
   attempts: number;
   leaseId?: string;
@@ -6458,6 +6462,21 @@ export class ExactReviewQueue {
           }
           const state = await exactReviewTargetItemState(token, candidate.decision, this.env);
           if (
+            candidate.queueState === "pending" &&
+            state.state === "open" &&
+            state.prReview &&
+            !state.maintainerRequestRequired
+          ) {
+            const sourceObservedAt = Date.now();
+            const quietWindow = await initialPullRequestQuietWindow(
+              this.env,
+              token,
+              candidate.decision.targetRepo,
+              state.prReview.authorLogin,
+            );
+            return { ...candidate, state, sourceObservedAt, ...quietWindow };
+          }
+          if (
             state.state === "open" &&
             state.legacyIssueMayRepeat &&
             (candidate.queueState === "parked"
@@ -6538,6 +6557,12 @@ export class ExactReviewQueue {
       livePublicationStates.map((candidate) => [candidate.key, candidate]),
     );
     const checkedState = this.readStateSync();
+    const throttleObservations = liveStates.flatMap((candidate) =>
+      "throttle" in candidate && candidate.throttle ? [candidate.throttle] : [],
+    );
+    if (throttleObservations.length) {
+      applyExactReviewGithubCredentialCircuits(checkedState, throttleObservations);
+    }
     const checkedBatchOwnership = this.batchStore.activeLeaseSnapshot(checkedAt);
     const checkedBatchDispatcherFields = batchDispatcherFieldsFor(checkedState.dispatcher);
     const priorDispatchConsecutiveFailures = Number(
@@ -6710,6 +6735,7 @@ export class ExactReviewQueue {
         item.state === "pending" &&
         candidate.state.state === "open" &&
         candidate.state.prReview &&
+        "quietWindowMs" in candidate &&
         isAutomaticPullRequestReview(item.decision)
       ) {
         const observed = candidate.state.prReview;
@@ -6724,11 +6750,17 @@ export class ExactReviewQueue {
           continue;
         }
         const prior = item.prReviewObservation;
+        const matching = prior?.signature === observed.signature;
+        const observedAt = matching ? prior.observedAt : candidate.sourceObservedAt;
         const quietUntil =
-          prior?.signature === observed.signature
+          observedAt === undefined && matching
             ? prior.quietUntil
-            : checkedAt + initialPullRequestQuietMs(this.env);
-        item.prReviewObservation = { signature: observed.signature, quietUntil };
+            : (observedAt ?? checkedAt) + candidate.quietWindowMs;
+        item.prReviewObservation = {
+          signature: observed.signature,
+          quietUntil,
+          ...(observedAt === undefined ? {} : { observedAt }),
+        };
         // Refresh the whole source tuple from this live observation. A lost
         // webhook must extend the quiet window, not delete the only review.
         item.decision = { ...item.decision, ...candidate.state.sourceIdentity };
@@ -6739,9 +6771,11 @@ export class ExactReviewQueue {
         ) {
           advanceExactReviewSourceAuthorityWatermark(item, item.decision);
         }
-        if (quietUntil > checkedAt) {
-          item.nextAttemptAt = quietUntil;
-          item.backoffReason = "dispatch_debounce";
+        if (candidate.throttle || quietUntil > checkedAt) {
+          item.nextAttemptAt = candidate.throttle
+            ? Math.max(checkedAt, candidate.throttle.retryAt)
+            : quietUntil;
+          item.backoffReason = candidate.throttle ? "admission_retry" : "dispatch_debounce";
           item.updatedAt = checkedAt;
           continue;
         }
@@ -6807,7 +6841,15 @@ export class ExactReviewQueue {
         // A shared GitHub or credential failure must not consume each item's
         // retry budget. The dispatcher backoff below holds the whole admission
         // pass until that dependency recovers.
-        if (globalAdmissionFailure) continue;
+        if (
+          globalAdmissionFailure ||
+          exactReviewGithubTargetAppCircuitRetryAt(
+            checkedState,
+            item.decision.targetRepo,
+            checkedAt,
+          )
+        )
+          continue;
         const activeRetryPolicyEpoch = exactReviewRetryPolicyEpoch(this.env);
         if (
           (item.reviewRetryPolicyEpoch || DEFAULT_EXACT_REVIEW_RETRY_POLICY_EPOCH) !==
@@ -6946,6 +6988,11 @@ export class ExactReviewQueue {
         const livePublication = livePublicationStateByCandidate.get(candidate.key);
         return !livePublication || livePublication.state.state !== "terminal" ? [item] : [];
       }
+      if (
+        exactReviewGithubTargetAppCircuitRetryAt(checkedState, item.decision.targetRepo, checkedAt)
+      ) {
+        return [];
+      }
       const statusWriter = exactReviewParkedCommandWriteOwner(checkedState, item.key, checkedAt);
       if (statusWriter) {
         const until = Math.min(
@@ -6975,6 +7022,7 @@ export class ExactReviewQueue {
       // path even when the target is already closed. Unprobed reviews wait for
       // a later bounded admission pass instead of bypassing the live check.
       return dispatchTargetAdmissions.get(item.decision.targetRepo)?.outcome === "public" &&
+        !(live && "throttle" in live && live.throttle) &&
         (live?.state.state === "open" ||
           (live?.state.state === "terminal" && exactReviewQueueHasCommandContext(item)))
         ? [item]
@@ -20053,6 +20101,9 @@ async function exactReviewTargetItemState(
                       JSON.stringify([headSha, item.title, item.body, item.draft]),
                     ),
                   ),
+                  authorLogin: predatesMaintainerAutomaticFirstReview(item)
+                    ? undefined
+                    : objectValue(item.user).login,
                 },
               }
             : {}),
@@ -20106,14 +20157,48 @@ function isAutomaticPullRequestReview(decision: ExactReviewDecision): boolean {
   return decision.itemKind === "pull_request" && isAutomaticReview(decision);
 }
 
-function initialPullRequestQuietMs(env): number {
-  return Math.max(
+async function initialPullRequestQuietWindow(
+  env,
+  token: string,
+  repository: string,
+  actor: unknown,
+): Promise<{ quietWindowMs: number; throttle?: ExactReviewGithubRateLimitObservation }> {
+  const ordinaryWindow = Math.max(
     0,
     Math.min(
       60 * 60_000,
       numberFrom(env.EXACT_REVIEW_INITIAL_PR_QUIET_MS, INITIAL_PR_REVIEW_QUIET_MS),
     ),
   );
+  if (ordinaryWindow <= INITIAL_MAINTAINER_PR_REVIEW_QUIET_MS || typeof actor !== "string") {
+    return { quietWindowMs: ordinaryWindow };
+  }
+  try {
+    const authority = await acquireReviewAuthority({
+      repository,
+      actor,
+      now: Date.now,
+      maxAgeMs: 60_000,
+      readRepositoryPermission: (path) =>
+        githubTokenJson({
+          env,
+          token,
+          path: `/${path}`,
+          method: "GET",
+          body: undefined,
+          errorLabel: "initial PR author repository permission",
+        }),
+    });
+    return {
+      quietWindowMs:
+        authorReviewCohort(authority) === "maintainer"
+          ? INITIAL_MAINTAINER_PR_REVIEW_QUIET_MS
+          : ordinaryWindow,
+    };
+  } catch (error) {
+    const throttle = exactReviewGithubTargetAppObservation(error, repository, Date.now());
+    return { quietWindowMs: ordinaryWindow, ...(throttle ? { throttle } : {}) };
+  }
 }
 
 export async function exactReviewActionsReadToken(env) {
