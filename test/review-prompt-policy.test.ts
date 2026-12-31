@@ -55,6 +55,33 @@ test("PR review enforces zero-breakage upgrades and forward migration continuity
   );
 });
 
+test("PR review checks user docs outside the diff that a change makes wrong", () => {
+  const prompt = reviewPromptForTest(
+    item({ kind: "pull_request", title: "fix(ui): simplify the Gateway busy heading" }),
+    {
+      issue: {},
+      comments: [],
+      timeline: [],
+      pullFiles: [{ filename: "ui/src/i18n/locales/en-login.ts" }],
+    },
+    { mainSha: "abc123", latestRelease: null },
+  );
+  assert.match(
+    prompt,
+    /search the target repository's user docs at the reviewed head for the old one, also in files outside the diff/,
+  );
+  assert.match(prompt, /git -c protocol\.allow=never grep -nF -e '<old text>' HEAD -- <docs path>/);
+  assert.match(
+    prompt,
+    /mislead a reader who follows its steps or identifies a screen by it, report P2: name the page's path, line and correction/,
+  );
+  assert.match(
+    prompt,
+    /Accurate pages, text about an earlier supported release included, need no finding/,
+  );
+  assert.doesNotMatch(reviewPrompt("issue"), /user docs at the reviewed head for the old one/);
+});
+
 test("PR review scopes upgrade proof to changes in stored data or its format", () => {
   const prompt = reviewPrompt("pull_request");
   assert.match(prompt, /Use `not_applicable` for ordinary writes under the existing contract/);
