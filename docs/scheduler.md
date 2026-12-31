@@ -141,8 +141,9 @@ final cleanup removes only the owned status/lease.
 Lease expiry and orphan recovery still apply to both forms; see
 [PR review comments](pr-review-comments.md#durable-comment-shape).
 
-Ordinary PRs receive one automatic completed review after ten quiet minutes of
-stable head, title, body, and draft state. Pushes and edits after that answer need
+PRs receive one automatic completed review after ten quiet minutes of stable
+head, title, body, and draft state by default. Verified repository maintainers
+wait one quiet minute. Pushes and edits after that answer need
 an explicit `@clawsweeper re-review`; the queue rejects hot/normal offers for them,
 and queue admission, dispatch, and claim enforce the same durable completion
 fact. Failed and stale-source attempts may finish the first answer. Explicit

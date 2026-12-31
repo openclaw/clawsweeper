@@ -70,7 +70,7 @@ everything else requires human comparison with current main.
 - [GitHub webhook read model](github-webhook-read-model.md) — active; signed
   ingress, App subscriptions, snapshot freshness, and safety boundary
 - [Review authority contract](review-authority.md) — current requester command
-  contract, private operator observation, and proposed author-cohort integration
+  and hosted first-review timing contracts, plus private operator observation
 
 ## Configuration and repository onboarding
 

@@ -215,8 +215,10 @@ The public `scheduled_feed` also reports the admission budget itself:
 
 `lanes.review.shed_reasons_since_reset` splits review sheds into `backpressure`, `scheduled_rate` and `unattributed`. Together these show whether scheduled backfill is held back by organic debt, by lane rates, by a throttle pause, or by queue backpressure. They are aggregate numbers with no item, repository or credential detail.
 
-Ordinary automatic PR reviews first observe the live head, title, body, and
-draft state, then wait for `EXACT_REVIEW_INITIAL_PR_QUIET_MS` (ten minutes).
+Automatic PR reviews first observe the live head, title, body, and draft state.
+The default quiet window is `EXACT_REVIEW_INITIAL_PR_QUIET_MS` (ten minutes).
+Authors with verified repository admin or maintain access wait at most one
+quiet minute. The default window applies when author authority is unavailable.
 Meaningful changes restart that quiet window, including changes discovered
 without a webhook. Comments and label-only activity do not extend it. There is
 no maximum-wait shortcut: a continuously changing PR waits until it settles.

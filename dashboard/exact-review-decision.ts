@@ -127,7 +127,7 @@ export type ExactReviewTargetItemState =
   | {
       state: "open";
       headSha?: string;
-      prReview?: { signature: string };
+      prReview?: { signature: string; authorLogin: unknown };
       // Automatic work whose author must request a review (maintainer policy).
       maintainerRequestRequired?: true;
       legacyIssueMayRepeat?: true;

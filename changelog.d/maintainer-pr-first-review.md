@@ -1,0 +1,1 @@
+- Start the first hosted review after one quiet minute for pull requests by verified repository maintainers.

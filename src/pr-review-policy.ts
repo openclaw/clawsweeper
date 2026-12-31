@@ -20,6 +20,7 @@ export function isPendingCommentSync(value: unknown): value is PendingCommentSyn
 }
 
 export const INITIAL_PR_REVIEW_QUIET_MS = 10 * 60_000;
+export const INITIAL_MAINTAINER_PR_REVIEW_QUIET_MS = 60_000;
 
 export function isCompletedPullRequestReview(markdown: string): boolean {
   return (

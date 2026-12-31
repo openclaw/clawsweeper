@@ -1,6 +1,6 @@
 # Review authority contract
 
-- Status: current requester command contract; proposed author-cohort integration
+- Status: current requester command and hosted first-PR review timing contracts
 - Owner: ClawSweeper permission and review-policy maintainers
 - Source: [`src/review-authority.ts`](../src/review-authority.ts),
   [`src/review-authority-acquisition.ts`](../src/review-authority-acquisition.ts),
@@ -16,9 +16,9 @@
 
 `resolveReviewAuthority` classifies trusted API observations as `maintainer`,
 `ordinary`, or `unknown`. It does not fetch GitHub data, cache results, change
-admission, or authorize a command. The requester paths below consume its result
-at existing command boundaries. Broader author-cohort and organization-policy
-changes remain separate work.
+admission, or authorize a command. The hosted first-review queue consumes its
+result for author timing, and requester paths use it at existing command
+boundaries. Broader author-cohort and organization-policy changes remain separate.
 
 `acquireReviewAuthority` supplies the missing observation binding. Its required
 repository-permission reader and optional organization-membership reader are
@@ -96,8 +96,8 @@ requester. A verified maintainer requester does not promote the PR author.
 Independent self-author and verified-write read-only review rights remain with
 their existing command owner; they are not maintainer authority.
 
-Both named projections remain unused by production callers. The requester
-paths below instead consume `reviewCommandAccess`, which uses the canonical
+The hosted first-review queue uses `authorReviewCohort` to choose a quiet window.
+Requester paths consume `reviewCommandAccess`, which uses the canonical
 classifier and separates maintainer authority from validated WRITE capability.
 The projections do not validate freshness, admit reviews, authorize mutations,
 or catch transport errors. Selected acquisition errors still propagate without
@@ -163,11 +163,13 @@ production activation is added by this operator capability.
 
 ### Admission callers
 
-Author cohort paths retain their current behavior. Requester command paths use
-existing transports and the classifier directly; no caller imports a second HTTP adapter.
+The hosted first-review queue uses the existing target App transport for the
+author's fresh permission response. Other author cohort and requester command
+paths retain their existing transport.
 
 | Owner | Current observation and cache | Separate integration work |
 | --- | --- | --- |
+| `dashboard/exact-review-queue.ts` first automatic PR review | Fresh target App permission GET for the live PR author, without a role cache. Verified maintain/admin gets at most one quiet minute. Unavailable evidence uses the ordinary window, and rate-limit signals use the queue's existing admission backoff. | Timing only. Other eligibility, mutation authority, and requester behavior stay in their existing owners. |
 | `src/clawsweeper-context-hydration.ts`, `bulkFilerRepositoryPermission` | Author role string, preferring `role_name`, with a command-scoped author map | Preserve full response and acquisition time; bind target repository and resolve author independently |
 | `src/repair/comment-router.ts` permission readers | Requester access projection at response completion; fresh checks for every label mutation attempt and review enqueue | Deployed per-route permission-loss behavior remains untested |
 | `src/repair/exact-review-admission.ts` author promotion | Contributor lookup before the later older-item hold; legacy permission and existing author-association fallback | Prove author cohort behavior without treating a maintainer request as author evidence |
@@ -239,11 +241,12 @@ Malformed, stale, future, and mismatched evidence produces an explicit unknown
 reason. A caller must not translate unknown into maintainer authority. The
 accepted ordinary author cohort is an availability decision, not a privileged
 grant. Existing October 15 first-review cadence and independent protections stay
-unchanged until their owning callers are deliberately migrated.
+in force. The first automatic PR review uses a shorter quiet window when the
+PR author has verified maintain or admin access in the target repository.
 
-The role-only projections and acquisition adapter remain unused by production
-admission callers. Requester command paths use `reviewCommandAccess` with their
-existing transports. Integration fixtures cover full-role payload parity, target
+The hosted first-review queue uses the acquisition adapter for author timing.
+Requester command paths use `reviewCommandAccess` with their existing transports.
+Integration fixtures cover full-role payload parity, target
 and actor binding, completion-time freshness, selected errors and repeated
 fresh reads after simulated permission loss. The controlled restart comparison
 above exercises persisted requester admission; it does not change author cohort,
