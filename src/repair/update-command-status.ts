@@ -8,7 +8,6 @@ import type { JsonValue, LooseRecord } from "./json-types.js";
 import { repoRoot } from "./paths.js";
 import { terminalCommandStatusFence } from "./terminal-command-status-fence.js";
 import { DEFAULT_TRUSTED_BOTS } from "./config.js";
-import { previousReviewStatus } from "../clawsweeper-markdown.js";
 import {
   durableReviewVersion,
   selectIssueReviewComment,
@@ -442,8 +441,7 @@ function latestReviewLink(comments: LooseRecord[], options: Options) {
     comments.filter((comment) => isTrustedStatusComment(comment, options.trustedBots)),
   ) as LooseRecord | undefined;
   if (!review?.html_url || !durableReviewVersion(review, itemNumber)) return undefined;
-  const verdict = previousReviewStatus(review.body).replace(/\.$/, "") || "open";
-  return `- Latest review: [${verdict}](${review.html_url})`;
+  return `- [Latest review](${review.html_url})`;
 }
 
 function newerReviewUrl(comments: LooseRecord[], current: LooseRecord, options: Options) {

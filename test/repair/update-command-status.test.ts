@@ -650,23 +650,16 @@ test("re-review progress links to the latest published review", (t) => {
     body: `${headline}\n\n<!-- clawsweeper-review-version item=42 reviewed_at=2026-08-01T08:14:07Z lease_comment_id=${lease} v=1 -->\n<!-- clawsweeper-review item=42 -->`,
   });
   const passed = "Codex review: passed.";
-  const redChecks =
-    "Code review passed. [See failing checks in the PR status summary](https://example.org/checks)";
   for (const [state, reviews, link] of [
     [
       "Review in progress",
       [review("Codex review: needs changes before merge.", 20)],
-      "Latest review: [needs changes before merge](https://example.org/#issuecomment-10)",
-    ],
-    [
-      "Complete",
-      [review(redChecks, 30)],
-      "Latest review: [passed](https://example.org/#issuecomment-10)",
+      "[Latest review](https://example.org/#issuecomment-10)",
     ],
     [
       "Complete",
       [review("Codex review: needs changes before merge.", 20), review(passed, 30, user, 20)],
-      "Latest review: [passed](https://example.org/#issuecomment-20)",
+      "[Latest review](https://example.org/#issuecomment-20)",
     ],
     ["Complete", [review(passed, 30, { login: "reader" })], undefined],
   ] as const) {
@@ -684,7 +677,7 @@ test("re-review progress links to the latest published review", (t) => {
       [...reviews],
     );
     assert.equal(update.status, 0, update.stderr);
-    assert.equal(/^- (.*eview: \[.*)$/m.exec(update.patchedBody ?? "")?.[1], link);
+    assert.equal(/^- (\[Latest review\].*)$/m.exec(update.patchedBody ?? "")?.[1], link);
   }
 });
 
