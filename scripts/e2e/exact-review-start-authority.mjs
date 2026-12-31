@@ -148,7 +148,6 @@ cat "$PROOF_ROOT/pull.json"
   const replacements = {
     target_repo: "example/project",
     ambient_copilot: "false",
-    review_models: "",
     item_number: "1",
     target_checkout_dir: "target",
     codex_timeout_ms: "10000",

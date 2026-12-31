@@ -600,15 +600,10 @@ pnpm run audit -- --target-repo openclaw/openclaw --max-pages 250 --sample-limit
 pnpm run reconcile -- --target-repo openclaw/openclaw --dry-run
 ```
 
-Optional independent ordinary reviews (no coordinator): add
-`--review-models MODEL_A,MODEL_B` to `review`. It runs two fresh ordinary
-reviews concurrently through the selected existing runner and renders both in
-one comment. Select `CLAWSWEEPER_RUNNER=openclaw` for a provider-qualified
-Claude–Astra pair at high thinking. Both full results are retained, not a first-answer winner.
-Use `--review-models MODEL` to select one model without additional processes, or omit
-the flag for the unchanged single-review default. See the
-[typed reduction contract](docs/independent-reviews.md) before opting in;
-this does not deploy or enable the mode in hosted workflows.
+Add `--review-models MODEL_A,MODEL_B` to `review` for two parallel, independent
+reviews in one advisory report. With `CLAWSWEEPER_RUNNER=openclaw`, use
+`provider/model` IDs, including `github-copilot/model`. Omit the flag for the
+usual single review. Older readers cannot load paired review records.
 
 Advisory exact local issue/PR review:
 

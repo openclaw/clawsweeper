@@ -1,1 +1,1 @@
-- Add two independently bound native OpenClaw model reviews, including Claude–Astra at high thinking, with attributed results and conservative deterministic metadata reduction. Thanks @karkarl and @RomneyDa.
+- Run two independent reviews in parallel with `--review-models`, including Copilot via OpenClaw. Thanks @karkarl and @RomneyDa.
