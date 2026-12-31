@@ -1,1 +1,1 @@
-- Keep unverified review citations and unrelated examples unlinked, without letting rejected citations qualify an implementation close. Thanks @daniel-lxs.
+- Keep unverified review citations and unrelated examples unlinked while preserving source fields and existing close eligibility. Thanks @daniel-lxs.
