@@ -1,0 +1,1 @@
+- Stop asking maintainers and bots for waived proof in the next action while preserving current passing checks and maintainer handoff.

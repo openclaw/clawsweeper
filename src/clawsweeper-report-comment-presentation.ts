@@ -304,11 +304,11 @@ function renderKeepOpenCommentFromReport(
     .join("\n\n");
   // Budget promotion replaces the summary and solution with closure instructions.
   const budgetReview = reviewDecision.closeReason === "author_pr_budget_exceeded";
-  const omitSummary =
-    budgetReview ||
-    (proofPolicy.assessment.status === "not_applicable" &&
-      frontMatterValue(markdown, "author_association") &&
-      (scoreProof.status !== "not_applicable" || scoreProof.needsContributorAction));
+  const waivedProofRequest =
+    proofPolicy.assessment.status === "not_applicable" &&
+    frontMatterValue(markdown, "author_association") &&
+    (scoreProof.status !== "not_applicable" || scoreProof.needsContributorAction);
+  const omitSummary = budgetReview || waivedProofRequest;
   const summary = omitSummary ? "" : reviewDecision.summary;
   const changeSummary = reviewDecision.changeSummary;
   const systemContext = neutralizeOwnedSectionSpoofing(reviewDecision.systemContext);
@@ -516,7 +516,11 @@ function renderKeepOpenCommentFromReport(
     );
     if (!reviewFailed) {
       const action = reviewActionFromReport(markdown, reviewReadiness);
-      lines.push("", `**Next action:** ${reviewActionText[action]}`);
+      const actionText =
+        action === "hand_off" && waivedProofRequest
+          ? reviewActionText[action].replace("proof and checks", "checks")
+          : reviewActionText[action];
+      lines.push("", `**Next action:** ${actionText}`);
       const checkpoint = reviewCheckpoint(markdown, reviewReadiness, reviewHistory.cycles);
       if (checkpoint) lines.push("", `**Checkpoint:** ${checkpoint}`);
     }
