@@ -38,8 +38,8 @@ export function hasUsableCloseComment(closeComment: string): boolean {
 }
 
 function hasImplementationSourceEvidence(decision: Decision): boolean {
-  return decision.evidence.some(
-    (entry) => Boolean(entry.repo && entry.file?.trim() && entry.sha?.trim()),
+  return decision.evidence.some((entry) =>
+    Boolean(entry.repo && entry.file?.trim() && entry.sha?.trim()),
   );
 }
 
