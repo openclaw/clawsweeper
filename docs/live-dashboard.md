@@ -827,6 +827,13 @@ Actions set. The public recent-publication route revalidates that state into
 bounded outcome counts without returning private repositories, revision
 identifiers, target keys, facts, titles, raw URLs, or failure detail.
 
+Each refresh must finish within 18 seconds or it publishes nothing. Job lists of
+finished run attempts never change, so the Worker keeps them for one hour and a
+refresh reads only runs that finished since the last one. A refresh that misses
+the deadline still leaves the job lists it read for the next refresh. Lists that
+are incomplete or still have an unfinished job keep the short active or idle
+lifetime.
+
 Status responses use stale-while-revalidate delivery. After the configured fresh
 window expires (60 seconds in production), the Worker immediately returns the last
 good snapshot, marks it with `X-ClawSweeper-Cache: stale`, and coalesces one background refresh per
