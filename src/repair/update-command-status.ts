@@ -225,6 +225,7 @@ async function updateCommandStatus(options: Options): Promise<CommandStatusUpdat
   const body = mergeCommandProgressSection(comment.body, {
     ...options,
     newerReviewUrl: comment.newerReviewUrl,
+    reviewLink: comment.reviewLink,
     ...(queueLease ? { queueLease } : {}),
   });
   if (body === comment.body) {
@@ -421,13 +422,26 @@ async function findCommandStatusComment(options: Options): Promise<LooseRecord |
       }
       return replaced
         ? { ...match, newerReviewUrl: newerReviewUrl(comments, match, options) }
-        : match;
+        : { ...match, reviewLink: reviewLink(comments, match, options) };
     }
     if (exact && !statusMarkerDiffersFromRequested(exact.body, options.marker)) return exact;
     if (Date.now() >= deadline) break;
     await sleep(5000);
   }
   return null;
+}
+
+function reviewLink(comments: LooseRecord[], current: LooseRecord, options: Options) {
+  for (const comment of comments) {
+    if (!isTrustedStatusComment(comment, options.trustedBots) || !comment.html_url) continue;
+    const version = durableReviewVersion(comment, Number(options.itemNumber));
+    if (!version) continue;
+    const label =
+      Number(version.leaseCommentId) === Number(current.id) ? "Review" : "Previous review";
+    const verdict = /^Codex review: ([^\r\n[\]]+?)\.?$/m.exec(comment.body)?.[1] ?? "open";
+    return `- ${label}: [${verdict}](${comment.html_url})`;
+  }
+  return undefined;
 }
 
 function newerReviewUrl(comments: LooseRecord[], current: LooseRecord, options: Options) {
@@ -570,6 +584,7 @@ export function mergeCommandProgressSection(
   body: string,
   options: Pick<Options, "state" | "detail" | "runUrl"> & {
     newerReviewUrl?: string;
+    reviewLink?: string;
     verifyTerminalStatusReceipt?: boolean;
     queueLease?: {
       itemNumber: number;
@@ -705,7 +720,10 @@ function syntheticLegacyCommandCommentId(
 }
 
 function renderCommandProgressSection(
-  options: Pick<Options, "state" | "detail" | "runUrl"> & { newerReviewUrl?: string },
+  options: Pick<Options, "state" | "detail" | "runUrl"> & {
+    newerReviewUrl?: string;
+    reviewLink?: string;
+  },
 ) {
   const lines = [
     PROGRESS_START,
@@ -713,6 +731,7 @@ function renderCommandProgressSection(
     `- State: ${options.state === "Waiting for publication" ? "Waiting" : options.state}`,
     `- Detail: ${options.detail}`,
   ];
+  if (options.reviewLink) lines.push(options.reviewLink);
   if (options.newerReviewUrl) lines.push(`- [View the newer review](${options.newerReviewUrl})`);
   if (options.runUrl) lines.push(`- Run: ${options.runUrl}`);
   lines.push(`- Updated: ${new Date().toISOString()}`, PROGRESS_END);

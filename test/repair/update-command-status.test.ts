@@ -639,6 +639,46 @@ test("a replaced re-review links to newer progress or its published result", (t)
   }
 });
 
+test("re-review progress links to the previous review, then to its own result", (t) => {
+  const user = { login: "clawsweeper[bot]" };
+  const marker = "<!-- clawsweeper-command-status:42:re_review:new -->";
+  const current = { id: 30, user, body: renderClawSweeperQueuedAcknowledgement(29, marker) };
+  const review = (verdict: string, lease: number, author = user) => ({
+    id: 10,
+    user: author,
+    html_url: "https://example.org/#issuecomment-10",
+    body: `Codex review: ${verdict}.\n\n<!-- clawsweeper-review-version item=42 reviewed_at=2026-08-01T08:14:07Z lease_comment_id=${lease} v=1 -->\n<!-- clawsweeper-review item=42 -->`,
+  });
+  for (const [state, comment, link] of [
+    [
+      "Review in progress",
+      review("needs changes before merge", 20),
+      "Previous review: [needs changes before merge]",
+    ],
+    ["Complete", review("passed", 30), "Review: [passed]"],
+    ["Complete", review("passed", 30, { login: "reader" }), null],
+  ] as const) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "review-link-"));
+    t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+    const update = runUpdateCommandStatus(
+      tmp,
+      ["--repo", "openclaw/openclaw", "--item-number", "42", "--marker", marker].concat([
+        "--state",
+        state,
+        "--detail",
+        "Detail.",
+      ]),
+      current,
+      [comment],
+    );
+    assert.equal(update.status, 0, update.stderr);
+    assert.equal(
+      /^- (.*eview: \[.*)$/m.exec(update.patchedBody ?? "")?.[1],
+      link ? `${link}(https://example.org/#issuecomment-10)` : undefined,
+    );
+  }
+});
+
 test("legacy command updates verify their receipt without creating duplicate acknowledgements", () => {
   for (const alreadyComplete of [false, true]) {
     for (const statusAddress of ["exact", "marker-only", "deleted", "replaced"]) {
