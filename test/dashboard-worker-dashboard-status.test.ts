@@ -452,6 +452,57 @@ test("worker job pagination follows short pages until the declared total", async
   }
 });
 
+test("only a finished attempt with every job settled outlives the idle job cache", async () => {
+  const job = (id, status) => ({ id, run_id: 41, name: "synthetic job", status });
+  for (const { scenario, status, total, jobs, retained } of [
+    {
+      scenario: "finished",
+      status: "completed",
+      total: 2,
+      jobs: [job(1, "completed"), job(2, "completed")],
+      retained: true,
+    },
+    {
+      scenario: "job still settling",
+      status: "completed",
+      total: 2,
+      jobs: [job(1, "completed"), job(2, "in_progress")],
+      retained: false,
+    },
+    {
+      scenario: "run still active",
+      status: "in_progress",
+      total: 1,
+      jobs: [job(1, "completed")],
+      retained: false,
+    },
+    {
+      scenario: "incomplete census",
+      status: "completed",
+      total: 2,
+      jobs: [job(1, "completed")],
+      retained: false,
+    },
+  ]) {
+    let ttl = 0;
+    await workflowJobsForRunSnapshot(
+      {
+        STATUS_STORE: {
+          get: async () => null,
+          put: async (_key, _value, options) => {
+            ttl = options.expirationTtl;
+          },
+        },
+      },
+      "generated-owner/generated-repo",
+      { id: 41, run_attempt: 1, status },
+      async (path) => ({ total_count: total, jobs: path.endsWith("page=1") ? jobs : [] }),
+    );
+    // Snapshots refresh at most once a minute, so a shorter lifetime is never reused.
+    assert.equal(ttl > 60, retained, `${scenario}: ${ttl}s`);
+  }
+});
+
 test("worker job cache cannot claim a complete malformed or cross-run census", async () => {
   const statusStore = new MemoryKv();
   await statusStore.put(

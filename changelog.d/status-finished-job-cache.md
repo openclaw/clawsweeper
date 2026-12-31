@@ -1,0 +1,1 @@
+- Keep the live dashboard current by reusing the job lists of finished runs instead of reading them again on every status refresh.
