@@ -70,7 +70,7 @@ test("PR review checks user docs outside the diff that a change makes wrong", ()
     prompt,
     /search the target repository's user docs at the reviewed head for the old one, also in files outside the diff/,
   );
-  assert.match(prompt, /git -c protocol\.allow=never grep -nF '<old text>' HEAD -- <docs path>/);
+  assert.match(prompt, /git -c protocol\.allow=never grep -nF -e '<old text>' HEAD -- <docs path>/);
   assert.match(
     prompt,
     /mislead a reader who follows its steps or identifies a screen by it, report P2: name the page's path, line and correction/,
