@@ -176,7 +176,10 @@ test("saved reviews preserve raw source eligibility and complete docs exemptions
       .filter((token) => token.type === "link_open")
       .map((token) => token.attrGet("href"));
     assert.equal(links.includes(`${sourceUrl}#L12`), citation !== "unavailable");
-    assert.equal(links.some((link) => link?.includes("/src/missing.ts")), false);
+    assert.equal(
+      links.some((link) => link?.includes("/src/missing.ts")),
+      false,
+    );
     assert.ok(
       !Object.hasOwn(
         JSON.parse(frontMatterValue(reportMarkdown, "review_record")!).decision,
