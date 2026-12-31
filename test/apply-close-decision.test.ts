@@ -1,15 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import MarkdownIt from "markdown-it";
 import { requiredDocsSources } from "../dist/issue-docs-close-evidence.js";
 
 import { parseDecision, validateCloseDecision } from "../dist/clawsweeper.js";
 import { validateReportClose } from "../dist/clawsweeper-apply-close-decision.js";
 import { writePreparedReviewReport } from "../dist/clawsweeper-review-item.js";
 import { reviewActionForDecision } from "../dist/clawsweeper-review-action.js";
+import { renderReviewCommentFromReport } from "../dist/clawsweeper-report-comment-presentation.js";
 import { markdownFor } from "../dist/clawsweeper-report-document.js";
 import { reportFileName } from "../dist/clawsweeper-repository-paths.js";
 import { frontMatterValue } from "../dist/report-front-matter.js";
@@ -89,7 +91,9 @@ test("the record decides the close when the report text disagrees", () => {
   });
 });
 
-test("only complete issue text can exempt background docs from the proposal and apply record", () => {
+test("only complete issue text can exempt background docs from the proposal and apply record", (t) => {
+  const output = mkdtempSync(join(tmpdir(), "source-record-"));
+  t.after(() => rmSync(output, { recursive: true, force: true }));
   const sourceSha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   const pages = [
     "https://docs.openclaw.ai/concepts/memory-provenance",
@@ -97,10 +101,20 @@ test("only complete issue text can exempt background docs from the proposal and 
   ];
   const body =
     "## Evidence\n**http://DOCS.openclaw.ai/concepts/memory-provenance#x** https://docs.openclaw.ai/llms.txt |https://docs.openclaw.ai/reference/AGENTS.default|";
-  for (const prefix of ["", "diagnostic message\n".repeat(1100)]) {
+  for (const [prefix, canonical] of [
+    ["", false],
+    ["diagnostic message\n".repeat(1100), false],
+    ["", true],
+  ] as const) {
     const { target, context } = hydratePrimaryBody(prefix + body, "issue");
     assert.deepEqual(context.linkedDocsPages, pages);
-    const { action, reportMarkdown } = writePreparedReviewReport(
+    const sourceUrl = `https://github.com/${target.repo}/blob/${sourceSha}/src/clawsweeper-close-decision.ts`;
+    const evidence = {
+      ...closeDecision().evidence[0],
+      file: canonical ? sourceUrl : "src/clawsweeper-close-decision.ts",
+      sha: canonical ? null : sourceSha,
+    };
+    const { action, reportPath, reportMarkdown } = writePreparedReviewReport(
       {
         item: target,
         context,
@@ -108,18 +122,12 @@ test("only complete issue text can exempt background docs from the proposal and 
           closeDecision({
             incidentalDocsPages: pages,
             fixedSha: sourceSha,
-            evidence: [
-              {
-                ...closeDecision().evidence[0],
-                file: "src/clawsweeper-close-decision.ts",
-                sha: sourceSha,
-              },
-            ],
+            evidence: [evidence],
           }),
           target,
         ),
         git: { ...git, mainSha: sourceSha },
-        artifactDir: ".",
+        artifactDir: output,
         targetDir: ".",
         runtime: { model: "test", reasoningEffort: "none" },
         snapshotHash: "sample",
@@ -130,17 +138,38 @@ test("only complete issue text can exempt background docs from the proposal and 
         itemLocalReviewHistoryPath: null,
         previousLocalReviewCommentBody: "",
         metadataBytes: 0,
-        writeOutputReport() {},
+        writeOutputReport(_item, path, markdown) {
+          writeFileSync(path, markdown);
+        },
         writeOutputMetadata() {},
       },
       {
         reviewActionForDecision,
         markdownFor,
         reportFileName,
-        renderReviewCommentFromReport: () => "",
+        renderReviewCommentFromReport,
       },
     );
-    assert.equal(action.actionTaken, prefix ? "kept_open" : "proposed_close");
+    const saved = readFileSync(reportPath, "utf8");
+    assert.equal(saved, reportMarkdown);
+    const record = JSON.parse(frontMatterValue(saved, "review_record")!).decision;
+    assert.deepEqual(record.evidence[0], evidence);
+    assert.equal(
+      action.actionTaken,
+      canonical ? "skipped_invalid_decision" : prefix ? "kept_open" : "proposed_close",
+    );
+    assert.equal(
+      validateReportClose({ validateCloseDecision }, target, saved, "implemented_on_main", {
+        requireCloseComment: false,
+      }).ok,
+      !canonical && !prefix,
+    );
+    const links = new MarkdownIt()
+      .parse(renderReviewCommentFromReport(saved, "implemented_on_main"), {})
+      .flatMap((token) => token.children ?? [])
+      .filter((token) => token.type === "link_open")
+      .map((token) => token.attrGet("href"));
+    assert.ok(links.includes(`${sourceUrl}#L12`));
     assert.ok(
       !Object.hasOwn(
         JSON.parse(frontMatterValue(reportMarkdown, "review_record")!).decision,

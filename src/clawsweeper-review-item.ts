@@ -324,9 +324,9 @@ export function writePreparedReviewReport(
   } = options;
   const { reviewActionForDecision, reportFileName, markdownFor, renderReviewCommentFromReport } =
     dependencies;
-  const evidence = rawDecision.evidence.map((entry) => normalizeEvidence(entry));
+  const normalizedEvidence = rawDecision.evidence.map((entry) => normalizeEvidence(entry));
   const filesBySha = new Map<string, Set<string>>();
-  for (const entry of evidence) {
+  for (const entry of normalizedEvidence) {
     if (entry.repo !== item.repo || !entry.file) continue;
     const sha = entry.sha ?? git.mainSha;
     const files = filesBySha.get(sha) ?? new Set<string>();
@@ -338,12 +338,13 @@ export function writePreparedReviewReport(
   }
   const decision = {
     ...rawDecision,
-    evidence: evidence.map((entry) =>
-      entry.repo === item.repo &&
-      entry.file &&
-      !filesBySha.get(entry.sha ?? git.mainSha)?.has(entry.file)
+    evidence: normalizedEvidence.map((entry, index) =>
+      !entry.repo ||
+      (entry.repo === item.repo &&
+        entry.file &&
+        !filesBySha.get(entry.sha ?? git.mainSha)?.has(entry.file))
         ? { ...entry, repo: null }
-        : entry,
+        : rawDecision.evidence[index]!,
     ),
   };
   const sources = requiredDocsSources(context, decision, item.repo, git.mainSha, options.targetDir);
