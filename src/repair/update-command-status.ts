@@ -8,7 +8,11 @@ import type { JsonValue, LooseRecord } from "./json-types.js";
 import { repoRoot } from "./paths.js";
 import { terminalCommandStatusFence } from "./terminal-command-status-fence.js";
 import { DEFAULT_TRUSTED_BOTS } from "./config.js";
-import { durableReviewVersion } from "../clawsweeper-review-comment-state.js";
+import { previousReviewStatus } from "../clawsweeper-markdown.js";
+import {
+  durableReviewVersion,
+  selectIssueReviewComment,
+} from "../clawsweeper-review-comment-state.js";
 import { REPLACED_REVIEW_DETAIL } from "./comment-command-text.js";
 import { isAllowedMutationActor } from "./comment-router/admission.js";
 import {
@@ -432,16 +436,17 @@ async function findCommandStatusComment(options: Options): Promise<LooseRecord |
 }
 
 function reviewLink(comments: LooseRecord[], current: LooseRecord, options: Options) {
-  for (const comment of comments) {
-    if (!isTrustedStatusComment(comment, options.trustedBots) || !comment.html_url) continue;
-    const version = durableReviewVersion(comment, Number(options.itemNumber));
-    if (!version) continue;
-    const label =
-      Number(version.leaseCommentId) === Number(current.id) ? "Review" : "Previous review";
-    const verdict = /^Codex review: ([^\r\n[\]]+?)\.?$/m.exec(comment.body)?.[1] ?? "open";
-    return `- ${label}: [${verdict}](${comment.html_url})`;
-  }
-  return undefined;
+  const itemNumber = Number(options.itemNumber);
+  const review = selectIssueReviewComment(
+    itemNumber,
+    comments.filter((comment) => isTrustedStatusComment(comment, options.trustedBots)),
+  ) as LooseRecord | undefined;
+  const version = durableReviewVersion(review, itemNumber);
+  if (!review?.html_url || !version) return undefined;
+  const label =
+    Number(version.leaseCommentId) === Number(current.id) ? "Review" : "Previous review";
+  const verdict = previousReviewStatus(review.body).replace(/\.$/, "") || "open";
+  return `- ${label}: [${verdict}](${review.html_url})`;
 }
 
 function newerReviewUrl(comments: LooseRecord[], current: LooseRecord, options: Options) {
