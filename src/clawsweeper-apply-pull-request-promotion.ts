@@ -9,7 +9,16 @@ import type {
   PullRequestClosePromotion,
 } from "./clawsweeper-types.js";
 import { reviewReportCanPromoteToClose } from "./clawsweeper-record-metadata.js";
-import { authorPrBudgetSignalBlockReason } from "./clawsweeper-apply-guard-activity.js";
+import {
+  authorPrBudgetSignalBlockReason,
+  prAutoCloseExemptDecisionReason,
+} from "./clawsweeper-apply-guard-activity.js";
+import {
+  applyBlockingProtectedLabels,
+  isVerifiedFixedCloseReason,
+} from "./clawsweeper-item-policy.js";
+import { isMaintainerAuthorAssociation } from "./maintainer-review-policy.js";
+import { frontMatterValue } from "./report-front-matter.js";
 
 type ApplyPullRequestPromotionDependencies = Pick<
   CreateApplyDecisionWorkflowDependencies,
@@ -88,6 +97,17 @@ export function promoteApplyPullRequest(
     };
   }
 
+  // A promotion replaces the finished review, so a close that a guard would refuse must not start.
+  const canPromote = (reason: CloseReason): boolean =>
+    closeReasonEnabled(reason, applyCloseReasons) &&
+    applyBlockingProtectedLabels(item.labels, reason, item).length === 0 &&
+    !prAutoCloseExemptDecisionReason(item, reason) &&
+    (isVerifiedFixedCloseReason(reason) ||
+      !(
+        isMaintainerAuthorAssociation(item.authorAssociation) ||
+        isMaintainerAuthorAssociation(frontMatterValue(markdown, "author_association"))
+      ));
+
   const noDiff = Boolean(
     storedUpdatedAt &&
     item.updatedAt === storedUpdatedAt &&
@@ -95,7 +115,7 @@ export function promoteApplyPullRequest(
     reviewReportCanPromoteToClose(markdown),
   );
   if (noDiff) {
-    if (closeReasonEnabled("duplicate_or_superseded", applyCloseReasons)) {
+    if (canPromote("duplicate_or_superseded")) {
       markdown = upgradeNoDiffPullRequestReport(markdown, item);
       closeReason = "duplicate_or_superseded";
       isCloseProposal = true;
@@ -108,7 +128,7 @@ export function promoteApplyPullRequest(
   let promotion: PullRequestClosePromotion | null = null;
   if (
     authorPrBudgetCloseEnabled() &&
-    closeReasonEnabled("author_pr_budget_exceeded", applyCloseReasons) &&
+    canPromote("author_pr_budget_exceeded") &&
     !authorPrBudgetAgeSkipReason(item) &&
     !authorPrBudgetSignalBlockReason(markdown)
   ) {
@@ -118,7 +138,7 @@ export function promoteApplyPullRequest(
   promotion ??= pullRequestClosePromotion(markdown, item, context, staleMinAgeDays, {
     reportDirs: [itemsDir, closedDir],
   });
-  if (promotion && closeReasonEnabled(promotion.closeReason, applyCloseReasons)) {
+  if (promotion && canPromote(promotion.closeReason)) {
     markdown = upgradePullRequestClosePromotionReport(markdown, item, context, promotion);
     storedUpdatedAt = item.updatedAt;
     storedHash = itemSnapshotHash(item, context);

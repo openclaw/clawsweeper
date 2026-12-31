@@ -16,6 +16,7 @@ export type EventApplyAction = {
   terminalPolicyNoopVerified: boolean;
   oversizedClosePolicyDeferred?: ApplyResult["oversizedClosePolicyDeferred"];
   sourceDriftVerified: boolean;
+  reviewLabelsPublished?: boolean;
   newerReviewTupleVerified: boolean;
 };
 
@@ -271,6 +272,7 @@ export function eventApplyAction(value: LooseRecord): EventApplyAction {
         }
       : {}),
     sourceDriftVerified: value.sourceDriftVerified === true,
+    ...(value.reviewLabelsPublished === true ? { reviewLabelsPublished: true } : {}),
     newerReviewTupleVerified: value.newerReviewTupleVerified === true,
   };
 }

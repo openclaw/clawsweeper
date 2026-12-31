@@ -540,6 +540,15 @@ test("failed reviews, issues, and close proposals retain their distinct contract
     close_reason: "obsolete_fix_pr",
   });
   assert.match(reviewAutomationMarkersFromReport(closeReport), /clawsweeper-action:close-required/);
+  const heldMarkers = reviewAutomationMarkersFromReport(
+    notApplicableProofReport({
+      decision: "close",
+      close_reason: "low_signal_unmergeable_pr",
+      action_taken: "skipped_low_signal_live_guard",
+    }),
+  );
+  assert.match(heldMarkers, /clawsweeper-verdict:needs-human/);
+  assert.doesNotMatch(heldMarkers, /clawsweeper-(?:verdict:close|action:close-required)/);
   const closeComment = renderReviewCommentFromReport(closeReport, "obsolete_fix_pr");
   assert.doesNotMatch(closeComment, /## Before merge|Required by policy/);
   assert.match(closeComment, /this fix no longer applies/);

@@ -15,8 +15,9 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const repository = "https://github.com/openclaw/agent-skills.git";
+const repository = "https://github.com/openclaw/crabbox.git";
 const sourcePath = "skills/crabbox";
+const licensePath = "LICENSE";
 const destination = ".agents/skills/crabbox";
 const pinPath = "config/crabbox-skill-pin.json";
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -71,27 +72,33 @@ function git(source, ...args) {
 function capture(source, commit) {
   const files = {};
   const bytes = new Map();
-  const records = git(source, "ls-tree", "-rz", commit, "--", sourcePath)
+  const sourcePrefix = sourcePath + "/";
+  const records = git(source, "ls-tree", "-rz", commit, "--", sourcePath, licensePath)
     .toString("utf8")
     .split("\0")
     .filter(Boolean);
   for (const record of records) {
     const match = /^(100644|100755) blob ([a-f0-9]+)\t(.+)$/.exec(record);
-    if (!match || !match[3].startsWith(sourcePath + "/"))
-      throw new Error("Upstream bundle must contain regular files only");
-    const name = match[3].slice(sourcePath.length + 1);
+    if (!match) throw new Error("Upstream bundle must contain regular files only");
+    const [, mode, object, path] = match;
+    if (path !== licensePath && !path.startsWith(sourcePrefix))
+      throw new Error("Invalid upstream bundle path");
+    const name = path === licensePath ? licensePath : path.slice(sourcePrefix.length);
+    if (path !== licensePath && (name === licensePath || name.startsWith(licensePath + "/"))) {
+      throw new Error("Upstream bundle must use the repository root LICENSE");
+    }
     if (
       !/^[A-Za-z0-9_./-]+$/.test(name) ||
       name.split("/").some((part) => !part || part === "." || part === "..")
     ) {
       throw new Error("Invalid upstream bundle path");
     }
-    const data = git(source, "cat-file", "blob", match[2]);
+    const data = git(source, "cat-file", "blob", object);
     bytes.set(name, data);
-    files[name] = { mode: match[1], bytes: data.length, sha256: sha256(data) };
+    files[name] = { mode, bytes: data.length, sha256: sha256(data) };
   }
   if (!files["SKILL.md"] || !files.LICENSE)
-    throw new Error("Upstream bundle is missing SKILL.md or LICENSE");
+    throw new Error("Upstream bundle is missing SKILL.md or the repository root LICENSE");
   return { pin: { version: 1, repository, path: sourcePath, commit, files }, bytes };
 }
 

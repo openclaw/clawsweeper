@@ -518,6 +518,10 @@ const STALE_CACHE_TTL_SECONDS = 900;
 const CI_STATUS_TTL_SECONDS = 7200;
 const WORKER_JOB_CACHE_TTL_SECONDS = 60;
 const WORKER_JOB_IDLE_CACHE_TTL_SECONDS = 10;
+// A finished attempt's jobs never change. Keep them past the window in which the
+// attempt can stay in the worker-health sample, so a refresh reads only new runs
+// and one that hits its deadline still leaves progress for the next.
+const WORKER_JOB_TERMINAL_CACHE_TTL_SECONDS = 3600;
 const WORKER_JOB_PAGE_LIMIT = 3;
 const DEFAULT_WORKER_JOB_FETCH_CONCURRENCY = 12;
 const RECENT_WORKER_HEALTH_RUN_LIMIT = 40;
@@ -8365,6 +8369,11 @@ export async function workflowJobsForRunSnapshot(
   const hasActiveWorker = census.jobs.some(
     (job) => isActiveWorkflowJob(job) && isDashboardWorkerJob(job, run),
   );
+  // GitHub can report the run completed before its last job settles, so require both.
+  const terminal =
+    run.status === "completed" &&
+    census.complete &&
+    census.jobs.every((job) => job.status === "completed");
   await writeStoredJson(
     env,
     key,
@@ -8374,9 +8383,11 @@ export async function workflowJobsForRunSnapshot(
       total_count: expectedTotalCount,
       jobs: census.jobs,
     },
-    hasActiveWorker
-      ? numberFrom(env.WORKER_JOB_CACHE_TTL_SECONDS, WORKER_JOB_CACHE_TTL_SECONDS)
-      : WORKER_JOB_IDLE_CACHE_TTL_SECONDS,
+    terminal
+      ? WORKER_JOB_TERMINAL_CACHE_TTL_SECONDS
+      : hasActiveWorker
+        ? numberFrom(env.WORKER_JOB_CACHE_TTL_SECONDS, WORKER_JOB_CACHE_TTL_SECONDS)
+        : WORKER_JOB_IDLE_CACHE_TTL_SECONDS,
   );
   return census;
 }

@@ -1,0 +1,1 @@
+- Keep issues protected from inactivity closure when a fresh maintainer handoff clears the reporter request last in the same second.

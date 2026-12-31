@@ -827,6 +827,19 @@ Actions set. The public recent-publication route revalidates that state into
 bounded outcome counts without returning private repositories, revision
 identifiers, target keys, facts, titles, raw URLs, or failure detail.
 
+Each refresh must finish within 18 seconds or it publishes nothing. The Worker
+therefore runs beside its Durable Objects in US East (`[placement]` in
+`dashboard/wrangler.toml`), not in the viewer's nearest data center: a refresh
+makes long chains of calls to them and to GitHub. The `cf-placement` response
+header shows where a request ran. If the Durable Objects ever move, move the
+placement with them.
+
+Job lists of finished run attempts never change, so the Worker caches them for
+one hour and a refresh reuses every list still in the cache. A refresh that
+misses the deadline leaves the lists it had already stored for the next refresh.
+Lists that are incomplete or still have an unfinished job keep the short active
+or idle lifetime.
+
 Status responses use stale-while-revalidate delivery. After the configured fresh
 window expires (60 seconds in production), the Worker immediately returns the last
 good snapshot, marks it with `X-ClawSweeper-Cache: stale`, and coalesces one background refresh per
@@ -1872,7 +1885,11 @@ Limits are centralized in CENSUS in src/review-coverage-census.ts:
   exhaustion finishes only the affected connection as an invalid witness, never
   a complete one. A terminal pass releases its bounded cursor-check set.
   A five-minute producer
-  lease can expire without losing accepted pages. An accepted progress timestamp,
+  lease can expire without losing accepted pages. Only one producer holds it at a
+  time. The frequent fanouts skip publication when a peer holds the lease. The
+  six-hourly `coverage` command must publish, so it polls every five seconds. No
+  poll starts later than one full lease plus 30 seconds after the first; request
+  time counts toward that limit. It then fails with `category=lease`. An accepted progress timestamp,
   not a new counts-only attempt, extends the seven-day staging expiry.
 - Page admission charges each accepted replacement once and reclaims expendable
   older-pass payloads before enforcing count/byte pressure. Only the same

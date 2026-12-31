@@ -204,7 +204,7 @@ export interface CreateApplyDecisionWorkflowDependencies {
   flushIssueLabelMutationBatch: (
     number: number,
     beforeItemMutation?: () => void,
-    afterItemMutation?: (confirmed: boolean) => void,
+    afterItemMutation?: (confirmed: boolean, labels: readonly string[]) => void,
   ) => {
     itemMutationPublished: boolean;
     repositoryDefinitionMutated: boolean;
@@ -384,10 +384,12 @@ export interface CreateApplyDecisionWorkflowDependencies {
     stale: StalePullRequestReviewHead;
     previousReviewIdentity?: ReviewCommentRenderOptions["previousReviewIdentity"];
     previousReviewCommentBody?: string;
+    retryExpected?: boolean;
   }) => string;
   stalePullRequestReviewHead: (
     markdown: string,
     context: ItemContext,
+    sourceDriftVerified?: boolean,
   ) => StalePullRequestReviewHead | null;
   staleReviewCommentSyncReason: (
     markdown: string,

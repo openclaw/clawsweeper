@@ -768,7 +768,6 @@ export function previousReviewForRender(
   if (
     !sha ||
     !headSha ||
-    sha === headSha ||
     !reviewedAt ||
     !isIsoTimestamp(reviewedAt, { allowOffset: false }) ||
     (kind !== "ready_for_maintainer_look" &&
@@ -776,7 +775,14 @@ export function previousReviewForRender(
       kind !== "needs_maintainer_proof_decision")
   )
     return null;
-  return { state: null, headSha, reviewedAt, priorHead: { sha, kind, reviewedAt } };
+  return {
+    state: null,
+    headSha,
+    reviewedAt,
+    ...(sha === headSha
+      ? { handback: { kind, reviewedAt } }
+      : { priorHead: { sha, kind, reviewedAt } }),
+  };
 }
 
 export function identitylessPublicationFallback(

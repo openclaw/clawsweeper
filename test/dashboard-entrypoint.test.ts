@@ -13,3 +13,9 @@ test("the configured dashboard entry exposes only its handler and bound Durable 
   assert.equal(typeof entry.default.scheduled, "function");
   for (const name of classes) assert.equal(typeof entry[name], "function");
 });
+
+test("the dashboard Worker runs beside its Durable Objects, not beside the viewer", () => {
+  const config = readFileSync(new URL("../dashboard/wrangler.toml", import.meta.url), "utf8");
+  // Without placement, a distant viewer's status refresh misses its deadline.
+  assert.match(config, /^\[placement\]\nregion = "aws:us-east-1"$/m);
+});

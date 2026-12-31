@@ -4,6 +4,12 @@ account_id = "91b59577e757131d68d55a471fe32aca"
 compatibility_date = "2026-05-11"
 workers_dev = true
 
+# Run beside the Durable Objects, which live in US East. A status refresh makes long chains
+# of calls to them and to GitHub. Run from a distant viewer's data center instead, it misses
+# its 18-second deadline and the dashboard keeps showing an old snapshot.
+[placement]
+region = "aws:us-east-1"
+
 # Workers Logs: every invocation (Worker and its Durable Objects) with console output and
 # exceptions, kept 7 days and queryable with `cf logs query` or the dashboard. Without stored
 # logs, the queue's intermittent 20-second stalls could not be traced to a request or exception.

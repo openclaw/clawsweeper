@@ -660,7 +660,10 @@ function remoteBlobSizes(
     if (error instanceof AgentInputScanError || error instanceof ReviewSourcePreparationError) {
       throw error;
     }
-    throw reviewTreeBudgetError(headSha, "remote blob size metadata is unavailable");
+    throw reviewTreeBudgetError(
+      headSha,
+      `remote blob size metadata is unavailable (${objectIds.length} files, ${error instanceof Error ? error.name : "unknown error"})`,
+    );
   }
   for (const objectId of objectIds) {
     const bytes = remoteSizes.get(objectId);
@@ -901,11 +904,12 @@ function reviewTreeMetadata(
   );
 
   const remainingMissing = [...missing].filter((objectId) => !attributeObjectIds.has(objectId));
+  // An old head can lack almost every file in the repository. Reading 47,864 sizes took GitHub 30 s.
   for (const [oid, bytes] of remoteBlobSizes(
     headSha,
     remainingMissing,
     resolveBlobSizes,
-    deadlineAt,
+    Date.now() + REVIEW_FETCH_DEADLINE_MS,
   ))
     sizes.set(oid, bytes);
 

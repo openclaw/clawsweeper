@@ -1,4 +1,4 @@
-import { durableReviewCausalIdentity } from "./clawsweeper-review-comment-state.js";
+import { previousReviewForRender } from "./clawsweeper-review-comment-state.js";
 import { CLAWSWEEPER_APP_BOT_LOGINS } from "./clawsweeper-bot-identity.js";
 import {
   NEEDS_MAINTAINER_REVIEW_LABEL,
@@ -381,16 +381,20 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
         const paired = () => state.has(waiting) && routes.some((route) => state.has(route));
         const reporterWork = () => ISSUE_REPORTER_WORK_LABELS.some((name) => state.has(name));
         let held = paired() && !reporterWork();
+        let pendingPairAt: string | undefined;
         let release: (typeof changes)[number] | undefined;
         for (const change of changes) {
           const wasPaired = paired();
           if (change.added) state.add(change.name);
           else state.delete(change.name);
-          if (held && (!paired() || reporterWork())) {
+          if (!paired() || (change.added && ISSUE_REPORTER_WORK_LABELS.includes(change.name))) {
+            if (held) release = change;
             held = false;
-            release = change;
-          } else if (!wasPaired && paired() && !reporterWork()) {
-            held = true;
+            pendingPairAt = undefined;
+          } else if (!wasPaired || (pendingPairAt && pendingPairAt === change.at)) {
+            held = !reporterWork();
+            pendingPairAt =
+              !held && change.at && Number.isFinite(Date.parse(change.at)) ? change.at : undefined;
           }
         }
         if (held && labels.has(waiting) && routes.some((route) => labels.has(route)))
@@ -442,14 +446,15 @@ export function createApplyGuardActivity({ ghJson, ghPaged, targetRepo }: GuardR
           (comment) =>
             CLAWSWEEPER_APP_BOT_LOGINS.has(login(comment.user)?.toLowerCase() ?? "") &&
             typeof comment.body === "string" &&
-            comment.body.includes("<!-- clawsweeper-review-state:"),
+            (comment.body.includes("<!-- clawsweeper-review-state:") ||
+              comment.body.includes("<!-- clawsweeper-review-status:stale ")),
         )
         .sort(
           (a, b) =>
             (githubActivityTimestampMs(b) ?? 0) - (githubActivityTimestampMs(a) ?? 0) ||
             Number(b.id) - Number(a.id),
         )[0];
-      const review = durableReviewCausalIdentity(latest, item.number);
+      const review = previousReviewForRender(latest, item.number);
       if (!review || review.headSha !== headSha) return unavailable;
       const status = statuses.find((s) =>
         s.kind === "ready_for_maintainer_look"
