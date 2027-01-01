@@ -302,11 +302,15 @@ export function labelJustificationsFromPublicReport(
     const proofPolicy = reportRealBehaviorProofPolicy(markdown);
     const rating = decision.prRating;
     const ratingLabel = ratingLabelForTier(rating.overallTier).name;
-    const previousRatingLabel = (
-      options.previousLabels ?? frontMatterStringArray(markdown, "labels")
-    ).find((label) => PR_RATING_LABEL_NAMES.has(label) && label !== ratingLabel);
+    const previousLabels = options.previousLabels ?? frontMatterStringArray(markdown, "labels");
+    const previousRatingLabel = previousLabels.find(
+      (label) => PR_RATING_LABEL_NAMES.has(label) && label !== ratingLabel,
+    );
     const changed =
-      previousRatingLabel && options.publishedLabels?.includes(ratingLabel)
+      previousRatingLabel &&
+      !previousLabels.includes(ratingLabel) &&
+      options.publishedLabels?.includes(ratingLabel) &&
+      !options.publishedLabels.includes(previousRatingLabel)
         ? ` Replaced prior ${inlineCode(previousRatingLabel)}.`
         : "";
     const requiredProofContext =

@@ -994,11 +994,22 @@ Full review comments:
 - none
 `;
 
-  const unchanged = renderReviewCommentFromReport(report, "none", {
-    previousLabels: ["rating: 🦞 diamond lobster"],
-    publishedLabels: ["rating: 🦞 diamond lobster"],
+  for (const labels of [
+    ["rating: 🦞 diamond lobster"],
+    ["rating: 🦞 diamond lobster", "rating: 🦪 silver shellfish"],
+  ]) {
+    const unchanged = renderReviewCommentFromReport(report, "none", {
+      previousLabels: labels,
+      publishedLabels: labels,
+    });
+    assert.doesNotMatch(unchanged, /Replaced prior|- (add|remove) \x60rating:/);
+  }
+  const cleanup = renderReviewCommentFromReport(report, "none", {
+    previousLabels: ["rating: 🦞 diamond lobster", "rating: 🦪 silver shellfish"],
+    publishedLabels: ["rating: 🦪 silver shellfish"],
   });
-  assert.doesNotMatch(unchanged, /Replaced prior|- (add|remove) \x60rating:/);
+  assert.doesNotMatch(cleanup, /Replaced prior|- add \x60rating:/);
+  assert.match(cleanup, /- remove \x60rating: 🦞 diamond lobster/);
   const comment = renderReviewCommentFromReport(report, "none", {
     previousLabels: ["rating: 🦞 diamond lobster"],
     publishedLabels: ["rating: 🦪 silver shellfish"],

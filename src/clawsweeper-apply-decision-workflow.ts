@@ -2152,7 +2152,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         state === "open" && closeReason === "author_pr_budget_exceeded" && reportReviewDecision(markdown).reviewFindings.length > 0;
       const renderCurrentReviewComment = (): string => {
         const recordedBody = rawCommentBody(existingReviewComment);
-        if (!exactEventPublication && !stalePrReviewHead && !clawSweeperLabelsChanged && recordedBody &&
+        if (!exactEventPublication && !staleCanonicalCommentSyncPending && !stalePrReviewHead && !clawSweeperLabelsChanged && recordedBody &&
             (frontMatterValue(markdown, "review_status") !== "complete" || !reviewedSourceFresh()) &&
             frontMatterValue(markdown, "review_comment_sha256") === reviewCommentBodyDigest(recordedBody)) {
           return recordedBody;

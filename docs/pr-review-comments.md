@@ -50,6 +50,7 @@ Recovery cleanup still follows the comment write; its pending labels are not
 reported as completed, and report metadata retains the body actually published.
 Background verification of a stale or failed review preserves its verified existing
 comment and original publication time rather than creating newer review activity.
+Pending corrections to obsolete canonical-PR closure recommendations still publish.
 
 Apply publishes the review comment before the final close checks. A closure
 recommendation in that comment describes the review even if the item later

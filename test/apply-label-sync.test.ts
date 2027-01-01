@@ -2940,7 +2940,11 @@ if (args[0] === "api" && /\\/issues\\/74482$/.test(path)) {
         assert.equal(edits.length, 0);
         assert.doesNotMatch(updatedReport, /^labels_synced_at: /m);
         const patchedBody = calls.find((args) => args[0] === "patched-review-body")?.[1] ?? "";
-        if (scenario === "label capacity reached") assert.ok(patchedBody);
+        const shouldPublish =
+          scenario === "label capacity reached" ||
+          scenario === "unconfirmed inline comment shortfall" ||
+          scenario === "same-second human activity";
+        assert.equal(Boolean(patchedBody), shouldPublish);
         assert.doesNotMatch(patchedBody, /- (add|remove) \x60|Replaced prior/);
         return;
       }
