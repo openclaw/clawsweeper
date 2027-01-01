@@ -518,7 +518,10 @@ for (const [repo, core] of [
           prompt,
           /provider's own docs in issue `workReason` or PR `productReview\.reason`/,
         );
-        assert.match(prompt, /Placement alone is not a close reason/);
+        assert.match(
+          prompt,
+          /product advice for maintainers, not a finding, repair task, or close reason/,
+        );
         assert.match(prompt, /`CHANGELOG\.md` is release-owned/);
         assert.match(
           prompt,
