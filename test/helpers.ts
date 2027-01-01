@@ -808,6 +808,7 @@ export function promotionGhMock(options: {
   headCommittedAt?: string;
   statusActivityAt?: string;
   checkActivityAt?: string;
+  requiredStatusState?: "SUCCESS" | "FAILURE";
   assignees?: unknown[];
   requestedReviewers?: unknown[];
   requestedTeams?: unknown[];
@@ -944,6 +945,10 @@ export function promotionGhMock(options: {
 		const headCommittedAt = ${JSON.stringify(options.headCommittedAt ?? "2026-02-01T00:00:00Z")};
 		const statusActivityAt = ${JSON.stringify(options.statusActivityAt ?? "")};
 		const checkActivityAt = ${JSON.stringify(options.checkActivityAt ?? "")};
+    const fixtureRequiredStatus = ${JSON.stringify(options.requiredStatusState ?? null)};
+    const fixtureCommitRef = ${JSON.stringify(options.requiredStatusState ? (options.headSha ?? "head-sha") : "head-sha")};
+    const fixtureCommitRoute = path.split("/commits/")[1]?.split("?")[0];
+    const fixtureRestState = (fixtureRequiredStatus ?? "SUCCESS").toLowerCase();
 		const sourceFiles = ${JSON.stringify(
       (options.sourceFiles ?? ["src/runtime.ts", "test/runtime.test.ts"]).map((entry) =>
         typeof entry === "string" ? { filename: entry, status: "modified" } : entry,
@@ -978,7 +983,9 @@ export function promotionGhMock(options: {
 		      ? itemUpdatedAtAfterLabelSync
 		      : itemUpdatedAt;
 	const issueCommentCount = ${issueCommentCount};
-	if (args[0] === "api" && path === "search/issues") {
+	if (fixtureRequiredStatus && path.includes("/rules/branches/")) {
+    console.log("[]");
+  } else if (args[0] === "api" && path === "search/issues") {
 	  if (authorSearchError) {
 	    console.error(authorSearchError);
 	    process.exit(1);
@@ -986,6 +993,15 @@ export function promotionGhMock(options: {
 	  console.log(JSON.stringify({ total_count: openPrCount, incomplete_results: authorSearchIncomplete, items: [] }));
 	} else if (args[0] === "api" && args[1] === "graphql") {
 	  const query = args.find(arg => arg.startsWith("query=")) || "";
+    if (fixtureRequiredStatus && query.includes("fragment Results on Commit")) {
+      const status = { id: "status-gate", context: "gate", isRequired: true, state: fixtureRequiredStatus, createdAt: statusActivityAt || itemUpdatedAt };
+      console.log(JSON.stringify({ data: { repository: {
+        pullRequest: { headRefOid: fixtureCommitRef, baseRefName: "main", baseRefOid: "base-sha", potentialMergeCommit: null },
+        ref: { branchProtectionRule: null },
+        object: { oid: fixtureCommitRef, statusCheckRollup: { contexts: { nodes: [status], pageInfo: { hasNextPage: false, endCursor: null } } } }
+      } } }));
+      process.exit(0);
+    }
 	  if (query.includes("HEAD_REF_FORCE_PUSHED_EVENT")) {
 	    // Served from the same timeline fixture the REST timeline reads.
 	    const nodes = timeline
@@ -1133,18 +1149,18 @@ export function promotionGhMock(options: {
 	} else if (${Boolean(options.headRunSourceNumbers)} && path === "repos/openclaw/openclaw/actions/runs/71/jobs?filter=all&per_page=100&page=1") {
 	  console.log(JSON.stringify({total_count:1, jobs:[{run_id:71, head_sha:${JSON.stringify(options.headSha ?? "head-sha")}, started_at:headActivityAt,
 	    steps:[{status:"completed",conclusion:"failure",started_at:headActivityAt}]}]}));
-	} else if (args[0] === "api" && /\\/commits\\/head-sha\\/status(?:\\?|$)/.test(path)) {
+	} else if (args[0] === "api" && fixtureCommitRoute === fixtureCommitRef + "/status") {
 	  console.log(JSON.stringify({
-	    state: "success",
+	    state: fixtureRestState,
 	    total_count: statusActivityAt ? 1 : 0,
-	    statuses: statusActivityAt ? [{ state: "success", updated_at: statusActivityAt }] : []
+	    statuses: statusActivityAt ? [{ state: fixtureRestState, updated_at: statusActivityAt }] : []
 	  }));
-	} else if (args[0] === "api" && /\\/commits\\/head-sha\\/check-runs(?:\\?|$)/.test(path)) {
+	} else if (args[0] === "api" && fixtureCommitRoute === fixtureCommitRef + "/check-runs") {
 	  console.log(JSON.stringify({
 	    total_count: checkActivityAt ? 1 : 0,
 	    check_runs: checkActivityAt ? [{ conclusion: "success", completed_at: checkActivityAt }] : []
 	  }));
-	} else if (args[0] === "api" && /\\/commits\\/head-sha(?:\\?|$)/.test(path)) {
+	} else if (args[0] === "api" && fixtureCommitRoute === fixtureCommitRef) {
 	  console.log(JSON.stringify({ commit: { committer: { date: headCommittedAt } } }));
 	} else if (args[0] === "api" && path === "repos/openclaw/openclaw") {
 	  console.log(JSON.stringify({ default_branch: defaultBranch }));

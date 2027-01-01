@@ -92,6 +92,7 @@ export function requiresLockedReviewCommentMutation(
     number: number;
     previousLabels: string[];
     reviewedSourceFresh: boolean;
+    savedReviewCommentBody?: string | null;
     staleCanonicalCommentSyncPending: boolean;
     suppressAutomationMarkers: boolean;
   },
@@ -99,15 +100,16 @@ export function requiresLockedReviewCommentMutation(
   const previousReviewCommentBody = commentBody(options.existingReviewComment);
   const expectedReviewComment = markedReviewCommentBody(
     options.number,
-    renderReviewCommentFromReport(options.markdown, options.closeReason, {
-      previousLabels: options.previousLabels,
-      publishedLabels: options.previousLabels,
-      suppressAutomationMarkers: options.suppressAutomationMarkers,
-      ...(options.hasOpenLinkedPullRequest === undefined
-        ? {}
-        : { hasOpenLinkedPullRequest: options.hasOpenLinkedPullRequest }),
-      ...(previousReviewCommentBody?.trim() ? { previousReviewCommentBody } : {}),
-    }),
+    options.savedReviewCommentBody ??
+      renderReviewCommentFromReport(options.markdown, options.closeReason, {
+        previousLabels: options.previousLabels,
+        publishedLabels: options.previousLabels,
+        suppressAutomationMarkers: options.suppressAutomationMarkers,
+        ...(options.hasOpenLinkedPullRequest === undefined
+          ? {}
+          : { hasOpenLinkedPullRequest: options.hasOpenLinkedPullRequest }),
+        ...(previousReviewCommentBody?.trim() ? { previousReviewCommentBody } : {}),
+      }),
   );
   if (
     !options.staleCanonicalCommentSyncPending &&

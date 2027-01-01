@@ -84,6 +84,7 @@ import {
   isGitHubVerifiedFixedPullRequestSource,
 } from "./clawsweeper-policy.js";
 import { rawCommentBody } from "./clawsweeper-review-comments.js";
+import { previousReviewStatus } from "./clawsweeper-markdown.js";
 import { isStalePullRequestReviewLabel } from "./clawsweeper-review-comment-identity.js";
 import {
   canPatchReviewComment,
@@ -1957,6 +1958,13 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           preserveAction: guardedReviewAction ? action : undefined,
         });
       };
+      const reusableRecordedReviewComment = (): string | null => {
+        const recordedBody = rawCommentBody(existingReviewComment);
+        return !exactEventPublication && !staleCanonicalCommentSyncPending && !stalePrReviewHead && !clawSweeperLabelsChanged && recordedBody &&
+          (frontMatterValue(markdown, "review_status") !== "complete" || !reviewedSourceFresh() || !labelSyncFreshEnough()) &&
+          frontMatterValue(markdown, "review_comment_sha256") === reviewCommentBodyDigest(recordedBody)
+          ? recordedBody : null;
+      };
       let currentPrStatusKind: PrStatusLabelKind | null = null;
       let lockedMetadataOnly = false;
       if (state === "open") {
@@ -1987,6 +1995,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         const needsLockedCommentMutation =
           lockedIssueReason &&
           requiresLockedReviewCommentMutation(dependencies, {
+            savedReviewCommentBody: reusableRecordedReviewComment(),
             action,
             closeReason: closeReason ?? "none",
             commentSyncMinAgeDays,
@@ -2152,13 +2161,9 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       const deferBudgetNotice =
         state === "open" && closeReason === "author_pr_budget_exceeded" && reportReviewDecision(markdown).reviewFindings.length > 0;
       const renderCurrentReviewComment = (): string => {
-        const recordedBody = rawCommentBody(existingReviewComment);
-        if (!exactEventPublication && !staleCanonicalCommentSyncPending && !stalePrReviewHead && !clawSweeperLabelsChanged && recordedBody &&
-            (frontMatterValue(markdown, "review_status") !== "complete" || !reviewedSourceFresh()) &&
-            frontMatterValue(markdown, "review_comment_sha256") === reviewCommentBodyDigest(recordedBody)) {
-          return recordedBody;
-        }
-        return stalePrReviewHead
+        const recordedBody = reusableRecordedReviewComment();
+        if (recordedBody && previousReviewStatus(recordedBody) !== "passed.") return recordedBody;
+        const rendered = stalePrReviewHead
           ? stalePullRequestReviewComment({
               number,
               stale: stalePrReviewHead,
@@ -2169,6 +2174,10 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
                 : {}),
             })
           : renderReviewCommentFromReport(markdown, deferBudgetNotice || heldLowSignalReview ? "none" : closeReason ?? "none", renderOptions);
+        if (!recordedBody) return rendered;
+        return previousReviewStatus(rendered) === "passed."
+          ? recordedBody.replace(/^[^\n]*/, () => rendered.split("\n", 1)[0] ?? "")
+          : recordedBody;
       };
       let reviewComment = renderCurrentReviewComment();
       const existingReviewCommentBody = rawCommentBody(existingReviewComment);
