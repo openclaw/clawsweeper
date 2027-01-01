@@ -1,0 +1,1 @@
+- Help maintainers distinguish new hosting and model provider listings from corrections when reviewing OpenClaw issues and pull requests. Thanks @brokemac79.

@@ -449,7 +449,7 @@ for (const [repo, core] of [
   [" OpenClaw/OpenClaw ", true],
   [" OpenClaw/ClawSweeper ", false],
 ] as const) {
-  test(`release-note prompt policy follows the target ${repo}`, () => {
+  test(`release-note and provider docs guidance follows the target ${repo}`, () => {
     const profile = repositoryProfileFor(repo);
     const misleadingRepo = core ? "openclaw/clawsweeper" : "openclaw/openclaw";
     const title = `OpenClaw release notes for ${misleadingRepo}`;
@@ -507,8 +507,18 @@ for (const [repo, core] of [
 
       assert.ok(prompt.includes(`- Target repo: ${repo}`), scenario);
       assert.ok(prompt.includes(`## Repository Policy\n\n${profile.promptNote}`), scenario);
+      assert.equal(
+        prompt.includes("VISION.md#third-party-hosting-and-model-provider-docs"),
+        core,
+        scenario,
+      );
       assert.equal(prompt.includes("`CHANGELOG.md` is release-owned"), core, scenario);
       if (core) {
+        assert.match(
+          prompt,
+          /provider's own docs in issue `workReason` or PR `productReview\.reason`/,
+        );
+        assert.match(prompt, /Placement alone is not a close reason/);
         assert.match(prompt, /`CHANGELOG\.md` is release-owned/);
         assert.match(
           prompt,
