@@ -2154,7 +2154,6 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         const recordedBody = rawCommentBody(existingReviewComment);
         if (!exactEventPublication && !stalePrReviewHead && !clawSweeperLabelsChanged && recordedBody &&
             (frontMatterValue(markdown, "review_status") !== "complete" || !reviewedSourceFresh()) &&
-            Date.parse(commentUpdatedAt(existingReviewComment) ?? "") >= Date.parse(frontMatterValue(markdown, "reviewed_at") ?? "") &&
             frontMatterValue(markdown, "review_comment_sha256") === reviewCommentBodyDigest(recordedBody)) {
           return recordedBody;
         }
