@@ -88,6 +88,25 @@ Full review comments:
     { name: "different", markdown: report(), previousLabels: ["P1"], noOp: false },
     { name: "metadata only", markdown: report(), previousLabels: undefined, noOp: false },
     {
+      name: "held low-signal PR",
+      markdown: report(
+        { action_taken: "skipped_low_signal_live_guard" },
+        { decision: "close", closeReason: "low_signal_unmergeable_pr" },
+      ),
+      previousLabels: desiredLabels,
+      publishedLabels: desiredLabels,
+      noOp: true,
+      skipReason: "A closure safeguard kept this PR open, so its labels were left unchanged.",
+    },
+    {
+      name: "comment-only issue",
+      markdown: report({ type: "issue", publication_policy: "record_comment_only" }),
+      previousLabels: ["P2"],
+      publishedLabels: ["P2"],
+      noOp: true,
+      skipReason: "This run publishes the review comment only; it does not change labels.",
+    },
+    {
       name: "failed with retained justification",
       markdown: report({ review_status: "failed", labels: '["P2"]' }),
       previousLabels: ["P2"],
@@ -135,6 +154,7 @@ Full review comments:
       assert.doesNotMatch(comment, /Label changes:|Label justifications:|No label changes\./);
     }
     assert.equal(labels.includes("No label changes."), fixture.noOp, fixture.name);
+    if ("skipReason" in fixture) assert.ok(labels.includes(fixture.skipReason), fixture.name);
     if (fixture.name === "different") {
       assert.doesNotMatch(labels, /- (add|remove) `P[0-3]`:/);
       assert.match(labels, /- add `proof: sufficient`:/);

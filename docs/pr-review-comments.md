@@ -44,6 +44,8 @@ Report front matter stores the synced comment id, URL, hash, and sync time.
 Published label changes describe the label state completed before the comment write,
 not the review's desired labels. Capacity skips, comment-only publication and
 discarded batches do not become successful additions or rating replacements.
+Comment-only runs and verified low-signal closure holds explain why labels stayed
+unchanged; these publication limits are not GitHub write failures.
 Recovery cleanup still follows the comment write; its pending labels are not
 reported as completed, and report metadata retains the body actually published.
 

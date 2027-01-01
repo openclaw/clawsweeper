@@ -418,6 +418,17 @@ function renderKeepOpenCommentFromReport(
     labelJustifications.length > 0
   ) {
     labelDetails.push("Label changes:", "", "No label changes.");
+    if (frontMatterValue(markdown, "publication_policy") === "record_comment_only") {
+      labelDetails.push(
+        "",
+        "This run publishes the review comment only; it does not change labels.",
+      );
+    } else if (frontMatterValue(markdown, "action_taken") === "skipped_low_signal_live_guard") {
+      labelDetails.push(
+        "",
+        "A closure safeguard kept this PR open, so its labels were left unchanged.",
+      );
+    }
   }
   if (labelJustifications.length) {
     if (labelDetails.length) labelDetails.push("");
