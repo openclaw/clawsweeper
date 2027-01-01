@@ -76,6 +76,7 @@ import {
 import {
   HEALTH_HISTORY_RETENTION_DAYS,
   HEALTH_HISTORY_SAMPLE_MS,
+  OPERATIONAL_QUEUE_DEGRADED_MS,
   exactReviewHistorySample,
   mergeHealthHistorySample,
   normalizeHealthHistorySample,
@@ -379,6 +380,7 @@ declare global {
 }
 const ACTIVE_RUN_STATUS_FILTERS = ["in_progress", "queued", "waiting", "requested", "pending"];
 const ACTIVE_RUN_PAGE_LIMIT = 3;
+const AGED_RUN_CUTOFF_MARGIN_MS = 5 * 60_000;
 const GITHUB_ETAG_CACHE_TIMEOUT_MS = 1_000;
 const TERMINAL_BAD_CONCLUSIONS = new Set(["failure", "timed_out", "action_required"]);
 const EVENT_LIMIT = 200;
@@ -6924,6 +6926,12 @@ async function statusSnapshot(env) {
     generatedAt,
     activeRunErrors.length === 0,
   );
+  // Runs beside the sections below. Failed reads are not worth repeating here.
+  const agedHealthRequest =
+    activeRunErrors.length > 0 &&
+    activeRunErrors.every((error) => error === "active_runs_unavailable:census_incomplete")
+      ? agedRunHealth(repo, workflowRuns, github).catch(() => null)
+      : Promise.resolve(null);
   const failedRuns = completedWorkflowRuns.filter(
     (run) =>
       run.status === "completed" &&
@@ -6980,6 +6988,9 @@ async function statusSnapshot(env) {
       return [];
     }),
   ]);
+  // The lookup started before these sections. Use it only if it is ready, so it
+  // can never delay the snapshot.
+  const agedHealth = await withTimeout(agedHealthRequest, 0, "aged run health").catch(() => null);
   errors.push(
     ...activeJobs.errors.map((error) => statusTelemetryError("active_jobs_unavailable", error)),
   );
@@ -7010,7 +7021,7 @@ async function statusSnapshot(env) {
     },
     control_plane: controlPlane,
     health: publicWorkerHealth,
-    operational_health: operationalHealth,
+    operational_health: { ...operationalHealth, ...agedHealth },
     workers: activeJobs.workers,
     pipeline,
     bay: { active_census_complete: activeJobs.complete },
@@ -8536,6 +8547,59 @@ function workerStatusRank(status) {
   return 2;
 }
 
+// GitHub counts runs from an index, then omits rows whose run already left the
+// requested status, so a busy census often ends short of its own count. Delays
+// and stalls depend only on older runs, which rarely change status. List those
+// separately, and answer only when every one of them is accounted for.
+async function agedRunHealth(repo: string, observedRuns, github: GithubJsonReader) {
+  const now = Date.now();
+  const cutoff = now - OPERATIONAL_QUEUE_DEGRADED_MS + AGED_RUN_CUTOFF_MARGIN_MS;
+  const created = encodeURIComponent(`<=${new Date(cutoff).toISOString()}`);
+  const lists = await Promise.all(
+    ACTIVE_RUN_STATUS_FILTERS.map(async (status) => {
+      const page = await github(
+        `/repos/${repo}/actions/runs?status=${status}&per_page=100&created=${created}`,
+      );
+      const runs = page?.workflow_runs;
+      const complete =
+        Array.isArray(runs) &&
+        runs.length === page.total_count &&
+        new Set(runs.map((run) => run?.id)).size === runs.length &&
+        runs.every(
+          (run) =>
+            Number.isSafeInteger(run?.id) &&
+            run.status === status &&
+            Number.isFinite(Date.parse(run.created_at)),
+        );
+      return complete ? runs : null;
+    }),
+  );
+  if (lists.includes(null)) return null;
+  const agedRuns = new Set(lists.flat());
+  // The newest observation of each run wins, as in the other dashboard views.
+  const runs = uniqueWorkflowRuns([...agedRuns, ...observedRuns]);
+  // If that is an older active run missing from these lists, it changed between reads.
+  const unexplained = runs.some(
+    (run) =>
+      ACTIVE_RUN_STATUSES.has(run?.status) &&
+      !(Date.parse(run.created_at) > cutoff) &&
+      !agedRuns.has(run),
+  );
+  if (unexplained) return null;
+  const health = summarizeOperationalHealth(
+    runs.filter((run) => !isSupportWorkflowRun(run)),
+    new Date(now).toISOString(),
+    true,
+  );
+  return {
+    status: health.status,
+    queued_over_threshold: health.queued_over_threshold,
+    oldest_queued_minutes: health.oldest_queued_minutes,
+    running_over_threshold: health.running_over_threshold,
+    oldest_running_minutes: health.oldest_running_minutes,
+  };
+}
+
 async function activeWorkflowRunCandidates(
   env,
   repo,
@@ -9477,11 +9541,14 @@ function createGithubJsonCache(env): GithubJsonReader {
 
 async function githubJson(env, path) {
   const scope = githubReadScope(env, path);
-  const key = githubEtagCacheKey({
-    credentialPool: env.GITHUB_TOKEN ? "repository_actions" : "target_app",
-    route: path,
-    surface: "dashboard",
-  });
+  // A moving created cutoff never repeats, so caching it only evicts useful entries.
+  const key = /[?&]created=/.test(path)
+    ? null
+    : githubEtagCacheKey({
+        credentialPool: env.GITHUB_TOKEN ? "repository_actions" : "target_app",
+        route: path,
+        surface: "dashboard",
+      });
   const requestBody = key ? githubEtagCacheRequestBody(key, "dashboard") : null;
   const etagBrokerEnabled = Boolean(
     requestBody && env.GITHUB_ETAG_CACHE && stringEnv(env.CLAWSWEEPER_WEBHOOK_SECRET),
