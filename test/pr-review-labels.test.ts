@@ -88,6 +88,50 @@ Full review comments:
     { name: "different", markdown: report(), previousLabels: ["P1"], noOp: false },
     { name: "metadata only", markdown: report(), previousLabels: undefined, noOp: false },
     {
+      name: "held low-signal PR",
+      markdown: report(
+        { action_taken: "skipped_low_signal_live_guard" },
+        { decision: "close", closeReason: "low_signal_unmergeable_pr" },
+      ),
+      previousLabels: desiredLabels,
+      publishedLabels: desiredLabels,
+      noOp: true,
+      skipReason: "A closure safeguard kept this PR open, so its labels were left unchanged.",
+    },
+    {
+      name: "comment-only issue",
+      markdown: report({ type: "issue", publication_policy: "record_comment_only" }),
+      previousLabels: ["P2"],
+      publishedLabels: ["P2"],
+      noOp: true,
+      skipReason: "This run publishes the review comment only; it does not change labels.",
+    },
+    {
+      name: "comment-only issue without classification labels",
+      markdown: report({
+        type: "issue",
+        publication_policy: "record_comment_only",
+        triage_priority: "none",
+        label_justifications: "[]",
+      }),
+      previousLabels: [],
+      publishedLabels: [],
+      noOp: true,
+      skipReason: "This run publishes the review comment only; it does not change labels.",
+    },
+    {
+      name: "verified product-direction hold",
+      markdown: report(
+        { action_taken: "kept_open" },
+        { decision: "close", closeReason: "unconfirmed_product_direction" },
+      ),
+      previousLabels: desiredLabels,
+      publishedLabels: desiredLabels,
+      closePolicyHoldVerified: true,
+      noOp: true,
+      skipReason: "A closure safeguard kept this PR open, so its labels were left unchanged.",
+    },
+    {
       name: "failed with retained justification",
       markdown: report({ review_status: "failed", labels: '["P2"]' }),
       previousLabels: ["P2"],
@@ -128,6 +172,8 @@ Full review comments:
     const comment = renderReviewCommentFromReport(fixture.markdown, "none", {
       previousLabels: fixture.previousLabels,
       publishedLabels: fixture.publishedLabels,
+      closePolicyHoldVerified:
+        "closePolicyHoldVerified" in fixture && fixture.closePolicyHoldVerified,
       prStatusKind: "ready_for_maintainer_look",
     });
     const labels = fixture.name.startsWith("unowned") ? "" : detailsBody(comment, "Label changes");
@@ -135,6 +181,7 @@ Full review comments:
       assert.doesNotMatch(comment, /Label changes:|Label justifications:|No label changes\./);
     }
     assert.equal(labels.includes("No label changes."), fixture.noOp, fixture.name);
+    if ("skipReason" in fixture) assert.ok(labels.includes(fixture.skipReason), fixture.name);
     if (fixture.name === "different") {
       assert.doesNotMatch(labels, /- (add|remove) `P[0-3]`:/);
       assert.match(labels, /- add `proof: sufficient`:/);
@@ -974,7 +1021,26 @@ Full review comments:
 - none
 `;
 
-  const comment = renderReviewCommentFromReport(report, "none");
+  for (const labels of [
+    ["rating: 🦞 diamond lobster"],
+    ["rating: 🦞 diamond lobster", "rating: 🦪 silver shellfish"],
+  ]) {
+    const unchanged = renderReviewCommentFromReport(report, "none", {
+      previousLabels: labels,
+      publishedLabels: labels,
+    });
+    assert.doesNotMatch(unchanged, /Replaced prior|- (add|remove) \x60rating:/);
+  }
+  const cleanup = renderReviewCommentFromReport(report, "none", {
+    previousLabels: ["rating: 🦞 diamond lobster", "rating: 🦪 silver shellfish"],
+    publishedLabels: ["rating: 🦪 silver shellfish"],
+  });
+  assert.doesNotMatch(cleanup, /Replaced prior|- add \x60rating:/);
+  assert.match(cleanup, /- remove \x60rating: 🦞 diamond lobster/);
+  const comment = renderReviewCommentFromReport(report, "none", {
+    previousLabels: ["rating: 🦞 diamond lobster"],
+    publishedLabels: ["rating: 🦪 silver shellfish"],
+  });
   const labelDetails = detailsBody(comment, "Label changes");
 
   assert.match(labelDetails, /Label changes:/);

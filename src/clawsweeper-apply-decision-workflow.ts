@@ -84,6 +84,7 @@ import {
   isGitHubVerifiedFixedPullRequestSource,
 } from "./clawsweeper-policy.js";
 import { rawCommentBody } from "./clawsweeper-review-comments.js";
+import { previousReviewStatus } from "./clawsweeper-markdown.js";
 import { isStalePullRequestReviewLabel } from "./clawsweeper-review-comment-identity.js";
 import {
   canPatchReviewComment,
@@ -677,7 +678,6 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           );
           if (result.skippedAdditions.length > 0) {
             reconcileSkippedIssueLabelAdditions(result.skippedAdditions);
-            refreshRenderedReviewComment();
           }
           if (result.itemMutationPublished && rememberMutation && deferredSelfMutationReceipt) {
             rememberSelfMutationUpdatedAt();
@@ -686,6 +686,8 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           if (pendingStaleHead) {
             markdown = replaceFrontMatterValue(markdown, "current_pull_head_sha", pendingStaleHead);
           }
+          issueLabelBatchActive = false;
+          refreshRenderedReviewComment();
           return result.itemMutationPublished;
         } catch (error) {
           if (error instanceof ApplyMutationReviewGuardError || pendingStaleHead) {
@@ -1956,6 +1958,13 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           preserveAction: guardedReviewAction ? action : undefined,
         });
       };
+      const reusableRecordedReviewComment = (): string | null => {
+        const recordedBody = rawCommentBody(existingReviewComment);
+        return !exactEventPublication && !staleCanonicalCommentSyncPending && !stalePrReviewHead && !clawSweeperLabelsChanged && recordedBody &&
+          (frontMatterValue(markdown, "review_status") !== "complete" || !reviewedSourceFresh() || !labelSyncFreshEnough()) &&
+          frontMatterValue(markdown, "review_comment_sha256") === reviewCommentBodyDigest(recordedBody)
+          ? recordedBody : null;
+      };
       let currentPrStatusKind: PrStatusLabelKind | null = null;
       let lockedMetadataOnly = false;
       if (state === "open") {
@@ -1986,6 +1995,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         const needsLockedCommentMutation =
           lockedIssueReason &&
           requiresLockedReviewCommentMutation(dependencies, {
+            savedReviewCommentBody: reusableRecordedReviewComment(),
             action,
             closeReason: closeReason ?? "none",
             commentSyncMinAgeDays,
@@ -2131,6 +2141,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         continue;
       }
       const renderOptions: ReviewCommentRenderOptions = {
+        closePolicyHoldVerified: Boolean(publishHeldReview),
         pullChecks: pullContext?.pullChecks,
         prStatusKind: currentPrStatusKind,
         priorLabelEvents: pullContext?.[completeActivityContextSymbol]?.timeline ??
@@ -2138,6 +2149,9 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           (pullContext?.counts?.timelineTruncated ? undefined : pullContext?.timeline),
         previousReviewIdentity: previousReviewForRender(existingReviewComment, number),
         previousLabels,
+        get publishedLabels() {
+          return issueLabelBatchActive ? previousLabels : item.labels;
+        },
         suppressAutomationMarkers,
       };
       if (item.kind === "issue" && currentClosingPullRequests) {
@@ -2146,8 +2160,10 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       }
       const deferBudgetNotice =
         state === "open" && closeReason === "author_pr_budget_exceeded" && reportReviewDecision(markdown).reviewFindings.length > 0;
-      const renderCurrentReviewComment = (): string =>
-        stalePrReviewHead
+      const renderCurrentReviewComment = (): string => {
+        const recordedBody = reusableRecordedReviewComment();
+        if (recordedBody && previousReviewStatus(recordedBody) !== "passed.") return recordedBody;
+        const rendered = stalePrReviewHead
           ? stalePullRequestReviewComment({
               number,
               stale: stalePrReviewHead,
@@ -2158,6 +2174,11 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
                 : {}),
             })
           : renderReviewCommentFromReport(markdown, deferBudgetNotice || heldLowSignalReview ? "none" : closeReason ?? "none", renderOptions);
+        if (!recordedBody) return rendered;
+        return previousReviewStatus(rendered) === "passed."
+          ? recordedBody.replace(/^[^\n]*/, () => rendered.split("\n", 1)[0] ?? "")
+          : recordedBody;
+      };
       let reviewComment = renderCurrentReviewComment();
       const existingReviewCommentBody = rawCommentBody(existingReviewComment);
       if (existingReviewCommentBody.trim()) {
@@ -2312,7 +2333,6 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       reviewComment = renderCurrentReviewComment();
       markedReviewComment = markedReviewCommentForApply(reviewComment);
       refreshRenderedReviewComment = (): void => {
-        renderOptions.publishedLabels = [...item.labels];
         reviewComment = renderCurrentReviewComment();
         markedReviewComment = markedReviewCommentForApply(reviewComment);
       };
@@ -2684,7 +2704,9 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
                 }
               }
               if (delayIssueLabelBatchForRecoveryCleanup) {
+                const publishedBody = markedReviewComment;
                 flushIssueLabelBatchForDurableComment();
+                markedReviewComment = publishedBody;
               }
             } catch (error) {
               if (error instanceof DurableReviewPublicationBlockedError) {

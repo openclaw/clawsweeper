@@ -1,0 +1,1 @@
+- Report only completed label changes in published reviews and explain comment-only or held-close skips, without claiming unapplied additions or rating replacements.

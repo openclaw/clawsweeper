@@ -406,6 +406,13 @@ function renderKeepOpenCommentFromReport(
     labelJustifications,
     options,
   );
+  const labelSkipReason =
+    frontMatterValue(markdown, "publication_policy") === "record_comment_only"
+      ? "This run publishes the review comment only; it does not change labels."
+      : options.closePolicyHoldVerified ||
+          frontMatterValue(markdown, "action_taken") === "skipped_low_signal_live_guard"
+        ? "A closure safeguard kept this PR open, so its labels were left unchanged."
+        : undefined;
   if (labelTransitionJustifications.length) {
     labelDetails.push(
       "Label changes:",
@@ -415,9 +422,10 @@ function renderKeepOpenCommentFromReport(
   } else if (
     options.previousLabels !== undefined &&
     !reviewFailed &&
-    labelJustifications.length > 0
+    (labelJustifications.length > 0 || labelSkipReason !== undefined)
   ) {
     labelDetails.push("Label changes:", "", "No label changes.");
+    if (labelSkipReason) labelDetails.push("", labelSkipReason);
   }
   if (labelJustifications.length) {
     if (labelDetails.length) labelDetails.push("");

@@ -10,6 +10,7 @@ import {
   renderReviewStartStatusComment,
 } from "../dist/clawsweeper.js";
 import { itemSourceRevisionSha256 } from "../dist/clawsweeper-source-revision.js";
+import { repositoryProfileFor, withTargetProfile } from "../dist/repository-profiles.js";
 import { shouldSyncReviewComment } from "../dist/clawsweeper-record-metadata.js";
 import { capturedCanonicalRecordBaselineKeys } from "../dist/repair/canonical-record-baseline.js";
 import { eventApplyAction, exactEventApplyProof } from "../dist/repair/event-apply-proof.js";
@@ -28,6 +29,7 @@ import {
   withApplyTestWorkspace,
   tmpPrefix,
   withMockGh,
+  pullRequestProofReport,
 } from "./helpers.ts";
 
 test("event apply proof marks only live deterministic remain-open guards", () => {
@@ -2665,8 +2667,14 @@ if (/\\/issues\\/321\\/comments(?:\\?|$)/.test(path)) {
   }
 });
 
-test("locked, already-synchronized maintainer and invalid reports refresh local metadata", () => {
-  for (const action of ["skipped_maintainer_authored", "skipped_invalid_decision"]) {
+test("locked, already-synchronized reports refresh metadata without GitHub writes", () => {
+  for (const scenario of [
+    "skipped_maintainer_authored",
+    "skipped_invalid_decision",
+    "kept_open",
+    "stale transition",
+  ]) {
+    const action = scenario === "stale transition" ? "kept_open" : scenario;
     const root = mkdtempSync(tmpPrefix);
     try {
       const itemsDir = join(root, "records", "openclaw-openclaw", "items");
@@ -2676,23 +2684,32 @@ test("locked, already-synchronized maintainer and invalid reports refresh local 
       for (const directory of [itemsDir, closedDir, plansDir]) {
         mkdirSync(directory, { recursive: true });
       }
-      const reviewedAt = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
-      const syncedAt = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+      const reviewedAt = new Date(
+        Date.now() - (action === "kept_open" ? 9 * 24 : 2) * 60 * 60 * 1000,
+      ).toISOString();
+      const syncedAt = new Date(
+        Date.now() - (action === "kept_open" ? 8 * 24 : 1) * 60 * 60 * 1000,
+      ).toISOString();
       const association = action === "skipped_maintainer_authored" ? "MEMBER" : "CONTRIBUTOR";
+      const labels =
+        scenario === "kept_open"
+          ? Array.from({ length: 100 }, (_, index) => "custom-" + index)
+          : [];
       const issue = {
         number: 321,
         title: "Guarded issue",
         html_url: "https://github.com/openclaw/openclaw/issues/321",
         body: "",
         created_at: "2026-05-01T00:00:00Z",
-        updated_at: "2026-05-01T00:00:00Z",
+        updated_at:
+          scenario === "stale transition" ? "2026-05-02T00:00:00Z" : "2026-05-01T00:00:00Z",
         closed_at: null,
         state: "open",
         locked: true,
         active_lock_reason: "resolved",
         author_association: association,
         user: { login: "reporter" },
-        labels: [],
+        labels,
         comments: 1,
         pull_request: null,
       };
@@ -2700,16 +2717,25 @@ test("locked, already-synchronized maintainer and invalid reports refresh local 
         implementedCloseReport({
           repository: "openclaw/openclaw",
           action_taken: action,
+          ...(action === "kept_open"
+            ? { decision: "keep_open", close_reason: "none", triage_priority: "P2" }
+            : {}),
           author_association: association,
           confidence: action === "skipped_invalid_decision" ? "low" : "high",
-          labels: "[]",
+          labels: JSON.stringify(scenario === "stale transition" ? ["P2"] : labels),
           reviewed_at: reviewedAt,
           item_source_revision: itemSourceRevisionSha256(issue, []),
           review_lease_owner: "review-owner",
           review_lease_comment_id: "77",
         }),
         321,
-        "implemented_on_main",
+        action === "kept_open" ? "none" : "implemented_on_main",
+        action === "kept_open"
+          ? {
+              previousLabels: labels,
+              publishedLabels: scenario === "stale transition" ? ["P2"] : labels,
+            }
+          : undefined,
       );
       const report = reviewed.report
         .replace(/^review_comment_synced_at:.*$/m, `review_comment_synced_at: ${syncedAt}`)
@@ -2746,7 +2772,7 @@ if (args[0] === "api" && /\\/issues\\/321\\/comments(?:\\?|$)/.test(path)) {
 } else if (args[0] === "api" && path.startsWith("search/issues?")) {
   console.log(JSON.stringify({ items: [] }));
 } else if (args[0] === "label" || (args[0] === "issue" && args[1] === "edit")) {
-  console.log("");
+  throw new Error("locked metadata verification must not write labels");
 } else {
   console.error("unexpected gh args", JSON.stringify(args));
   process.exit(1);
@@ -2787,6 +2813,152 @@ if (args[0] === "api" && /\\/issues\\/321\\/comments(?:\\?|$)/.test(path)) {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  }
+});
+
+test("scheduled stale PR verification refreshes only a passing review headline for live checks", () => {
+  for (const scenario of ["clear", "failed", "retry"]) {
+    const failed = scenario !== "clear";
+    const retry = scenario === "retry";
+    withApplyTestWorkspace(tmpPrefix, ({ root, itemsDir, closedDir, plansDir, reportPath }) => {
+      const head = "a".repeat(40);
+      const reviewedAt = "2026-05-01T00:00:00Z";
+      const commentAt = retry ? "2026-05-03T00:00:00Z" : "2026-05-01T01:00:00Z";
+      const title = "Reviewed PR";
+      const labels = ["rating: 🦞 diamond lobster"];
+      const humanAt = "2026-05-02T00:00:00Z";
+      const reviewed = withTargetProfile(repositoryProfileFor("openclaw/openclaw"), () =>
+        reportWithSyncedReviewComment(
+          pullRequestProofReport({
+            author: "reporter",
+            association: "CONTRIBUTOR",
+            status: "sufficient",
+            labels,
+            frontMatter: {
+              number: 321,
+              title,
+              pull_head_sha: head,
+              reviewed_at: reviewedAt,
+              item_updated_at: reviewedAt,
+              item_snapshot_hash: "reviewed-snapshot",
+              item_source_revision: itemSourceRevisionSha256(
+                { title, body: "Stable source.", labels, pull_request: {} },
+                [],
+              ),
+              review_timeline_revision: createHash("sha256").update("[]").digest("hex"),
+              local_checkout_access: "verified",
+              work_status: "none",
+              review_lease_owner: "completed-review",
+              review_lease_comment_id: "77",
+            },
+            decision: {
+              nextStep: { kind: "none", text: "" },
+              fixedSha: null,
+              fixedAt: null,
+              fixedRelease: null,
+            },
+          }),
+          321,
+          "none",
+          {
+            previousLabels: ["rating: 🦐 gold shrimp"],
+            publishedLabels: labels,
+            ...(retry
+              ? {
+                  pullChecks: {
+                    headSha: head,
+                    requiredChecks: {
+                      complete: true,
+                      attempts: [{ id: "status:gate", name: "gate", failed: true }],
+                    },
+                  },
+                }
+              : {}),
+          },
+        ),
+      );
+      assert.match(reviewed.comment, retry ? /^Code review passed\./ : /^Codex review: passed\./);
+      writeFileSync(join(itemsDir, "321.md"), reviewed.report);
+      const commands = join(root, "commands.jsonl");
+      withMockGh(
+        root,
+        promotionGhMock({
+          number: 321,
+          title,
+          body: "Stable source.",
+          headSha: head,
+          headCommittedAt: reviewedAt,
+          statusActivityAt: humanAt,
+          requiredStatusState: failed ? "FAILURE" : "SUCCESS",
+          mergeable: true,
+          mergeableState: "clean",
+          itemUpdatedAt: retry ? commentAt : humanAt,
+          labels,
+          comment: reviewed.comment,
+          commandLogPath: commands,
+          comments: [
+            {
+              id: 9321,
+              created_at: commentAt,
+              updated_at: commentAt,
+              user: { login: "clawsweeper[bot]", type: "Bot" },
+              body: reviewed.comment,
+            },
+            {
+              id: 9400,
+              created_at: humanAt,
+              updated_at: humanAt,
+              user: { login: "reporter", type: "User" },
+              body: "Please recheck the required status.",
+            },
+          ],
+        }),
+        () =>
+          runApplyDecisionsForTest({
+            targetRepo: "openclaw/openclaw",
+            itemsDir,
+            closedDir,
+            plansDir,
+            reportPath,
+            extraArgs: [
+              "--sync-comments-only",
+              "--apply-kind",
+              "all",
+              "--item-number",
+              "321",
+              "--comment-sync-min-age-days",
+              "0",
+            ],
+          }),
+      );
+      assert.ok(existsSync(commands), readText(reportPath));
+      const state = join(root, "comment-state-321.json");
+      const body = existsSync(state) ? JSON.parse(readText(state)).body : reviewed.comment;
+      if (failed) assert.match(body, /^Code review passed\. \[See failing checks/, scenario);
+      else assert.equal(body, reviewed.comment);
+      if (retry) assert.equal(body, reviewed.comment, scenario);
+      assert.equal(
+        body.slice(body.indexOf("\n")),
+        reviewed.comment.slice(reviewed.comment.indexOf("\n")),
+      );
+      const calls: string[][] = readText(commands)
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      assert.equal(
+        calls.filter(
+          (args) =>
+            args.includes("PATCH") && args.some((arg) => arg.endsWith("/issues/comments/9321")),
+        ).length,
+        scenario === "failed" ? 1 : 0,
+      );
+      assert.equal(
+        calls.some(
+          (args) => args.includes("label") || (args.includes("issue") && args.includes("edit")),
+        ),
+        false,
+      );
+    });
   }
 });
 

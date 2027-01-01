@@ -1,5 +1,6 @@
 import { renderReviewCommentFromReport } from "../dist/clawsweeper-report-comment-presentation.js";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
@@ -1029,6 +1030,7 @@ Reason: No work is needed because ${canonicalUrl} is the canonical landing path.
               user: { login: "clawsweeper[bot]" },
               body: reviewLeaseComment,
             },
+            ...(options.comments ?? []),
           ],
         });
       writeFileSync(join(itemsDir, "350.md"), recentlySyncedReport, "utf8");
@@ -1200,6 +1202,13 @@ Reason: No work is needed because ${canonicalUrl} is the canonical landing path.
       );
       assert.equal(commentWriteCount(), writesBeforeIssueCanonical);
 
+      writeFileSync(
+        join(itemsDir, "350.md"),
+        readFileSync(join(itemsDir, "350.md"), "utf8").replace(
+          /^review_comment_sha256:.*$/m,
+          `review_comment_sha256: ${createHash("sha256").update(multiMemberCloseComment).digest("hex")}`,
+        ),
+      );
       withMockGh(
         root,
         leasedPromotionGhMock({
@@ -1207,6 +1216,15 @@ Reason: No work is needed because ${canonicalUrl} is the canonical landing path.
           title: "Provider route fallback",
           itemUpdatedAt: "2026-05-02T00:00:00Z",
           comment: multiMemberCloseComment,
+          comments: [
+            {
+              id: 9400,
+              user: { login: "contributor", type: "User" },
+              body: "Please keep this branch open; the other PR was abandoned.",
+              created_at: "2099-01-01T00:01:00.000Z",
+              updated_at: "2099-01-01T00:01:00.000Z",
+            },
+          ],
           commentWriteLogPath,
           linkedPulls: {
             400: {
