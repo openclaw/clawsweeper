@@ -1,0 +1,1 @@
+- Report which PR classification answer rule failed without exposing model output or changing retries.

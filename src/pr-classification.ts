@@ -60,19 +60,34 @@ export function prClassificationRequest(packet: PrClassificationPacket) {
       .digest("hex"),
   };
 }
-export function parsePrClassification(value: unknown): PrClassification | null {
-  if (
-    !isRecord(value) ||
-    Object.keys(value).length !== 2 ||
-    !(value.priority === "unclear" || PRIORITY_LABELS.some((p) => p.name === value.priority)) ||
-    !Array.isArray(value.impact) ||
-    value.impact.some((name) => !IMPACT_LABELS.some((label) => label.name === name)) ||
-    new Set(value.impact).size !== value.impact.length ||
-    (value.priority === "unclear" && value.impact.length > 0) ||
-    (value.impact.includes("impact:ux-release-blocker") && value.priority !== "P0")
-  )
-    return null;
+type SchemaReason =
+  | "object-shape"
+  | "auth-provider-change"
+  | "direct-auth-impact"
+  | "priority-enum"
+  | "impact-array"
+  | "impact-enum"
+  | "duplicate-impact"
+  | "unclear-with-impact"
+  | "blocker-priority";
+
+function validateClassification(value: unknown): PrClassification | SchemaReason {
+  if (!isRecord(value) || Object.keys(value).length !== 2) return "object-shape";
+  if (value.priority !== "unclear" && !PRIORITY_LABELS.some((p) => p.name === value.priority))
+    return "priority-enum";
+  if (!Array.isArray(value.impact)) return "impact-array";
+  if (value.impact.some((name) => !IMPACT_LABELS.some((label) => label.name === name)))
+    return "impact-enum";
+  if (new Set(value.impact).size !== value.impact.length) return "duplicate-impact";
+  if (value.priority === "unclear" && value.impact.length > 0) return "unclear-with-impact";
+  if (value.impact.includes("impact:ux-release-blocker") && value.priority !== "P0")
+    return "blocker-priority";
   return value as PrClassification;
+}
+
+export function parsePrClassification(value: unknown): PrClassification | null {
+  const result = validateClassification(value);
+  return typeof result === "string" ? null : result;
 }
 
 const AUTH_PROVIDER_CHANGES = [
@@ -84,18 +99,15 @@ const AUTH_PROVIDER_CHANGES = [
 ];
 const OTHER_IMPACT_LABELS = IMPACT_LABELS.filter((label) => label.name !== "impact:auth-provider");
 
-function parseModelClassification(value: unknown): PrClassification | null {
-  if (!isRecord(value)) return null;
+function parseModelClassification(value: unknown): PrClassification | SchemaReason {
+  if (!isRecord(value)) return "object-shape";
   const { authProviderChange, ...labels } = value;
-  if (
-    typeof authProviderChange !== "string" ||
-    !AUTH_PROVIDER_CHANGES.includes(authProviderChange) ||
-    !Array.isArray(labels.impact) ||
-    labels.impact.includes("impact:auth-provider")
-  )
-    return null;
+  if (typeof authProviderChange !== "string" || !AUTH_PROVIDER_CHANGES.includes(authProviderChange))
+    return "auth-provider-change";
+  if (!Array.isArray(labels.impact)) return "impact-array";
+  if (labels.impact.includes("impact:auth-provider")) return "direct-auth-impact";
   if (authProviderChange !== "none") labels.impact = [...labels.impact, "impact:auth-provider"];
-  return parsePrClassification(labels);
+  return validateClassification(labels);
 }
 
 export type PrClassificationResult = {
@@ -103,6 +115,7 @@ export type PrClassificationResult = {
   classification: PrClassification | null;
   usage: IntakeUsage;
   retryable?: boolean;
+  schemaReason?: SchemaReason;
   reason?:
     | AgentInputScanError["reason"]
     | "response-empty"
@@ -391,9 +404,9 @@ export async function classifyPullRequest(
         return invalid("answer-json");
       }
       const classification = parseModelClassification(value);
-      return classification
-        ? { outcome: "classified", classification, usage }
-        : invalid("answer-schema");
+      return typeof classification === "string"
+        ? { ...invalid("answer-schema"), schemaReason: classification }
+        : { outcome: "classified", classification, usage };
     } catch {
       return abstain(signal.aborted ? "timeout" : "unavailable", usage, "transport", true);
     }
