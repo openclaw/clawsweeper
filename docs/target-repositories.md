@@ -43,8 +43,9 @@ linked repository, or author association, and renders them as the prompt's
 `Repository Policy` section. The same profile's `apply_close_rules` for the item
 kind select which entries of `prompts/review-close-reasons.md` the prompt shows.
 The built-in `openclaw/openclaw` profile alone supplies its release-owned
-`CHANGELOG.md` review restriction, Telegram proof routing, and maturity-label
-guidance.
+`CHANGELOG.md` review restriction, Telegram proof routing, maturity-label guidance,
+and a pointer to [OpenClaw's provider documentation policy](https://github.com/openclaw/openclaw/blob/main/VISION.md#third-party-hosting-and-model-provider-docs).
+Provider placement is advice for maintainers, not a close reason.
 `openclaw/clawsweeper`, ClawHub, and generic targets follow their own release-note
 policies; being a non-core target does not grant contributors or workers
 permission to edit release-owned files.
