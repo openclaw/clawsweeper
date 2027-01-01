@@ -302,12 +302,13 @@ export function labelJustificationsFromPublicReport(
     const proofPolicy = reportRealBehaviorProofPolicy(markdown);
     const rating = decision.prRating;
     const ratingLabel = ratingLabelForTier(rating.overallTier).name;
-    const previousRatingLabel = frontMatterStringArray(markdown, "labels").find(
-      (label) => PR_RATING_LABEL_NAMES.has(label) && label !== ratingLabel,
-    );
-    const changed = previousRatingLabel
-      ? ` Replaced prior ${inlineCode(previousRatingLabel)}.`
-      : "";
+    const previousRatingLabel = (
+      options.previousLabels ?? frontMatterStringArray(markdown, "labels")
+    ).find((label) => PR_RATING_LABEL_NAMES.has(label) && label !== ratingLabel);
+    const changed =
+      previousRatingLabel && options.publishedLabels?.includes(ratingLabel)
+        ? ` Replaced prior ${inlineCode(previousRatingLabel)}.`
+        : "";
     const requiredProofContext =
       proofPolicy.proofBlocksMerge && proofPolicy.assessment.status === "not_applicable"
         ? " This is the recorded reviewer rating; real behavior proof remains required by host policy."

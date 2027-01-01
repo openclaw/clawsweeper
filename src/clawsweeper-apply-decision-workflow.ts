@@ -677,7 +677,6 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           );
           if (result.skippedAdditions.length > 0) {
             reconcileSkippedIssueLabelAdditions(result.skippedAdditions);
-            refreshRenderedReviewComment();
           }
           if (result.itemMutationPublished && rememberMutation && deferredSelfMutationReceipt) {
             rememberSelfMutationUpdatedAt();
@@ -686,6 +685,8 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           if (pendingStaleHead) {
             markdown = replaceFrontMatterValue(markdown, "current_pull_head_sha", pendingStaleHead);
           }
+          issueLabelBatchActive = false;
+          refreshRenderedReviewComment();
           return result.itemMutationPublished;
         } catch (error) {
           if (error instanceof ApplyMutationReviewGuardError || pendingStaleHead) {
@@ -2138,6 +2139,9 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           (pullContext?.counts?.timelineTruncated ? undefined : pullContext?.timeline),
         previousReviewIdentity: previousReviewForRender(existingReviewComment, number),
         previousLabels,
+        get publishedLabels() {
+          return issueLabelBatchActive ? previousLabels : item.labels;
+        },
         suppressAutomationMarkers,
       };
       if (item.kind === "issue" && currentClosingPullRequests) {
@@ -2312,7 +2316,6 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       reviewComment = renderCurrentReviewComment();
       markedReviewComment = markedReviewCommentForApply(reviewComment);
       refreshRenderedReviewComment = (): void => {
-        renderOptions.publishedLabels = [...item.labels];
         reviewComment = renderCurrentReviewComment();
         markedReviewComment = markedReviewCommentForApply(reviewComment);
       };
@@ -2684,7 +2687,9 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
                 }
               }
               if (delayIssueLabelBatchForRecoveryCleanup) {
+                const publishedBody = markedReviewComment;
                 flushIssueLabelBatchForDurableComment();
+                markedReviewComment = publishedBody;
               }
             } catch (error) {
               if (error instanceof DurableReviewPublicationBlockedError) {

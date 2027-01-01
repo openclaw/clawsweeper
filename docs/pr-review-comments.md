@@ -41,6 +41,12 @@ Each synced comment includes the durable identity marker:
 ClawSweeper edits that comment in place instead of posting repeated comments.
 Report front matter stores the synced comment id, URL, hash, and sync time.
 
+Published label changes describe the label state completed before the comment write,
+not the review's desired labels. Capacity skips, comment-only publication and
+discarded batches do not become successful additions or rating replacements.
+Recovery cleanup still follows the comment write; its pending labels are not
+reported as completed, and report metadata retains the body actually published.
+
 Apply publishes the review comment before the final close checks. A closure
 recommendation in that comment describes the review even if the item later
 closes or a check keeps it open. A merged fixing PR and related items explain

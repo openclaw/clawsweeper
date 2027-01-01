@@ -1,0 +1,1 @@
+- Report only completed label changes in published reviews, without claiming skipped additions or unconfirmed rating replacements.

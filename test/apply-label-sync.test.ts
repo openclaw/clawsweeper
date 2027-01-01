@@ -2528,6 +2528,7 @@ if (args[0] === "api" && /\\/issues\\/74483$/.test(path)) {
 
 for (const scenario of [
   "captured discussion and command",
+  "label capacity reached",
   "third-party bot edits its comment after the snapshot",
   "unconfirmed inline comment shortfall",
   "same-second human activity",
@@ -2552,7 +2553,9 @@ for (const scenario of [
           "clawsweeper:intake:needs-repro",
           "clawsweeper:intake:needs-environment",
         ]
-      : ["status: 📣 needs proof", "rating: 🦪 silver shellfish"];
+      : scenario === "label capacity reached"
+        ? Array.from({ length: 100 }, (_, index) => `area-${index}`)
+        : ["status: 📣 needs proof", "rating: 🦪 silver shellfish"];
     const root = mkdtempSync(tmpPrefix);
     try {
       const { itemsDir, closedDir, plansDir, reportPath } = createApplyDirectories(root);
@@ -2936,6 +2939,9 @@ if (args[0] === "api" && /\\/issues\\/74482$/.test(path)) {
       if (scenario !== "captured discussion and command" && !thirdPartyBot) {
         assert.equal(edits.length, 0);
         assert.doesNotMatch(updatedReport, /^labels_synced_at: /m);
+        const patchedBody = calls.find((args) => args[0] === "patched-review-body")?.[1] ?? "";
+        if (scenario === "label capacity reached") assert.ok(patchedBody);
+        assert.doesNotMatch(patchedBody, /- (add|remove) \x60|Replaced prior/);
         return;
       }
       assert.equal(edits.length, 1);
@@ -2956,6 +2962,8 @@ if (args[0] === "api" && /\\/issues\\/74482$/.test(path)) {
       }
       const patchedBody = calls.find((args) => args[0] === "patched-review-body")?.[1] ?? "";
       assert.match(patchedBody, /Label justifications:/);
+      assert.match(patchedBody, /- add \x60rating: 🦞 diamond lobster/);
+      assert.match(patchedBody, /- remove \x60rating: 🦪 silver shellfish/);
       assert.deepEqual(JSON.parse(readFileSync(reportPath, "utf8")), [
         {
           number: 74482,

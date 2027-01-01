@@ -974,7 +974,15 @@ Full review comments:
 - none
 `;
 
-  const comment = renderReviewCommentFromReport(report, "none");
+  const unchanged = renderReviewCommentFromReport(report, "none", {
+    previousLabels: ["rating: 🦞 diamond lobster"],
+    publishedLabels: ["rating: 🦞 diamond lobster"],
+  });
+  assert.doesNotMatch(unchanged, /Replaced prior|- (add|remove) \x60rating:/);
+  const comment = renderReviewCommentFromReport(report, "none", {
+    previousLabels: ["rating: 🦞 diamond lobster"],
+    publishedLabels: ["rating: 🦪 silver shellfish"],
+  });
   const labelDetails = detailsBody(comment, "Label changes");
 
   assert.match(labelDetails, /Label changes:/);
