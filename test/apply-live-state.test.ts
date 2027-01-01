@@ -2665,8 +2665,8 @@ if (/\\/issues\\/321\\/comments(?:\\?|$)/.test(path)) {
   }
 });
 
-test("locked, already-synchronized maintainer and invalid reports refresh local metadata", () => {
-  for (const action of ["skipped_maintainer_authored", "skipped_invalid_decision"]) {
+test("locked, already-synchronized reports refresh metadata without GitHub writes", () => {
+  for (const action of ["skipped_maintainer_authored", "skipped_invalid_decision", "kept_open"]) {
     const root = mkdtempSync(tmpPrefix);
     try {
       const itemsDir = join(root, "records", "openclaw-openclaw", "items");
@@ -2676,9 +2676,15 @@ test("locked, already-synchronized maintainer and invalid reports refresh local 
       for (const directory of [itemsDir, closedDir, plansDir]) {
         mkdirSync(directory, { recursive: true });
       }
-      const reviewedAt = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
-      const syncedAt = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+      const reviewedAt = new Date(
+        Date.now() - (action === "kept_open" ? 9 * 24 : 2) * 60 * 60 * 1000,
+      ).toISOString();
+      const syncedAt = new Date(
+        Date.now() - (action === "kept_open" ? 8 * 24 : 1) * 60 * 60 * 1000,
+      ).toISOString();
       const association = action === "skipped_maintainer_authored" ? "MEMBER" : "CONTRIBUTOR";
+      const labels =
+        action === "kept_open" ? Array.from({ length: 100 }, (_, index) => "custom-" + index) : [];
       const issue = {
         number: 321,
         title: "Guarded issue",
@@ -2692,7 +2698,7 @@ test("locked, already-synchronized maintainer and invalid reports refresh local 
         active_lock_reason: "resolved",
         author_association: association,
         user: { login: "reporter" },
-        labels: [],
+        labels,
         comments: 1,
         pull_request: null,
       };
@@ -2700,16 +2706,20 @@ test("locked, already-synchronized maintainer and invalid reports refresh local 
         implementedCloseReport({
           repository: "openclaw/openclaw",
           action_taken: action,
+          ...(action === "kept_open"
+            ? { decision: "keep_open", close_reason: "none", triage_priority: "P2" }
+            : {}),
           author_association: association,
           confidence: action === "skipped_invalid_decision" ? "low" : "high",
-          labels: "[]",
+          labels: JSON.stringify(labels),
           reviewed_at: reviewedAt,
           item_source_revision: itemSourceRevisionSha256(issue, []),
           review_lease_owner: "review-owner",
           review_lease_comment_id: "77",
         }),
         321,
-        "implemented_on_main",
+        action === "kept_open" ? "none" : "implemented_on_main",
+        action === "kept_open" ? { previousLabels: labels, publishedLabels: labels } : undefined,
       );
       const report = reviewed.report
         .replace(/^review_comment_synced_at:.*$/m, `review_comment_synced_at: ${syncedAt}`)
@@ -2746,7 +2756,7 @@ if (args[0] === "api" && /\\/issues\\/321\\/comments(?:\\?|$)/.test(path)) {
 } else if (args[0] === "api" && path.startsWith("search/issues?")) {
   console.log(JSON.stringify({ items: [] }));
 } else if (args[0] === "label" || (args[0] === "issue" && args[1] === "edit")) {
-  console.log("");
+  throw new Error("locked metadata verification must not write labels");
 } else {
   console.error("unexpected gh args", JSON.stringify(args));
   process.exit(1);

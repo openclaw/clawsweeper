@@ -107,6 +107,31 @@ Full review comments:
       skipReason: "This run publishes the review comment only; it does not change labels.",
     },
     {
+      name: "comment-only issue without classification labels",
+      markdown: report({
+        type: "issue",
+        publication_policy: "record_comment_only",
+        triage_priority: "none",
+        label_justifications: "[]",
+      }),
+      previousLabels: [],
+      publishedLabels: [],
+      noOp: true,
+      skipReason: "This run publishes the review comment only; it does not change labels.",
+    },
+    {
+      name: "verified product-direction hold",
+      markdown: report(
+        { action_taken: "kept_open" },
+        { decision: "close", closeReason: "unconfirmed_product_direction" },
+      ),
+      previousLabels: desiredLabels,
+      publishedLabels: desiredLabels,
+      closePolicyHoldVerified: true,
+      noOp: true,
+      skipReason: "A closure safeguard kept this PR open, so its labels were left unchanged.",
+    },
+    {
       name: "failed with retained justification",
       markdown: report({ review_status: "failed", labels: '["P2"]' }),
       previousLabels: ["P2"],
@@ -147,6 +172,8 @@ Full review comments:
     const comment = renderReviewCommentFromReport(fixture.markdown, "none", {
       previousLabels: fixture.previousLabels,
       publishedLabels: fixture.publishedLabels,
+      closePolicyHoldVerified:
+        "closePolicyHoldVerified" in fixture && fixture.closePolicyHoldVerified,
       prStatusKind: "ready_for_maintainer_look",
     });
     const labels = fixture.name.startsWith("unowned") ? "" : detailsBody(comment, "Label changes");

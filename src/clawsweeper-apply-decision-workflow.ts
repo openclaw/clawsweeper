@@ -2132,6 +2132,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
         continue;
       }
       const renderOptions: ReviewCommentRenderOptions = {
+        closePolicyHoldVerified: Boolean(publishHeldReview),
         pullChecks: pullContext?.pullChecks,
         prStatusKind: currentPrStatusKind,
         priorLabelEvents: pullContext?.[completeActivityContextSymbol]?.timeline ??

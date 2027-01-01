@@ -101,6 +101,7 @@ export function requiresLockedReviewCommentMutation(
     options.number,
     renderReviewCommentFromReport(options.markdown, options.closeReason, {
       previousLabels: options.previousLabels,
+      publishedLabels: options.previousLabels,
       suppressAutomationMarkers: options.suppressAutomationMarkers,
       ...(options.hasOpenLinkedPullRequest === undefined
         ? {}

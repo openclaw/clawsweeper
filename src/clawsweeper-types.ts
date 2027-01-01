@@ -602,6 +602,7 @@ export interface ReviewCommentRenderOptions {
   priorLabelEvents?: readonly unknown[] | undefined;
   previousLabels?: readonly string[];
   publishedLabels?: readonly string[];
+  closePolicyHoldVerified?: boolean;
   hasOpenLinkedPullRequest?: boolean;
   previousReviewCommentBody?: string;
   previousReviewIdentity?: {
