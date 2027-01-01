@@ -1281,11 +1281,15 @@ export function reportWithSyncedReviewComment(
   report: string,
   number: number,
   reason = "none",
+  options?: Parameters<typeof renderReviewCommentFromReport>[2],
 ): {
   report: string;
   comment: string;
 } {
-  const comment = markedReviewCommentForTest(number, renderReviewCommentFromReport(report, reason));
+  const comment = markedReviewCommentForTest(
+    number,
+    renderReviewCommentFromReport(report, reason, options),
+  );
   return {
     report: report.replace(
       /^---\n/,

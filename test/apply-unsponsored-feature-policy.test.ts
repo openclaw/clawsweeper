@@ -224,7 +224,10 @@ function runUnsponsoredApply(options: {
             close_reason: closeReason,
           })
         : staleInsufficientInfoCloseReport({ number: 321, title: "Old unverifiable bug" });
-    const synced = reportWithSyncedReviewComment(report, 321, closeReason);
+    const synced = reportWithSyncedReviewComment(report, 321, closeReason, {
+      previousLabels: options.labels ?? [],
+      publishedLabels: options.labels ?? [],
+    });
     const itemPath = join(itemsDir, "321.md");
     writeFileSync(
       itemPath,
