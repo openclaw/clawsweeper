@@ -1,0 +1,1 @@
+- Keep dashboard workflow health known when runs finish while GitHub is listing them.

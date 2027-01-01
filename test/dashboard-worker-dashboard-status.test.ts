@@ -3003,6 +3003,9 @@ test("dashboard bounds active-run pagination without hiding incomplete telemetry
         if (url.pathname === "/repos/openclaw/clawsweeper/actions/runs") {
           if (url.searchParams.get("status") !== "queued")
             return jsonResponse({ workflow_runs: [] });
+          // Unsettled older-run lists must not hide any of these gaps.
+          if (url.searchParams.has("created"))
+            return jsonResponse({ total_count: 1, workflow_runs: [] });
           const page = Number(url.searchParams.get("page") || 1);
           requestedPages.push(page);
           if (page === scenario.failPage) return new Response("unavailable", { status: 503 });
@@ -3058,6 +3061,172 @@ test("dashboard bounds active-run pagination without hiding incomplete telemetry
         scenario.duplicate ? 100 : scenario.observed,
       );
       assert.deepEqual(requestedPages, scenario.pages);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    Object.defineProperty(globalThis, "caches", { configurable: true, value: originalCaches });
+  }
+});
+
+test("dashboard settles run health from older runs when the full census has a gap", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalCaches = globalThis.caches;
+  Object.defineProperty(globalThis, "caches", {
+    configurable: true,
+    value: { default: { match: async () => undefined, put: async () => undefined } },
+  });
+  const running = (id: number, minutes: number, name = "CI") => ({
+    id,
+    name,
+    run_attempt: 1,
+    status: "in_progress",
+    created_at: isoAgo(minutes * 60_000),
+    run_started_at: isoAgo(minutes * 60_000),
+    updated_at: isoAgo(minutes * 60_000),
+  });
+  // Support runs need no job lookup, so activity completeness tests only the census.
+  const recent = [running(1, 2), running(2, 3)];
+  const stalled = running(3, 200, "ClawSweeper Commit Review");
+  const aging = running(4, 60, "ClawSweeper Commit Review");
+  const withStalled = [running(1, 2), stalled];
+  const list = (...rows: unknown[]) => ({ total_count: rows.length, workflow_runs: rows });
+  try {
+    for (const scenario of [
+      // Control: a matching count needs no older-run lists.
+      { total: 2, aged: null, complete: true, status: "healthy" },
+      // The index still counts a run that just finished.
+      { aged: {}, status: "healthy" },
+      // The missing row is an older run that is not delayed, or one that is.
+      { aged: { in_progress: list(aging) }, status: "healthy" },
+      { aged: { in_progress: list(stalled) }, status: "stalled", over: 1 },
+      { rows: withStalled, aged: { in_progress: list(stalled) }, status: "stalled", over: 1 },
+      // The older run finished, and the completed list shows it.
+      {
+        rows: withStalled,
+        completed: { ...stalled, status: "completed", updated_at: isoAgo(0) },
+        aged: {},
+        status: "healthy",
+      },
+      // Only an earlier attempt finished.
+      {
+        rows: [running(1, 2), { ...stalled, run_attempt: 2 }],
+        completed: { ...stalled, run_attempt: 1, status: "completed", updated_at: isoAgo(0) },
+        aged: {},
+        status: "unknown",
+        over: 1,
+      },
+      // It was requeued after the queued census, whose rows cannot show it.
+      {
+        rows: withStalled,
+        aged: { queued: list({ ...stalled, status: "queued" }) },
+        status: "degraded",
+      },
+      // It left the running list, and nothing shows where it went.
+      { rows: withStalled, aged: {}, status: "unknown", over: 1 },
+      { rows: [running(1, 2), { ...aging, created_at: undefined }], aged: {}, status: "unknown" },
+      // The older-run list still shows an earlier attempt than the census saw.
+      {
+        rows: [running(1, 2), { ...aging, run_attempt: 2 }],
+        aged: { in_progress: list(aging) },
+        status: "unknown",
+      },
+      // A row in the wrong list cannot be trusted.
+      { aged: { in_progress: list({ ...aging, status: "queued" }) }, status: "unknown" },
+      // An older-run list does not account for every run it counted.
+      { aged: { in_progress: { total_count: 1, workflow_runs: [] } }, status: "unknown" },
+      {
+        aged: { queued: { total_count: 2, workflow_runs: [aging, aging] } },
+        status: "unknown",
+      },
+      {
+        aged: { in_progress: { total_count: 2, workflow_runs: [aging, aging] } },
+        status: "unknown",
+      },
+      { aged: { in_progress: { total_count: 1, workflow_runs: [null] } }, status: "unknown" },
+      { aged: { in_progress: { workflow_runs: [] } }, status: "unknown" },
+      { aged: null, status: "unknown" },
+      {
+        aged: { in_progress: { total_count: 1, workflow_runs: [aging, aging] } },
+        status: "unknown",
+      },
+      { aged: { in_progress: { total_count: 0 } }, status: "unknown" },
+      // The older-run list is behind a completion the Worker already saw.
+      {
+        completed: { ...stalled, status: "completed", updated_at: isoAgo(0) },
+        aged: { in_progress: list(stalled) },
+        status: "healthy",
+      },
+      // Recent runs the census saw still count toward the oldest age.
+      {
+        rows: [running(1, 2), running(5, 10, "ClawSweeper Commit Review")],
+        aged: {},
+        status: "healthy",
+        oldest: 10,
+      },
+      // A slow lookup cannot hold the snapshot.
+      { aged: "slow", status: "unknown" },
+    ] as {
+      total?: number;
+      rows?: unknown[];
+      completed?: unknown;
+      aged: Record<string, unknown> | "slow" | null;
+      oldest?: number;
+      complete?: boolean;
+      status: string;
+      over?: number;
+    }[]) {
+      const label = JSON.stringify(scenario);
+      let agedReads = 0;
+      let censusReads = 0;
+      globalThis.fetch = async (input) => {
+        const url = new URL(String(input));
+        if (url.pathname === "/repos/openclaw/clawsweeper/actions/runs") {
+          const listed = String(url.searchParams.get("status"));
+          const created = url.searchParams.get("created");
+          if (created) {
+            agedReads += 1;
+            assert.match(created, /^<=/);
+            const cutoffMinutes = (Date.now() - Date.parse(created.slice(2))) / 60_000;
+            assert.ok(Math.abs(cutoffMinutes - 25) < 1, `cutoff ${cutoffMinutes}`);
+            if (scenario.aged === "slow") return new Promise<Response>(() => undefined);
+            return scenario.aged
+              ? jsonResponse(scenario.aged[listed] ?? list())
+              : new Response("unavailable", { status: 503 });
+          }
+          if (listed === "completed" && scenario.completed)
+            return jsonResponse(list(scenario.completed));
+          if (listed !== "in_progress") return jsonResponse(list());
+          censusReads += 1;
+          const page = url.searchParams.get("page") || "1";
+          return jsonResponse({
+            total_count: scenario.total ?? 3,
+            workflow_runs: page === "1" ? (scenario.rows ?? recent) : [],
+          });
+        }
+        if (url.pathname === "/search/issues") return jsonResponse({ items: [] });
+        return jsonResponse({ total_count: 0, jobs: [] });
+      };
+      const startedAt = Date.now();
+      const response = await worker.fetch(
+        new Request("https://clawsweeper.openclaw.ai/api/status"),
+        { CLAWSWEEPER_REPO: "openclaw/clawsweeper", CACHE_TTL_SECONDS: "0" },
+        { waitUntil: () => undefined },
+      );
+      const waitedMs = Date.now() - startedAt;
+      const status = await response.json();
+      const complete = scenario.complete ?? false;
+      assert.equal(censusReads, complete ? 1 : 4, label);
+      assert.equal(agedReads, complete ? 0 : 5, label);
+      assert.equal(status.freshness.state, "fresh", label);
+      assert.ok(waitedMs < 1_000, `${label} took ${waitedMs}ms`);
+      assert.equal(status.operational_health.status, scenario.status, label);
+      assert.equal(status.operational_health.running_over_threshold, scenario.over ?? 0, label);
+      if (scenario.oldest)
+        assert.equal(status.operational_health.oldest_running_minutes, scenario.oldest, label);
+      // Totals and worker activity never claim to list every run after a gap.
+      assert.equal(status.operational_health.telemetry_complete, complete, label);
+      assert.equal(status.bay.active_census_complete, complete, label);
+      assert.equal(status.diagnostics.error_count, complete ? 0 : 1, label);
     }
   } finally {
     globalThis.fetch = originalFetch;

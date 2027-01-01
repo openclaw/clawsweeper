@@ -998,7 +998,7 @@ the existing 24-hour zombie boundary remain separately visible and do not spend
 exact verification requests.
 
 Healthy status stays hidden. A non-zombie queued run at least 30 minutes old, an
-in-progress run at least 150 minutes old, or incomplete Actions telemetry opens the
+in-progress run at least 150 minutes old, or an unknown operational status opens the
 expandable “Work execution needs attention” alert. This live diagnostic reuses
 the status snapshot's Actions reads; the history cron no longer stores queue
 pressure or oldest-run values.
@@ -1008,7 +1008,16 @@ When counts or rows change during a census, it discards that attempt and reads
 the affected status again once, bypassing the refresh-local memoized pages.
 The ceiling is 30 page reads across five statuses, including fresh rebuilds.
 A full final page with additional runs, a failed page, or a second inconsistent
-census keeps operational telemetry unknown. A complete 100-run page does not
+census keeps `telemetry_complete` false and public worker activity incomplete.
+
+GitHub counts runs from an index and omits rows whose run already left the
+requested status, so a busy census often ends short of its own count. After an
+inconsistent census, the collector makes one more read per status, limited to
+runs created more than 25 minutes ago. Every run that can count as delayed or
+stalled is in those lists. When each list matches its own count and covers every
+older run the census saw, they settle the operational `status` and its
+over-threshold and oldest-run fields. Otherwise the status stays unknown. These
+reads run beside later sections, and the snapshot never waits for them. A complete 100-run page does not
 itself make telemetry unavailable. The advisory ETag cache has a one-second deadline
 per operation; a stalled lookup, confirmation, or write falls back to the
 authoritative GitHub response without consuming the entire refresh deadline.
