@@ -2150,8 +2150,15 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
       }
       const deferBudgetNotice =
         state === "open" && closeReason === "author_pr_budget_exceeded" && reportReviewDecision(markdown).reviewFindings.length > 0;
-      const renderCurrentReviewComment = (): string =>
-        stalePrReviewHead
+      const renderCurrentReviewComment = (): string => {
+        const recordedBody = rawCommentBody(existingReviewComment);
+        if (!exactEventPublication && !stalePrReviewHead && !clawSweeperLabelsChanged && recordedBody &&
+            (frontMatterValue(markdown, "review_status") !== "complete" || !reviewedSourceFresh()) &&
+            Date.parse(commentUpdatedAt(existingReviewComment) ?? "") >= Date.parse(frontMatterValue(markdown, "reviewed_at") ?? "") &&
+            frontMatterValue(markdown, "review_comment_sha256") === reviewCommentBodyDigest(recordedBody)) {
+          return recordedBody;
+        }
+        return stalePrReviewHead
           ? stalePullRequestReviewComment({
               number,
               stale: stalePrReviewHead,
@@ -2162,6 +2169,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
                 : {}),
             })
           : renderReviewCommentFromReport(markdown, deferBudgetNotice || heldLowSignalReview ? "none" : closeReason ?? "none", renderOptions);
+      };
       let reviewComment = renderCurrentReviewComment();
       const existingReviewCommentBody = rawCommentBody(existingReviewComment);
       if (existingReviewCommentBody.trim()) {

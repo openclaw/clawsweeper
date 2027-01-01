@@ -48,6 +48,8 @@ Comment-only runs and verified low-signal closure holds explain why labels staye
 unchanged; these publication limits are not GitHub write failures.
 Recovery cleanup still follows the comment write; its pending labels are not
 reported as completed, and report metadata retains the body actually published.
+Background verification of a stale or failed review preserves its verified existing
+comment and original publication time rather than creating newer review activity.
 
 Apply publishes the review comment before the final close checks. A closure
 recommendation in that comment describes the review even if the item later
