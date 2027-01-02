@@ -8,7 +8,6 @@ import {
   HUMAN_REVIEW_LABEL,
   MERGE_READY_LABEL,
 } from "./exact-review-guard-labels.js";
-import { parseArgs } from "./lib.js";
 import { repoRoot } from "./paths.js";
 import {
   commandHasAction,
@@ -56,6 +55,7 @@ import { appendLedger, readLedger, writeLedger } from "./comment-router/ledger.j
 import {
   DEFAULT_TRUSTED_BOTS,
   forcedReplayCommandFields,
+  parseCommentRouterArgs,
   readCommentRouterConfig,
 } from "./config.js";
 import {
@@ -85,7 +85,7 @@ import { postExactReviewCommandIntakeSync } from "./exact-review-command-queue.j
 
 class CommandAuthorityDenied extends Error {}
 
-const args = parseArgs(process.argv.slice(2));
+const args = parseCommentRouterArgs(process.argv.slice(2));
 const config = readCommentRouterConfig(args);
 const {
   targetRepo,
