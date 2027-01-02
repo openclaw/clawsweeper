@@ -1,5 +1,4 @@
 import type {
-  GitHubUser,
   Item,
   ItemContext,
   MergeRiskOption,
@@ -9,19 +8,15 @@ import {
   closePromotionHasNonAutomationActivityAfterReview,
   linkedPullRequestSupersession,
 } from "./clawsweeper-promotion-facts.js";
-import { ghJson } from "./clawsweeper-github-execution.js";
-import { ghPaged } from "./clawsweeper-github-context.js";
-import { targetRepo } from "./repository-profiles.js";
-import type { PullRequestHeadActivityReader } from "./clawsweeper-apply-guard-activity.js";
+import type { createApplyGuardPolicy } from "./clawsweeper-apply-guard-policy.js";
 import { isOlderThanDays } from "./iso-time.js";
 import { frontMatterValue } from "./report-front-matter.js";
 import { evidenceEntry } from "./clawsweeper-report-helpers.js";
 import { reportReviewDecision } from "./report-review-decision.js";
 import { reviewReportCanPromoteToClose } from "./clawsweeper-record-metadata.js";
-import {
-  lowSignalUnmergeablePrAuthorActivityBlock,
-  lowSignalUnmergeablePrConflictBlockReason,
-} from "./clawsweeper-apply-guard-activity.js";
+type LowSignalApplyBlock = ReturnType<
+  typeof createApplyGuardPolicy
+>["lowSignalUnmergeablePrApplyBlockReasonSafe"];
 
 const noHumanFollowUpEvidence = evidenceEntry({
   label: "no human follow-up",
@@ -42,7 +37,7 @@ function staleFRatedPullRequestPromotion(
   item: Item,
   context: ItemContext,
   staleMinAgeDays: number,
-  readHeadActivity: PullRequestHeadActivityReader,
+  lowSignalApplyBlock: LowSignalApplyBlock,
 ): PullRequestClosePromotion | null {
   const { hostProof: proof, prRating: rating } = reportReviewDecision(markdown);
   if (rating.overallTier !== "F") return null;
@@ -62,38 +57,7 @@ function staleFRatedPullRequestPromotion(
   ) {
     return null;
   }
-  let livePull: {
-    created_at?: string;
-    mergeable?: boolean | null;
-    mergeable_state?: string | null;
-    user?: GitHubUser;
-    head?: { ref?: string; repo?: { full_name?: string; id?: unknown }; sha?: string };
-  };
-  let reviews: unknown[];
-  let headActivityAtMs: number | null;
-  try {
-    livePull = ghJson(["api", `repos/${targetRepo()}/pulls/${item.number}`]);
-    if (lowSignalUnmergeablePrConflictBlockReason(livePull)) return null;
-    reviews = ghPaged<unknown>(`repos/${targetRepo()}/pulls/${item.number}/reviews`);
-    headActivityAtMs = readHeadActivity(item.number, livePull, context.timeline).headActivityAtMs;
-  } catch {
-    return null;
-  }
-  if (
-    lowSignalUnmergeablePrAuthorActivityBlock({
-      author: livePull.user?.login ?? item.author,
-      createdAt: livePull.created_at ?? item.createdAt,
-      comments: context.comments,
-      reviews,
-      inlineComments: context.pullReviewComments ?? [],
-      timeline: context.timeline,
-      headActivityAtMs,
-      staleMinAgeDays,
-      requireHeadActivityEvidence: true,
-    })
-  ) {
-    return null;
-  }
+  if (lowSignalApplyBlock(item.number, staleMinAgeDays)) return null;
   return {
     closeReason: "low_signal_unmergeable_pr",
     summary:
@@ -142,7 +106,7 @@ function pauseOrClosePromotion(
   };
 }
 
-export function createPullRequestClosePromotion(readHeadActivity: PullRequestHeadActivityReader) {
+export function createPullRequestClosePromotion(lowSignalApplyBlock: LowSignalApplyBlock) {
   function pullRequestClosePromotion(
     markdown: string,
     item: Item,
@@ -167,7 +131,7 @@ export function createPullRequestClosePromotion(readHeadActivity: PullRequestHea
       item,
       context,
       staleMinAgeDays,
-      readHeadActivity,
+      lowSignalApplyBlock,
     );
   }
   return { pullRequestClosePromotion };
