@@ -1,0 +1,1 @@
+- Stage operational Git state hydration before replacing destination paths and reject overlapping source/destination operational paths.

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { parse } from "yaml";
 
-import { hydrateState } from "../../scripts/hydrate-state.ts";
+import { hydrateGitOperationalState, hydrateState } from "../../scripts/hydrate-state.ts";
 import { materializeWorkerItems } from "../../scripts/worker-records.ts";
 
 const repoSlug = "openclaw-openclaw";
@@ -506,4 +506,313 @@ test("failed staged record installation restores the existing canonical record t
     fs.renameSync = originalRename;
     syncBuiltinESMExports();
   }
+});
+
+test("Git operational state hydration refuses overlapping paths while allowing nested state checkouts", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "clawsweeper-git-overlap-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, "jobs", "jobs"), { recursive: true });
+  writeFileSync(join(root, "jobs", "keep.txt"), "keep\n");
+
+  assert.throws(
+    () => hydrateGitOperationalState(root, root),
+    /Refusing to hydrate overlapping paths/,
+  );
+  assert.throws(
+    () => hydrateGitOperationalState(join(root, "jobs"), root),
+    /Refusing to hydrate overlapping paths/,
+  );
+  assert.equal(readFileSync(join(root, "jobs", "keep.txt"), "utf8"), "keep\n");
+
+  const nestedState = join(root, "clawsweeper-state");
+  mkdirSync(join(nestedState, "jobs"), { recursive: true });
+  writeFileSync(join(nestedState, "jobs", "nested.txt"), "nested\n");
+
+  hydrateGitOperationalState(nestedState, root);
+  assert.equal(readFileSync(join(root, "jobs", "nested.txt"), "utf8"), "nested\n");
+  assert.equal(readFileSync(join(nestedState, "jobs", "nested.txt"), "utf8"), "nested\n");
+});
+
+test("Git operational state hydration preserves existing destination when copy fails", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "clawsweeper-git-copy-fail-"));
+  const stateRoot = join(root, "state");
+  const worktreeRoot = join(root, "worktree");
+  const originalCp = fs.cpSync;
+  t.after(() => {
+    fs.cpSync = originalCp;
+    syncBuiltinESMExports();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  mkdirSync(join(stateRoot, "jobs"), { recursive: true });
+  mkdirSync(join(worktreeRoot, "jobs"), { recursive: true });
+  writeFileSync(join(stateRoot, "jobs", "next.txt"), "next\n");
+  writeFileSync(join(worktreeRoot, "jobs", "keep.txt"), "keep\n");
+
+  fs.cpSync = () => {
+    throw new Error("simulated staged copy failure");
+  };
+  syncBuiltinESMExports();
+
+  assert.throws(
+    () => hydrateGitOperationalState(stateRoot, worktreeRoot),
+    /simulated staged copy failure/,
+  );
+  assert.equal(readFileSync(join(worktreeRoot, "jobs", "keep.txt"), "utf8"), "keep\n");
+  assert.equal(
+    fs.readdirSync(worktreeRoot).some((entry) => entry.startsWith(".jobs.hydrate-")),
+    false,
+  );
+});
+
+test("Git operational state hydration restores backup before staging cleanup when install rename fails", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "clawsweeper-git-rename-fail-"));
+  const stateRoot = join(root, "state");
+  const worktreeRoot = join(root, "worktree");
+  const originalRename = fs.renameSync;
+  const originalRm = fs.rmSync;
+  t.after(() => {
+    fs.renameSync = originalRename;
+    fs.rmSync = originalRm;
+    syncBuiltinESMExports();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  mkdirSync(join(stateRoot, "jobs"), { recursive: true });
+  mkdirSync(join(worktreeRoot, "jobs"), { recursive: true });
+  writeFileSync(join(stateRoot, "jobs", "next.txt"), "next\n");
+  writeFileSync(join(worktreeRoot, "jobs", "keep.txt"), "keep\n");
+
+  fs.renameSync = (oldPath, newPath) => {
+    if (String(oldPath).includes(".jobs.hydrate-new-")) {
+      throw new Error("simulated install rename failure");
+    }
+    return originalRename(oldPath, newPath);
+  };
+  fs.rmSync = (target, options) => {
+    if (String(target).includes(".jobs.hydrate-new-")) {
+      throw new Error("simulated staging cleanup failure");
+    }
+    return originalRm(target, options);
+  };
+  syncBuiltinESMExports();
+
+  assert.throws(
+    () => hydrateGitOperationalState(stateRoot, worktreeRoot),
+    /simulated install rename failure/,
+  );
+  assert.equal(readFileSync(join(worktreeRoot, "jobs", "keep.txt"), "utf8"), "keep\n");
+});
+
+test("Git operational state hydration rejects source symlinks and replaces or unlinks destination symlinks safely", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "clawsweeper-git-symlink-"));
+  const outside = mkdtempSync(join(tmpdir(), "clawsweeper-git-symlink-out-"));
+  t.after(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  });
+  const stateRoot = join(root, "state");
+  const worktreeRoot = join(root, "worktree");
+  mkdirSync(stateRoot, { recursive: true });
+  mkdirSync(join(worktreeRoot, "jobs"), { recursive: true });
+  writeFileSync(join(outside, "secret.txt"), "secret\n");
+  fs.symlinkSync(outside, join(stateRoot, "jobs"));
+  writeFileSync(join(worktreeRoot, "jobs", "keep.txt"), "keep\n");
+
+  assert.throws(
+    () => hydrateGitOperationalState(stateRoot, worktreeRoot),
+    /Refusing to hydrate symlink/,
+  );
+  assert.equal(readFileSync(join(worktreeRoot, "jobs", "keep.txt"), "utf8"), "keep\n");
+  assert.equal(readFileSync(join(outside, "secret.txt"), "utf8"), "secret\n");
+
+  fs.rmSync(join(stateRoot, "jobs"), { force: true });
+  mkdirSync(join(stateRoot, "jobs"), { recursive: true });
+  writeFileSync(join(stateRoot, "jobs", "ok.txt"), "ok\n");
+  fs.rmSync(join(worktreeRoot, "jobs"), { recursive: true, force: true });
+  fs.symlinkSync(join(stateRoot, "jobs"), join(worktreeRoot, "jobs"));
+  fs.symlinkSync(outside, join(worktreeRoot, "notifications"));
+
+  hydrateGitOperationalState(stateRoot, worktreeRoot);
+  assert.equal(fs.lstatSync(join(worktreeRoot, "jobs")).isSymbolicLink(), false);
+  assert.equal(readFileSync(join(worktreeRoot, "jobs", "ok.txt"), "utf8"), "ok\n");
+  assert.equal(readFileSync(join(stateRoot, "jobs", "ok.txt"), "utf8"), "ok\n");
+  assert.equal(fs.existsSync(join(worktreeRoot, "notifications")), false);
+  assert.equal(readFileSync(join(outside, "secret.txt"), "utf8"), "secret\n");
+});
+
+test(
+  "Git operational state hydration refuses special files in the state tree",
+  { skip: process.platform === "win32" ? "mkfifo is POSIX-only" : false },
+  (t) => {
+    const root = mkdtempSync(join(tmpdir(), "clawsweeper-git-fifo-"));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const stateRoot = join(root, "state");
+    const worktreeRoot = join(root, "worktree");
+    mkdirSync(join(stateRoot, "jobs"), { recursive: true });
+    mkdirSync(join(worktreeRoot, "jobs"), { recursive: true });
+    writeFileSync(join(worktreeRoot, "jobs", "keep.txt"), "keep\n");
+    const fifo = join(stateRoot, "jobs", "pipe");
+    const mk = spawnSync("mkfifo", [fifo], { encoding: "utf8" });
+    assert.equal(mk.status, 0, mk.stderr);
+
+    assert.throws(
+      () => hydrateGitOperationalState(stateRoot, worktreeRoot),
+      /Refusing to hydrate special file/,
+    );
+    assert.equal(readFileSync(join(worktreeRoot, "jobs", "keep.txt"), "utf8"), "keep\n");
+  },
+);
+
+test("Git operational state hydration rejects dangling-only checkouts before deleting worktree paths", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "clawsweeper-git-dangling-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const stateRoot = join(root, "state");
+  const worktreeRoot = join(root, "worktree");
+  mkdirSync(stateRoot, { recursive: true });
+  mkdirSync(join(worktreeRoot, "jobs"), { recursive: true });
+  writeFileSync(join(worktreeRoot, "jobs", "keep.txt"), "keep\n");
+  fs.symlinkSync(join(root, "missing-target"), join(stateRoot, "notifications"));
+
+  assert.throws(
+    () => hydrateGitOperationalState(stateRoot, worktreeRoot),
+    /Refusing to hydrate symlink/,
+  );
+  assert.equal(readFileSync(join(worktreeRoot, "jobs", "keep.txt"), "utf8"), "keep\n");
+});
+
+test("Git operational state hydration resolves a symlinked state root once and rejects case-variant overlap", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "clawsweeper-git-state-link-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const realState = join(root, "real-state");
+  const worktreeRoot = join(root, "worktree");
+  mkdirSync(join(realState, "jobs"), { recursive: true });
+  mkdirSync(join(realState, "results"), { recursive: true });
+  mkdirSync(worktreeRoot, { recursive: true });
+  writeFileSync(join(realState, "jobs", "j.txt"), "job\n");
+  writeFileSync(join(realState, "results", "r.txt"), "res\n");
+  const linkedState = join(worktreeRoot, "jobs");
+  fs.symlinkSync(realState, linkedState);
+
+  hydrateGitOperationalState(linkedState, worktreeRoot);
+  assert.equal(fs.lstatSync(join(worktreeRoot, "jobs")).isSymbolicLink(), false);
+  assert.equal(readFileSync(join(worktreeRoot, "jobs", "j.txt"), "utf8"), "job\n");
+  assert.equal(readFileSync(join(worktreeRoot, "results", "r.txt"), "utf8"), "res\n");
+
+  const nestedRoot = join(root, "case-check");
+  mkdirSync(join(nestedRoot, "jobs", "state", "jobs"), { recursive: true });
+  writeFileSync(join(nestedRoot, "jobs", "state", "jobs", "x.txt"), "keep\n");
+  const upperPath = join(nestedRoot, "JOBS", "state");
+  if (fs.existsSync(upperPath)) {
+    assert.throws(
+      () => hydrateGitOperationalState(upperPath, nestedRoot),
+      /Refusing to hydrate overlapping paths/,
+    );
+    assert.equal(
+      readFileSync(join(nestedRoot, "jobs", "state", "jobs", "x.txt"), "utf8"),
+      "keep\n",
+    );
+  }
+});
+
+test("Git operational state hydration allows hard-linked report files across distinct roots and resolves symlinked worktree roots", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "clawsweeper-git-hardlink-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const stateRoot = join(root, "state");
+  const worktreeRoot = join(root, "worktree");
+  mkdirSync(join(stateRoot, "jobs"), { recursive: true });
+  mkdirSync(worktreeRoot, { recursive: true });
+  writeFileSync(join(stateRoot, "jobs", "ok.txt"), "ok\n");
+  writeFileSync(join(stateRoot, "apply-report.json"), '{"ok":true}\n');
+  fs.linkSync(join(stateRoot, "apply-report.json"), join(worktreeRoot, "apply-report.json"));
+  const linkedWorktree = join(worktreeRoot, "jobs");
+  fs.symlinkSync(worktreeRoot, linkedWorktree);
+
+  hydrateGitOperationalState(stateRoot, linkedWorktree);
+  assert.equal(fs.lstatSync(join(worktreeRoot, "jobs")).isSymbolicLink(), false);
+  assert.equal(readFileSync(join(worktreeRoot, "jobs", "ok.txt"), "utf8"), "ok\n");
+  assert.equal(readFileSync(join(worktreeRoot, "apply-report.json"), "utf8"), '{"ok":true}\n');
+  assert.equal(readFileSync(join(stateRoot, "apply-report.json"), "utf8"), '{"ok":true}\n');
+});
+
+test("hydrateState resolves symlinked worktree once across Git, Worker records, and R2 blobs", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "clawsweeper-full-symlink-worktree-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const stateRoot = join(root, "state");
+  const worktreeRoot = join(root, "worktree");
+  mkdirSync(join(stateRoot, "jobs"), { recursive: true });
+  mkdirSync(worktreeRoot, { recursive: true });
+  writeFileSync(join(stateRoot, "jobs", "ok.txt"), "ok\n");
+  writeFileSync(join(stateRoot, "apply-report.json"), '{"ok":true}\n');
+  fs.linkSync(join(stateRoot, "apply-report.json"), join(worktreeRoot, "apply-report.json"));
+  const linkedWorktree = join(worktreeRoot, "jobs");
+  fs.symlinkSync(worktreeRoot, linkedWorktree);
+
+  const resolvedWorktree = fs.realpathSync.native(worktreeRoot);
+  const recordContent = "---\nnumber: 111745\n---\nhydrated record\n";
+  const recordDigest = createHash("sha256").update(recordContent).digest("hex");
+  const assetBytes = Buffer.from("asset-ok\n", "utf8");
+  const assetDigest = createHash("sha256").update(assetBytes).digest("hex");
+
+  const result = await hydrateState(
+    [
+      "--state-dir",
+      stateRoot,
+      "--worktree",
+      linkedWorktree,
+      "--records-url",
+      "https://worker.example.test",
+      "--records-repo-slugs",
+      repoSlug,
+      "--records-item-number",
+      String(itemNumber),
+    ],
+    { CLAWSWEEPER_RECORDS_SECRET: webhookSecret },
+    (async (url: RequestInfo | URL, init?: RequestInit) => {
+      const pathname = new URL(String(url)).pathname;
+      if (pathname === `/internal/state/records/${repoSlug}/items/${itemNumber}`) {
+        return Response.json({ content: recordContent, digest: recordDigest, revision: 7 });
+      }
+      if (pathname.startsWith(`/internal/state/records/${repoSlug}/`)) {
+        return Response.json({ error: "record_not_found" }, { status: 404 });
+      }
+      if (pathname === "/internal/state/blobs/list") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { prefix?: string };
+        return Response.json({
+          blobs:
+            body.prefix === "assets/"
+              ? [
+                  {
+                    path: "assets/badge.txt",
+                    bytes: assetBytes.byteLength,
+                    digest: assetDigest,
+                    digestVerified: true,
+                  },
+                ]
+              : [],
+          nextCursor: null,
+        });
+      }
+      if (pathname === "/internal/state/blobs/chunk") {
+        return new Response(assetBytes, {
+          status: 206,
+          headers: {
+            "content-range": `bytes 0-${assetBytes.byteLength - 1}/${assetBytes.byteLength}`,
+          },
+        });
+      }
+      return Response.json({ error: "not_found" }, { status: 404 });
+    }) as typeof fetch,
+  );
+
+  assert.equal(result.target, resolvedWorktree);
+  assert.equal(fs.lstatSync(join(resolvedWorktree, "jobs")).isSymbolicLink(), false);
+  assert.equal(readFileSync(join(resolvedWorktree, "jobs", "ok.txt"), "utf8"), "ok\n");
+  assert.equal(readFileSync(join(resolvedWorktree, "apply-report.json"), "utf8"), '{"ok":true}\n');
+  assert.equal(readFileSync(join(stateRoot, "apply-report.json"), "utf8"), '{"ok":true}\n');
+  assert.equal(
+    readFileSync(join(resolvedWorktree, "records", repoSlug, "items", `${itemNumber}.md`), "utf8"),
+    recordContent,
+  );
+  assert.equal(readFileSync(join(resolvedWorktree, "assets", "badge.txt"), "utf8"), "asset-ok\n");
+  assert.equal(fs.existsSync(join(resolvedWorktree, "jobs", "records")), false);
+  assert.equal(fs.existsSync(join(resolvedWorktree, "jobs", "assets")), false);
 });
