@@ -241,17 +241,22 @@ export function unconfirmedProductDirectionAgeBlock(
     !Number.isFinite(reviewedAtMs) ||
     reviewedAtMs - sourceUpdatedAtMs <= UNCONFIRMED_PRODUCT_DIRECTION_MIN_INACTIVE_DAYS * DAY_MS
   ) {
-    return {
-      reason: `unconfirmed_product_direction requires ${UNCONFIRMED_PRODUCT_DIRECTION_MIN_INACTIVE_DAYS} days without source activity before review`,
-      // Missing or contradictory dates are evidence gaps, not confirmed activity.
-      ...(Number.isFinite(sourceUpdatedAtMs) &&
+    // Missing or contradictory dates are evidence gaps, not confirmed activity.
+    const datesConfirmed =
+      Number.isFinite(sourceUpdatedAtMs) &&
       Number.isFinite(reviewedAtMs) &&
       createdAtMs <= sourceUpdatedAtMs &&
       sourceUpdatedAtMs <= reviewedAtMs &&
-      reviewedAtMs <= now
-        ? { closePolicyHoldVerified: true as const }
-        : {}),
-    };
+      reviewedAtMs <= now;
+    return datesConfirmed
+      ? {
+          reason: `unconfirmed_product_direction requires ${UNCONFIRMED_PRODUCT_DIRECTION_MIN_INACTIVE_DAYS} days without source activity before review`,
+          closePolicyHoldVerified: true,
+        }
+      : {
+          reason:
+            "unconfirmed_product_direction requires consistent source and review dates to confirm inactivity",
+        };
   }
   return null;
 }

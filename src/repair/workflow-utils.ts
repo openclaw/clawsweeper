@@ -678,7 +678,8 @@ function isIssueSourceDriftHold(entry: ApplyAction): boolean {
 const DECIDED_CLOSE_HOLD_REASONS = [
   /^maintainer decision required: /,
   /^[a-zA-Z -]+ apply policy is disabled$/,
-  /^[a-z_]+ requires \d+ days without /,
+  /^author_pr_budget_exceeded requires \d+ days without current-head /,
+  /^unconfirmed_product_direction requires \d+ days without source activity before review$/,
   /^[a-z_]+ cannot close maintainer-authored /,
   /^author has \d+ open PRs; author PR budget is \d+$/,
   /^linked canonical PR #\d+ is not cleanly mergeable \(/,

@@ -1066,6 +1066,9 @@ test("workflow utilities separate decided close holds from holds that need work"
   for (const reason of [
     "apply-time review lease check failed; next apply will retry: HTTP 502",
     "GitHub rejected priority label sync with Requires authentication",
+    "stalled_unproven_pr requires 14 days without source activity on the current head",
+    "abandoned_pr requires 30 days without source activity on the current head",
+    "unconfirmed_product_direction requires consistent source and review dates to confirm inactivity",
     "an unrecognized hold",
   ]) {
     const unknown = summarize([...decidedHolds, reason]);
