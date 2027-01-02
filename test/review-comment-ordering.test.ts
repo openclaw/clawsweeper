@@ -216,3 +216,30 @@ for (const kind of ["issue", "pull_request"] as const) {
     assert.equal(staleReviewCommentSyncReason(changedReport, changed, 42, changedContext), null);
   });
 }
+
+test("issue: a status-only comment edit cannot outrank a newer report for changed source", () => {
+  const editedAt = "2026-05-03T00:00:00Z";
+  const { report, comment } = tuple("issue");
+  const changedReport = report.replaceAll("a".repeat(64), "b".repeat(64));
+  const edited = { ...comment, updated_at: editedAt };
+
+  assert.equal(staleReviewCommentSyncReason(changedReport, edited, 42), null);
+
+  const newerVerdict = {
+    ...edited,
+    body: edited.body.replace(`reviewed_at=${earlier}`, `reviewed_at=${editedAt}`),
+  };
+  assert.match(
+    staleReviewCommentSyncReason(changedReport, newerVerdict, 42) ?? "",
+    /live durable review comment is newer/,
+  );
+
+  const unknownSource = {
+    ...edited,
+    body: edited.body.replace(/source_revision=\S+/, "source_revision=unknown"),
+  };
+  assert.match(
+    staleReviewCommentSyncReason(changedReport, unknownSource, 42) ?? "",
+    /published after the local report/,
+  );
+});
