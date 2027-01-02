@@ -1,3 +1,4 @@
+import { readReviewRecord, updateReviewRecordDecision } from "../dist/review-record.js";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -203,6 +204,7 @@ interface PublicationCacheCase {
   cachedPolicy: string;
   currentPolicy: "record_comment_only" | undefined;
   compatible: boolean;
+  paired?: boolean;
 }
 
 const scheduledScenarios = [
@@ -359,7 +361,11 @@ else {
         mkdirSync(artifactDir);
         const item = reviewOutputItemBudget("debug", 2);
         const reserved =
-          2 * (item.promptFileBytes + item.resultFileBytes + item.streamFileBytes * 2) +
+          2 *
+            (item.schemaFileBytes +
+              item.promptFileBytes +
+              item.resultFileBytes +
+              item.streamFileBytes * 2) +
           item.metadataBytes +
           item.reportsBytes;
         const existing = join(artifactDir, "existing");
@@ -543,6 +549,26 @@ else {
         summary: "Cached review",
       },
     );
+    if (publicationCase?.paired) {
+      const ambientModel = process.env.CLAWSWEEPER_OPENCLAW_MODEL;
+      delete process.env.CLAWSWEEPER_OPENCLAW_MODEL;
+      t.after(() => {
+        if (ambientModel === undefined) delete process.env.CLAWSWEEPER_OPENCLAW_MODEL;
+        else process.env.CLAWSWEEPER_OPENCLAW_MODEL = ambientModel;
+      });
+      const original = readReviewRecord(priorMarkdown)!.decision;
+      priorMarkdown = updateReviewRecordDecision(priorMarkdown, () => ({
+        independentReviews: ([1, 2] as const).map((reviewer) => ({
+          reviewer,
+          requestedModel: "openclaw/github-copilot/fixture",
+          executionModel: "unverified",
+          snapshotHash: "a".repeat(64),
+          status: "complete",
+          decision: original,
+        })),
+      }));
+      assert.equal(readReviewRecord(priorMarkdown)!.decision.independentReviews?.length, 2);
+    }
     if (preflightCase)
       priorMarkdown = (
         preflightCase.hostedPrior ? withHostedPreflightSource : withLocalPreflightSource
@@ -596,9 +622,8 @@ else {
     let earlyHydrationError: unknown;
     let activeReviewMutationRunner = null;
 
-    const oldEnv = process.env;
-    process.env = {
-      ...oldEnv,
+    const oldEnv = { ...process.env };
+    Object.assign(process.env, {
       ...(mediaCase ? { PATH: `${tools}:${oldEnv.PATH}` } : {}),
       CLAWSWEEPER_ACTION_LEDGER_FORCE: "1",
       CLAWSWEEPER_ACTION_LEDGER_PARTITION_DATE: "2026-08-28",
@@ -619,9 +644,12 @@ else {
         : "",
       EXACT_REVIEW_ITEM_KEY: exactFailure ? `${REPO}#${ITEM_NUMBER}` : "",
       EXACT_REVIEW_SOURCE_HEAD_SHA: isPullRequest ? "f".repeat(40) : priorRecord.sourceRevision,
-    };
+    });
     t.after(() => {
-      process.env = oldEnv;
+      for (const key of Object.keys(process.env)) {
+        if (!(key in oldEnv)) delete process.env[key];
+      }
+      Object.assign(process.env, oldEnv);
     });
     const ledgerOwner = createReviewActionLedger({
       root,
@@ -1759,4 +1787,14 @@ for (const path of ["structural-clean", "content-clean"]) {
       });
     }
   }
+}
+
+for (const path of ["structural-clean", "content-clean"]) {
+  testScheduledCacheScenario(path, {
+    name: "stored explicit OpenClaw pair bypasses cache with ambient model unset",
+    cachedPolicy: "",
+    currentPolicy: undefined,
+    compatible: false,
+    paired: true,
+  });
 }

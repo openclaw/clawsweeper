@@ -54,6 +54,9 @@ const checkoutDir = targetRepo === process.env.GITHUB_REPOSITORY ? `${name}-targ
 const hasCommandContext = Boolean(decision.commandStatusMarker || decision.statusCommentId);
 const targetEnabled = targetRepo !== "openclaw/clawhub" || process.env.CLAWHUB_ENABLED === "1";
 const output = {
+  ambient_copilot: (process.env.CLAWSWEEPER_OPENCLAW_MODEL ?? "")
+    .trim()
+    .startsWith("github-copilot/"),
   target_repo: targetRepo,
   target_repo_owner: owner,
   target_repo_name: name,

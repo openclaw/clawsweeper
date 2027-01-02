@@ -1,5 +1,10 @@
-import { writeLocalReviewCodex, writeNodeCodex } from "./helpers/local-review-codex.ts";
+import {
+  prepareReviewRange,
+  writeLocalReviewCodex,
+  writeNodeCodex,
+} from "./helpers/local-review-codex.ts";
 import { assertChildExited } from "./helpers/assert-child-exited.ts";
+import { readReviewRecord } from "../dist/review-record.js";
 import { renderReviewCommentFromReport } from "../dist/clawsweeper-report-comment-presentation.js";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -1565,6 +1570,94 @@ test("--local-range preserves native history and exports current preflight summa
     assert.doesNotMatch(JSON.stringify(captures[2]), new RegExp(failedHead.slice(0, 12)));
     assert.doesNotMatch(readFileSync(historyPath, "utf8"), /Review history \(/);
     assert.equal(git(dir, "status", "--porcelain"), "");
+  } finally {
+    rmSync(harness, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("compiled CLI independent reviews use exactly two isolated ordinary calls and preserve partial failures", (t) => {
+  if (process.env.CLAWSWEEPER_REAL_SCANNER !== "1") useFakeScanner(t);
+  const dir = initRepo();
+  const harness = mkdtempSync(join(tmpdir(), "lrr-independent-"));
+  try {
+    const args = prepareReviewRange(dir);
+    const firstText = "Reviewer one: preserve  this recommendation.";
+    const responses = [
+      changelogReviewDecision({
+        summary: firstText,
+        reviewFindings: [
+          reviewFinding({
+            title: "First runtime defect",
+            priority: 1,
+            file: "file.txt",
+            lineStart: 1,
+            lineEnd: 1,
+          }),
+        ],
+      }),
+      changelogReviewDecision({ summary: "Second recommendation" }),
+    ];
+    const responsesPath = join(harness, "responses.json");
+    const tracePath = join(harness, "trace.jsonl");
+    const captures = join(harness, "captures.json");
+    const fakeCodex = writeLocalReviewCodex(harness, firstText);
+    for (const mode of ["pair", "invalid", "single"]) {
+      writeFileSync(
+        responsesPath,
+        JSON.stringify(mode === "invalid" ? [responses[0], { invalid: "schema" }] : responses),
+      );
+      writeFileSync(captures, "[]");
+      writeFileSync(tracePath, "");
+      const result = spawnReview(
+        CLI,
+        [...args, ...(mode !== "single" ? ["--review-models", "fixture-one,fixture-two"] : [])],
+        {
+          encoding: "utf8",
+          timeout: 60_000,
+          env: {
+            ...process.env,
+            CODEX_BIN: fakeCodex,
+            LOCAL_REVIEW_DECISION: responsesPath,
+            LOCAL_REVIEW_CAPTURE: captures,
+            LOCAL_REVIEW_PAIR_TRACE: tracePath,
+          },
+        },
+      );
+      assert.ifError(result.error);
+      assert.equal(result.status, mode === "invalid" ? 1 : 0, result.stderr + result.stdout);
+      const markdown = JSON.parse(result.stdout).reports[0].report;
+      const stored = readReviewRecord(markdown).decision;
+      const trace = readFileSync(tracePath, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      assert.equal(
+        trace.length,
+        mode === "single" ? 1 : 2,
+        "no baseline, repair or coordinator invocation",
+      );
+      assert.ok(trace.every((entry) => !entry.hasGitHubToken));
+      if (mode === "pair") {
+        assert.equal(stored.independentReviews[0].decision.summary, firstText);
+        assert.equal(stored.independentReviews[1].decision.summary, responses[1].summary);
+        assert.ok(trace.every((entry) => !entry.prompt.includes(firstText)));
+        assert.deepEqual(
+          trace.map((entry) => entry.args[entry.args.indexOf("--model") + 1]).sort(),
+          ["fixture-one", "fixture-two"],
+        );
+        assert.notEqual(trace[0].proofScratchDir, trace[1].proofScratchDir);
+      } else if (mode === "invalid") {
+        assert.equal(stored.independentReviews[1].status, "failed");
+        assert.equal(stored.reviewFindings[0].title, "First runtime defect");
+        assert.equal(stored.confidence, "low");
+        assert.match(markdown, /^review_status: failed$/m);
+      } else {
+        assert.equal(stored.independentReviews, undefined);
+        assert.equal(stored.summary, firstText);
+      }
+      assert.equal(git(dir, "status", "--porcelain"), "");
+    }
   } finally {
     rmSync(harness, { recursive: true, force: true });
     rmSync(dir, { recursive: true, force: true });

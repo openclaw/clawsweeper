@@ -298,7 +298,12 @@ const { defaultClosedDir, defaultItemsDir } = repositoryPaths;
 
 export { isExactEventSourceRevisionChange };
 
-function reviewPolicyHash(options: { model?: string; sandboxMode?: string }): string {
+function reviewPolicyHash(options: {
+  model?: string;
+  sandboxMode?: string;
+  reviewModels?: [string, string];
+  runner?: "codex" | "openclaw";
+}): string {
   return sharedReviewPolicyHash(options, reviewRuntime);
 }
 
@@ -538,6 +543,7 @@ export const {
   reviewPromptTemplates,
   runCodexForTest,
 } = reviewRuntime;
+export const runReviewModel = reviewRuntime.runCodex;
 const { codexFailureReason, prCloseCoverageProofPromptTemplate } = reviewRuntime;
 
 const assistWorkflow = createAssistWorkflow({

@@ -312,10 +312,17 @@ export interface CreateReviewCommandWorkflowDependencies {
     leaseHeadSha: string,
   ) => boolean;
   reviewMutationRunner: (ledger: ReviewActionLedger, item: Item) => MutationRunner;
-  reviewPolicyHash: (options: { model?: string; sandboxMode?: string }) => string;
+  reviewPolicyHash: (options: {
+    model?: string;
+    sandboxMode?: string;
+    reviewModels?: [string, string];
+    runner?: "codex" | "openclaw";
+  }) => string;
   reviewStructuralPullStateFromContext: (context: ItemContext) => ReviewStructuralPullState | null;
   runReviewCheckoutInspection: (options: {
     localCodexEnv?: LocalCodexEnvironment | undefined;
+    localReview?: boolean;
+    sandboxOpenClaw?: boolean;
     scanSource: AgentScanSource;
     initialPrompt: string;
     itemNumber: number;
@@ -326,11 +333,15 @@ export interface CreateReviewCommandWorkflowDependencies {
   runCodex: (options: {
     localCodexEnv?: LocalCodexEnvironment | undefined;
     localReview?: boolean;
+    sandboxOpenClaw?: boolean;
     item: Item;
     context: ItemContext;
     git: GitInfo;
     model: string;
     localModel?: string | null;
+    disableDecisionRepair?: boolean;
+    sourcePrepared?: boolean;
+    openclawModel?: string;
     openclawDir: string;
     reviewTreeRoot?: string;
     sourceCheckout?: string;

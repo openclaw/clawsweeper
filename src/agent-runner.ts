@@ -27,6 +27,7 @@ export interface RunAgentProcessOptions {
   model: string;
   localModel?: string | null;
   localReview?: boolean;
+  sandboxOpenClaw?: boolean;
   reasoningEffort?: string;
   cwd: string;
   env: NodeJS.ProcessEnv;
@@ -103,7 +104,7 @@ export function runAgentProcess(options: RunAgentProcessOptions): CodexProcessRe
   // receives through --output-schema as a prompt section.
   const prompt =
     runner === "openclaw" && schemaPath
-      ? `${admittedPrompt.trimEnd()}\n\n## Output schema\n\nReturn one JSON object that matches this JSON Schema. The field descriptions are part of the review contract.\n\n\`\`\`json\n${readFileSync(schemaPath, "utf8").trim()}\n\`\`\`\n`
+      ? `${admittedPrompt.trimEnd()}\n\n## Output schema\n\nReturn one raw JSON object that matches this JSON Schema. The field descriptions are part of the review contract. Your final reply must start with { and end with }. Do not add Markdown code fences, a preamble, or trailing commentary.\n\n\`\`\`json\n${readFileSync(schemaPath, "utf8").trim()}\n\`\`\`\n\nReturn only the JSON object, without Markdown code fences or any other text.\n`
       : admittedPrompt;
   if (options.diagnosticPromptPath) {
     writeFileSync(options.diagnosticPromptPath, prompt, { mode: 0o600, flag: "wx" });
@@ -147,6 +148,7 @@ export function runAgentProcess(options: RunAgentProcessOptions): CodexProcessRe
   const rawResult = runOpenclawProcess({
     detached,
     localReview: options.localReview === true,
+    sandboxOpenClaw: options.sandboxOpenClaw === true,
     label: options.label,
     prompt,
     model,
@@ -190,6 +192,8 @@ export function runAgentCheckoutInspection(options: {
   scanSource: AgentScanSource;
   initialPrompt: string;
   schemaPath?: string;
+  localReview?: boolean;
+  sandboxOpenClaw?: boolean;
 }): CodexProcessResult {
   const deadlineAt = Date.now() + options.timeoutMs;
   const remainingMs = () => {
@@ -245,6 +249,8 @@ export function runAgentCheckoutInspection(options: {
       cwd: options.cwd,
       env,
       timeoutMs: Math.min(remainingMs(), OPENCLAW_CHECKOUT_INSPECTION_TIMEOUT_MS),
+      localReview: options.localReview === true,
+      sandboxOpenClaw: options.sandboxOpenClaw === true,
       checkoutInspection: { expectedText: challenge.text, expectedPath: challenge.path },
     });
   }
@@ -419,7 +425,7 @@ function openclawModel(env: NodeJS.ProcessEnv): string {
   if (!model) {
     throw new Error("CLAWSWEEPER_OPENCLAW_MODEL is required when CLAWSWEEPER_RUNNER=openclaw.");
   }
-  if (!/^[^\s/]+\/[^\s/]+$/.test(model)) {
+  if (!/^[^\s/]+\/[^\s/]+(?:\/[^\s/]+)*$/.test(model)) {
     throw new Error(
       "CLAWSWEEPER_OPENCLAW_MODEL must use provider/model form when CLAWSWEEPER_RUNNER=openclaw.",
     );

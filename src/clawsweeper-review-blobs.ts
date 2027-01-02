@@ -75,6 +75,8 @@ interface ReviewTreeMetadata {
 }
 
 export interface ReviewTreeMaterializationOptions {
+  reviewModels?: readonly string[];
+  beforeMaterialize?: () => void;
   policyFallbacks?: readonly string[];
   onPolicySelection?: (paths: ReadonlySet<string>) => void;
   targetDir: string;
@@ -1403,6 +1405,7 @@ export function materializePullRequestReviewTree(
   options: ReviewTreeMaterializationOptions,
 ): boolean {
   if (!ensurePullRequestReviewHead(options)) return false;
+  options.beforeMaterialize?.();
   if (!options.localOnly) return materializeReviewTree(options);
   const baseSha = options.baseSha
     ? reviewMergeBase(options.targetDir, options.baseSha, options.headSha).sha
@@ -1416,6 +1419,7 @@ export function materializeLocalReviewTree(
   headSha: string,
   workspace: TransientReviewOutput,
   local: {
+    reviewModels?: readonly string[];
     baseSha?: string;
     policyFallbacks?: readonly string[];
     onPolicySelection?: (paths: ReadonlySet<string>) => void;
@@ -1437,6 +1441,7 @@ export function materializeLocalReviewTree(
         targetDir,
         worktreeDir,
         headSha,
+        ...(local.reviewModels ? { reviewModels: local.reviewModels } : {}),
         ...(local.policyFallbacks ? { policyFallbacks: local.policyFallbacks } : {}),
         ...(local.onPolicySelection ? { onPolicySelection: local.onPolicySelection } : {}),
         ...(local.setupPaths ? { setupPaths: local.setupPaths } : {}),
@@ -1459,23 +1464,30 @@ function initializePrivateCheckout(
   metadataRoom: bigint,
   attributes: Buffer,
   inactiveFilters: ReadonlySet<string> | undefined,
+  reviewModels: readonly string[] | undefined,
+  portable = false,
 ) {
   const admit = (bytes: number) => {
     metadataRoom -= BigInt(bytes);
     if (metadataRoom < 0n)
       throw reviewTreeBudgetError(head, "insufficient scratch space for private Git metadata");
   };
-  const git = (cwd: string, args: string[], input?: string) =>
-    checkedReviewGit(
+  const deadlineAt = Date.now() + REVIEW_TREE_METADATA_DEADLINE_MS;
+  const git = (cwd: string, args: string[], input?: string) => {
+    const remaining = deadlineAt - Date.now();
+    if (remaining <= 0) throw new AgentInputScanError("deadline");
+    return checkedReviewGit(
       spawnSync("git", args, {
         cwd,
         input,
         env: localReviewGitEnv({ GIT_NO_REPLACE_OBJECTS: "1" }),
         encoding: "utf8",
         maxBuffer: MAX_REVIEW_ATTRIBUTE_OUTPUT_BYTES,
+        timeout: remaining,
       }),
       "review_checkout_failed",
     );
+  };
   const admin = join(checkout, ".git");
   git(checkout, [
     "init",
@@ -1572,6 +1584,45 @@ function initializePrivateCheckout(
     "HEAD",
     head,
   ]);
+  if (
+    portable ||
+    (agentRunner() === "openclaw" &&
+      (reviewModels ?? [process.env.CLAWSWEEPER_OPENCLAW_MODEL ?? ""]).some((model) =>
+        model.trim().startsWith("github-copilot/"),
+      ))
+  ) {
+    const sizes = git(checkout, ["cat-file", "--batch-all-objects", "--batch-check=%(objectsize)"]);
+    let packBudget = 4096n;
+    for (const size of sizes.trim().split("\n")) {
+      if (!/^\d+$/.test(size)) throw new AgentInputScanError("incomplete_source");
+      packBudget += 2n * BigInt(size) + 128n;
+      if (packBudget > metadataRoom)
+        throw reviewTreeBudgetError(head, "insufficient scratch space for portable Git history");
+    }
+    const tips = head + "\n" + git(checkout, ["for-each-ref", "--format=%(objectname)"]);
+    const residentTips = git(checkout, ["cat-file", "--batch-check"], tips + "\n")
+      .trim()
+      .split("\n")
+      .filter((row) => !row.endsWith(" missing"))
+      .map((row) => row.split(" ")[0]!)
+      .join("\n");
+    git(
+      checkout,
+      [
+        "-c",
+        "pack.threads=1",
+        "pack-objects",
+        "--revs",
+        "--missing=allow-any",
+        "--window=0",
+        join(admin, "objects", "pack", "pack"),
+      ],
+      residentTips + "\n",
+    );
+    for (const name of readdirSync(join(admin, "objects", "pack")))
+      admit(lstatSync(join(admin, "objects", "pack", name)).size);
+    rmSync(join(admin, "objects", "info", "alternates"));
+  }
   return metadataRoom;
 }
 
@@ -1650,6 +1701,7 @@ function materializeReviewTree(
     targetDir,
     worktreeDir,
     headSha,
+    reviewModels,
     resolveBlobSizes,
     setupPaths = [],
     policyFallbacks = [],
@@ -1660,6 +1712,14 @@ function materializeReviewTree(
   evidencePaths?: readonly string[],
 ): boolean {
   if (existsSync(worktreeDir)) return false;
+  const hostedSandbox =
+    !local &&
+    agentRunner() === "openclaw" &&
+    (reviewModels?.length === 2 ||
+      (reviewModels?.[0] ?? process.env.CLAWSWEEPER_OPENCLAW_MODEL ?? "")
+        .trim()
+        .startsWith("github-copilot/"));
+  const privateCheckout = local || hostedSandbox;
   const lfsPaths: string[] = [];
   const policyNames = [...standardPolicyNames, ...policyFallbacks];
   const scope = local
@@ -1867,7 +1927,7 @@ function materializeReviewTree(
     projected || metadata.policyLinks.length
       ? metadata.paths.reduce((bytes, path) => bytes + 2 * Buffer.byteLength(path) + 4, 0)
       : 0;
-  const adminBytes = local
+  const adminBytes = privateCheckout
     ? BigInt(
         2 * (metadata.indexBytes ?? 0) +
           patternBytes +
@@ -1875,7 +1935,7 @@ function materializeReviewTree(
       )
     : 0n;
   if (
-    local &&
+    privateCheckout &&
     workspace.availableFiles !== null &&
     workspace.availableFiles < BigInt(16 + policyDirectories.size)
   )
@@ -1904,11 +1964,11 @@ function materializeReviewTree(
     ? localPolicyExclusions(targetDir, headSha, metadata.policyLinks, scope, projected)
     : [];
   const lfsConfig = lfsPaths.length ? offlineLfsConfig : [];
-  if (local) {
+  if (privateCheckout) {
     mkdirSync(worktreeDir, { mode: 0o700 });
   }
   try {
-    if (scope) {
+    if (privateCheckout) {
       const checkoutRoom = initializePrivateCheckout(
         targetDir,
         worktreeDir,
@@ -1917,8 +1977,10 @@ function materializeReviewTree(
           projectedBytes -
           BigInt(REVIEW_TREE_DISK_RESERVE_BYTES) -
           (capacities.sameFileSystem ? acquisitionBytes : 0n),
-        reviewWorkspace.attributes!,
+        reviewWorkspace.attributes ?? localReviewAttributes(targetDir),
         metadata.inactiveFilters,
+        reviewModels,
+        hostedSandbox,
       );
       if (metadata.inactiveFilters?.size) {
         const inactive = optionalFilterDriver(worktreeDir, localReviewGitEnv());
@@ -1943,7 +2005,7 @@ function materializeReviewTree(
           let remaining = MAX_SCAN_BYTES;
           let excess = 0n;
           for (const entry of checkedBlobs) {
-            const changed = scope.changed.has(entry.path);
+            const changed = scope?.changed.has(entry.path) ?? true;
             if (changed && entry.bytes > remaining)
               throw reviewTreeBudgetError(
                 headSha,
@@ -2027,7 +2089,7 @@ function materializeReviewTree(
         projected ? [] : excludedPolicies,
       );
     }
-    if (local) {
+    if (privateCheckout) {
       checkedReviewGit(
         spawnSync(
           "git",
@@ -2083,17 +2145,17 @@ function materializeReviewTree(
     }
     const totals = reviewTreeTotals(worktreeDir, REVIEW_TREE_MAX_FILES, REVIEW_TREE_MAX_BYTES);
     if (totals.files > REVIEW_TREE_MAX_FILES || totals.bytes > REVIEW_TREE_MAX_BYTES) {
-      if (!local) removePullRequestReviewTree({ targetDir, worktreeDir });
+      if (!privateCheckout) removePullRequestReviewTree({ targetDir, worktreeDir });
       throw reviewTreeBudgetError(
         headSha,
         `${totals.files} files and ${totals.bytes} bytes exceed the ${REVIEW_TREE_MAX_FILES}-file or ${REVIEW_TREE_MAX_BYTES}-byte limit`,
       );
     }
     const matched = reviewTreeMatchesCommit({ targetDir: worktreeDir, sha: headSha }, lfsConfig);
-    if (!matched && local) rmSync(worktreeDir, { recursive: true, force: true });
+    if (!matched && privateCheckout) rmSync(worktreeDir, { recursive: true, force: true });
     return matched;
   } catch (error) {
-    if (local) rmSync(worktreeDir, { recursive: true, force: true });
+    if (privateCheckout) rmSync(worktreeDir, { recursive: true, force: true });
     throw error;
   }
 }
@@ -2108,7 +2170,7 @@ export function removePullRequestReviewTree({
   localOnly?: boolean;
 }): boolean {
   if (!existsSync(worktreeDir)) return true;
-  if (localOnly) {
+  if (localOnly || lstatSync(join(worktreeDir, ".git")).isDirectory()) {
     rmSync(worktreeDir, { recursive: true, force: true });
     return !existsSync(worktreeDir);
   }

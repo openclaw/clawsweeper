@@ -11,6 +11,7 @@ import { signalProcessGroup } from "./process-group.js";
 
 interface WorkerOptions {
   args: string[];
+  cleanupSandbox?: boolean;
   command: string;
   timeoutMs: number;
   resultPath: string;
@@ -67,11 +68,29 @@ child.once("close", (status, signal) => {
   clearTimeout(timeout);
   closeCodexOutputCapture(stdout);
   closeCodexOutputCapture(stderr);
+  let sandboxCleanupComplete = false;
+  if (options.cleanupSandbox) {
+    const cleanupInvocation = resolveSpawnCommand(
+      options.command,
+      ["sandbox", "recreate", "--all", "--force"],
+      { cwd: process.cwd(), env: process.env },
+    );
+    const cleanup = spawnSync(cleanupInvocation.command, cleanupInvocation.args, {
+      cwd: process.cwd(),
+      env: process.env,
+      stdio: "ignore",
+      windowsHide: true,
+      ...(cleanupInvocation.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+      timeout: 30_000,
+    });
+    sandboxCleanupComplete = !cleanup.error && cleanup.status === 0;
+  }
   writeFileSync(
     options.resultPath,
     JSON.stringify({
       status,
       signal,
+      sandboxCleanupComplete,
       ...(timeoutError || spawnError
         ? { error: serializedError(timeoutError ?? spawnError!) }
         : {}),

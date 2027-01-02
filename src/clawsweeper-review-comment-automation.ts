@@ -237,6 +237,14 @@ export function reviewAutomationMarkersFromReport(
       sinceAttr = ` handoff_since=${markerAttributeValue(previous.handoffSince)}`;
     }
   }
+  if (reviewed.independentReviews) {
+    return withReviewState(
+      reviewed.securityReview.status === "needs_attention"
+        ? `<!-- clawsweeper-security:security-sensitive ${baseAttrs} -->`
+        : "",
+      `<!-- clawsweeper-verdict:advisory ${baseAttrs}${handoffAttr}${sinceAttr} hold=${awaitingMaintainer ? "maintainer_decision" : "blocked"} -->`,
+    );
+  }
   const needsHumanVerdict = (hold: NeedsHumanHold): string =>
     `<!-- clawsweeper-verdict:${decision === "keep_open" && nextStepAssessments(reviewed.nextStep).some((step) => step.kind === "author_hold") ? "human-review" : "needs-human"} ${baseAttrs}${handoffAttr}${handoffAttr ? sinceAttr : ""} hold=${hold} findings=${findingCount} -->`;
   if (reviewReadiness.normalizationFailed) {

@@ -298,6 +298,7 @@ test("OpenClaw review input carries the same output schema file that Codex recei
   writeFileSync(
     binary,
     `#!/usr/bin/env node
+if (JSON.stringify(process.argv.slice(2)) === '["sandbox","recreate","--all","--force"]') process.exit(0);
 const fs = require("node:fs");
 fs.copyFileSync(process.argv[process.argv.indexOf("--message-file") + 1], ${JSON.stringify(receivedPath)});
 process.stdout.write(JSON.stringify({ payloads: [{ text: "{}" }], meta: { stopReason: "stop" } }));
@@ -351,6 +352,7 @@ test("OpenClaw checkout inspection attests the exact tracked path without checko
   writeFileSync(
     binary,
     `#!/usr/bin/env node
+if (JSON.stringify(process.argv.slice(2)) === '["sandbox","recreate","--all","--force"]') process.exit(0);
 const fs = require("node:fs");
 const path = require("node:path");
 const prompt = fs.readFileSync(process.argv[process.argv.indexOf("--message-file") + 1], "utf8");

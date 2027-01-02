@@ -60,7 +60,7 @@ const stderr = openCodexOutputCapture(options.stderrPath, {
 Object.assign(process.env, boundCodexLauncher(process.env, options.command));
 let child: ChildProcessWithoutNullStreams | undefined;
 let input: Readable = process.stdin;
-let sessionHeader = options.decisionRepair ? Buffer.alloc(0) : undefined;
+let sessionHeader: Buffer | undefined = Buffer.alloc(0);
 let timeoutError: Error | undefined;
 let terminating = false;
 let forceKillTimer: NodeJS.Timeout | undefined;
@@ -93,7 +93,8 @@ const repairError =
   turn.text !== undefined
     ? decisionOutputError(turn.text, options.decisionRepair.item)
     : undefined;
-const repairThreadId = repairError ? codexExecSessionId(sessionHeader) : undefined;
+const sessionId = codexExecSessionId(sessionHeader);
+const repairThreadId = repairError ? sessionId : undefined;
 sessionHeader = undefined;
 if (repairError && repairThreadId && options.args.at(-1) === "-" && !terminating && !timeoutError) {
   // One repair turn on the same thread, with the same sandbox, schema, and timeout budget.
@@ -125,6 +126,7 @@ const error = turn.processError ?? outputLastMessageError;
 writeFileSync(
   options.resultPath,
   JSON.stringify({
+    ...(sessionId ? { sessionId } : {}),
     status: turn.status,
     signal: turn.signal,
     // A native failure can also omit the final stdout frame. Preserve whether

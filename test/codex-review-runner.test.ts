@@ -234,7 +234,8 @@ test("runCodex preserves native counts in the synchronous handoff and in-process
     codexPath,
     `#!/usr/bin/env node
 ${fakeCodexSandboxPass}
-require("node:fs").writeFileSync(${JSON.stringify(join(root, "codex-home", "sessions", "2026", "10", "13", "rollout-test.jsonl"))}, ${JSON.stringify(rollout)});
+require("node:fs").writeFileSync(${JSON.stringify(join(root, "codex-home", "sessions", "2026", "10", "13", "rollout-test-11111111-2222-4333-8444-555555555555.jsonl"))}, ${JSON.stringify(rollout)});
+process.stderr.write("OpenAI Codex v0.0.0\\n--------\\nsession id: 11111111-2222-4333-8444-555555555555\\n--------\\nuser\\n");
 ${fakeManagedDecision}
 process.stderr.write("wrote structured output before shutdown failure\\n");
 process.exit(1);
@@ -696,6 +697,7 @@ test("runCodex rejects OpenClaw checkout text without structured read evidence",
   writeFileSync(
     openclawPath,
     `#!/usr/bin/env node
+if (JSON.stringify(process.argv.slice(2)) === '["sandbox","recreate","--all","--force"]') process.exit(0);
 const fs = require("node:fs");
 const path = require("node:path");
 const count = fs.existsSync(process.env.OPENCLAW_TEST_INVOCATIONS_PATH)
@@ -764,6 +766,7 @@ test("runCodex reports the OpenClaw checkout inspection reason ahead of stderr w
   writeFileSync(
     openclawPath,
     `#!/usr/bin/env node
+if (JSON.stringify(process.argv.slice(2)) === '["sandbox","recreate","--all","--force"]') process.exit(0);
 const fs = require("node:fs");
 const path = require("node:path");
 process.stderr.write(${JSON.stringify(warning)} + "\\n");
@@ -901,6 +904,7 @@ test("runCodex reviews after an attested OpenClaw checkout challenge", () => {
   writeFileSync(
     openclawPath,
     `#!/usr/bin/env node
+if (JSON.stringify(process.argv.slice(2)) === '["sandbox","recreate","--all","--force"]') process.exit(0);
 const fs = require("node:fs");
 const path = require("node:path");
 const count = fs.existsSync(process.env.OPENCLAW_TEST_INVOCATIONS_PATH)

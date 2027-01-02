@@ -242,6 +242,20 @@ function fixture(root: string, temporary: string) {
   mkdirSync(join(root, sourceRoot, "checkout/dist"), { recursive: true });
   write(`${sourceRoot}/ref`, "a".repeat(40) + "\n");
   write(`${sourceRoot}/checkout/dist/index.js`, "process.stdout.write('fixture OpenClaw\\n');\n");
+  copyFileSync(".github/actions/setup-openclaw/sandbox.sh", join(root, "action/sandbox.sh"));
+  mkdirSync(join(root, sourceRoot, "checkout/scripts/docker/sandbox"), { recursive: true });
+  write(`${sourceRoot}/checkout/scripts/docker/sandbox/Dockerfile`, "FROM fixture\n");
+  write(`${sourceRoot}/checkout/scripts/sandbox-image-build.sh`, "#!/bin/bash\nexit 0\n");
+  write(
+    "bin/docker",
+    `#!/bin/bash
+case "$*" in
+  'image inspect openclaw-sandbox:trixie-slim --format {{.Id}}') printf '%s\n' fixture-image ;;
+  'run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges openclaw-sandbox:trixie-slim sh -c command -v git && command -v python3 && test ! -S /var/run/docker.sock') exit 0 ;;
+  *) echo "Unexpected docker invocation: $*" >&2; exit 97 ;;
+esac
+`,
+  );
   for (const name of ["exact-review-queue-request", "exact-review-queue-response"])
     copyFileSync(`src/repair/${name}.ts`, join(temporary, `${name}.mts`));
   copyFileSync(

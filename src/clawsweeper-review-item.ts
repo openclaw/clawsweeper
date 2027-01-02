@@ -1,16 +1,32 @@
 import type { LocalCodexEnvironment } from "./local-review-policy.js";
 import { localLfsEvidencePrompt } from "./clawsweeper-review-lfs.js";
 import { randomUUID } from "node:crypto";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { prepareOpenClawCodexSourceForReview } from "./openclaw-codex-source.js";
+import { executeReviewCall, produceConcurrentReviewOutput } from "./review-execution.js";
+import { completeActivityContextSymbol } from "./clawsweeper-types.js";
+import { reduceIndependentReviews, type IndependentReview } from "./independent-reviews.js";
 import { requiredDocsSources } from "./issue-docs-close-evidence.js";
 import { normalizeEvidence } from "./clawsweeper-links.js";
 import { readPinnedReviewFiles } from "./pr-review-evidence.js";
 import { applyHiddenPayloadSecurityReview } from "./repair/security-signals.js";
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { UserFacingCommandError } from "./command.js";
 import { reviewStatusForDecision } from "./clawsweeper-report-document.js";
 import { AgentInputScanError } from "./agent-input-scan.js";
-import { reviewNetworkCapability } from "./agent-runner.js";
+import { agentRunner, reviewNetworkCapability } from "./agent-runner.js";
 import { mediaProofRuntimeHints } from "./clawsweeper-media-proof.js";
 import { PUBLIC_CODEX_MODEL } from "./codex-env.js";
 import {
@@ -22,7 +38,7 @@ import { pullRequestProvenanceEvidence, type CommitPullResolver } from "./pr-rev
 import { produceReviewOutput, type configureReviewOutputItems } from "./review-output-policy.js";
 import type { CreateReviewCommandWorkflowDependencies } from "./clawsweeper-review-command-dependencies.js";
 import type { CodexFailureLogKind } from "./clawsweeper-review-core.js";
-import type { ReviewTokenUsage } from "./review-usage.js";
+import { sumReviewTokenUsage, type ReviewTokenUsage } from "./review-usage.js";
 import type {
   Decision,
   GitInfo,
@@ -56,7 +72,88 @@ function writeRangeHistory(path: string, body: string) {
   }
 }
 
-export function runPreparedReviewItem(
+export function prepareSandboxProofInput(
+  prepared: PreparedMediaProof,
+  proofScratchDir: string,
+  outputBudget?: Parameters<typeof produceReviewOutput>[0],
+): { prepared: PreparedMediaProof; inputDir?: string } {
+  const paths = [
+    prepared.manifestPath,
+    prepared.summaryPath,
+    ...prepared.artifacts.flatMap((artifact) => [
+      artifact.downloadedPath,
+      artifact.metadataPath,
+      artifact.contactSheetPath,
+    ]),
+  ].filter((path): path is string => path !== null);
+  if (!paths.length) return { prepared };
+  mkdirSync(dirname(proofScratchDir), { recursive: true, mode: 0o700 });
+  const inputDir = mkdtempSync(join(dirname(proofScratchDir), "prepared-input-"));
+  const names = new Map(
+    [...new Set(paths)].map((path, index) => [path, `${index}-${basename(path)}`]),
+  );
+  const replacements = new Map([...names].map(([path, name]) => [path, `/proof/${name}`]));
+  const pathPattern = new RegExp(
+    [...replacements.keys()]
+      .sort((left, right) => right.length - left.length)
+      .map((path) => path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+      .join("|"),
+    "g",
+  );
+  const rewrite = (value: unknown): unknown => {
+    if (typeof value === "string")
+      return value.replace(pathPattern, (path) => replacements.get(path)!);
+    if (Array.isArray(value)) return value.map(rewrite);
+    if (value && typeof value === "object")
+      return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, rewrite(entry)]));
+    return value;
+  };
+  try {
+    const files = [...names].map(([path, name]) => {
+      const text =
+        path === prepared.manifestPath ||
+        path === prepared.summaryPath ||
+        prepared.artifacts.some((artifact) => artifact.metadataPath === path)
+          ? readFileSync(path, "utf8")
+          : null;
+      const content =
+        text === null
+          ? null
+          : path === prepared.summaryPath
+            ? (rewrite(text) as string)
+            : JSON.stringify(rewrite(JSON.parse(text)));
+      return {
+        path,
+        destination: join(inputDir, name),
+        content,
+        bytes: content === null ? statSync(path).size : Buffer.byteLength(content),
+      };
+    });
+    const copy = () => {
+      for (const { path, destination, content } of files) {
+        if (content === null) copyFileSync(path, destination);
+        else writeFileSync(destination, content, { mode: 0o400 });
+      }
+    };
+    if (outputBudget)
+      produceReviewOutput(
+        outputBudget,
+        {
+          paths: [inputDir],
+          maxBytes: files.reduce((sum, file) => sum + file.bytes, 0),
+          maxFiles: files.length,
+        },
+        copy,
+      );
+    else copy();
+    return { prepared: rewrite(prepared) as PreparedMediaProof, inputDir };
+  } catch (error) {
+    rmSync(inputDir, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+export async function runPreparedReviewItem(
   options: {
     item: Item;
     context: ItemContext;
@@ -64,6 +161,10 @@ export function runPreparedReviewItem(
     model: string;
     localModel?: string | null;
     localCodexEnv?: LocalCodexEnvironment | undefined;
+    reviewModels?: [string, string];
+    openclawModel?: string;
+    sandboxOpenClaw?: boolean;
+    disableDecisionRepair?: boolean;
     sandboxMode: string;
     localOnly: boolean;
     localRange: boolean;
@@ -73,6 +174,7 @@ export function runPreparedReviewItem(
     additionalPrompt: string;
     proofScratchDir: string;
     preparedMediaProof: PreparedMediaProof;
+    preparedHistory?: ReturnType<typeof pullRequestHistoryCoverage>;
     resolveProvenancePull: CommitPullResolver;
     shardIndex: number;
     shardCount: number;
@@ -90,7 +192,138 @@ export function runPreparedReviewItem(
     onUsage?: (usage: ReviewTokenUsage | null) => void;
   },
   dependencies: PreparedReviewDependencies,
-) {
+  execution: {
+    sharedProof?: ReturnType<typeof prepareSandboxProofInput>;
+    worker?: boolean;
+    outputReserved?: boolean;
+    deadline?: number;
+  } = {},
+): Promise<{
+  decision: Decision;
+  runtime: import("./clawsweeper-types.js").ReviewRuntime & { codexElapsedMs: number };
+  codexFailure: { error: unknown; logKind: CodexFailureLogKind } | null;
+  codexFailureRetryable: boolean;
+  snapshotHash: string;
+}> {
+  if (options.reviewModels) {
+    const { reviewModels, ...ordinary } = options;
+    const startedAt = Date.now();
+    const deadline = options.timeoutMs === 0 ? undefined : startedAt + options.timeoutMs;
+    prepareOpenClawCodexSourceForReview({
+      targetRepo: options.item.repo,
+      reviewDir: options.reviewOpenclawDir,
+      reviewTreeRoot: options.reviewTreesDir,
+    });
+    const usages: Array<ReviewTokenUsage | null> = [null, null];
+    const results = await produceConcurrentReviewOutput(
+      options.outputBudget,
+      {
+        paths: reviewModels.flatMap((_, index) =>
+          ["prompt.md", "schema.json", "json", "1.codex.stdout.log", "1.codex.stderr.log"].map(
+            (suffix) =>
+              join(
+                options.codexWorkDir,
+                `reviewer-${index + 1}`,
+                `${options.item.number}.${suffix}`,
+              ),
+          ),
+        ),
+        maxBytes:
+          2 *
+          (options.itemOutputBudget.schemaFileBytes +
+            options.itemOutputBudget.promptFileBytes +
+            options.itemOutputBudget.resultFileBytes +
+            options.itemOutputBudget.streamFileBytes * 2),
+        maxFiles: 10,
+      },
+      async () => {
+        const sharedProof =
+          agentRunner() === "openclaw" &&
+          (!options.localOnly || reviewModels.some((model) => model.startsWith("github-copilot/")))
+            ? prepareSandboxProofInput(
+                options.preparedMediaProof,
+                options.proofScratchDir,
+                options.outputBudget,
+              )
+            : undefined;
+        try {
+          const settled = await Promise.allSettled(
+            reviewModels.map((model, index) =>
+              runPreparedReviewItem(
+                {
+                  ...ordinary,
+                  model,
+                  onUsage: (usage) => {
+                    usages[index] = usage;
+                  },
+                  ...(options.localOnly ? { localModel: model } : {}),
+                  ...(agentRunner() === "openclaw"
+                    ? {
+                        openclawModel: model,
+                        sandboxOpenClaw: sharedProof !== undefined,
+                        itemCodexProfile: { ...options.itemCodexProfile, reasoningEffort: "high" },
+                      }
+                    : {}),
+                  disableDecisionRepair: true,
+                  context: {
+                    ...structuredClone(options.context),
+                    ...(options.context[completeActivityContextSymbol]
+                      ? {
+                          [completeActivityContextSymbol]: structuredClone(
+                            options.context[completeActivityContextSymbol],
+                          ),
+                        }
+                      : {}),
+                  },
+                  codexWorkDir: join(options.codexWorkDir, `reviewer-${index + 1}`),
+                  proofScratchDir: join(options.proofScratchDir, `reviewer-${index + 1}`),
+                },
+                dependencies,
+                {
+                  ...(sharedProof ? { sharedProof } : {}),
+                  worker: true,
+                  outputReserved: true,
+                  ...(deadline === undefined ? {} : { deadline }),
+                },
+              ),
+            ),
+          );
+          options.onUsage?.(sumReviewTokenUsage(usages));
+          const rejected = settled.find((result) => result.status === "rejected");
+          if (rejected?.status === "rejected") throw rejected.reason;
+          return settled.map((result) => {
+            if (result.status === "rejected") throw result.reason;
+            return result.value;
+          });
+        } finally {
+          if (sharedProof?.inputDir) rmSync(sharedProof.inputDir, { recursive: true, force: true });
+        }
+      },
+    );
+    const reviews: IndependentReview[] = results.map((result, index) => ({
+      reviewer: index === 0 ? 1 : 2,
+      requestedModel: reviewModels[index]!,
+      executionModel: "unverified",
+      snapshotHash: result.snapshotHash,
+      status:
+        result.codexFailure || reviewStatusForDecision(result.decision) !== "complete"
+          ? "failed"
+          : "complete",
+      decision: result.decision,
+    }));
+    const first = results[0]!;
+    const failed = results.find((result) => result.codexFailure);
+    const neutral = dependencies.codexReviewFailure(
+      new Error("Independent review projection"),
+    ).decision;
+    return {
+      ...first,
+      decision: reduceIndependentReviews(reviews, first.snapshotHash, neutral),
+      runtime: { ...first.runtime, codexElapsedMs: Date.now() - startedAt },
+      codexFailure: failed?.codexFailure ?? null,
+      codexFailureRetryable: results.some((result) => result.codexFailureRetryable),
+    };
+  }
   const {
     item,
     context,
@@ -137,11 +370,12 @@ export function runPreparedReviewItem(
   // history local first, so host blame and the reviewer both read it.
   const historyCoverage =
     item.kind === "pull_request"
-      ? pullRequestHistoryCoverage({
+      ? (options.preparedHistory ??
+        pullRequestHistoryCoverage({
           targetDir: localOnly ? options.sourceCheckout : reviewOpenclawDir,
           context,
           mainSha: git.mainSha,
-        })
+        }))
       : undefined;
   if (historyCoverage) {
     console.error(
@@ -158,114 +392,171 @@ export function runPreparedReviewItem(
           resolvePull: resolveProvenancePull,
         })
       : undefined;
-  const prompt = buildReviewPrompt(
-    item,
-    context,
-    git,
-    localOnly && options.sourceCheckout !== reviewOpenclawDir
-      ? localLfsEvidencePrompt(additionalPrompt, reviewOpenclawDir)
-      : additionalPrompt,
-    {
-      localRange,
-      ...mediaProofRuntimeHints(proofScratchDir, preparedMediaProof),
-      targetDir: reviewOpenclawDir,
-      ...reviewNetworkCapability(sandboxMode, reviewEnv),
-      ...(provenanceEvidence ? { provenanceEvidence } : {}),
-      ...(historyCoverage ? { historyCoverage } : {}),
-    },
-  );
-  onPrompt?.(prompt.text);
-  const snapshotHash = itemSnapshotHash(item, context);
-  let decision: Decision;
-  let codexElapsedMs = 0;
-  let codexFailure: { error: unknown; logKind: CodexFailureLogKind } | null = null;
-  let codexFailureRetryable = false;
-  const codexStartedAt = Date.now();
+  const sandboxedOpenClaw =
+    agentRunner() === "openclaw" &&
+    (options.sandboxOpenClaw ||
+      (
+        options.openclawModel ??
+        reviewEnv.CLAWSWEEPER_OPENCLAW_MODEL ??
+        process.env.CLAWSWEEPER_OPENCLAW_MODEL ??
+        ""
+      )
+        .trim()
+        .startsWith("github-copilot/"));
+  const proofInput = sandboxedOpenClaw
+    ? (execution.sharedProof ??
+      prepareSandboxProofInput(preparedMediaProof, proofScratchDir, outputBudget))
+    : { prepared: preparedMediaProof };
+  let mountedProofDir: string | undefined;
   try {
-    if (humanLocalReview) {
-      console.error("");
-      console.error("Running Codex review");
-      console.error(`  timeout: ${timeoutMs === 0 ? "none" : displayDurationMs(timeoutMs)}`);
-      if (outputSelection.retention === "none") {
-        console.error("  retained output: none");
-      } else {
-        console.error(
-          `  stdout: ${displayPath(join(codexWorkDir, `${item.number}.1.codex.stdout.log`))}`,
-        );
-        console.error(
-          `  stderr: ${displayPath(join(codexWorkDir, `${item.number}.1.codex.stderr.log`))}`,
-        );
-      }
+    if (proofInput.inputDir) {
+      if (options.sourceCheckout === reviewOpenclawDir)
+        throw new Error("Sandboxed prepared proof requires a private review checkout.");
+      // The native CLI only accepts binds inside its workspace. Link already
+      // budgeted, isolated copies under Git admin (which is not writable in the container).
+      mountedProofDir = mkdtempSync(join(reviewOpenclawDir, ".git", "clawsweeper-proof-"));
+      for (const name of readdirSync(proofInput.inputDir))
+        linkSync(join(proofInput.inputDir, name), join(mountedProofDir, name));
+      reviewEnv.CLAWSWEEPER_PROOF_INPUT_DIR = mountedProofDir;
     }
-    decision = produceReviewOutput(
-      outputBudget,
+    const prompt = buildReviewPrompt(
+      item,
+      context,
+      git,
+      localOnly && options.sourceCheckout !== reviewOpenclawDir
+        ? localLfsEvidencePrompt(additionalPrompt, reviewOpenclawDir)
+        : additionalPrompt,
       {
-        paths: ["prompt.md", "json", "1.codex.stdout.log", "1.codex.stderr.log"].map((suffix) =>
-          join(codexWorkDir, `${item.number}.${suffix}`),
-        ),
-        maxBytes:
-          itemOutputBudget.promptFileBytes +
-          itemOutputBudget.resultFileBytes +
-          itemOutputBudget.streamFileBytes * 2,
-        maxFiles: 4,
+        localRange,
+        ...mediaProofRuntimeHints(proofScratchDir, proofInput.prepared),
+        targetDir: reviewOpenclawDir,
+        ...(sandboxedOpenClaw
+          ? { networkCapability: "none" as const, hasGitHubToken: false }
+          : reviewNetworkCapability(sandboxMode, reviewEnv)),
+        ...(provenanceEvidence ? { provenanceEvidence } : {}),
+        ...(historyCoverage ? { historyCoverage } : {}),
       },
-      () =>
-        runCodex({
-          localCodexEnv: options.localCodexEnv,
-          item,
-          context,
-          git,
-          model,
-          ...(options.localModel ? { localModel: options.localModel } : {}),
-          openclawDir: reviewOpenclawDir,
-          sourceCheckout: options.sourceCheckout,
-          reviewTreeRoot: reviewTreesDir,
-          reasoningEffort: itemCodexProfile.reasoningEffort,
-          sandboxMode,
-          serviceTier: itemCodexProfile.serviceTier,
-          forcedLoginMethod,
-          preserveCodexAuth: localOnly,
-          localReview: localOnly,
-          timeoutMs: localOnly && timeoutMs === 0 ? null : timeoutMs,
-          workDir: codexWorkDir,
-          additionalPrompt,
-          proofScratchDir,
-          prompt,
-          reviewEnv,
-          promptFileBytes: itemOutputBudget.promptFileBytes,
-          resultFileBytes: itemOutputBudget.resultFileBytes,
-          streamFileBytes: itemOutputBudget.streamFileBytes,
-          quietLogs: humanLocalReview,
-          ...(options.onUsage ? { onUsage: options.onUsage } : {}),
-          extraCodexConfig: [
-            ...(localRange ? [LOCAL_REVIEW_WEB_SEARCH_CONFIG] : []),
-            ...(localOnly ? [LOCAL_REVIEW_PROJECT_DOC_CONFIG] : []),
-          ],
-        }),
     );
-  } catch (error) {
-    if (error instanceof AgentInputScanError) throw error;
-    codexFailureRetryable = codexReviewFailureRetryable(error);
-    const failure = codexReviewFailure(error);
-    decision = failure.decision;
-    codexFailure = { error, logKind: failure.logKind };
-  } finally {
-    codexElapsedMs = Date.now() - codexStartedAt;
-  }
-  decision = attachFixedPullRequest(decision, item, context, existingPriorReview?.markdown);
-  decision = verifyRegressionProvenance(decision, item, context, reviewOpenclawDir, git);
-  decision = applyHiddenPayloadSecurityReview(decision, context.securityReview);
-  const runtime = {
-    model: PUBLIC_CODEX_MODEL,
-    reasoningEffort: itemCodexProfile.reasoningEffort,
-    sandboxMode,
-    serviceTier: itemCodexProfile.serviceTier,
-    ...prompt.telemetry,
-    contextElapsedMs,
-    codexElapsedMs,
-  };
+    onPrompt?.(prompt.text);
+    const snapshotHash = itemSnapshotHash(item, context);
+    let decision: Decision;
+    let codexElapsedMs = 0;
+    let codexFailure: { error: unknown; logKind: CodexFailureLogKind } | null = null;
+    let codexFailureRetryable = false;
+    const codexStartedAt = Date.now();
+    try {
+      if (humanLocalReview) {
+        console.error("");
+        console.error("Running Codex review");
+        console.error(`  timeout: ${timeoutMs === 0 ? "none" : displayDurationMs(timeoutMs)}`);
+        if (outputSelection.retention === "none") {
+          console.error("  retained output: none");
+        } else {
+          console.error(
+            `  stdout: ${displayPath(join(codexWorkDir, `${item.number}.1.codex.stdout.log`))}`,
+          );
+          console.error(
+            `  stderr: ${displayPath(join(codexWorkDir, `${item.number}.1.codex.stderr.log`))}`,
+          );
+        }
+      }
+      decision = await (
+        execution.outputReserved
+          ? async (_budget: unknown, _allowance: unknown, produce: () => Promise<Decision>) =>
+              produce()
+          : produceConcurrentReviewOutput
+      )(
+        outputBudget,
+        {
+          paths: [
+            "prompt.md",
+            "schema.json",
+            "json",
+            "1.codex.stdout.log",
+            "1.codex.stderr.log",
+          ].map((suffix) => join(codexWorkDir, `${item.number}.${suffix}`)),
+          maxBytes:
+            itemOutputBudget.schemaFileBytes +
+            itemOutputBudget.promptFileBytes +
+            itemOutputBudget.resultFileBytes +
+            itemOutputBudget.streamFileBytes * 2,
+          maxFiles: 5,
+        },
+        () =>
+          executeReviewCall(
+            {
+              localCodexEnv: options.localCodexEnv,
+              item,
+              context,
+              git,
+              model,
+              ...(options.localModel ? { localModel: options.localModel } : {}),
+              ...(options.disableDecisionRepair ? { disableDecisionRepair: true } : {}),
+              ...(options.openclawModel ? { openclawModel: options.openclawModel } : {}),
+              openclawDir: reviewOpenclawDir,
+              sourceCheckout: options.sourceCheckout,
+              reviewTreeRoot: reviewTreesDir,
+              reasoningEffort: itemCodexProfile.reasoningEffort,
+              sandboxMode,
+              serviceTier: itemCodexProfile.serviceTier,
+              forcedLoginMethod,
+              preserveCodexAuth: localOnly,
+              localReview: localOnly,
+              sandboxOpenClaw: options.sandboxOpenClaw === true,
+              timeoutMs:
+                localOnly && timeoutMs === 0
+                  ? null
+                  : execution.deadline === undefined
+                    ? timeoutMs
+                    : Math.max(1, execution.deadline - Date.now()),
+              workDir: codexWorkDir,
+              additionalPrompt,
+              proofScratchDir,
+              prompt,
+              reviewEnv,
+              promptFileBytes: itemOutputBudget.promptFileBytes,
+              resultFileBytes: itemOutputBudget.resultFileBytes,
+              streamFileBytes: itemOutputBudget.streamFileBytes,
+              quietLogs: humanLocalReview,
+              ...(options.onUsage ? { onUsage: options.onUsage } : {}),
+              extraCodexConfig: [
+                ...(localRange ? [LOCAL_REVIEW_WEB_SEARCH_CONFIG] : []),
+                ...(localOnly ? [LOCAL_REVIEW_PROJECT_DOC_CONFIG] : []),
+              ],
+            },
+            runCodex,
+            execution.worker ?? false,
+            execution.deadline,
+          ),
+      );
+    } catch (error) {
+      if (error instanceof AgentInputScanError) throw error;
+      codexFailureRetryable = codexReviewFailureRetryable(error);
+      const failure = codexReviewFailure(error);
+      decision = failure.decision;
+      codexFailure = { error, logKind: failure.logKind };
+    } finally {
+      codexElapsedMs = Date.now() - codexStartedAt;
+    }
+    decision = attachFixedPullRequest(decision, item, context, existingPriorReview?.markdown);
+    decision = verifyRegressionProvenance(decision, item, context, reviewOpenclawDir, git);
+    decision = applyHiddenPayloadSecurityReview(decision, context.securityReview);
+    const runtime = {
+      model: PUBLIC_CODEX_MODEL,
+      reasoningEffort: itemCodexProfile.reasoningEffort,
+      sandboxMode,
+      serviceTier: itemCodexProfile.serviceTier,
+      ...prompt.telemetry,
+      contextElapsedMs,
+      codexElapsedMs,
+    };
 
-  return { decision, runtime, codexFailure, codexFailureRetryable, snapshotHash };
+    return { decision, runtime, codexFailure, codexFailureRetryable, snapshotHash };
+  } finally {
+    if (mountedProofDir) rmSync(mountedProofDir, { recursive: true, force: true });
+    if (!execution.sharedProof && proofInput.inputDir)
+      rmSync(proofInput.inputDir, { recursive: true, force: true });
+  }
 }
 
 export function writePreparedReviewReport(
@@ -274,7 +565,7 @@ export function writePreparedReviewReport(
     context: ItemContext;
     decision: Decision;
     git: GitInfo;
-    runtime: ReturnType<typeof runPreparedReviewItem>["runtime"];
+    runtime: Awaited<ReturnType<typeof runPreparedReviewItem>>["runtime"];
     artifactDir: string;
     targetDir: string;
     snapshotHash: string;

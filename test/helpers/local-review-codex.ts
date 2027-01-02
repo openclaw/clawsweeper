@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -61,20 +62,55 @@ if (args[0] === "sandbox") {
 
 const prompt = fs.readFileSync(0, "utf8");
 if (process.env.LOCAL_REVIEW_PROMPT) fs.writeFileSync(process.env.LOCAL_REVIEW_PROMPT, prompt);
-const captures = fs.existsSync(process.env.LOCAL_REVIEW_CAPTURE)
+const captures = !process.env.LOCAL_REVIEW_PAIR_TRACE && fs.existsSync(process.env.LOCAL_REVIEW_CAPTURE)
   ? JSON.parse(fs.readFileSync(process.env.LOCAL_REVIEW_CAPTURE, "utf8"))
   : [];
+if (process.env.LOCAL_REVIEW_PAIR_TRACE) {
+  fs.appendFileSync(process.env.LOCAL_REVIEW_PAIR_TRACE, JSON.stringify({ args, prompt, proofScratchDir: process.env.CLAWSWEEPER_PROOF_SCRATCH_DIR, hasGitHubToken: Boolean(process.env.GH_TOKEN || process.env.GITHUB_TOKEN) }) + "\\n");
+}
 captures.push({
   hasPreviousReview: prompt.includes('"previousClawSweeperReview"'),
   hasPriorFinding: prompt.includes(${JSON.stringify(priorFindingTitle)}),
   previousReviewedSha: prompt.match(/"reviewedSha":\\s*"([^"]+)"/)?.[1] ?? null,
 });
-fs.writeFileSync(process.env.LOCAL_REVIEW_CAPTURE, JSON.stringify(captures));
+if (!process.env.LOCAL_REVIEW_PAIR_TRACE) fs.writeFileSync(process.env.LOCAL_REVIEW_CAPTURE, JSON.stringify(captures));
 if (process.env.LOCAL_REVIEW_FAIL === "1") {
   process.stderr.write("deterministic local review failure\\n");
   process.exit(1);
 }
-process.stdout.write(fs.readFileSync(process.env.LOCAL_REVIEW_DECISION, "utf8") + "\\n");
+const responses = JSON.parse(fs.readFileSync(process.env.LOCAL_REVIEW_DECISION, "utf8"));
+const selected = Array.isArray(responses)
+  ? responses[args[args.indexOf("--model") + 1] === "fixture-two" ? 1 : 0]
+  : responses;
+process.stdout.write(JSON.stringify(selected) + "\\n");
 `,
   );
+}
+
+export function prepareReviewRange(dir: string) {
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: dir });
+  writeFileSync(join(dir, "AGENTS.md"), "Keep this checkout read-only.\n");
+  for (const revision of ["base", "change"]) {
+    writeFileSync(
+      join(dir, "file.txt"),
+      "Review fixture content for the " + revision + " revision.\n",
+    );
+    git("add", ".");
+    git("commit", "-qm", revision);
+    if (revision === "base") git("branch", "base-ref");
+  }
+  return [
+    "review",
+    "--local-range",
+    "--target-repo",
+    "openclaw/clawsweeper",
+    "--target-dir",
+    dir,
+    "--base",
+    "base-ref",
+    "--output-retention",
+    "none",
+    "--result-format",
+    "json",
+  ];
 }

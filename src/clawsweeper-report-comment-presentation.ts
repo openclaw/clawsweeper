@@ -1,3 +1,5 @@
+import { independentReviewConflicts, independentReviewValue } from "./independent-reviews.js";
+import { reportForIndependentReview } from "./review-record.js";
 import type {
   CloseReason,
   ProductFixScope,
@@ -654,6 +656,15 @@ function renderKeepOpenCommentFromReport(
   );
 }
 
+function boundedPairSection(value: string, maxBytes: number): string {
+  const suffix = "\n\n[Publication excerpt; full original retained in the stored review record.]";
+  if (Buffer.byteLength(value, "utf8") <= maxBytes) return value;
+  const bytes = Buffer.from(value);
+  let end = maxBytes - Buffer.byteLength(suffix);
+  while (end > 0 && (bytes[end]! & 0xc0) === 0x80) end -= 1;
+  return bytes.subarray(0, end).toString("utf8") + suffix;
+}
+
 export function renderReviewCommentFromReport(
   markdown: string,
   reason: CloseReason,
@@ -673,6 +684,144 @@ export function renderReviewCommentFromReport(
     ]
       .filter(Boolean)
       .join("\n\n");
+  }
+  if (reviewDecision.independentReviews) {
+    const reviews = reviewDecision.independentReviews;
+    const readiness =
+      frontMatterValue(markdown, "type") === "pull_request"
+        ? pullRequestReviewReadinessFromReport(markdown, options.destination)
+        : undefined;
+    const conflicts = independentReviewConflicts(reviews);
+    const history = reviewHistoryForRender(
+      markdown,
+      options.previousReviewCommentBody,
+      options.destination,
+    );
+    const historyBlock = renderReviewHistorySection(history, options.destination);
+    const combinedFindings = collapsedDetailsBlock("Combined attributed findings", [
+      "Full review comments:",
+      "",
+      ...reviews.flatMap((review) => {
+        const lines = review.decision.reviewFindings.map((finding) =>
+          neutralizeReviewControlMarkers(
+            neutralizeOwnedSectionSpoofing(
+              reviewFindingSummaryLine({
+                ...finding,
+                title: `Reviewer ${review.reviewer}: ${finding.title}`,
+              }),
+            ),
+          ),
+        );
+        return lines.length ? [boundedPairSection(lines.join("\n"), 5 * 1024)] : [];
+      }),
+      ...(reviews.every((review) => !review.decision.reviewFindings.length) ? ["None."] : []),
+    ]);
+    const body = [
+      frontMatterValue(markdown, "review_status") === "complete"
+        ? `Codex review: two independent reviews complete; readiness ${readiness?.state ?? "not applicable"}.`
+        : "ClawSweeper review: did not complete due to Codex infrastructure failure.",
+      "No model consolidation, consensus or semantic deduplication. Reviewer judgments remain attributed; close and work automation are disabled for this mode.",
+      ...(readiness
+        ? [
+            "## Merge readiness",
+            publicMergeReadinessBlock(
+              readiness.state,
+              "Both ordinary policies must pass; no generated consensus.",
+              readiness.items.length,
+              readiness.maintainerDecisionPending,
+              readiness.headSha ?? "",
+            ),
+            "## Before merge",
+            publicBeforeMergeBlock(readiness.items),
+          ]
+        : []),
+      "## Typed disagreements",
+      conflicts.length
+        ? conflicts
+            .map(
+              (path) =>
+                `- ${path}: ${reviews.map((review) => `Reviewer ${review.reviewer} = ${JSON.stringify(independentReviewValue(review.decision, path)) ?? "absent"}`).join("; ")}`,
+            )
+            .join("\n")
+        : "None in the defined typed fields; this is not semantic agreement.",
+      ...reviews.flatMap((review) => [
+        `## Reviewer ${review.reviewer}`,
+        `Requested model: ${review.requestedModel}. Executed model: unverified. Status: ${review.status}.`,
+        renderReviewCommentFromReport(
+          reportForIndependentReview(markdown, review),
+          review.decision.closeReason,
+          {
+            ...(options.destination ? { destination: options.destination } : {}),
+            suppressAutomationMarkers: true,
+          },
+        ),
+      ]),
+      combinedFindings,
+      historyBlock,
+      reviewFreshnessText(markdown, history.totalCompletedCycles + 1),
+      ...(options.suppressAutomationMarkers || options.destination === "local-history"
+        ? []
+        : [reviewAutomationMarkersFromReport(markdown, readiness, options)]),
+      options.destination === "local-history" ? "" : reviewVersionMarkerFromReport(markdown),
+    ];
+    let publicBody = body.filter(Boolean).join("\n\n");
+    if (Buffer.byteLength(publicBody, "utf8") > 56 * 1024) {
+      const checklist: string[] = [];
+      let remaining = 6144;
+      for (const item of readiness?.items ?? []) {
+        let line = publicBeforeMergeBlock([item]);
+        if (Buffer.byteLength(line) > 768)
+          line = publicBeforeMergeBlock([
+            {
+              state: item.state,
+              label: item.label,
+              detail: Array.from(item.detail).slice(0, 120).join("") + "… See stored review.",
+            },
+          ]);
+        if (Buffer.byteLength(line) > remaining) continue;
+        checklist.push(line);
+        remaining -= Buffer.byteLength(line) + 1;
+      }
+      if (readiness && checklist.length < readiness.items.length)
+        checklist.push(
+          "Resolve additional requirements in the stored review record before merging.",
+        );
+      publicBody = [
+        body[0],
+        "No model consolidation or consensus. Close and work automation are disabled for this mode.",
+        readiness ? `## Merge readiness\n\n${readiness.state}` : "",
+        ...(checklist.length ? ["## Before merge", checklist.join("\n")] : []),
+        "Publication excerpts follow; full original decisions remain in the stored review record.",
+        ...reviews.map((review) => {
+          const decision = review.decision.maintainerDecision;
+          return [
+            `## Reviewer ${review.reviewer}`,
+            `Requested model: ${review.requestedModel}. Executed model: unverified. Status: ${review.status}.`,
+            "Publication excerpt; full original retained in the stored review record.",
+            ...(decision?.required
+              ? [
+                  `Maintainer decision: ${publicInlineText(Array.from(decision.question).slice(0, 240).join(""))}`,
+                ]
+              : []),
+          ].join("\n\n");
+        }),
+        combinedFindings,
+        historyBlock,
+        reviewFreshnessText(markdown, history.totalCompletedCycles + 1),
+        ...(options.suppressAutomationMarkers || options.destination === "local-history"
+          ? []
+          : [reviewAutomationMarkersFromReport(markdown, readiness, options)]),
+        options.destination === "local-history" ? "" : reviewVersionMarkerFromReport(markdown),
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+    }
+    if (options.destination === "local-history" && !options.suppressAutomationMarkers) {
+      const sha = readiness ? readiness.headSha : frontMatterValue(markdown, "main_sha");
+      const reviewedAt = markerAttributeValue(frontMatterValue(markdown, "reviewed_at") ?? "");
+      return `${publicBody}\n\n<!-- clawsweeper-verdict:local sha=${markerAttributeValue(sha ?? "unknown")} reviewed_at=${reviewedAt} -->`;
+    }
+    return publicBody;
   }
   if (reason === "oversized_pull_request") {
     return [
@@ -725,6 +874,7 @@ export function renderReviewCommentFromReport(
         })
       : renderKeepOpenCommentFromReport(markdown, options, reviewReadiness);
   if (options.destination === "local-history") {
+    if (options.suppressAutomationMarkers) return body.trimEnd();
     // History needs the reviewed revision and time, without a hosted automation verdict.
     const sha = reviewReadiness ? reviewReadiness.headSha : frontMatterValue(markdown, "main_sha");
     const reviewedAt = markerAttributeValue(frontMatterValue(markdown, "reviewed_at") ?? "");

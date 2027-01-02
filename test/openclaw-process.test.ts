@@ -35,6 +35,10 @@ function fakeOpenclaw(root: string): string {
     `#!/usr/bin/env node
 const fs = require("node:fs");
 const path = require("node:path");
+if (process.argv[2] === "sandbox") {
+  fs.writeFileSync(process.env.OPENCLAW_TEST_RECORD + ".cleanup", JSON.stringify({ args: process.argv.slice(2), stateDir: process.env.OPENCLAW_STATE_DIR, count: fs.existsSync(process.env.OPENCLAW_TEST_RECORD + ".cleanup") ? JSON.parse(fs.readFileSync(process.env.OPENCLAW_TEST_RECORD + ".cleanup", "utf8")).count + 1 : 1 }));
+  process.exit(process.env.OPENCLAW_TEST_CLEANUP_FAIL === "1" ? 1 : 0);
+}
 const record = {
   args: process.argv.slice(2),
   stateDir: process.env.OPENCLAW_STATE_DIR,
@@ -45,6 +49,8 @@ const record = {
   env: {
     GITHUB_TOKEN: process.env.GITHUB_TOKEN ?? null,
     GH_TOKEN: process.env.GH_TOKEN ?? null,
+    COPILOT_GITHUB_TOKEN: process.env.COPILOT_GITHUB_TOKEN ?? null,
+    COPILOT_GITHUB_DOMAIN: process.env.COPILOT_GITHUB_DOMAIN ?? null,
     CLAWSWEEPER_WEBHOOK_SECRET: process.env.CLAWSWEEPER_WEBHOOK_SECRET ?? null,
     CLAWSWEEPER_APP_PRIVATE_KEY: process.env.CLAWSWEEPER_APP_PRIVATE_KEY ?? null,
     KIMI_API_KEY: process.env.KIMI_API_KEY ?? null,
@@ -152,6 +158,7 @@ test("OpenClaw process emits isolated config and invocation, joins payloads, and
   const binary = fakeOpenclaw(root);
   try {
     const result = runOpenclawProcess({
+      localReview: true,
       label: "Review #42",
       prompt: "Inspect this patch.",
       model: "kimi/kimi-for-coding",
@@ -184,7 +191,12 @@ test("OpenClaw process emits isolated config and invocation, joins payloads, and
     assert.equal(record.prompt, "Inspect this patch.");
     assert.deepEqual(record.config, {
       agents: {
-        defaults: { skipBootstrap: true, sandbox: { mode: "off" }, timeoutSeconds: 13 },
+        defaults: {
+          skipBootstrap: true,
+          contextInjection: "never",
+          sandbox: { mode: "off" },
+          timeoutSeconds: 13,
+        },
       },
       plugins: { slots: { memory: "none" } },
       tools: {
@@ -236,6 +248,7 @@ test("OpenClaw checkout inspection requires structured read evidence", () => {
   try {
     const result = runOpenclawProcess({
       label: "checkout-inspection",
+      sandboxOpenClaw: true,
       prompt: "Read the challenged line.",
       model: "openai/test",
       cwd: root,
@@ -258,8 +271,10 @@ test("OpenClaw checkout inspection requires structured read evidence", () => {
     assert.equal(record.config.agents.defaults.contextInjection, "never");
     assert.deepEqual(record.config.tools, {
       allow: ["read"],
-      fs: { workspaceOnly: true },
-      exec: { host: "gateway", mode: "deny" },
+      fs: { workspaceOnly: false },
+      exec: { host: "sandbox", mode: "deny" },
+      elevated: { enabled: false },
+      sandbox: { tools: { allow: ["read"] } },
     });
 
     const wrongText = runOpenclawProcess({
@@ -713,6 +728,7 @@ test("OpenClaw subprocess env strips workflow credentials and keeps provider key
       CLAWSWEEPER_RUNNER: "openclaw",
     });
     const result = runOpenclawProcess({
+      localReview: true,
       label: "env-allowlist",
       prompt: JSON.stringify(capability),
       model: "kimi/k3",
@@ -999,3 +1015,257 @@ setInterval(() => {}, 1000);
     }
   },
 );
+
+function sandboxFixture(t: import("node:test").TestContext) {
+  const root = mkdtempSync(join(tmpdir(), "review-sandbox-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const recordPath = join(root, "record.json");
+  const binary = fakeOpenclaw(root);
+  function run(
+    model: string,
+    env: NodeJS.ProcessEnv = {},
+    options: Partial<Parameters<typeof runOpenclawProcess>[0]> = {},
+    status = 0,
+  ) {
+    const result = runOpenclawProcess({
+      label: "fixture",
+      model,
+      cwd: root,
+      timeoutMs: 10000,
+      prompt: "Review\n\n## Output schema\n{}",
+      ...options,
+      env: {
+        ...process.env,
+        CLAWSWEEPER_OPENCLAW_BIN: binary,
+        OPENCLAW_TEST_RECORD: recordPath,
+        ...env,
+      },
+    });
+    assert.equal(result.status, status, result.error?.message);
+    return { record: JSON.parse(readFileSync(recordPath, "utf8")), result };
+  }
+  return { root, recordPath, run };
+}
+const copilotModel = "github-copilot/gpt-5.6-sol";
+test("Copilot tools isolate proof, use offline Docker and tear down once", (t) => {
+  const { run, root, recordPath } = sandboxFixture(t);
+  const input = join(root, "input");
+  const { record } = run(copilotModel, {
+    COPILOT_GITHUB_TOKEN: "host-only",
+    CLAWSWEEPER_PROOF_INPUT_DIR: input,
+    CLAWSWEEPER_PROOF_SCRATCH_DIR: join(root, "proof"),
+  });
+  assert.match(record.prompt, /read-only at \/proof/);
+  assert.match(record.prompt, /leave exec workdir unset/);
+  assert.doesNotMatch(record.prompt, /use \/review as the exec working directory/);
+  assert.ok(
+    record.prompt.endsWith(
+      "Return only the requested JSON object with no Markdown or surrounding commentary.",
+    ),
+  );
+  const sandbox = record.config.agents.defaults.sandbox;
+  assert.equal(sandbox.mode, "all");
+  assert.equal(sandbox.backend, "docker");
+  assert.equal(sandbox.scope, "session");
+  assert.equal(sandbox.workspaceAccess, "none");
+  assert.equal(sandbox.docker.network, "none");
+  assert.equal(sandbox.docker.readOnlyRoot, true);
+  assert.deepEqual(sandbox.docker.capDrop, ["ALL"]);
+  assert.deepEqual(sandbox.docker.env, {});
+  assert.deepEqual(sandbox.docker.binds, [`${root}:/review:ro`, `${input}:/proof:ro`]);
+  assert.deepEqual(record.config.tools.allow, [
+    "read",
+    "exec",
+    "process",
+    "write",
+    "edit",
+    "apply_patch",
+  ]);
+  assert.equal(record.config.tools.exec.host, "sandbox");
+  assert.equal(record.config.tools.elevated.enabled, false);
+  assert.equal(record.env.COPILOT_GITHUB_TOKEN, "host-only");
+  const cleanup = JSON.parse(readFileSync(recordPath + ".cleanup", "utf8"));
+  assert.deepEqual(cleanup.args, ["sandbox", "recreate", "--all", "--force"]);
+  assert.equal(cleanup.stateDir, record.stateDir);
+  assert.equal(cleanup.count, 1);
+  assert.equal(existsSync(record.stateDir), false);
+  assert.equal(sandbox.workspaceRoot, join(root, "proof"));
+});
+test("Copilot binds inspection to the challenged file and fails closed on cleanup", (t) => {
+  const { run } = sandboxFixture(t);
+  for (const path of ["/review/tracked.txt", "/review/other.txt"]) {
+    const { record } = run(
+      copilotModel,
+      {
+        OPENCLAW_TEST_READ_PATH: path,
+        OPENCLAW_TEST_STDOUT: JSON.stringify({ payloads: [{ text: "challenge" }] }),
+      },
+      { checkoutInspection: { expectedText: "challenge", expectedPath: "tracked.txt" } },
+      path.endsWith("/tracked.txt") ? 0 : 1,
+    );
+    assert.deepEqual(record.config.tools.allow, ["read"]);
+    assert.equal(record.config.tools.exec.mode, "deny");
+  }
+  const { record, result } = run(copilotModel, { OPENCLAW_TEST_CLEANUP_FAIL: "1" }, {}, 1);
+  assert.match(result.error?.message ?? "", /cleanup failed/);
+  try {
+    assert.equal(existsSync(record.stateDir), true);
+    assert.equal(existsSync(join(record.stateDir, "prompt.md")), false);
+    assert.equal(existsSync(join(record.stateDir, "openclaw.json")), false);
+  } finally {
+    rmSync(record.stateDir, { recursive: true, force: true });
+    rmSync(record.config.agents.defaults.sandbox.workspaceRoot, { recursive: true, force: true });
+  }
+});
+test("terminated OpenClaw worker invokes production sandbox teardown before exit", async () => {
+  const root = mkdtempSync(join(tmpdir(), "clawsweeper-sandbox-cancel-test-"));
+  try {
+    const binary = join(root, "cli.cjs"),
+      ready = join(root, "ready"),
+      cleanup = join(root, "cleanup");
+    writeFileSync(
+      binary,
+      `#!/usr/bin/env node\nconst fs=require('node:fs');if(process.argv[2]==='sandbox'){fs.writeFileSync(${JSON.stringify(cleanup)},JSON.stringify(process.argv.slice(2)));process.exit(0);}fs.writeFileSync(${JSON.stringify(ready)},'ready');setInterval(()=>{},1000);`,
+      { mode: 0o700 },
+    );
+    const options = join(root, "options.json");
+    writeFileSync(
+      options,
+      JSON.stringify({
+        command: binary,
+        args: ["agent"],
+        cleanupSandbox: true,
+        timeoutMs: 20000,
+        resultPath: join(root, "result.json"),
+        stdoutPath: join(root, "out"),
+        stderrPath: join(root, "err"),
+        tailBytes: 4096,
+        maxOutputFileBytes: 8192,
+      }),
+    );
+    const child = spawn(process.execPath, [OPENCLAW_PROCESS_WORKER_PATH, options], {
+      stdio: "ignore",
+    });
+    const exit = new Promise<number | null>((resolve) => child.once("exit", resolve));
+    for (let i = 0; i < 200 && !existsSync(ready); i++)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(existsSync(ready), true);
+    child.kill("SIGTERM");
+    assert.equal(await exit, 0);
+    assert.deepEqual(JSON.parse(readFileSync(cleanup, "utf8")), [
+      "sandbox",
+      "recreate",
+      "--all",
+      "--force",
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("hosted reviewers get only their selected credentials and sandbox tools", (t) => {
+  const { run, root } = sandboxFixture(t);
+  for (const model of [copilotModel, "openai/test", "kimi/k3"]) {
+    const copilot = model === copilotModel;
+    const { record } = run(
+      model,
+      {
+        GH_TOKEN: "synthetic-gh",
+        GITHUB_TOKEN: "synthetic-github",
+        COPILOT_GITHUB_TOKEN: "synthetic-copilot",
+        COPILOT_GITHUB_DOMAIN: "example.ghe.com",
+        KIMI_API_KEY: "synthetic-kimi",
+        OPENAI_API_KEY: "synthetic-openai",
+      },
+      { sandboxOpenClaw: true },
+    );
+    assert.equal(record.env.COPILOT_GITHUB_DOMAIN, copilot ? "example.ghe.com" : null);
+    assert.equal(record.env.GITHUB_TOKEN, null);
+    assert.equal(
+      record.env.COPILOT_GITHUB_TOKEN,
+      model.startsWith("github-copilot/") ? "synthetic-copilot" : null,
+    );
+    assert.equal(
+      record.env.OPENAI_API_KEY,
+      model.startsWith("openai/") ? "synthetic-openai" : null,
+    );
+    assert.equal(record.env.KIMI_API_KEY, model.startsWith("kimi/") ? "synthetic-kimi" : null);
+    assert.equal(record.env.GH_TOKEN, null);
+    const sandbox = record.config.agents.defaults.sandbox;
+    assert.equal(sandbox.mode, "all");
+    assert.equal(sandbox.docker.network, "none");
+    assert.deepEqual(sandbox.docker.env, {});
+    assert.deepEqual(sandbox.docker.binds, [`${root}:/review:ro`]);
+    assert.equal(record.config.tools.exec.host, "sandbox");
+    assert.equal(record.config.tools.elevated.enabled, false);
+    assert.doesNotMatch(JSON.stringify(record.config), /synthetic-/);
+    assert.equal(existsSync(record.stateDir), false);
+    assert.equal(existsSync(sandbox.workspaceRoot), false);
+  }
+  assert.equal(
+    run(copilotModel, { COPILOT_GITHUB_TOKEN: undefined, GH_TOKEN: "workflow" }).record.env
+      .COPILOT_GITHUB_TOKEN,
+    null,
+  );
+});
+test(
+  "Windows batch launcher supports both worker and fallback sandbox cleanup",
+  { skip: process.platform !== "win32" },
+  () => {
+    const root = mkdtempSync(join(tmpdir(), "clawsweeper launcher space-"));
+    try {
+      const script = fakeOpenclaw(root);
+      const launcher = join(root, "openclaw.cmd");
+      writeFileSync(launcher, `@echo off\r\n"${process.execPath}" "${script}" %*\r\n`);
+      const recordPath = join(root, "record.json");
+      const result = runOpenclawProcess({
+        label: "windows-cleanup",
+        prompt: "Review",
+        model: "github-copilot/test",
+        cwd: root,
+        timeoutMs: 10000,
+        env: {
+          ...process.env,
+          CLAWSWEEPER_OPENCLAW_BIN: launcher,
+          OPENCLAW_TEST_RECORD: recordPath,
+        },
+      });
+      assert.equal(result.status, 0, result.error?.message);
+      assert.deepEqual(JSON.parse(readFileSync(recordPath + ".cleanup", "utf8")).args, [
+        "sandbox",
+        "recreate",
+        "--all",
+        "--force",
+      ]);
+      assert.equal(existsSync(JSON.parse(readFileSync(recordPath, "utf8")).stateDir), false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test("custom routes accept direct and aliased keys without unrelated credentials", (t) => {
+  const { run } = sandboxFixture(t);
+  for (const direct of ["synthetic-custom", undefined]) {
+    const { record } = run("custom/test", {
+      OPENAI_API_KEY: direct,
+      CLAWSWEEPER_OPENCLAW_OPENAI_KEY: "synthetic-custom",
+      KIMI_API_KEY: "unrelated",
+      CLAWSWEEPER_OPENCLAW_PROVIDERS_JSON: JSON.stringify({
+        custom: {
+          apiKey: "${OPENAI_API_KEY}",
+          baseUrl: "https://example.invalid",
+          models: [{ id: "test" }],
+        },
+        kimi: {
+          apiKey: "${KIMI_API_KEY}",
+          baseUrl: "https://example.invalid",
+          models: [{ id: "k3" }],
+        },
+      }),
+    });
+    assert.deepEqual(Object.keys(record.config.models.providers), ["custom"]);
+    assert.equal(record.env.OPENAI_API_KEY, "synthetic-custom");
+    assert.equal(record.env.KIMI_API_KEY, null);
+  }
+});

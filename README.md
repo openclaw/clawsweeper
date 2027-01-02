@@ -600,6 +600,11 @@ pnpm run audit -- --target-repo openclaw/openclaw --max-pages 250 --sample-limit
 pnpm run reconcile -- --target-repo openclaw/openclaw --dry-run
 ```
 
+Add `--review-models MODEL_A,MODEL_B` to `review` for two parallel, independent
+reviews in one advisory report. With `CLAWSWEEPER_RUNNER=openclaw`, use
+`provider/model` IDs, including `github-copilot/model`. Omit the flag for the
+usual single review. Older readers cannot load paired review records.
+
 Advisory exact local issue/PR review:
 
 For Codex users, the repo-local skill `$local-clawsweeper-review` wraps this

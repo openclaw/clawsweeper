@@ -1,0 +1,1 @@
+- Run two independent reviews in parallel with `--review-models`, including Copilot via OpenClaw. Thanks @karkarl and @RomneyDa.

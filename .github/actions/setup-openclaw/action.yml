@@ -10,6 +10,9 @@ inputs:
       source at that ref instead of installing the npm package. Bridges
       features that have landed on main but not yet shipped in a release.
     default: ""
+  copilot-sandbox:
+    description: Build and validate the selected trusted CLI's mandatory Copilot tool sandbox.
+    default: "false"
 runs:
   using: composite
   steps:
@@ -79,3 +82,18 @@ runs:
         "$launcher" --version
       env:
         INPUTS_OPENCLAW_SOURCE_REF: ${{ inputs['openclaw-source-ref'] }}
+
+    - name: Prepare mandatory Copilot tool sandbox
+      if: ${{ env.CLAWSWEEPER_RUNNER == 'openclaw' && inputs['copilot-sandbox'] == 'true' }}
+      shell: bash
+      env:
+        WORKFLOW_ACTION_PATH: ${{ github.action_path }}
+        INPUTS_OPENCLAW_SOURCE_REF: ${{ inputs['openclaw-source-ref'] }}
+      run: |
+        set -euo pipefail
+        if [ -n "$INPUTS_OPENCLAW_SOURCE_REF" ]; then
+          export CLAWSWEEPER_OPENCLAW_PACKAGE_ROOT="$HOME/.clawsweeper-repair/openclaw-source/checkout"
+        else
+          export CLAWSWEEPER_OPENCLAW_PACKAGE_ROOT="$(npm root -g)/openclaw"
+        fi
+        bash "$WORKFLOW_ACTION_PATH/sandbox.sh"

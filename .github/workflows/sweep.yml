@@ -700,6 +700,9 @@ jobs:
 
       - uses: ./.github/actions/setup-openclaw
         if: ${{ steps.claim-exact-review-queue.outputs.claimed == 'true' && steps.live-item.outputs.proceed == 'true' && steps.live-item.outputs.oversized != 'true' && steps.reserve-exact-review-lease.outputs.status == 'posted' }}
+        with:
+          openclaw-source-ref: ${{ env.CLAWSWEEPER_RUNNER == 'openclaw' && steps.target.outputs.ambient_copilot == 'true' && '549595ba6d2e089cf880d185e10a51cb3e64c987' || '' }}
+          copilot-sandbox: ${{ env.CLAWSWEEPER_RUNNER == 'openclaw' && steps.target.outputs.ambient_copilot == 'true' && 'true' || 'false' }}
 
       # Preliminary labels stay visible while the source review runs. This short
       # phase joins before hydration; no label writer races the final publisher.

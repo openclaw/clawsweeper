@@ -1,5 +1,6 @@
 import { localHistoryDisabled, openLocalHistory } from "./local-review-history.js";
 import { agentRunner } from "./agent-runner.js";
+import { independentReviewModels } from "./independent-reviews.js";
 import { reviewBodyWithoutPreflight } from "./review-preflight-body.js";
 import { readPrAdmissionInput } from "./clawsweeper-pr-admission-input.js";
 import { existsSync, readFileSync, unlinkSync } from "node:fs";
@@ -220,7 +221,11 @@ export function prepareReviewCommand(args: Args, dependencies: PrepareReviewDepe
     const itemsDir = resolve(stringArg(args.items_dir, defaultItemsDir()));
     const batchSize = numberArg(args.batch_size, DEFAULT_PLAN_BATCH_SIZE);
     const maxPages = numberArg(args.max_pages, 250);
-    const model = stringArg(args.codex_model, DEFAULT_CODEX_MODEL);
+    const requestedModels = independentReviewModels(args);
+    const reviewModels = requestedModels?.length === 2 ? requestedModels : undefined;
+    const selectedModel = requestedModels?.length === 1 ? requestedModels[0] : undefined;
+    const model = selectedModel ?? stringArg(args.codex_model, DEFAULT_CODEX_MODEL);
+    const openclawModel = agentRunner() === "openclaw" ? selectedModel : undefined;
     rejectRetiredCodexProfileArgs(
       args,
       "item reviews; set the CLAWSWEEPER_REASONING_EFFORT and CLAWSWEEPER_SERVICE_TIER repository variables",
@@ -391,7 +396,11 @@ export function prepareReviewCommand(args: Args, dependencies: PrepareReviewDepe
       }
       throw error;
     }
-    const reviewPolicy = reviewPolicyHash({ model, sandboxMode });
+    const reviewPolicy = reviewPolicyHash({
+      model,
+      sandboxMode,
+      ...(reviewModels ? { reviewModels, runner: agentRunner() } : {}),
+    });
     const explicitDispatch = isExplicitReviewDispatch(
       args,
       itemNumber !== undefined || itemNumbers !== undefined,
@@ -414,6 +423,9 @@ export function prepareReviewCommand(args: Args, dependencies: PrepareReviewDepe
       batchSize,
       maxPages,
       model,
+      reviewModels,
+      reviewTreeOptions: requestedModels ? { reviewModels: requestedModels } : {},
+      openclawModel,
       sandboxMode,
       timeoutMs,
       expectedSourceRevision,

@@ -915,7 +915,7 @@ test("workspace temporary roots use private external scan staging and clean it",
   const f = fixture(t);
   const receipt = join(f.root, "scan-root");
   const scratch = join(f.cwd, "scratch");
-  const cache = mkdtempSync(join(homedir(), ".clawsweeper-scan-cache-test-"));
+  const cache = realpathSync(mkdtempSync(join(homedir(), ".clawsweeper-scan-cache-test-")));
   t.after(() => rmSync(cache, { recursive: true, force: true }));
   mkdirSync(scratch);
   useFakeScanner(t, `fs.writeFileSync(${JSON.stringify(receipt)}, path.dirname(inputDir));`);

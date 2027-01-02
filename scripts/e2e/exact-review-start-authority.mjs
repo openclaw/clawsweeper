@@ -147,6 +147,7 @@ cat "$PROOF_ROOT/pull.json"
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   const replacements = {
     target_repo: "example/project",
+    ambient_copilot: "false",
     item_number: "1",
     target_checkout_dir: "target",
     codex_timeout_ms: "10000",

@@ -151,10 +151,11 @@ const PRIVATE_REVIEW_RESULT_POOL_BYTES = 4 * 1024 * 1024;
 const PRIVATE_REVIEW_MEDIA_DOWNLOAD_BYTES = 32 * 1024 * 1024;
 const PRIVATE_REVIEW_MEDIA_DERIVED_BYTES = 8 * 1024 * 1024;
 const PRIVATE_REVIEW_METADATA_BYTES = 4 * 1024 * 1024;
+export const REVIEW_OUTPUT_SCHEMA_MAX_BYTES = 64 * 1024;
 const REVIEW_OUTPUT_GLOBAL_MAX_FILES = 7;
 const REVIEW_OUTPUT_SUMMARY_OWNER_FILES = 1;
-const REVIEW_OUTPUT_PRIVATE_ITEM_MAX_FILES = 19;
-const REVIEW_OUTPUT_DEBUG_ITEM_MAX_FILES = 20;
+const REVIEW_OUTPUT_PRIVATE_ITEM_MAX_FILES = 20;
+const REVIEW_OUTPUT_DEBUG_ITEM_MAX_FILES = 21;
 
 export function reviewOutputSelection(
   args: Args,
@@ -404,6 +405,7 @@ export function reviewOutputItemBudget(
   retention: ReviewOutputRetention,
   itemCount: number,
 ): {
+  schemaFileBytes: number;
   promptFileBytes: number;
   resultFileBytes: number;
   streamFileBytes: number;
@@ -419,6 +421,7 @@ export function reviewOutputItemBudget(
   }
   if (retention === "debug") {
     return {
+      schemaFileBytes: REVIEW_OUTPUT_SCHEMA_MAX_BYTES,
       promptFileBytes: Math.floor(DEBUG_REVIEW_PROMPT_POOL_BYTES / itemCount),
       resultFileBytes: Math.floor(DEBUG_REVIEW_RESULT_POOL_BYTES / itemCount),
       streamFileBytes: Math.min(
@@ -427,20 +430,22 @@ export function reviewOutputItemBudget(
       ),
       mediaDownloadBytes: 64 * 1024 * 1024,
       mediaDerivedBytes: 16 * 1024 * 1024,
-      metadataBytes: PRIVATE_REVIEW_METADATA_BYTES,
+      metadataBytes: PRIVATE_REVIEW_METADATA_BYTES - REVIEW_OUTPUT_SCHEMA_MAX_BYTES,
       reportsBytes: DEBUG_REVIEW_REPORTS_MAX_BYTES,
     };
   }
   const budget = {
+    schemaFileBytes: REVIEW_OUTPUT_SCHEMA_MAX_BYTES,
     promptFileBytes: 0,
     resultFileBytes: PRIVATE_REVIEW_RESULT_POOL_BYTES,
     streamFileBytes: PRIVATE_REVIEW_STREAM_POOL_BYTES / 2,
     mediaDownloadBytes: PRIVATE_REVIEW_MEDIA_DOWNLOAD_BYTES,
     mediaDerivedBytes: PRIVATE_REVIEW_MEDIA_DERIVED_BYTES,
-    metadataBytes: PRIVATE_REVIEW_METADATA_BYTES,
+    metadataBytes: PRIVATE_REVIEW_METADATA_BYTES - REVIEW_OUTPUT_SCHEMA_MAX_BYTES,
     reportsBytes: TRANSIENT_REVIEW_REPORTS_MAX_BYTES,
   };
   const allocatedBytes =
+    budget.schemaFileBytes +
     budget.streamFileBytes * 2 +
     budget.resultFileBytes +
     budget.reportsBytes +
@@ -503,11 +508,22 @@ export function createReviewOutputBudget(
 export function configureReviewOutputItems(
   budget: ReviewOutputBudget,
   itemCount: number,
+  reviewsPerItem: 1 | 2 = 1,
 ): ReturnType<typeof reviewOutputItemBudget> {
-  const item = reviewOutputItemBudget(budget.retention, itemCount);
-  const liveItems = budget.retention === "debug" ? itemCount : 1;
+  const ordinary = reviewOutputItemBudget(budget.retention, itemCount);
+  // Independent reviews share the existing model pools; media/report allowances
+  // and aggregate caps stay unchanged. Both outputs must fit before media starts.
+  const item = {
+    ...ordinary,
+    metadataBytes: ordinary.metadataBytes - (reviewsPerItem - 1) * ordinary.schemaFileBytes,
+    promptFileBytes: Math.floor(ordinary.promptFileBytes / reviewsPerItem),
+    resultFileBytes: Math.floor(ordinary.resultFileBytes / reviewsPerItem),
+    streamFileBytes: Math.floor(ordinary.streamFileBytes / reviewsPerItem),
+  };
+  const liveItems = (budget.retention === "debug" ? itemCount : 1) * reviewsPerItem;
   const modelBytes =
-    liveItems * (item.promptFileBytes + item.resultFileBytes + item.streamFileBytes * 2);
+    liveItems *
+    (item.schemaFileBytes + item.promptFileBytes + item.resultFileBytes + item.streamFileBytes * 2);
   budget.item = item;
   budget.mediaMaxBytes = Math.max(
     0,
@@ -517,7 +533,9 @@ export function configureReviewOutputItems(
     0,
     budget.maxFiles -
       REVIEW_OUTPUT_GLOBAL_MAX_FILES -
-      (budget.retention === "debug" ? itemCount * 6 : 4 + itemCount),
+      (budget.retention === "debug"
+        ? itemCount * (2 + 5 * reviewsPerItem)
+        : 5 * reviewsPerItem + itemCount),
   );
   return item;
 }
@@ -553,6 +571,7 @@ export function writeReviewOutput(
 export function reviewOutputMediaLimits(
   budget: ReviewOutputBudget,
   root: string,
+  reserveStaging = false,
 ): {
   downloadBytes: number;
   derivedBytes: number;
@@ -586,22 +605,30 @@ export function reviewOutputMediaLimits(
   }
   // Preserve the non-media pools before admitting another download/transcode.
   // Limits describe retained managed output, not a disk quota for child processes.
-  const remaining = Math.max(
+  // Sandbox workers share one additional read-only staging copy.
+  const metadataBytes = Math.max(
     0,
-    Math.min(budget.mediaMaxBytes - existingBytes - mediaBytes, budget.maxBytes - totals.bytes),
+    budget.item.metadataBytes -
+      [...budget.metadata.keys()].reduce((sum, path) => sum + (inventory.get(path) ?? 0), 0),
+  );
+  const copies = reserveStaging ? 2 : 1;
+  const remaining = Math.floor(
+    Math.max(
+      0,
+      Math.min(budget.mediaMaxBytes - existingBytes - mediaBytes, budget.maxBytes - totals.bytes) -
+        (reserveStaging ? metadataBytes : 0),
+    ) / copies,
   );
   const downloadBytes = Math.min(budget.item.mediaDownloadBytes, Math.floor(remaining * 0.8));
   return {
     downloadBytes,
     derivedBytes: Math.min(budget.item.mediaDerivedBytes, remaining - downloadBytes),
-    metadataBytes: Math.max(
-      0,
-      budget.item.metadataBytes -
-        [...budget.metadata.keys()].reduce((sum, path) => sum + (inventory.get(path) ?? 0), 0),
-    ),
-    files: Math.max(
-      0,
-      Math.min(budget.mediaMaxFiles - existingFiles - mediaFiles, budget.maxFiles - totals.files),
+    metadataBytes,
+    files: Math.floor(
+      Math.max(
+        0,
+        Math.min(budget.mediaMaxFiles - existingFiles - mediaFiles, budget.maxFiles - totals.files),
+      ) / copies,
     ),
   };
 }
@@ -697,32 +724,43 @@ function outputInventoryTotals(inventory: ReadonlyMap<string, number>): {
   };
 }
 
-export function reviewOutputFilePeak(retention: ReviewOutputRetention, itemCount: number): number {
+export function reviewOutputFilePeak(
+  retention: ReviewOutputRetention,
+  itemCount: number,
+  reviewsPerItem: 1 | 2 = 1,
+): number {
   if (!Number.isInteger(itemCount) || itemCount < 1 || itemCount > REVIEW_OUTPUT_MAX_ITEMS) {
     throw new UserFacingCommandError(
       `Review output budgets support 1-${REVIEW_OUTPUT_MAX_ITEMS} items per invocation.`,
     );
   }
   if (retention === "debug") {
-    return REVIEW_OUTPUT_GLOBAL_MAX_FILES + REVIEW_OUTPUT_DEBUG_ITEM_MAX_FILES * itemCount;
+    return (
+      REVIEW_OUTPUT_GLOBAL_MAX_FILES +
+      (REVIEW_OUTPUT_DEBUG_ITEM_MAX_FILES + 5 * (reviewsPerItem - 1)) * itemCount
+    );
   }
   if (retention === "summary") {
     return (
       REVIEW_OUTPUT_GLOBAL_MAX_FILES +
       REVIEW_OUTPUT_SUMMARY_OWNER_FILES +
       REVIEW_OUTPUT_PRIVATE_ITEM_MAX_FILES +
+      5 * (reviewsPerItem - 1) +
       itemCount -
       1
     );
   }
-  return REVIEW_OUTPUT_GLOBAL_MAX_FILES + REVIEW_OUTPUT_PRIVATE_ITEM_MAX_FILES;
+  return (
+    REVIEW_OUTPUT_GLOBAL_MAX_FILES + REVIEW_OUTPUT_PRIVATE_ITEM_MAX_FILES + 5 * (reviewsPerItem - 1)
+  );
 }
 
 export function assertReviewOutputFilePeak(
   retention: ReviewOutputRetention,
   itemCount: number,
+  reviewsPerItem: 1 | 2 = 1,
 ): void {
-  const peak = reviewOutputFilePeak(retention, itemCount);
+  const peak = reviewOutputFilePeak(retention, itemCount, reviewsPerItem);
   const maxFiles =
     retention === "debug" ? DEBUG_REVIEW_OUTPUT_MAX_FILES : TRANSIENT_REVIEW_OUTPUT_MAX_FILES;
   if (peak > maxFiles) {
@@ -745,14 +783,21 @@ export function pruneReviewOutputItem(options: {
   const codexWorkDir = assertOwnedOutputPath(artifactDir, options.codexWorkDir);
   const proofScratchDir = assertOwnedOutputPath(artifactDir, options.proofScratchDir);
   const reportPath = assertOwnedOutputPath(artifactDir, options.reportPath);
-  const itemPrefix = join(codexWorkDir, String(options.itemNumber));
-  for (const path of [
-    `${itemPrefix}.prompt.md`,
-    `${itemPrefix}.json`,
-    `${itemPrefix}.1.codex.stdout.log`,
-    `${itemPrefix}.1.codex.stderr.log`,
+  for (const workDir of [
+    codexWorkDir,
+    join(codexWorkDir, "reviewer-1"),
+    join(codexWorkDir, "reviewer-2"),
   ]) {
-    rmSync(path, { force: true });
+    const itemPrefix = join(workDir, String(options.itemNumber));
+    for (const path of [
+      `${itemPrefix}.prompt.md`,
+      `${itemPrefix}.schema.json`,
+      `${itemPrefix}.json`,
+      `${itemPrefix}.1.codex.stdout.log`,
+      `${itemPrefix}.1.codex.stderr.log`,
+    ])
+      rmSync(path, { force: true });
+    if (workDir !== codexWorkDir) removeDirectoryIfEmpty(workDir);
   }
   rmSync(proofScratchDir, { recursive: true, force: true });
   if (options.retention === "none") rmSync(reportPath, { force: true });

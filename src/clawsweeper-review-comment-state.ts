@@ -655,8 +655,9 @@ export function durableReviewCausalIdentityFromBody(
     attr("reviewed_at") === version.reviewedAt &&
     attr("lease_owner") === leaseOwner &&
     attr("lease_comment_id") === leaseCommentId;
+  const advisory = verdict?.startsWith("<!-- clawsweeper-verdict:advisory ");
   const matchingVerdict =
-    sameReview && verdict?.startsWith("<!-- clawsweeper-verdict:needs-human ");
+    sameReview && (advisory || verdict?.startsWith("<!-- clawsweeper-verdict:needs-human "));
   const released = sameReview ? attr("handback") : undefined;
   const since = attr("handoff_reviewed_at");
   const handback: PrHandback | undefined =
@@ -687,7 +688,9 @@ export function durableReviewCausalIdentityFromBody(
     (priorKind === "ready_for_maintainer_look" ||
       priorKind === "waiting_on_maintainer" ||
       priorKind === "needs_maintainer_proof_decision") &&
-    verdict?.match(/^<!-- clawsweeper-verdict:(needs-changes|needs-human|human-review) /) &&
+    verdict?.match(
+      /^<!-- clawsweeper-verdict:(needs-changes|needs-human|human-review|advisory) /,
+    ) &&
     priorSha &&
     /^[0-9a-f]{40}$/.test(priorSha) &&
     priorSha !== versionHeadSha &&
@@ -705,7 +708,9 @@ export function durableReviewCausalIdentityFromBody(
     ["proof", "blocked", "maintainer_decision"].includes(attr("hold") ?? "");
   const assignedToMaintainer =
     typedAssignment ||
-    (state === "ready" && boundVerdict && verdict?.startsWith("<!-- clawsweeper-verdict:pass "));
+    (state === "ready" &&
+      boundVerdict &&
+      (advisory || verdict?.startsWith("<!-- clawsweeper-verdict:pass ")));
   const legacyAssignment =
     state === "blocked" && legacyDecision && (verdicts.length === 0 || boundVerdict);
   const validSince =

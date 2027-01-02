@@ -27,6 +27,7 @@ import { parseArgs } from "../dist/clawsweeper-args.js";
 import {
   assertActiveReviewOutputBudget,
   assertTransientReviewOutputBudget,
+  configureReviewOutputItems,
   createReviewOutputBudget,
   createReviewOutputWriter,
   createTransientReviewOutput,
@@ -348,16 +349,18 @@ test("per-item budgets stay within their aggregate pools", () => {
   for (const retention of ["none", "summary"] as const) {
     const transient = reviewOutputItemBudget(retention, 64);
     assert.deepEqual(transient, {
+      schemaFileBytes: 64 * 1024,
       promptFileBytes: 0,
       resultFileBytes: 4 * 1024 * 1024,
       streamFileBytes: 16 * 1024 * 1024,
       mediaDownloadBytes: 32 * 1024 * 1024,
       mediaDerivedBytes: 8 * 1024 * 1024,
-      metadataBytes: 4 * 1024 * 1024,
+      metadataBytes: 4 * 1024 * 1024 - 64 * 1024,
       reportsBytes: 16 * 1024 * 1024,
     });
     assert.equal(
-      transient.streamFileBytes * 2 +
+      transient.schemaFileBytes +
+        transient.streamFileBytes * 2 +
         transient.resultFileBytes +
         transient.reportsBytes +
         transient.mediaDownloadBytes +
@@ -471,7 +474,11 @@ test("sequential debug media shares remaining bytes and files before curl or ffm
     writeFileSync(existing, "");
     const item = reviewOutputItemBudget("debug", 3);
     const reserved =
-      3 * (item.promptFileBytes + item.resultFileBytes + item.streamFileBytes * 2) +
+      3 *
+        (item.schemaFileBytes +
+          item.promptFileBytes +
+          item.resultFileBytes +
+          item.streamFileBytes * 2) +
       item.metadataBytes +
       item.reportsBytes;
     truncateSync(existing, 1024 * 1024 * 1024 - reserved - 100);
@@ -651,7 +658,13 @@ test("64-item none, summary, and debug runs respect live file peaks and preserve
         const proofScratchDir = join(codexWorkDir, "proof-scratch", String(itemNumber));
         mkdirSync(proofScratchDir, { recursive: true });
         writeFileSync(reportPath, `report ${itemNumber}\n`);
-        for (const suffix of ["prompt.md", "json", "1.codex.stdout.log", "1.codex.stderr.log"]) {
+        for (const suffix of [
+          "prompt.md",
+          "schema.json",
+          "json",
+          "1.codex.stdout.log",
+          "1.codex.stderr.log",
+        ]) {
           writeFileSync(join(codexWorkDir, `${itemNumber}.${suffix}`), `${suffix}\n`);
         }
         for (let proof = 0; proof < 14; proof += 1) {
@@ -682,7 +695,7 @@ test("64-item none, summary, and debug runs respect live file peaks and preserve
       assert.ok(evidence.every((digest) => /^[0-9a-f]{64}$/.test(digest)));
       assert.equal(
         countFiles(root),
-        retention === "none" ? 7 : retention === "summary" ? 7 + 1 + 64 : 7 + 64 * 20,
+        retention === "none" ? 7 : retention === "summary" ? 7 + 1 + 64 : 7 + 64 * 21,
       );
       if (retention !== "debug") assert.equal(existsSync(join(root, "codex")), false);
     }
@@ -1042,4 +1055,77 @@ test("legacy explicit-path failures report compatibility retention in JSON", () 
     console.log = original;
   }
   assert.equal(JSON.parse(lines.join("")).retention, "debug");
+});
+
+test("independent review output prunes both ordinary streams without removing another item", () => {
+  const root = mkdtempSync(join(tmpdir(), "clawsweeper-pair-prune-"));
+  try {
+    const codexWorkDir = join(root, "codex");
+    const proofScratchDir = join(codexWorkDir, "proof-scratch", "42");
+    mkdirSync(proofScratchDir, { recursive: true });
+    const reportPath = join(root, "42.md");
+    writeFileSync(reportPath, "report");
+    for (const reviewer of [1, 2]) {
+      const work = join(codexWorkDir, `reviewer-${reviewer}`);
+      mkdirSync(work);
+      for (const suffix of [
+        "prompt.md",
+        "schema.json",
+        "json",
+        "1.codex.stdout.log",
+        "1.codex.stderr.log",
+      ]) {
+        writeFileSync(join(work, `42.${suffix}`), "bounded output");
+      }
+      writeFileSync(join(work, "43.json"), "other item");
+    }
+    pruneReviewOutputItem({
+      artifactDir: root,
+      codexWorkDir,
+      proofScratchDir,
+      reportPath,
+      itemNumber: 42,
+      retention: "summary",
+    });
+    assert.equal(countFiles(root), 3); // report + the two other-item results
+    for (const reviewer of [1, 2])
+      assert.equal(
+        readFileSync(join(codexWorkDir, `reviewer-${reviewer}`, "43.json"), "utf8"),
+        "other item",
+      );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("two independent reviews reserve shared model pools before media admission", () => {
+  const root = mkdtempSync(join(tmpdir(), "clawsweeper-pair-budget-"));
+  try {
+    const budget = createReviewOutputBudget(root, "none");
+    const ordinary = reviewOutputItemBudget("none", 1);
+    const item = configureReviewOutputItems(budget, 1, 2);
+    assert.equal(item.resultFileBytes * 2, ordinary.resultFileBytes);
+    assert.equal(item.streamFileBytes * 2, ordinary.streamFileBytes);
+    const media = join(root, "media");
+    mkdirSync(media);
+    const limits = reviewOutputMediaLimits(budget, media);
+    const staged = reviewOutputMediaLimits(budget, media, true);
+    assert.equal(staged.files, Math.floor(limits.files / 2));
+    assert.ok(
+      (staged.downloadBytes + staged.derivedBytes) * 2 + staged.metadataBytes <=
+        budget.mediaMaxBytes,
+    );
+    assert.equal(limits.downloadBytes, ordinary.mediaDownloadBytes);
+    assert.equal(limits.derivedBytes, ordinary.mediaDerivedBytes);
+    assert.equal(reviewOutputFilePeak("none", 1, 2), reviewOutputFilePeak("none", 1) + 5);
+    mkdirSync(join(root, "debug"));
+    const debug = createReviewOutputBudget(join(root, "debug"), "debug");
+    const singleDebug = reviewOutputItemBudget("debug", 64);
+    const pairDebug = configureReviewOutputItems(debug, 64, 2);
+    assert.equal(pairDebug.promptFileBytes * 2, singleDebug.promptFileBytes);
+    assert.equal(pairDebug.resultFileBytes * 2, singleDebug.resultFileBytes);
+    assert.equal(pairDebug.streamFileBytes * 2, singleDebug.streamFileBytes);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

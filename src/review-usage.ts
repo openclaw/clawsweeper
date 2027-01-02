@@ -125,13 +125,15 @@ function lastRolloutUsage(file: number, size: number): ReviewTokenUsage | null {
 /** Last cumulative total per session, summed only across this review's files. */
 export function readReviewRolloutUsage(options: {
   codexHome: string | undefined;
+  sessionId?: string | null;
   startedAt: number;
   finishedAt: number;
 }): ReviewTokenUsage | null {
   try {
-    if (!options.codexHome) return null;
+    if (!options.codexHome || options.sessionId === null) return null;
     let total: ReviewTokenUsage | null = null;
     for (const path of rolloutFiles(join(options.codexHome, "sessions"))) {
+      if (options.sessionId && !path.endsWith(`-${options.sessionId}.jsonl`)) continue;
       const before = lstatSync(path);
       const modifiedAt = Math.floor(before.mtimeMs);
       if (modifiedAt < options.startedAt || modifiedAt > options.finishedAt) continue;
@@ -162,7 +164,10 @@ export function readReviewRolloutUsage(options: {
   }
 }
 
-export function sumReviewTokenUsage(usages: readonly ReviewTokenUsage[]): ReviewTokenUsage {
+export function sumReviewTokenUsage(
+  usages: readonly (ReviewTokenUsage | null)[],
+): ReviewTokenUsage | null {
+  if (!usages.length || usages.some((usage) => usage === null)) return null;
   const total: ReviewTokenUsage = {
     input_tokens: 0,
     cached_input_tokens: 0,
@@ -170,23 +175,27 @@ export function sumReviewTokenUsage(usages: readonly ReviewTokenUsage[]): Review
     output_tokens: 0,
     reasoning_output_tokens: 0,
   };
-  for (const usage of usages) for (const field of TOKEN_FIELDS) total[field] += usage[field];
-  return total;
+  for (const usage of usages) {
+    if (!usage) return null;
+    for (const field of TOKEN_FIELDS) total[field] += usage[field];
+  }
+  return Object.values(total).every(tokenCount) ? total : null;
 }
 
 /** Complete the local handoff before callers can terminate the review process. */
 export function appendReviewUsage(options: {
   record: Omit<ReviewUsageRecord, "schema" | "run_id" | "run_attempt" | "usage">;
   codexHome: string | undefined;
+  sessionId?: string | null;
   startedAt: number;
   finishedAt: number;
   env?: NodeJS.ProcessEnv;
 }): ReviewTokenUsage | null {
   const env = options.env ?? process.env;
   const path = env.CLAWSWEEPER_REVIEW_USAGE_PATH;
-  if (!path) return null;
   // The item ledger consumes the same observation even if the optional file handoff fails.
   const usage = readReviewRolloutUsage(options);
+  if (!path) return usage;
   try {
     const record: ReviewUsageRecord = {
       ...options.record,
