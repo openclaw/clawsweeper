@@ -53,7 +53,7 @@ export interface PrClassificationWorkflowOptions {
   waitBeforeRetry?: () => Promise<void>;
 }
 
-type WorkflowResult = Pick<PrClassificationResult, "diagnostic" | "reason"> & {
+type WorkflowResult = Pick<PrClassificationResult, "diagnostic" | "reason" | "schemaReason"> & {
   outcome: string;
   labels: string[];
 };
@@ -253,7 +253,8 @@ async function runPrClassificationAttempt(
             result.outcome +
             " diagnostic=" +
             (result.diagnostic ?? "none") +
-            (result.reason ? " reason=" + result.reason : ""),
+            (result.reason ? " reason=" + result.reason : "") +
+            (result.schemaReason ? " schemaReason=" + result.schemaReason : ""),
         );
       if (guardFailure) throw guardFailure;
       const classification =
@@ -264,6 +265,7 @@ async function runPrClassificationAttempt(
           labels: [],
           ...(result.diagnostic ? { diagnostic: result.diagnostic } : {}),
           ...(result.reason ? { reason: result.reason } : {}),
+          ...(result.schemaReason ? { schemaReason: result.schemaReason } : {}),
           retryable: result.retryable === true,
         };
       phase = "publication";
@@ -427,7 +429,7 @@ export async function prClassificationWorkflowMain(): Promise<void> {
     apiKey: process.env.OPENAI_API_KEY ?? "",
     model: process.env.CLAWSWEEPER_CLASSIFICATION_MODEL ?? "",
   });
-  const { outcome: classification, labels, diagnostic, reason } = result;
+  const { outcome: classification, labels, diagnostic, reason, schemaReason } = result;
   let terminal = [
     "disabled",
     "not_open",
@@ -442,7 +444,9 @@ export async function prClassificationWorkflowMain(): Promise<void> {
   if (reason === "tool-arguments") terminal = "invalid";
   if (diagnostic === "missing-key") terminal = "setup_failure";
   if (diagnostic === "input-scan" && reason !== "findings") terminal = "classification_failure";
-  console.log(JSON.stringify({ classification, labels, terminal, diagnostic, reason }));
+  console.log(
+    JSON.stringify({ classification, labels, terminal, diagnostic, reason, schemaReason }),
+  );
   if (["unavailable", "timeout"].includes(result.outcome)) process.exitCode = 1;
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

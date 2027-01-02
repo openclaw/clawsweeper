@@ -24,6 +24,14 @@ const malformedArguments = new Map([
   ["tool-null", "null"],
   ["tool-array", "[]"],
 ]);
+const invalidAnswers = new Map([
+  ["invalid-enum", { impact: ["private-model-value"], reason: "impact-enum" }],
+  [
+    "duplicate-impact",
+    { impact: ["impact:crash-loop", "impact:crash-loop"], reason: "duplicate-impact" },
+  ],
+  ["contradictory-labels", { impact: ["impact:ux-release-blocker"], reason: "blocker-priority" }],
+]);
 let mode = "classified";
 let largeDiff;
 let refusedToolOutput;
@@ -158,11 +166,7 @@ const server = createServer((request, response) => {
                         text: JSON.stringify({
                           authProviderChange: "none",
                           priority: "P1",
-                          impact: [
-                            mode === "contradictory-labels"
-                              ? "impact:ux-release-blocker"
-                              : "impact:crash-loop",
-                          ],
+                          impact: invalidAnswers.get(mode)?.impact ?? ["impact:crash-loop"],
                         }),
                       },
                     ],
@@ -266,10 +270,6 @@ async function run(name) {
     assert.deepEqual(summary.changedFields, ["body"]);
   }
   if (name === "provider-http") assert.equal(summary.reason, "http-429");
-  if (name === "contradictory-labels") {
-    assert.equal(summary.terminal, "invalid");
-    assert.equal(summary.reason, "answer-schema");
-  }
   if (name === "uncertain-mutation") assert.equal(summary.terminal, "publication_failure");
   if (name === "label-capacity") {
     assert.equal(summary.classification, "label-capacity");
@@ -345,7 +345,7 @@ try {
   for (const scenario of [
     "setup-failure",
     "refusal",
-    "contradictory-labels",
+    ...invalidAnswers.keys(),
     "drift",
     "locked",
     "closed",
@@ -395,6 +395,23 @@ try {
       assert.deepEqual(traces.at(-1).attempts, [1]);
       assert.doesNotMatch(result.stderr, /private-mutation-detail/);
     } else assert.equal(readState().writes.length, 0);
+    const invalid = invalidAnswers.get(scenario);
+    if (invalid) {
+      assert.deepEqual(JSON.parse(result.stdout), {
+        classification: "invalid",
+        labels: [],
+        terminal: "invalid",
+        reason: "answer-schema",
+        schemaReason: invalid.reason,
+      });
+      assert.ok(result.stderr.includes("reason=answer-schema schemaReason=" + invalid.reason));
+      assert.doesNotMatch(
+        result.stderr + JSON.stringify(traces.at(-1)),
+        /private-model-value|authProviderChange/,
+      );
+      assert.equal(traces.at(-1).modelCalls, 2);
+      assert.deepEqual(traces.at(-1).attempts, [1]);
+    }
     if (scenario === "drift") {
       assert.equal(traces.at(-1).modelCalls, 4);
       assert.deepEqual(traces.at(-1).attempts, [1, 2]);

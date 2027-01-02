@@ -196,7 +196,12 @@ Unavailable and timeout outcomes exit 1 but retain `classification: "unavailable
 and `classification: "timeout"` respectively. Malformed model tool arguments report
 `terminal: "invalid"` and `reason: "tool-arguments"` but retain the legacy
 `classification: "unavailable"` and exit 1 without invoking the tool.
-Optional `diagnostic` and `reason` are bounded codes, not provider text. Drift
+Optional `diagnostic` and `reason` are bounded codes, not provider text.
+For `reason: "answer-schema"`, the warning and terminal JSON also report the first
+failed rule as `schemaReason` (for example, `impact-enum`, `duplicate-impact` or
+`blocker-priority`), never the rejected value. Both `classification` and `terminal`
+remain `invalid`; there is no retry or label attempt.
+Drift
 warnings identify the attempt, phase (source acquisition, inference or publication)
 and changed field names only. A recovered warning is not a terminal outcome.
 

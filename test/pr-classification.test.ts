@@ -271,6 +271,36 @@ test("oversized tool output is not sent", async (t) => {
   assert.equal(result.reason, "tool-output");
   assert.equal(calls, 1);
 });
+test("schema failures expose only fixed codes and remain non-retryable", async (t) => {
+  useFakeScanner(t);
+  const valid = { ...classification, authProviderChange: "none" };
+  for (const [value, schemaReason] of [
+    [null, "object-shape"],
+    [{ ...valid, privateField: "private-value" }, "object-shape"],
+    [{ ...valid, authProviderChange: "private-value" }, "auth-provider-change"],
+    [{ ...valid, impact: ["impact:auth-provider"] }, "direct-auth-impact"],
+    [{ ...valid, priority: "private-value" }, "priority-enum"],
+    [{ ...valid, impact: null }, "impact-array"],
+    [{ ...valid, impact: ["private-value"] }, "impact-enum"],
+    [{ ...valid, impact: [...valid.impact, ...valid.impact] }, "duplicate-impact"],
+    [{ ...valid, priority: "unclear" }, "unclear-with-impact"],
+    [{ ...valid, impact: ["impact:ux-release-blocker"] }, "blocker-priority"],
+  ] as const) {
+    let calls = 0;
+    const result = await classifyPullRequest({
+      ...defaults(),
+      fetch: async () => response([++calls === 1 ? tool : answerFor(value)]),
+    });
+    assert.deepEqual(result, {
+      outcome: "invalid",
+      classification: null,
+      usage: { inputTokens: 200, outputTokens: 40 },
+      reason: "answer-schema",
+      schemaReason,
+    });
+    assert.equal(calls, 2);
+  }
+});
 for (const [name, body, outcome] of [
   ["refusal", { status: "completed", output: [{ content: [{ type: "refusal" }] }] }, "refused"],
   ["incomplete", { status: "incomplete", output: [] }, "invalid"],
