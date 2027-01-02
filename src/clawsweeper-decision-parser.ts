@@ -441,6 +441,13 @@ export function createDecisionParser({
       lineStart,
       lineEnd,
     };
+    if (record.reach !== undefined) {
+      finding.reach = requireEnum(
+        record.reach,
+        new Set(["normal_use", "ordinary_failure", "rare_but_irreversible"] as const),
+        `${path}.reach`,
+      );
+    }
     if (record.lateFinding !== undefined) {
       finding.lateFinding = requireBoolean(record.lateFinding, `${path}.lateFinding`);
     }
