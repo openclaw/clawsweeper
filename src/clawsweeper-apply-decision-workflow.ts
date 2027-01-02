@@ -32,6 +32,7 @@ import {
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { reportPublicationPolicy } from "./manual-publication-policy.js";
+import { issueSourceDriftReason } from "./clawsweeper-source-revision.js";
 import {
   assertManualPublicationAuthority,
   ManualPublicationAuthorityTransportError,
@@ -1358,7 +1359,7 @@ export function createApplyDecisionWorkflow(dependencies: CreateApplyDecisionWor
           const reason =
             item.kind === "pull_request"
               ? `live PR head ${exactLeaseDisposition.liveRevision || "unknown"} differs from reviewed head ${exactLeaseDisposition.reportRevision}`
-              : `live issue source revision ${exactLeaseDisposition.liveRevision || "unknown"} differs from reviewed revision ${exactLeaseDisposition.reportRevision}`;
+              : issueSourceDriftReason(exactLeaseDisposition.liveRevision, exactLeaseDisposition.reportRevision);
           if (markApplySkipped("skipped_changed_since_review", reason)) break;
           continue;
         }

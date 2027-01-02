@@ -126,6 +126,16 @@ export function isIgnorableSourceRevisionLabel(label: string) {
   return isIgnorableReviewSourceRevisionLabel(normalizeLabelName(label));
 }
 
+const ISSUE_SOURCE_DRIFT_REASON_PREFIX = "live issue source revision ";
+
+export function issueSourceDriftReason(liveRevision: string, reviewedRevision: string): string {
+  return `${ISSUE_SOURCE_DRIFT_REASON_PREFIX}${liveRevision || "unknown"} differs from reviewed revision ${reviewedRevision}`;
+}
+
+export function isIssueSourceDriftReason(reason: string | undefined): boolean {
+  return reason?.startsWith(ISSUE_SOURCE_DRIFT_REASON_PREFIX) === true;
+}
+
 export function isExactEventSourceRevisionChange(itemKind: Item["kind"], reason: string): boolean {
   if (itemKind === "pull_request") {
     return (
@@ -136,7 +146,7 @@ export function isExactEventSourceRevisionChange(itemKind: Item["kind"], reason:
   }
   return (
     reason.startsWith("issue source revision changed since context capture") ||
-    reason.startsWith("live issue source revision ") ||
+    isIssueSourceDriftReason(reason) ||
     reason === "issue source revision changed while holding the apply mutation lease"
   );
 }
