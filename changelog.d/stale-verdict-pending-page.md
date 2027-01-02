@@ -1,0 +1,1 @@
+- Keep unfinished full pages of stale PR verdicts eligible after a partial maintenance pass, while preserving wraparound and rotation past deferred cleanup.

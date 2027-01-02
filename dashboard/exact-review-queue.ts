@@ -5067,10 +5067,11 @@ export class ExactReviewQueue {
         ...options,
         startAfter,
       });
-      if (!page.size && startAfter) page = await this.storage.list(options);
-      if (page.size === options.limit)
-        this.storage.kv.put(PENDING_COMMENT_SYNC_CURSOR, Array.from(page.keys()).at(-1));
-      else if (startAfter) this.storage.kv.delete(PENDING_COMMENT_SYNC_CURSOR);
+      const wrapped = !page.size && Boolean(startAfter);
+      if (wrapped) page = await this.storage.list(options);
+      const nextCursor = page.size === options.limit ? Array.from(page.keys()).at(-1) : undefined;
+      if (startAfter && (wrapped || !nextCursor))
+        this.storage.kv.delete(PENDING_COMMENT_SYNC_CURSOR);
       const pending: PendingCommentSync[] = [];
       if (retry) page.delete(PENDING_COMMENT_SYNC_PREFIX + retry.number);
       const observations = [...page.values()].sort((a, b) => a.sequence - b.sequence);
@@ -5090,6 +5091,8 @@ export class ExactReviewQueue {
           console.warn("Comment maintenance report unavailable; retaining observation");
         }
       }
+      if (nextCursor && !pending.length)
+        this.storage.kv.put(PENDING_COMMENT_SYNC_CURSOR, nextCursor);
       return json({ ok: true, pending });
     }
 

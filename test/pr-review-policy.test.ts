@@ -408,6 +408,81 @@ test("scheduled maintenance retries an interrupted push across pages without dis
   });
 });
 
+for (const scenario of ["partial page", "wrapped page", "deferred suffix"] as const) {
+  test(`maintenance retains unfinished pushes after a ${scenario}`, async () => {
+    const target = "openclaw/openclaw";
+    const head = "b".repeat(40);
+    const content = report().replace(
+      "type: pull_request",
+      `type: pull_request\ndecision: keep_open\nreview_comment_id: 42\npull_head_sha: ${"a".repeat(40)}`,
+    );
+    const h = createExactReviewAdmissionHarness(() => jsonResponse(pull()));
+    await withExactReviewAdmissionHarness(h, async () => {
+      const pending = async (completed?: unknown, interrupted?: unknown) =>
+        (
+          await h.queue.fetch(
+            new Request("https://queue/github-read-model/pending-comment-sync", {
+              method: "POST",
+              body: JSON.stringify({ repository: target, completed, interrupted }),
+            }),
+          )
+        ).json();
+      const push = (number: number) =>
+        h.queue.fetch(
+          buildExactReviewQueueRequest(
+            `push-${number}`,
+            number,
+            "synchronize",
+            "pull_request",
+            target,
+            { sourceHeadSha: head, sourceHeadVerified: true, sourceAuthoritySeq: number },
+          ),
+        );
+      const numbers =
+        scenario === "partial page"
+          ? Array.from({ length: 41 }, (_, index) => 100 + index)
+          : [120, 121, 122, 140];
+      for (const number of numbers) await publish(h.storage, 1, content, "router", target, number);
+      let expected: number[];
+      if (scenario === "partial page") {
+        for (const number of numbers) await push(number);
+        const first = await pending();
+        assert.deepEqual(
+          first.pending.map((entry: { number: number }) => entry.number),
+          Array.from({ length: 40 }, (_, index) => 100 + index),
+        );
+        await pending(first.pending.slice(0, 4), first.pending[4]);
+        expected = Array.from({ length: 37 }, (_, index) => 104 + index);
+      } else {
+        await h.storage.put("pending-comment-sync-cursor", "pending-comment-sync:139");
+        for (const number of scenario === "wrapped page" ? [120, 121, 122] : [120, 140])
+          await push(number);
+        const first = await pending();
+        assert.deepEqual(
+          first.pending.map((entry: { number: number }) => entry.number),
+          scenario === "wrapped page" ? [120, 121, 122] : [140],
+        );
+        if (scenario === "wrapped page") {
+          await pending(first.pending.slice(0, 1), first.pending[1]);
+          await push(140);
+          expected = [121, 122, 140];
+        } else {
+          await pending([]);
+          expected = [120, 140];
+        }
+      }
+      const resumed = await pending();
+      assert.deepEqual(
+        resumed.pending.map((entry: { number: number }) => entry.number),
+        expected,
+      );
+      await pending(resumed.pending);
+      assert.deepEqual(await pending(), { ok: true, pending: [] });
+      assert.deepEqual(h.dispatched, []);
+    });
+  });
+}
+
 test("queued automatic PR is suppressed if its first answer arrives before dispatch", async () => {
   const h = createExactReviewAdmissionHarness(() => jsonResponse(pull()));
   await withExactReviewAdmissionHarness(h, async () => {
