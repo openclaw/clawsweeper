@@ -1289,6 +1289,12 @@ scheduled stale-PR-only reviews) are left to their exact publication path:
 apply would skip them without examining them, so selecting one would hold the
 comment-sync cursor at that number on every run.
 
+For issues, a comment whose version marker names an older review of different
+source content does not block a newer report when its `updated_at` moves. Status
+edits move that timestamp without publishing a verdict. Apply checks that the
+report still matches the live issue source before this comparison. A newer
+marker, or a marker without a source revision, still blocks the sync.
+
 Review publication requires the exact comment ID, a trusted author, and the
 complete intended body. If the write response cannot verify those facts, a
 fresh byte-preserving read verifies the target. This avoids the GitHub CLI's

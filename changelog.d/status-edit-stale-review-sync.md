@@ -1,0 +1,1 @@
+- Publish a newer issue review when the existing review comment covers older issue content and only its status text was edited later.

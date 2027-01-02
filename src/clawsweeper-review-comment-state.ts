@@ -953,7 +953,8 @@ export function staleReviewCommentSyncReason(
       reportReviewedAtMs !== null &&
       liveCommentUpdatedAtMs !== null &&
       liveCommentUpdatedAtMs > reportReviewedAtMs &&
-      liveReviewedAtMs !== reportReviewedAtMs
+      liveReviewedAtMs !== reportReviewedAtMs &&
+      (!liveRevision || !reportRevision || liveRevision === reportRevision)
     ) {
       return `live durable review comment was published after the local report: comment updated_at=${commentUpdatedAt(existingReviewComment)}, report reviewed_at=${reportReviewedAt}`;
     }
