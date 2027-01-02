@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { issueSourceDriftReason } from "../../dist/clawsweeper-source-revision.js";
 
 import {
   applyContinuationBlocker,
@@ -1014,6 +1015,66 @@ test("workflow utilities flag operator-action skips when every result is blocked
   assert.equal(summary.lanes.closure.skip_reasons.kept_open, 1);
   assert.equal(summary.lanes.closure.skip_reasons.retry_pr_close_coverage_proof, 1);
   assert.equal(summary.lanes.closure.skip_reasons.skipped_pr_close_coverage_proof, 1);
+});
+
+test("workflow utilities separate decided close holds from holds that need work", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "clawsweeper-workflow-"));
+  const reportPath = path.join(root, "apply-report.json");
+  const decidedHolds = [
+    "maintainer decision required: Should this provider be bundled?",
+    "unsponsored feature-request apply policy is disabled",
+    "author_pr_budget_exceeded requires 7 days without current-head commit, status, or check-run activity",
+    "author_pr_budget_exceeded cannot close maintainer-authored pull requests",
+    "unconfirmed_product_direction requires 7 days without source activity before review",
+    "author has 9 open PRs; author PR budget is 15",
+    "linked canonical PR #42 is not cleanly mergeable (blocked); refusing duplicate/superseded auto-close",
+  ];
+  const summarize = (reasons: string[]) => {
+    write(
+      reportPath,
+      JSON.stringify(
+        reasons.map((reason, index) => ({ number: index + 1, action: "kept_open", reason })),
+      ),
+    );
+    return summarizeApplyReport({
+      reportPath,
+      targetRepo: "openclaw/openclaw",
+      mode: "close",
+      processedLimit: 300,
+      closeLimit: 5,
+      cursorRequired: false,
+    });
+  };
+
+  const held = summarize(decidedHolds);
+  assert.equal(held.status, "ok");
+  assert.deepEqual(held.attention_reasons, []);
+  assert.deepEqual(held.skip_reasons, { kept_open: decidedHolds.length });
+  assert.deepEqual(held.next_action_buckets, { maintainer_review: decidedHolds.length });
+
+  const drifted = summarize([
+    ...decidedHolds,
+    issueSourceDriftReason("a".repeat(64), "b".repeat(64)),
+  ]);
+  assert.equal(drifted.status, "needs_attention");
+  assert.deepEqual(drifted.attention_reasons, ["kept_open"]);
+  assert.deepEqual(drifted.next_action_buckets, {
+    maintainer_review: decidedHolds.length,
+    review_refresh: 1,
+  });
+
+  for (const reason of [
+    "apply-time review lease check failed; next apply will retry: HTTP 502",
+    "GitHub rejected priority label sync with Requires authentication",
+    "stalled_unproven_pr requires 14 days without source activity on the current head",
+    "abandoned_pr requires 30 days without source activity on the current head",
+    "unconfirmed_product_direction requires consistent source and review dates to confirm inactivity",
+    "an unrecognized hold",
+  ]) {
+    const unknown = summarize([...decidedHolds, reason]);
+    assert.equal(unknown.status, "needs_attention", reason);
+    assert.equal(unknown.next_action_buckets.inspect, 1, reason);
+  }
 });
 
 test("workflow utilities keep all-benign skip windows quiet", () => {

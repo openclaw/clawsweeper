@@ -13,6 +13,7 @@ import {
 } from "../pr-review-policy.js";
 import { githubReadModelRequestSync } from "../github-webhook-read-model-client.js";
 import { frontMatterValue } from "../report-front-matter.js";
+import { isIssueSourceDriftReason } from "../clawsweeper-source-revision.js";
 import { reportAllowsAutomation } from "../manual-publication-policy.js";
 import { reportReviewDecision } from "../report-review-decision.js";
 import { requireReviewRecord, ReviewRecordFormatError } from "../review-record.js";
@@ -658,7 +659,9 @@ export function applyRequeueReviewItemNumbers(reportPath: string, limit: number)
     selected.push(number);
   };
   for (const entry of actions) {
-    if (entry.action === "skipped_changed_since_review") push(entry);
+    if (entry.action === "skipped_changed_since_review" || isIssueSourceDriftHold(entry)) {
+      push(entry);
+    }
   }
   for (const entry of actions) {
     if (entry.action === "kept_open" && entry.reason === APPLY_REQUEUE_UNVERIFIED_CHECKOUT_REASON) {
@@ -666,6 +669,27 @@ export function applyRequeueReviewItemNumbers(reportPath: string, limit: number)
     }
   }
   return selected;
+}
+
+function isIssueSourceDriftHold(entry: ApplyAction): boolean {
+  return entry.action === "kept_open" && isIssueSourceDriftReason(entry.reason);
+}
+
+const DECIDED_CLOSE_HOLD_REASONS = [
+  /^maintainer decision required: /,
+  /^[a-zA-Z -]+ apply policy is disabled$/,
+  /^author_pr_budget_exceeded requires \d+ days without current-head /,
+  /^unconfirmed_product_direction requires \d+ days without source activity before review$/,
+  /^[a-z_]+ cannot close maintainer-authored /,
+  /^author has \d+ open PRs; author PR budget is \d+$/,
+  /^linked canonical PR #\d+ is not cleanly mergeable \(/,
+];
+
+function isDecidedCloseHold(entry: ApplyAction): boolean {
+  return (
+    entry.action === "kept_open" &&
+    DECIDED_CLOSE_HOLD_REASONS.some((pattern) => pattern.test(entry.reason ?? ""))
+  );
 }
 
 export function applyContinuationBlocker(
@@ -754,6 +778,9 @@ export function summarizeApplyReport(options: ApplyReportSummaryOptions): ApplyR
       "skipped_closed",
       "skipped_not_open",
     ]);
+    if (actions.every((entry) => entry.action !== "kept_open" || isDecidedCloseHold(entry))) {
+      benignSkipReasons.add("kept_open");
+    }
     if (resumableRuntimeBudget) benignSkipReasons.add("skipped_runtime_budget");
     for (const reason of Object.keys(skipReasons).sort()) {
       if (!benignSkipReasons.has(reason) && !attentionReasons.includes(reason)) {
@@ -761,7 +788,9 @@ export function summarizeApplyReport(options: ApplyReportSummaryOptions): ApplyR
       }
     }
   }
-  const nextActions = applySkipNextActions(skipReasons);
+  const nextActions = applySkipNextActions(
+    actions.filter((entry) => !isProductiveApplyAction(entry)),
+  );
 
   const status =
     attentionReasons.length > 0
@@ -874,16 +903,21 @@ function isProductiveApplyAction(entry: ApplyAction): boolean {
   );
 }
 
-function applySkipNextActions(skipReasons: Record<string, number>): ApplySkipNextAction[] {
-  return Object.entries(skipReasons)
-    .filter(([, count]) => Number.isFinite(count) && count > 0)
-    .map(([reason, count]) => applySkipNextAction(reason, count))
-    .sort(
-      (left, right) =>
-        right.count - left.count ||
-        applyNextActionBucketRank(left.bucket) - applyNextActionBucketRank(right.bucket) ||
-        left.reason.localeCompare(right.reason),
-    );
+function applySkipNextActions(skipped: ApplyAction[]): ApplySkipNextAction[] {
+  const grouped = new Map<string, ApplySkipNextAction>();
+  for (const entry of skipped) {
+    const detail = applySkipNextActionDetail(entry);
+    const key = `${entry.action}:${detail.bucket}`;
+    const existing = grouped.get(key);
+    if (existing) existing.count += 1;
+    else grouped.set(key, { reason: entry.action, count: 1, ...detail });
+  }
+  return [...grouped.values()].sort(
+    (left, right) =>
+      right.count - left.count ||
+      applyNextActionBucketRank(left.bucket) - applyNextActionBucketRank(right.bucket) ||
+      left.reason.localeCompare(right.reason),
+  );
 }
 
 function applyNextActionBuckets(actions: ApplySkipNextAction[]): Record<string, number> {
@@ -1028,16 +1062,31 @@ const APPLY_SKIP_NEXT_ACTION_DETAILS: Record<string, ApplySkipNextActionDetail> 
   skipped_closed: alreadyResolvedAction(),
 };
 
-function applySkipNextAction(reason: string, count: number): ApplySkipNextAction {
-  const detail = APPLY_SKIP_NEXT_ACTION_DETAILS[reason] ?? {
-    bucket: "inspect",
-    owner: "maintainer",
-    retryable: false,
-    label: "Inspect skip",
-    summary: "Apply reported an unmapped skip bucket.",
-    next_step: "Inspect the workflow run and add a deterministic mapping if this repeats.",
-  };
-  return { reason, count, ...detail };
+function applySkipNextActionDetail(entry: ApplyAction): ApplySkipNextActionDetail {
+  if (isIssueSourceDriftHold(entry)) {
+    return APPLY_SKIP_NEXT_ACTION_DETAILS.skipped_changed_since_review!;
+  }
+  if (isDecidedCloseHold(entry)) {
+    return {
+      bucket: "maintainer_review",
+      owner: "maintainer",
+      retryable: false,
+      label: "Decided hold",
+      summary: "A close policy or an open maintainer decision keeps the item open.",
+      next_step:
+        "Answer the maintainer decision, or leave the item open until the policy allows it.",
+    };
+  }
+  return (
+    APPLY_SKIP_NEXT_ACTION_DETAILS[entry.action] ?? {
+      bucket: "inspect",
+      owner: "maintainer",
+      retryable: false,
+      label: "Inspect skip",
+      summary: "Apply reported an unmapped skip bucket.",
+      next_step: "Inspect the workflow run and add a deterministic mapping if this repeats.",
+    }
+  );
 }
 
 function maintainerDecisionAction(): ApplySkipNextActionDetail {

@@ -1,3 +1,4 @@
+import { issueSourceDriftReason } from "./clawsweeper-source-revision.js";
 import type { CreateApplyDecisionWorkflowDependencies } from "./clawsweeper-apply-dependencies.js";
 import { trimMiddle } from "./clawsweeper-text.js";
 import type { AcquiredReviewStartLease, Item } from "./clawsweeper-types.js";
@@ -218,7 +219,7 @@ export function createApplyLeaseGuards({
             ? `${subject} changed while holding the apply mutation lease`
             : changed
               ? `${subject} changed since context capture or during the apply-time review lease check; next apply will retry`
-              : `live issue source revision ${headSha} differs from reviewed revision ${reportReviewRevision}`,
+              : issueSourceDriftReason(headSha, reportReviewRevision ?? "unknown"),
         };
       }
       const state = reviewStartLeaseStateForComments(leaseComments, comment, headSha, held);

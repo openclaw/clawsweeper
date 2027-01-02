@@ -1,0 +1,1 @@
+- Re-review issues whose scheduled close was held because they changed after the review, and stop flagging apply health when every hold is a close policy or an open maintainer decision.

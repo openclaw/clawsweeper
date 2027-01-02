@@ -107,6 +107,12 @@ test("product-direction age holds need valid ordered timestamps", () => {
     const block = unconfirmedProductDirectionAgeBlock({ createdAt }, sourceAt, reviewedAt, now);
     assert.ok(block);
     assert.equal(block.closePolicyHoldVerified, expected);
+    if (createdAt === old) {
+      assert.equal(
+        block.reason.endsWith("days without source activity before review"),
+        expected === true,
+      );
+    }
   }
   assert.equal(
     unconfirmedProductDirectionAgeBlock(

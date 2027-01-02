@@ -17,6 +17,7 @@ import {
 import { createServer } from "node:http";
 import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
+import { issueSourceDriftReason } from "../dist/clawsweeper-source-revision.js";
 import YAML from "yaml";
 import { AGENT_INPUT_SCAN_FAILURE_REASONS } from "../dist/exact-review-failure-reason.js";
 import { DEFAULT_EXACT_REVIEW_HEARTBEAT_GRACE_MS } from "../dashboard/exact-review-read-model.ts";
@@ -6532,6 +6533,46 @@ test("exact review publication enqueue passes only on a 2xx status with a queued
       name === "superseded",
       name,
     );
+  }
+});
+
+test("apply drift requeue refreshes issue closes the scheduled lease guard kept open", () => {
+  const root = mkdtempSync(tmpPrefix);
+  try {
+    const reportPath = join(root, "apply-report.json");
+    const drift = issueSourceDriftReason("a".repeat(64), "b".repeat(64));
+    writeFileSync(
+      reportPath,
+      JSON.stringify([
+        { number: 201, action: "kept_open", reason: "review lacks verified local checkout access" },
+        { number: 202, action: "kept_open", reason: "maintainer decision required: Ship it?" },
+        { number: 203, action: "kept_open", reason: drift },
+        {
+          number: 204,
+          action: "kept_open",
+          reason:
+            "issue source revision changed since context capture or during the apply-time review lease check; next apply will retry",
+        },
+        { number: 205, action: "skipped_changed_since_review", reason: "updated_at changed" },
+        { number: 203, action: "kept_open", reason: drift },
+      ]),
+      "utf8",
+    );
+    const selected = execFileSync(
+      process.execPath,
+      [
+        "dist/repair/workflow-utils.js",
+        "apply-requeue-review-item-numbers",
+        "--report",
+        reportPath,
+        "--limit",
+        "10",
+      ],
+      { encoding: "utf8" },
+    );
+    assert.equal(selected, "203,205,201");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });
 
