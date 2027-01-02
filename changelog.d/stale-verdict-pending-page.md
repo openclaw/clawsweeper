@@ -1,0 +1,1 @@
+- Keep unexamined PR pushes eligible on the next comment-maintenance pass instead of skipping to a newer page when the writer runs out of time.

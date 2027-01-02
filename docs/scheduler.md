@@ -1278,6 +1278,8 @@ next item in numeric cursor order first. If that item is the retry, it runs
 only once. Default manual maintenance preserves that selected order;
 explicit item requests retain their numeric normalization. Reading a page
 or exhausting the writer's time budget does not consume unexamined pushes.
+The pending-push cursor stays on a page while eligible pushes remain, so its
+unexamined tail stays ahead of later pages after a partial checkpoint.
 After the checkpoint, only terminal results acknowledge their matching
 pending deliveries; a newer push survives an old acknowledgement. The
 existing live apply guards remain the authority to retire a verdict or

@@ -408,6 +408,57 @@ test("scheduled maintenance retries an interrupted push across pages without dis
   });
 });
 
+test("maintenance retains unexamined pushes before moving to the next page", async () => {
+  const target = "openclaw/openclaw";
+  const head = "b".repeat(40);
+  const content = report().replace(
+    "type: pull_request",
+    `type: pull_request
+decision: keep_open
+review_comment_id: 42
+pull_head_sha: ${"a".repeat(40)}`,
+  );
+  const h = createExactReviewAdmissionHarness(() => jsonResponse(pull()));
+  await withExactReviewAdmissionHarness(h, async () => {
+    const pending = async (completed?: unknown, interrupted?: unknown) =>
+      (
+        await h.queue.fetch(
+          new Request("https://queue/github-read-model/pending-comment-sync", {
+            method: "POST",
+            body: JSON.stringify({ repository: target, completed, interrupted }),
+          }),
+        )
+      ).json();
+    for (let number = 100; number <= 140; number++) {
+      await publish(h.storage, 1, content, "router", target, number);
+      await h.queue.fetch(
+        buildExactReviewQueueRequest(
+          `push-${number}`,
+          number,
+          "synchronize",
+          "pull_request",
+          target,
+          { sourceHeadSha: head, sourceHeadVerified: true, sourceAuthoritySeq: number },
+        ),
+      );
+    }
+    const first = await pending();
+    assert.deepEqual(
+      first.pending.map((entry: { number: number }) => entry.number),
+      Array.from({ length: 40 }, (_, index) => 100 + index),
+    );
+    await pending(first.pending.slice(0, 4), first.pending[4]);
+    const resumed = await pending();
+    assert.deepEqual(
+      resumed.pending.map((entry: { number: number }) => entry.number),
+      Array.from({ length: 37 }, (_, index) => 104 + index),
+    );
+    await pending(resumed.pending);
+    assert.deepEqual(await pending(), { ok: true, pending: [] });
+    assert.deepEqual(h.dispatched, []);
+  });
+});
+
 test("queued automatic PR is suppressed if its first answer arrives before dispatch", async () => {
   const h = createExactReviewAdmissionHarness(() => jsonResponse(pull()));
   await withExactReviewAdmissionHarness(h, async () => {
