@@ -997,6 +997,7 @@ export const REVIEW_FINDING_SCHEMA_KEYS = new Set([
   "lineStart",
   "lineEnd",
   "lateFinding",
+  "reach",
 ]);
 export const LIKELY_OWNER_SCHEMA_KEYS = new Set([
   "person",

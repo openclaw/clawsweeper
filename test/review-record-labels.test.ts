@@ -661,7 +661,7 @@ test("author budget guards and promotion facts prefer recorded proof and rating"
 test("pause or close recommendations require the recorded review", () => {
   const guards = createApplyGuards({ ghJson, ghPaged, targetRepo });
   const { pullRequestClosePromotion } = createPullRequestClosePromotion(
-    guards.pullRequestHeadActivity,
+    guards.lowSignalUnmergeablePrApplyBlockReasonSafe,
   );
   const legacy = pullRequestReport();
   const option = {

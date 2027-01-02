@@ -265,6 +265,11 @@ test("runtime prompt renders only the applicable PR review instructions", () => 
   assert.doesNotMatch(firstReview, /This PR is maintainer-authored|Re-review: when the context/);
   assert.match(firstReview, /Trace new or expanded test setup through helpers/);
   assert.match(firstReview, /report all supported independent defects together/);
+  assert.match(firstReview, /Simplest solution \(settle this before findings\)/);
+  assert.match(firstReview, /look at how other open-source harnesses solve the same user need/);
+  assert.match(firstReview, /Simpler never means losing shipped behavior, saved data, upgrades/);
+  assert.match(firstReview, /Set priority by who hits it in practice/);
+  assert.match(firstReview, /Rarity never excuses irreversible data loss/);
   assert.doesNotMatch(firstReview, /Limit test setup advice|Reconcile prior advice/);
   assert.match(firstReview, /Authority chain, inside the existing outputs/);
   assert.match(firstReview, /Keep repository-managed locale PRs open/);
@@ -279,7 +284,7 @@ test("runtime prompt renders only the applicable PR review instructions", () => 
   assert.match(followUp, /This PR is maintainer-authored/);
   assert.match(followUp, /exempt from the contributor proof requirement/);
   assert.match(followUp, /Re-review: when the context/);
-  assert.match(followUp, /Verify fixes, regressions and missed blockers/);
+  assert.match(followUp, /add a new finding only if it is P0 or P1/);
   assert.match(followUp, /Report a test that passes despite a concrete fault/);
   assert.doesNotMatch(followUp, /Trace new or expanded test setup through helpers/);
   const sha = "a".repeat(40);
@@ -300,7 +305,7 @@ test("runtime prompt renders only the applicable PR review instructions", () => 
   }
   assert.doesNotMatch(reviewPrompt("issue"), /Group confirmed variants by repair/);
   for (const prompt of [followUp, comparable]) {
-    assert.match(prompt, /Report all current blockers together, even on unchanged code/);
+    assert.match(prompt, /Report new P2s only where a later commit introduced them/);
     assert.match(
       prompt,
       /`coverage[.]findings[.]status` is `truncated`.*Report the blocker without a late label/,
@@ -333,7 +338,7 @@ test("runtime prompt renders only the applicable PR review instructions", () => 
   ]) {
     const prompt = withPrior(unavailable);
     assert.doesNotMatch(prompt, /Trace new or expanded test setup through helpers/);
-    assert.match(prompt, /Verify fixes, regressions and missed blockers/);
+    assert.match(prompt, /Verify fixes and regressions, so each round gets shorter/);
     assert.match(prompt, /omit the suggestion everywhere, including rank-ups/);
   }
   assert.doesNotMatch(followUp, /For this external PR, real-behavior proof gates merge/);

@@ -8,7 +8,8 @@ import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 const source = process.cwd();
 const productHoldProof = process.env.PROOF_PRODUCT_DIRECTION_HOLD === "1";
-const lowSignalHoldProof = process.env.PROOF_LOW_SIGNAL_HOLD === "1";
+const stalePromotionHoldProof = process.env.PROOF_STALE_PROMOTION_HOLD === "1";
+const lowSignalHoldProof = stalePromotionHoldProof || process.env.PROOF_LOW_SIGNAL_HOLD === "1";
 const promotionHoldProof = process.env.PROOF_PROMOTION_HOLD === "1";
 const holdProof =
   productHoldProof ||
@@ -31,9 +32,8 @@ assert.equal(
   0,
   "use an empty output directory for isolated ledger and fixture state",
 );
-const { workPlanCandidateReport, reportWithSyncedReviewComment } = await import(
-  pathToFileURL(join(source, "test/helpers.ts"))
-);
+const { workPlanCandidateReport, stalePullRequestReport, reportWithSyncedReviewComment } =
+  await import(pathToFileURL(join(source, "test/helpers.ts")));
 const { itemSourceRevisionSha256 } = await import(
   pathToFileURL(join(source, "dist/clawsweeper-source-revision.js"))
 );
@@ -205,8 +205,9 @@ for (const kind of productHoldProof || lowSignalHoldProof || promotionHoldProof
     };
     // Keep labels already synchronized so this replay isolates comment publication.
     // Label writes remain forbidden by the HTTP peer below.
-    const proofReport = (fields) =>
-      workPlanCandidateReport(
+    const proofReport = (fields) => {
+      if (stalePromotionHoldProof) return stalePullRequestReport(fields);
+      return workPlanCandidateReport(
         fields,
         productHoldProof
           ? {
@@ -234,24 +235,27 @@ for (const kind of productHoldProof || lowSignalHoldProof || promotionHoldProof
             ? { mergeRiskLabels: ["merge-risk: 🚨 security-boundary"] }
             : {},
       );
+    };
     if (productHoldProof && variant === "missing-evidence") issue.created_at = "invalid";
     if (productHoldProof && variant === "young-pr")
       issue.created_at = new Date(now - 10 * 86400000).toISOString();
-    const promotionFields = promotionHoldProof
-      ? {
-          decision: "keep_open",
-          action_taken: "kept_open",
-          close_reason: "none",
-          merge_risk_options: JSON.stringify([
-            {
-              title: "Pause this branch",
-              body: "A maintainer can pause it.",
-              category: "pause_or_close",
-              recommended: true,
-            },
-          ]),
-        }
-      : {};
+    const promotionFields = stalePromotionHoldProof
+      ? { decision: "keep_open", action_taken: "kept_open", close_reason: "none" }
+      : promotionHoldProof
+        ? {
+            decision: "keep_open",
+            action_taken: "kept_open",
+            close_reason: "none",
+            merge_risk_options: JSON.stringify([
+              {
+                title: "Pause this branch",
+                body: "A maintainer can pause it.",
+                category: "pause_or_close",
+                recommended: true,
+              },
+            ]),
+          }
+        : {};
     const labelReport = proofReport({ type: kind, reviewed_at: reportAt, ...promotionFields });
     const labelDecision = reportReviewDecision(labelReport);
     const labelNames =
@@ -299,6 +303,13 @@ for (const kind of productHoldProof || lowSignalHoldProof || promotionHoldProof
       reviewed_at: reportAt,
       item_updated_at: reportAt,
       item_source_revision: revision,
+      ...(stalePromotionHoldProof
+        ? {
+            review_human_activity_revision: hash(
+              JSON.stringify({ source: revision, timeline: [] }),
+            ),
+          }
+        : {}),
       item_snapshot_hash: "reviewed-snapshot",
       ...(kind === "pull_request" ? { review_activity_cursor: emptyActivityCursor } : {}),
       review_lease_owner: owner,
@@ -399,7 +410,8 @@ for (const kind of productHoldProof || lowSignalHoldProof || promotionHoldProof
       },
       base: { sha: "b".repeat(40), ref: "main", repo: { full_name: targetRepo } },
       draft: false,
-      mergeable: true,
+      mergeable: !stalePromotionHoldProof,
+      ...(stalePromotionHoldProof ? { mergeable_state: "dirty" } : {}),
       merged: false,
       additions: 1,
       deletions: 1,
@@ -524,7 +536,20 @@ for (const kind of productHoldProof || lowSignalHoldProof || promotionHoldProof
             });
       }
       if (holdProof && req.method === "GET" && path === prefix + "/actions/runs")
-        return send({ total_count: 0, workflow_runs: [] });
+        return send(
+          stalePromotionHoldProof
+            ? {
+                total_count: 1,
+                workflow_runs: [
+                  {
+                    event: "pull_request",
+                    pull_requests: [{ number }],
+                    created_at: issue.created_at,
+                  },
+                ],
+              }
+            : { total_count: 0, workflow_runs: [] },
+        );
       if (req.method === "GET" && path === prefix + "/rules/branches/main") return send([]);
       if (req.method === "GET" && path === prefix + "/commits/" + head + "/status")
         return send({ state: "pending", statuses: [], total_count: 0 });
@@ -557,7 +582,12 @@ for (const kind of productHoldProof || lowSignalHoldProof || promotionHoldProof
         const index = comments.findIndex((comment) => comment.id === Number(match[1]));
         if (index >= 0 && req.method === "GET") return send(comments[index]);
         // The stale replay's producer lease is already gone; owned cleanup ends here.
-        if (staleProof && index < 0 && Number(match[1]) === leaseId && req.method === "GET")
+        if (
+          (staleProof || stalePromotionHoldProof) &&
+          index < 0 &&
+          Number(match[1]) === leaseId &&
+          req.method === "GET"
+        )
           return send({ message: "Not Found" }, 404);
         if (promotionHoldProof && Number(match[1]) === leaseId && req.method === "GET")
           return index < 0 ? send({ message: "Not Found" }, 404) : send(comments[index]);
@@ -704,6 +734,7 @@ for (const kind of productHoldProof || lowSignalHoldProof || promotionHoldProof
     const expected =
       variant === "candidate" ? "review_comment_synced" : "skipped_stale_review_comment_sync";
     const resultingBody = comments.find((comment) => comment.id === 6161755396)?.body;
+    writeFileSync(join(root, "review-comment.md"), resultingBody ?? "");
     const result = {
       name,
       code,
@@ -783,6 +814,35 @@ for (const kind of productHoldProof || lowSignalHoldProof || promotionHoldProof
           resultingBody,
           /closing this|clawsweeper-(?:verdict:close|action:close)/i,
         );
+      }
+    } else if (stalePromotionHoldProof) {
+      assert.equal(code, 0, stderr + stdout);
+      assert.equal(patches.length, variant === "changed-source" ? 0 : 1, JSON.stringify(result));
+      assert.ok(!actions.some(({ action }) => action === "closed"));
+      if (variant === "baseline") {
+        assert.equal(actions[0]?.action, "skipped_low_signal_live_guard");
+        assert.match(resultingBody, /Close this stale PR:.*no human follow-up/);
+      } else if (variant === "candidate") {
+        assert.equal(actions[0]?.action, "review_comment_synced", JSON.stringify(result));
+        assert.ok(resultingBody.includes(reportReviewDecision(report).summary));
+        assert.doesNotMatch(
+          resultingBody,
+          /Close this stale PR|no human follow-up|clawsweeper-action:close-required/i,
+        );
+        const saved = batchOutcome.plan.operations.find(
+          ({ path }) => path === `records/openclaw-openclaw/items/${number}.md`,
+        );
+        assert.ok(saved);
+        const publishedReport = Buffer.from(saved.contentBase64, "base64").toString("utf8");
+        assert.equal(reportReviewDecision(publishedReport).decision, "keep_open");
+        assert.equal(
+          reportReviewDecision(publishedReport).summary,
+          reportReviewDecision(report).summary,
+        );
+        assert.equal(batchOutcome?.disposition.routableSyncExpected, true);
+      } else {
+        assert.equal(actions[0]?.action, "skipped_changed_since_review");
+        assert.equal(batchOutcome?.disposition.requeueLatestExpected, true);
       }
     } else if (lowSignalHoldProof) {
       assert.equal(code, 0, stderr + stdout);

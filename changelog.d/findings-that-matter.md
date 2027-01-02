@@ -1,0 +1,1 @@
+- PR reviews now start from the simplest solution, comparing with how other open-source harnesses solve the same need, and ask for that instead of listing problems in code that should go. Findings must name who really hits them, rare harmless cases are left out, and re-reviews add new P2s only for code changed since the last review.

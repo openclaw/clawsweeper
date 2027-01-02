@@ -318,7 +318,7 @@ const applyGuards = createApplyGuards({
 });
 const { resetGuardReadCache } = applyGuards;
 const { pullRequestClosePromotion } = createPullRequestClosePromotion(
-  applyGuards.pullRequestHeadActivity,
+  applyGuards.lowSignalUnmergeablePrApplyBlockReasonSafe,
 );
 export function stalledUnprovenProofRequestBlockReason(
   ...args: Parameters<typeof applyGuards.stalledUnprovenProofRequestBlockReason>
