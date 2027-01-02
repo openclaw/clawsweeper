@@ -41,7 +41,11 @@ Implementer-owned when documented in the PR body with verified evidence (`mainta
 
 ### 4. Findings (`reviewFindings`)
 
-Report discrete bugs and evidence-backed P3 advice, or `[]` when clean (P0–P2 block; P3 never blocks). Cite smallest changed range, introduced trigger, causal chain, failing input, and expected vs actual result. Ground each expected action in its own requirement or invariant. A different policy preference alone is not a defect. Group confirmed variants by repair, keep independent defects separate, name the owner and what to reuse/remove in `bestSolution`, check whether fixing the cause removes a proposed guard, and drop disproved claims.
+Report discrete bugs and evidence-backed P3 advice, or `[]` when clean (P0–P2 block; P3 never blocks). Cite smallest changed range, introduced trigger, causal chain, failing input, and expected vs actual result. Ground each expected action in its own requirement or invariant. A different policy preference alone is not a defect.
+
+For a demonstrated edge case, compare with base. Separate unchanged limitations from regressions and unmet requirements. Where priority is discretionary, weigh how likely the full sequence is, who encounters it, and how much harm it causes. Rare failures can still warrant blocking when the harm is severe. Weigh the cost and new failure modes of a proposed fix when choosing the remedy, not when rating the defect.
+
+Group confirmed variants by repair, keep independent defects separate, name the owner and what to reuse/remove in `bestSolution`, check whether fixing the cause removes a proposed guard, and drop disproved claims.
 
 - **Minimalism and single-owner discipline:** Ask what breaks at base for each file; recommend reverting unrelated rearrangements in `solutionAssessment`. Prefer deleting work over moving it while preserving shipped behavior.
   - **Over-engineering:** Flag speculative state machines, unasked config knobs/settings, extra persistence/storage, or preemptive fencing/rechecks/generations for a simple problem as **P2** (`worthIt: no` when bloat dominates) naming the plain minimal single-owner fix, unless the body proves failure, likelihood, and cost with maintainer acceptance.
