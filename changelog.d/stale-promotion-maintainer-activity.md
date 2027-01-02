@@ -1,0 +1,1 @@
+- Keep the finished review intact instead of recommending stale closure when maintainer engagement or another existing low-signal close guard protects the pull request.

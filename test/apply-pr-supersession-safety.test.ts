@@ -32,6 +32,42 @@ import {
   withReviewRecord,
 } from "./helpers.ts";
 
+githubTest("stale promotion preserves a review after maintainer engagement", (t) => {
+  const activity = {
+    created_at: "2026-04-30T23:45:00Z",
+    submitted_at: "2026-04-30T23:45:00Z",
+    author_association: "MEMBER",
+    user: { login: "maintainer", type: "User" },
+    body: "Please keep this open and refresh the proof.",
+  };
+  installGhFixture(t, promotionGhMock({ number: 330, comment: "", comments: [activity] }));
+  const guards = createApplyGuards({ ghJson, ghPaged, targetRepo });
+  const { pullRequestClosePromotion } = createPullRequestClosePromotion(
+    guards.lowSignalUnmergeablePrApplyBlockReasonSafe,
+  );
+  const source = stalePullRequestReport();
+  const context = {
+    issue: {},
+    comments: [{ author: "maintainer", createdAt: activity.created_at, body: activity.body }],
+    timeline: [],
+    pullReviewComments: [],
+  };
+  assert.equal(
+    pullRequestClosePromotion(
+      source,
+      item({
+        kind: "pull_request",
+        number: 330,
+        author: "reporter",
+        createdAt: "2026-02-01T00:00:00Z",
+      }),
+      context,
+      60,
+    ),
+    null,
+  );
+});
+
 const keepOpenSupersessionDecision = {
   decision: "keep_open",
   closeReason: "none",
@@ -132,7 +168,7 @@ if (path === "graphql" && args.some((arg) => arg.includes("HEAD_REF_FORCE_PUSHED
         );
         assert.ok(paths.every((path) => path === "graphql" || path.startsWith(`repos/${repo}/`)));
         const { pullRequestClosePromotion } = createPullRequestClosePromotion(
-          guards.pullRequestHeadActivity,
+          guards.lowSignalUnmergeablePrApplyBlockReasonSafe,
         );
         const sourceItem = item({
           repo,
@@ -182,7 +218,9 @@ if (path.endsWith("/pulls/333")) {
   console.log(JSON.stringify({ number: 400, state: "open", mergeable_state: "clean", labels: ["proof: sufficient"] }));
 } else if (path.includes("/actions/runs?")) {
   console.log(JSON.stringify({ workflow_runs: [{ event: "pull_request", pull_requests: [{number:333}], created_at:"2026-01-01T00:00:00Z" }] }));
-} else if (path.split("?")[0].endsWith("/reviews")) {
+} else if (path.endsWith("/issues/333")) {
+  console.log(JSON.stringify({ assignees: [] }));
+} else if (["/reviews", "/comments", "/timeline"].some((suffix) => path.split("?")[0].endsWith(suffix))) {
   console.log(JSON.stringify(args.includes("--slurp") ? [[]] : []));
 } else {
   throw new Error("unexpected read " + args.join(" "));
@@ -191,7 +229,7 @@ if (path.endsWith("/pulls/333")) {
     );
     const guards = createApplyGuards({ ghJson, ghPaged, targetRepo });
     const { pullRequestClosePromotion } = createPullRequestClosePromotion(
-      guards.pullRequestHeadActivity,
+      guards.lowSignalUnmergeablePrApplyBlockReasonSafe,
     );
     withApplyTestWorkspace(tmpPrefix, ({ itemsDir }) => {
       const source = stalePullRequestReport({
