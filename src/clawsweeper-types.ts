@@ -383,6 +383,7 @@ export interface ReviewFinding {
   lineStart: number;
   lineEnd: number;
   lateFinding?: boolean;
+  reach?: "normal_use" | "ordinary_failure" | "rare_but_irreversible";
 }
 
 export interface SecurityConcern {
